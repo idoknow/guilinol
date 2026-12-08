@@ -135,5 +135,5 @@ def write_markings(output,bounds,ground):
     from airport_parking import bay_lines
     for line in bay_lines(load_osm()): stroke(line,'marking_white',.12)
     file=output/'airport-markings.json'
-    file.write_text(json.dumps(vertices,separators=(',',':')))
+    file.write_text(json.dumps(vertices,separators=(',',':')), encoding='utf-8', newline='')
     return dict(file=file.name,bytes=file.stat().st_size)

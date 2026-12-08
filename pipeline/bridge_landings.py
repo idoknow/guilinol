@@ -183,7 +183,7 @@ def land(world, manifest, entry, osm):
 def apply(world, fix):
     """Fix step for fixes/bridge-landings.json (see pipeline/fixes.py)."""
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     wanted = {osm_id(place)[1] for place in fix['places']}
     osm = {el['id']: el for el in load_osm() if el['type'] == 'way' and el['id'] in wanted}

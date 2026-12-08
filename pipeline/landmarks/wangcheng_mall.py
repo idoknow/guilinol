@@ -943,7 +943,7 @@ def build_wangcheng_mall(m: WangchengBuilder):
         gj_path = ROOT / 'pipeline/data/layout/zhengyang.geojson'
         if not gj_path.exists():
             gj_path = ROOT / 'docs/layout/zhengyang.geojson'
-        gj = json.loads(gj_path.read_text())
+        gj = json.loads(gj_path.read_text(encoding='utf-8'))
         ring = next(f['geometry']['coordinates'][0] for f in gj['features'] if f.get('id') == 'way/264901525')
         fp_world = np.array([ll2xz(lat, lon) for lon, lat in ring[:-1]])
 

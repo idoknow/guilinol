@@ -92,5 +92,5 @@ for i, (t, mem) in sel_rels.items():
     elements[('relation', i)] = e
 payload = json.dumps({'elements': [elements[k] for k in sorted(elements)]},
                      ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-open(out, 'w').write(payload)
+open(out, 'w', encoding='utf-8', newline='').write(payload)
 print('elements', len(elements), file=sys.stderr)

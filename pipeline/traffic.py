@@ -21,7 +21,7 @@ from landmarks.jiefang_layout import SPAN_WAYS, deck_level
 SHIZIJIE_ORIGIN = (-879.7502021582604, -169.62604470000713)
 SHIZIJIE_NO_PED_CORE = prep(Polygon([
     (SHIZIJIE_ORIGIN[0] + x, SHIZIJIE_ORIGIN[1] + z)
-    for x, z in json.loads((Path(__file__).resolve().parents[1] / 'web/src/shizijie-kerb.json').read_text())['core']
+    for x, z in json.loads((Path(__file__).resolve().parents[1] / 'web/src/shizijie-kerb.json').read_text(encoding='utf-8'))['core']
 ]))
 from landmarks.world_surface import Surface
 
@@ -141,10 +141,10 @@ def bake(output, manifest, rendered_roads=None):
             walk.append(profile(head,tail,offset,way))
         walks.append(walk)
 
-    registry = (ROOT/'web/src/game/quiet-zones.ts').read_text().split('QuietZonePolygon[] = ', 1)[1].split(' as const', 1)[0]
+    registry = (ROOT/'web/src/game/quiet-zones.ts').read_text(encoding='utf-8').split('QuietZonePolygon[] = ', 1)[1].split(' as const', 1)[0]
     quiet = json.loads(registry)
     banned = [Polygon(zone['polygon']).buffer(5) for zone in quiet]
-    for zone in json.loads((ROOT/'web/src/game/car-free-polygons.json').read_text()):
+    for zone in json.loads((ROOT/'web/src/game/car-free-polygons.json').read_text(encoding='utf-8')):
         shell, *holes = zone['rings']
         banned.append(Polygon(shell, holes))
     forbidden = prep(unary_union(banned))
@@ -166,7 +166,7 @@ def bake(output, manifest, rendered_roads=None):
     # Streets meeting at each node, including those traffic does not enter (quiet zones, car-free
     # areas): they are still drawn, so where they meet is still a junction to keep parking out of.
     street_arms = defaultdict(set)
-    sections = {road['way']:road['width'] for road in json.loads((output/'street-report.json').read_text())}
+    sections = {road['way']:road['width'] for road in json.loads((output/'street-report.json').read_text(encoding='utf-8'))}
     from dingjiang_structures import motorway_sections
     from rail_sections import motorway_sections as graded_motorways
     # Append the modeled motorway segments after the existing network so every
@@ -316,11 +316,11 @@ def bake(output, manifest, rendered_roads=None):
         refs=cell.pop('refs');cell['nodes']=[nodes[ref] for ref in sorted(refs)]
         cell['signals']=[signal for signal in signals if signal['node'] in refs]
         (dest.parent/f'{col}_{row}.json.gz').write_bytes(gzip.compress(json.dumps(cell,separators=(',',':')).encode(),mtime=0))
-    (dest.parent/'cells.json').write_text(json.dumps([f'{col}_{row}' for col,row in sorted(cells)]))
+    (dest.parent/'cells.json').write_text(json.dumps([f'{col}_{row}' for col,row in sorted(cells)]), encoding='utf-8', newline='')
     print('Traffic:', {key:len(value) for key,value in result.items()}, dest.stat().st_size, 'bytes')
     bake_parking(output, parking_segments, street_arms, elements, nodes, forbidden, height)
 
 
 if __name__ == '__main__':
     path = Path(OUT)
-    bake(path,json.loads((path/'manifest.json').read_text()))
+    bake(path,json.loads((path/'manifest.json').read_text(encoding='utf-8')))

@@ -357,7 +357,7 @@ def write_tile(tile, deck, repair):
 
 def load_tiles(world):
     """(deck tiles, lookup of every tile by origin that loads the others lazily)."""
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     tiles = []
     for entry in manifest['chunks']:
         tile = Tile(world/entry['file'], entry)
@@ -563,10 +563,10 @@ def apply(world, fix):
     """Fix step for fixes/zz-deck-end-refit.json (see pipeline/fixes.py)."""
     world = Path(world)
     p = {**DEFAULTS, **fix.get('params', {})}
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     report, changed = refit(world, p)
-    after = json.loads((world/'manifest.json').read_text())
+    after = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     for chunk in after['chunks']:   # the stairs change tiles the refit may not touch again
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)

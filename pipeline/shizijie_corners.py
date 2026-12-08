@@ -71,9 +71,11 @@ def apply(world, fix):
     done = 0
     for place in fix['places']:
         p = place['params']
-        kerb = json.loads((ROOT/p['source']).read_text())
+        kerb = json.loads((ROOT/p['source']).read_text(encoding='utf-8'))
         for name in place['tiles']:
             path = world/f'{name}.glc'
+            if not tile_json.in_pack(path):
+                continue
             data, start, size, collision = tile_json.read(path)
             paths = collision[1][0]
             _, _, added = widen([], kerb, p['origin'], p['tile'])
@@ -95,7 +97,7 @@ def apply(world, fix):
 def drop_roadbeds(world, file, stubs, add=()):
     """Remove `stubs` and append `add` mouth indices in the chunk's roadbeds, leaving the rest byte-identical."""
     manifest_path = world/'manifest.json'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     chunk = next(c for c in json.loads(text)['chunks'] if c['file'] == file)
     old = '"roadbeds":' + json.dumps(chunk['roadbeds'], separators=(',', ':'))
     updated = [i for i in chunk['roadbeds'] if i not in stubs]
@@ -109,4 +111,4 @@ def drop_roadbeds(world, file, stubs, add=()):
     at = text.find(old, head)
     if at < 0 or at > text.find('}', head):
         raise ValueError(f'Cannot locate roadbeds of {file} in the manifest')
-    manifest_path.write_text(text[:at] + new + text[at+len(old):])
+    manifest_path.write_text(text[:at] + new + text[at+len(old):], encoding='utf-8', newline='')

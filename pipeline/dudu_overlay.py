@@ -60,7 +60,7 @@ def overlay(base, output):
     manifest['landmarks'].append(dict(id='guilin_pagoda',name='桂林塔（平安塔）',file='landmarks/'+model.name,
         position=[CENTER.x,SUMMIT_DM/10,CENTER.y],rotation=0,collision='mesh',bytes=model.stat().st_size,
         **json.loads(model.with_suffix('.json').read_bytes())))
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n', encoding='utf-8', newline='')
 
 
 if __name__=='__main__':

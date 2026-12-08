@@ -1166,7 +1166,7 @@ def _deploy_sidewalk_and_median_guardrails(m: ShizijieBuilder, u_road0, u_sw, u_
     safe_cycle = u_cycle.difference(u_sw.buffer(0.12)).difference(u_road0.buffer(0.09))
 
     # Outer sidewalks: one continuous kerb rail per corner, on the same lines as the client colliders (IDOK-701).
-    kerb = json.loads((Path(__file__).resolve().parents[2] / 'web/src/shizijie-kerb.json').read_text())
+    kerb = json.loads((Path(__file__).resolve().parents[2] / 'web/src/shizijie-kerb.json').read_text(encoding='utf-8'))
     for line in kerb['rails']:
         is_sw = line[0][0] < -90 and line[0][1] > -10
         for a, b in zip(line, line[1:]):

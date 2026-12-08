@@ -267,7 +267,7 @@ class Grade:
     def __init__(self, world, params, only=None):
         self.world = Path(world)
         self.p = {**DEFAULTS, **(params or {})}
-        self.manifest_text = (self.world / 'manifest.json').read_text()
+        self.manifest_text = (self.world / 'manifest.json').read_text(encoding='utf-8')
         self.manifest = json.loads(self.manifest_text)
         left, top, width, depth = self.manifest['extent']
         self.left, self.top = left, top
@@ -700,7 +700,7 @@ class Grade:
                 packed.write_bytes(gzip.compress(path.read_bytes(), compresslevel=9, mtime=0))
 
     def _patch_manifest(self, before, graded):
-        text = (self.world / 'manifest.json').read_text()
+        text = (self.world / 'manifest.json').read_text(encoding='utf-8')
         chunks = {chunk['file']: chunk for chunk in self.manifest['chunks']}
         seen = collections.Counter()
 
@@ -729,7 +729,7 @@ class Grade:
             old = f'"file":"{asset["file"]}","bytes":{asset["bytes"]}'
             if old in text:
                 text = text.replace(old, f'"file":"{asset["file"]}","bytes":{size}', 1)
-        (self.world / 'manifest.json').write_text(text)
+        (self.world / 'manifest.json').write_text(text, encoding='utf-8', newline='')
 
 
 def apply(world, fix):

@@ -1205,7 +1205,7 @@ def export_school_glb(school_id: str, palette: dict, signs: dict, build_fn, seed
         assert rec['offset_m'] <= 2.0, f"{school_id} {rec['name']} offset {rec['offset_m']} > 2m"
         assert rec['angle_diff_deg'] <= 3.0, f"{school_id} {rec['name']} angle diff {rec['angle_diff_deg']} > 3 deg"
     audit_path = out_dir / f'{school_id}_audit.json'
-    audit_path.write_text(json.dumps(b0.building_audit, ensure_ascii=False, indent=2))
+    audit_path.write_text(json.dumps(b0.building_audit, ensure_ascii=False, indent=2), encoding='utf-8', newline='')
 
     blobs = bytearray()
     buffer_views = []

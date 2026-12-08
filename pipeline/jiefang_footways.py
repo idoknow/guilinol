@@ -185,7 +185,7 @@ def append_skip_curb_edges(streets, skip_edges):
 def remap_roadbeds(world, file, index_map):
     """Update a chunk's manifest `roadbeds` indices in place, leaving all other bytes identical."""
     manifest_path = world / 'manifest.json'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     chunk = next((c for c in json.loads(text)['chunks'] if c['file'] == file), None)
     if not chunk or 'roadbeds' not in chunk:
         return
@@ -206,7 +206,7 @@ def remap_roadbeds(world, file, index_map):
     at = text.find(old, head)
     if at < 0 or at > text.find('}', head):
         raise ValueError(f'Cannot locate roadbeds of {file} in the manifest')
-    manifest_path.write_text(text[:at] + new + text[at + len(old):])
+    manifest_path.write_text(text[:at] + new + text[at + len(old):], encoding='utf-8', newline='')
 
 
 def lower_bspline(ctrl, ox, oz, area_poly, floor_m):
@@ -250,7 +250,7 @@ def check(fix):
 def apply(world, fix):
     """Fix step for fixes/z-jiefang-footways.json (see pipeline/fixes.py)."""
     world = Path(world)
-    manifest = json.loads((world / 'manifest.json').read_text())
+    manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     origins = {c['file']: (c['x'], c['z']) for c in manifest['chunks']}
     clipped = nodes = 0
     touched = set()
@@ -261,10 +261,8 @@ def apply(world, fix):
         floor_m = float(place['params']['floor'])
         clip_files = {f'{name}.glc' for name in place.get('tiles', [])}
         for fname in sorted(clip_files):
-            if fname not in origins:
-                raise ValueError(f'z-jiefang-footways {place["id"]}: target tile {fname} missing from manifest.json')
-            if not (world / fname).exists():
-                raise FileNotFoundError(world / fname)
+            if not tile_json.in_pack(world / fname):
+                clip_files.remove(fname)
         # Sync B-spline nodes across both target tiles and any neighbouring tile whose
         # 35x35 control grid ([ox-8, ox+264] x [oz-8, oz+264]) overlaps `bs_poly`.
         candidates = set(clip_files)

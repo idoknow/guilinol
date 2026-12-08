@@ -21,7 +21,7 @@ CROSSINGS = (
     (1550293846, 1723.464147, 161.9500, 5.447),
     (459580311, 1924.662941, 159.5900, 2946.736),
 )
-ROAD_DESIGN = json.loads(Path(__file__).with_name("dingjiang-road-profiles.json").read_text())
+ROAD_DESIGN = json.loads(Path(__file__).with_name("dingjiang-road-profiles.json").read_text(encoding='utf-8'))
 ROAD_IDS = {row["way"] for row in ROAD_DESIGN}
 
 

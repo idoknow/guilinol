@@ -36,7 +36,7 @@ def _lines(fix):
 
 def apply(world, fix):
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     zones = list(_lines(fix))
     removed, tiles = {pid: 0 for pid, _ in zones}, set()
@@ -85,7 +85,7 @@ def apply(world, fix):
         head = data[:20] + struct.pack('<I', len(keep)) + data[24:at]
         tile_json.write(path, head + new_deck + tail, start, size, collision)
         tiles.add(path.stem)
-    after = json.loads((world/'manifest.json').read_text())
+    after = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     for chunk in after['chunks']:
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)

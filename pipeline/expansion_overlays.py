@@ -26,7 +26,7 @@ def wet_cells(raw,x,z):
 
 def rendered_edges(world,manifest,roi):
     roads, wet_strips, road_pixels = [], [], []
-    road_rgb = ImageColor.getrgb(json.loads(Path(__file__).with_name('palette.json').read_text())['road'])
+    road_rgb = ImageColor.getrgb(json.loads(Path(__file__).with_name('palette.json').read_text(encoding='utf-8'))['road'])
     for tile in manifest['chunks']:
         x,z = tile['x'],tile['z']
         if not box(x,z,x+256,z+256).intersects(roi):
@@ -58,7 +58,7 @@ def overlay(directory, name, manifest, heights, features):
     screenshot = Image.open(directory/f'{name}.png').convert('RGBA')
     ink = Image.new('RGBA', screenshot.size)
     draw = ImageDraw.Draw(ink)
-    matrix = np.asarray(json.loads((directory/f'{name}.matrix.json').read_text())).reshape(4,4).T
+    matrix = np.asarray(json.loads((directory/f'{name}.matrix.json').read_text(encoding='utf-8'))).reshape(4,4).T
     left, top, _, _ = manifest['extent']
     step = manifest['overview']['step']
     center = np.linalg.inv(matrix) @ [0,0,0,1]
@@ -111,7 +111,7 @@ def overlay(directory, name, manifest, heights, features):
 if __name__ == '__main__':
     directory = Path('captures/expansion')
     world = Path(OUT)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     step = manifest['overview']['step']
     heights = np.fromfile(world/manifest['overview']['heights']['file'],'<i2').reshape(-1,manifest['extent'][2]//step+1)
     features = []
@@ -125,4 +125,4 @@ if __name__ == '__main__':
                 features.extend((LineString(ring),(30,227,255,220),ident,'water') for ring in [poly.exterior,*poly.interiors])
     reports = {name:overlay(directory,name,manifest,heights,features)
                for name in ['balijie','zengpiyan','guilinta','eastBoundary']}
-    (directory/'osm-comparison.json').write_text(json.dumps(reports,indent=2)+'\n')
+    (directory/'osm-comparison.json').write_text(json.dumps(reports,indent=2)+'\n', encoding='utf-8', newline='')

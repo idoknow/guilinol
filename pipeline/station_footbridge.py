@@ -88,7 +88,7 @@ def north_bridge(ways):
 
 
 def fallback_north_faces(ways):
-    entries = json.loads(Path(__file__).with_name('landmarks.json').read_text())
+    entries = json.loads(Path(__file__).with_name('landmarks.json').read_text(encoding='utf-8'))
     if any(entry['id'] == 'guilin_station' for entry in entries):
         return
     platforms = {w['id']: w for w in ways if w['type'] == 'way' and w['id'] in NORTH_FLIGHTS}

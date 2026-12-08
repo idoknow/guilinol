@@ -100,7 +100,7 @@ def _synthetic_world(with_sectors=False):
     }
     if with_sectors:
         peak_sectors.write_peak_sectors(folder, manifest['peaks'])
-    (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n')
+    (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     return folder
 
 
@@ -162,12 +162,12 @@ class PeakSetbacksTest(unittest.TestCase):
         packed = []
         for with_catalog in (True, False):
             folder = _synthetic_world()
-            manifest = json.loads((folder/'manifest.json').read_text())
+            manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
             manifest['peaks']['entries'][0]['name'] = 'auto-ext-901'
             manifest['peaks']['autoCatalog'] = 'auto-peaks.json'
-            (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n')
+            (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
             if with_catalog:
-                (folder/'auto-peaks.json').write_text(json.dumps([{'name': 'auto-ext-901', 'seed': 42}]) + '\n')
+                (folder/'auto-peaks.json').write_text(json.dumps([{'name': 'auto-ext-901', 'seed': 42}]) + '\n', encoding='utf-8', newline='')
             summary = peak_setbacks.apply(folder, fix)
             self.assertIn('corridor-x200(auto-ext-901)', summary)
             entry = manifest['peaks']['entries'][0]
@@ -236,7 +236,7 @@ class PeakSetbacksTest(unittest.TestCase):
         self.assertIn('corridor-x200(辅星山)', summary)
 
         # 1. Both LOD0 and LOD1 vertices clear the corridor; sector packs match peaks.bin byte-for-byte.
-        manifest = json.loads((folder/'manifest.json').read_text())
+        manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         entry = manifest['peaks']['entries'][0]
         pdata = gzip.decompress((folder/'peaks.bin').read_bytes())
         for lod in entry['lods']:
@@ -302,14 +302,14 @@ class PeakSetbacksTest(unittest.TestCase):
             }],
         }
         orig_peaks = (folder/'peaks.bin').read_bytes()
-        orig_manifest = (folder/'manifest.json').read_text()
+        orig_manifest = (folder/'manifest.json').read_text(encoding='utf-8')
 
         # Fail while writing overview.i16 (after tile write): peaks.bin and manifest.json must stay intact.
         with mock.patch.object(peak_setbacks, '_set_overview', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
                 peak_setbacks.apply(folder, fix)
         self.assertEqual((folder/'peaks.bin').read_bytes(), orig_peaks)
-        self.assertEqual((folder/'manifest.json').read_text(), orig_manifest)
+        self.assertEqual((folder/'manifest.json').read_text(encoding='utf-8'), orig_manifest)
 
         # Retry succeeds instead of silently returning "already clear", and updates overview + peaks.
         summary = peak_setbacks.apply(folder, fix)

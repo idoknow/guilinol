@@ -69,5 +69,5 @@ def bake_parking(output, segments, arms, elements, nodes, forbidden, height):
     dest.mkdir(parents=True, exist_ok=True)
     for key, rows in cells.items():
         (dest/f'{key}.json.gz').write_bytes(gzip.compress(json.dumps(rows, separators=(',', ':')).encode(), mtime=0))
-    (dest/'index.json').write_text(json.dumps({key:len(rows) for key,rows in sorted(cells.items())}, separators=(',', ':')))
+    (dest/'index.json').write_text(json.dumps({key:len(rows) for key,rows in sorted(cells.items())}, separators=(',', ':')), encoding='utf-8', newline='')
     print('G2 parking:', dict(counts), 'eligible:', dict(eligible), 'cells:', len(cells))

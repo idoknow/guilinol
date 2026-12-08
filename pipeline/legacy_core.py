@@ -197,4 +197,4 @@ class Downtown:
                     if not inside:
                         row['name']='auto-ext-'+row['name'][5:]
                     auto.append(row)
-        path.write_text(json.dumps(auto,ensure_ascii=False,separators=(',',':'))+'\n')
+        path.write_text(json.dumps(auto,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')

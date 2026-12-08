@@ -61,7 +61,7 @@ def run(measured, output):
     if not result.success:
         raise ValueError(result.message)
 
-    packed = json.loads(measured.read_text())['682893309']['centerline']
+    packed = json.loads(measured.read_text(encoding='utf-8'))['682893309']['centerline']
     readings = [(lower.project(Point(row[:2])), 'slab', *row[:2]) for row in packed]
     for key, _, _, _, station in contacts:
         crossing = lower.interpolate(station)
@@ -77,7 +77,7 @@ def run(measured, output):
         upper = shared_cap + .05*min(abs(local-contact[1]) for contact in contacts)
         floor = max(current-3, np.max(existing-3-.06*np.abs(samples-station)))
         rows.append([station, role, east, south, head+rise, current-cut, head+rise-1.22-cut, upper-1.22-floor])
-    with (output/'crossings.csv').open('w') as stream:
+    with (output/'crossings.csv').open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow('station role x z deck_m cut_m candidate_clearance_m optimistic_bound_m'.split())
         writer.writerows(rows)

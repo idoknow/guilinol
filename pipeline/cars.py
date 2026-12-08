@@ -84,7 +84,7 @@ def _motor_profile(line: LineString, tags: dict, facades: STRtree, way_id: int) 
 def _pedestrian_landmark_exclusions() -> Polygon:
     landmarks_path = Path(__file__).with_name('landmarks.json')
     polys = []
-    for lm in json.loads(landmarks_path.read_text()):
+    for lm in json.loads(landmarks_path.read_text(encoding='utf-8')):
         if lm.get('id') not in PED_LANDMARK_IDS:
             continue
         for key in ('replace', 'flatten'):

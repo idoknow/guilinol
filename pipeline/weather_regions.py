@@ -52,7 +52,7 @@ def fetch(name: str, relation: int, refresh: bool) -> dict:
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / f'{relation}.json'
     if path.exists() and not refresh:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'))
     query = urllib.parse.urlencode({
         'q': f'{name},桂林市', 'format': 'json', 'polygon_geojson': 1,
         'polygon_threshold': 0.0003, 'limit': 5,
@@ -63,7 +63,7 @@ def fetch(name: str, relation: int, refresh: bool) -> dict:
     time.sleep(1.1)  # Nominatim 使用规范：每秒最多 1 次
     for hit in hits:
         if hit.get('osm_type') == 'relation' and int(hit.get('osm_id')) == relation:
-            path.write_text(json.dumps(hit, ensure_ascii=False))
+            path.write_text(json.dumps(hit, ensure_ascii=False), encoding='utf-8', newline='')
             return hit
     raise SystemExit(f'{name}: Nominatim 没有返回 relation {relation}')
 
@@ -112,7 +112,7 @@ def main() -> None:
     OUT.write_text(json.dumps({
         'source': 'OpenStreetMap contributors (ODbL), admin_level=6 via Nominatim',
         'bounds': bounds, 'regions': regions,
-    }, ensure_ascii=False, separators=(',', ':')) + '\n')
+    }, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     print(f'{OUT.relative_to(ROOT)}: {len(regions)} 个区县，{OUT.stat().st_size} 字节')
 
 

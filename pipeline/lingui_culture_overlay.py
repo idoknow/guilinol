@@ -41,7 +41,7 @@ def overlay(base, output):
     manifest['landmarks'].append(dict(id=spec['id'], name=spec['name'], file=spec['model'],
         rotation=0, collision='mesh', position=[-14020, 153.7, 3600], bytes=model.stat().st_size,
         **json.loads(model.with_suffix('.json').read_bytes())))
-    (output/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False)+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False)+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

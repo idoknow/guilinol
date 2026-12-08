@@ -23,7 +23,7 @@ FIX = {
 
 
 def peaks_bytes(world):
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     return gzip.decompress((world/manifest['peaks']['file']).read_bytes())
 
 
@@ -43,14 +43,14 @@ class PeakReshapeTest(unittest.TestCase):
     def setUp(self):
         self.world = _synthetic_world(with_sectors=True)
         self.before = peaks_bytes(self.world)
-        self.manifest = json.loads((self.world/'manifest.json').read_text())
+        self.manifest = json.loads((self.world/'manifest.json').read_text(encoding='utf-8'))
         self.entry = next(e for e in self.manifest['peaks']['entries'] if e['name'] == '辅星山')
 
     def apply(self):
         return peak_reshape.apply(self.world, FIX)
 
     def test_check_rejects_model_skipped_and_unknown_peaks(self):
-        profiles = json.loads((Path(__file__).parent/'peak-profiles.json').read_text())
+        profiles = json.loads((Path(__file__).parent/'peak-profiles.json').read_text(encoding='utf-8'))
         names = {p['name'] for p in profiles}
         self.assertIn('独秀峰', names)
         for peak, message in [('象鼻山', 'model'), ('伏波山', 'dedicated'), ('没有这座山', 'not in pipeline/peaks.json')]:
@@ -145,7 +145,7 @@ class PeakReshapeTest(unittest.TestCase):
         if not world:
             self.skipTest('set GLOL_WORLD=<world dir> to audit all 24 peaks')
         folder = Path(world)
-        manifest = json.loads((folder/'manifest.json').read_text())
+        manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         data = gzip.decompress((folder/manifest['peaks']['file']).read_bytes())
         profiles = peak_reshape.profiles()
         seen = 0

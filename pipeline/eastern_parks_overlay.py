@@ -53,7 +53,7 @@ def overlay(base, output):
                 trees.write_bytes(gzip.compress(rows[~inside].tobytes(),mtime=0))
     palette = json.loads((root/'pipeline/palette.json').read_bytes())
     bake_footprints(output, manifest, palette, STRtree([CAMEL_LOOKOUT]), sidewalk=True)
-    (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',',':'))+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

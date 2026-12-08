@@ -14,7 +14,7 @@ from common import CHUNK, ll2xz, load_osm
 from features import area, points, polygons
 from road_profile import pair_carriageways, profile, RULES
 
-CONFIG = json.loads(Path(__file__).with_name('vegetation.json').read_text())
+CONFIG = json.loads(Path(__file__).with_name('vegetation.json').read_text(encoding='utf-8'))
 SPECIES_IDS = list(range(len(CONFIG['species'])))
 
 

@@ -68,6 +68,8 @@ def apply(world, fix):
                      round((edge[2] - origin[0])*100), round((edge[3] - origin[1])*100)]
                     for edge in place['params']['skipCurbEdges']]
             path = world/f'{tile}.glc'
+            if not tile_json.in_pack(path):
+                continue
             data, start, size, collision = tile_json.read(path)
             rings = ring_cm(place['geometry'], origin)
             streets, changed = pave(collision[1], rings, skip)

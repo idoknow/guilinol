@@ -96,7 +96,7 @@ def _campus_data():
             continue
         out.append((f"way/{e['id']}", e['id'], t, p))
     osm_polys = [p for *_, p in out]
-    with open(Path(RAW) / 'overture_buildings.csv') as f:
+    with open(Path(RAW) / 'overture_buildings.csv', encoding='utf-8') as f:
         for r in csv.DictReader(f, delimiter='\t'):
             p = wkt.loads(r['wkt'])
             if p.geom_type != 'Polygon':

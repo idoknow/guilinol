@@ -17,7 +17,7 @@ NODES = ('  node["highway"~"^(crossing|traffic_signals|bus_stop|street_lamp)$"];
 
 
 def query():
-    handoff = (RAW / 'q.txt').read_text()
+    handoff = (RAW / 'q.txt').read_text(encoding='utf-8')
     body, close, tail = handoff.rpartition(');')
     if not close or 'out body geom;' not in tail:
         raise ValueError('Unrecognized raw/q.txt; expected a union followed by out body geom')

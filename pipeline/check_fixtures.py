@@ -9,7 +9,7 @@ from common import OUT, ll2xz, load_osm
 
 
 world = Path(OUT)
-manifest = json.loads((world/'manifest.json').read_text())
+manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
 west,north,width,depth = manifest['extent']
 expected,actual = Counter(),Counter()
 for node in load_osm():

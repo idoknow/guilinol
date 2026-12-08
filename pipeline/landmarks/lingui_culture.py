@@ -45,7 +45,7 @@ def prism(polygon, low, high):
 
 
 def build(directory):
-    plan = json.loads(Path(__file__).with_name(NAME+'_plan.json').read_text())
+    plan = json.loads(Path(__file__).with_name(NAME+'_plan.json').read_text(encoding='utf-8'))
     terrain = Surface()
     keep_clear = neighbouring_surfaces(terrain)
     datum = terrain.sample(*ORIGIN)[0]

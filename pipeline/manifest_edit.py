@@ -4,10 +4,10 @@ from pathlib import Path
 
 
 def read(world: Path) -> dict:
-    return json.loads((Path(world)/'manifest.json').read_text())
+    return json.loads((Path(world)/'manifest.json').read_text(encoding='utf-8'))
 
 
 def write(world: Path, manifest: dict) -> None:
     path = Path(world)/'manifest.json'
-    end = '\n' if not path.exists() or path.read_text().endswith('\n') else ''
-    path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':'))+end)
+    end = '\n' if not path.exists() or path.read_text(encoding='utf-8').endswith('\n') else ''
+    path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':'))+end, encoding='utf-8', newline='')

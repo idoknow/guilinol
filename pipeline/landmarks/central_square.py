@@ -44,7 +44,7 @@ GYM_675177179 = [
     (89.71, 23.86), (93.68, 13.47),
 ]
 
-NE_HALL = json.loads(Path(__file__).with_name('central_square_ne_hall.json').read_text())
+NE_HALL = json.loads(Path(__file__).with_name('central_square_ne_hall.json').read_text(encoding='utf-8'))
 NE_HALL_1493030771 = NE_HALL['footprint']
 
 # West lawns traced from OSM landuse=grass, landmark-local (x, z).
@@ -354,7 +354,7 @@ def build_central_square(m: Builder):
     ]
     import json
     from landmark_layout import polygon
-    catalog = json.loads((Path(__file__).resolve().parents[1]/'landmarks.json').read_text())
+    catalog = json.loads((Path(__file__).resolve().parents[1]/'landmarks.json').read_text(encoding='utf-8'))
     mask = polygon(next(entry['flatten']['polygon'] for entry in catalog if entry['id']=='central_square'))
     frontage = mask.difference(mask.buffer(-4))
     portals = _xxg_portals()

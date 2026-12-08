@@ -13,8 +13,12 @@ test('the pipeline writes a version this client reads',()=>{
   assert.ok(WORLD_FORMAT_MIN<=format.current&&format.current<=WORLD_FORMAT_MAX)
   assert.equal(assertWorldFormat({formatVersion:format.current}),format.current)
 })
-test('packs from before formatVersion count as 1',()=>{
-  assert.equal(assertWorldFormat({version:4}),1)
+test('unversioned packs use format 1 and respect the client minimum',()=>{
+  if(WORLD_FORMAT_MIN===1) assert.equal(assertWorldFormat({version:4}),1)
+  else assert.throws(
+    ()=>assertWorldFormat({version:4}),
+    error=>error instanceof WorldFormatError&&error.found===1&&!error.newer,
+  )
 })
 test('a newer pack fails with a message the player can act on, not a white screen',()=>{
   let caught

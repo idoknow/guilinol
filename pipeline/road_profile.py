@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 
-RULES = json.loads(Path(__file__).with_name('streets.json').read_text())
+RULES = json.loads(Path(__file__).with_name('streets.json').read_text(encoding='utf-8'))
 
 
 @dataclass(frozen=True)

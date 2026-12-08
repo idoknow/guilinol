@@ -236,7 +236,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--output',type=Path,default=Path(OUT))
     parser.add_argument('--walks-only', action='store_true')
     args = parser.parse_args(); output = args.output; file = output/'manifest.json'
-    manifest = json.loads(file.read_text())
+    manifest = json.loads(file.read_text(encoding='utf-8'))
     compile_streets = bake_walks if args.walks_only else bake
-    compile_streets(output, manifest, json.loads(Path(__file__).with_name('palette.json').read_text()))
-    file.write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    compile_streets(output, manifest, json.loads(Path(__file__).with_name('palette.json').read_text(encoding='utf-8')))
+    file.write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
