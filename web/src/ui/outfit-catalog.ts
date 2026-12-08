@@ -277,7 +277,7 @@ export function pickRandomCreatorOutfit(
   current: Readonly<EquippedOutfit>,
   rng: () => number = Math.random, // rng:ui
 ): EquippedOutfit {
-  const tops = catalog.slots.top.filter((i) => !i.id.endsWith('_none'))
+  const tops = catalog.slots.top.filter((i) => !i.id.endsWith('_none') && !i.costume)
   const bottoms = catalog.slots.bottom.filter((i) => !i.id.endsWith('_none'))
   const shoes = catalog.slots.shoes.filter((i) => !i.id.endsWith('_none'))
   const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)]
