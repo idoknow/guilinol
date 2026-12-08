@@ -612,7 +612,12 @@ export function createTaxiRide(options:TaxiOptions) {
       const decision = walker()?.shop.getInteractDecision?.()
       if(decision&&decision.action!=='none'&&decision.priority>=1&&decision.priority<=4) return
       if(board()){event.stopImmediatePropagation(); event.preventDefault()}
-    } else if(hits(event.code,'taxi')&&walker()?.active&&walker()?.vehicle==='foot'&&!isModalOrOverlayOpen()) {event.preventDefault(); void hail()}
+    } else if(hits(event.code,'taxi')&&walker()?.active&&!isModalOrOverlayOpen()) {
+      event.preventDefault()
+      // IDOK-1022: 骑车/乘车时按 H 不再静默忽略，提示先下车（下车受阻时残留骑行状态曾让玩家以为打车坏了）。
+      if(walker()?.vehicle==='foot') void hail()
+      else toast('先下车再叫车')
+    }
   },true)
   window.addEventListener('taxi:hail',event=>void hail((event as CustomEvent<TaxiTarget|undefined>).detail??undefined))
 
