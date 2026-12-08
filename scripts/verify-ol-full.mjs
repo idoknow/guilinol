@@ -782,12 +782,12 @@ async function run() {
           null,
           {timeout: 15000},
         )
-        // Ensure first-person view ('KeyT' in keymap) so firstPersonArms & smoke-pack frame front-center above hotbar
+        // Ensure first-person view ('KeyV' in keymap) so firstPersonArms & smoke-pack frame front-center above hotbar
         const isFirstInitially = await page.evaluate(
           () => JSON.parse(localStorage.getItem('glol.prefs') || '{}')?.view === 'first',
         )
         if (!isFirstInitially) {
-          await page.keyboard.press('KeyT')
+          await page.keyboard.press('KeyV')
           await page
             .waitForFunction(() => JSON.parse(localStorage.getItem('glol.prefs') || '{}')?.view === 'first', null, {
               timeout: 4000,
@@ -879,7 +879,7 @@ async function run() {
         await page.keyboard.press('1').catch(() => {})
       } finally {
         if (switchedFirstPerson) {
-          await page.keyboard.press('KeyT').catch(() => {})
+          await page.keyboard.press('KeyV').catch(() => {})
           await page
             .waitForFunction(() => JSON.parse(localStorage.getItem('glol.prefs') || '{}')?.view === 'third', null, {
               timeout: 4000,

@@ -521,7 +521,7 @@ export function mountSettingsEntry(host: HTMLElement) {
 export function mountViewEntry(host: HTMLElement) {
   const existing = host.querySelector<HTMLButtonElement>('.dock-view')
   if (existing) return existing
-  const entry = button(viewModeLabel(), '切换第一/第三人称（T）', 'dock-view')
+  const entry = button(viewModeLabel(), `切换第一/第三人称（${bindingLabel('view')}）`, 'dock-view')
   const sync = () => {
     entry.textContent = viewModeLabel()
     entry.dataset.view = effectiveViewMode()

@@ -1,46 +1,45 @@
 /* 玩法引导（IDOK-221）· 按键卡 / 玩法指南 / 新手引导。只用 theme.css 的 token。 */
 
-/* --- 键帽：宣纸底、下沿一道墨影，像真的按键 --------------------------------------------------- */
+/* --- 键帽 ------------------------------------------------------------------------------------- */
 .keys-card kbd,.guide-sheet kbd,.coach kbd{display:inline-grid;place-items:center;box-sizing:border-box;min-width:21px;height:21px;padding:0 6px;margin:0 1px;
-  font:600 11px/1 var(--ui-serif);letter-spacing:0;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-xs);
+  font:600 11px/1 var(--ui-num);letter-spacing:0;color:var(--ui-ink);background:var(--ui-paper);border-radius:var(--ui-r-xs);
   box-shadow:inset 0 -2px 0 var(--ui-paper-line);vertical-align:1px}
-/* IDOK-637：指南里键帽太多，白纸键会把整页点花——改成墨底刻线键，只有按键卡 / 新手引导保留宣纸键 */
+/* IDOK-637：指南里键帽太多，白纸键会把整页点花——改成墨底刻线键，只有新手引导保留宣纸键 */
 .guide-sheet kbd{background:var(--ui-surface-2);color:var(--ui-text);border:1px solid var(--ui-line-strong);box-shadow:inset 0 -2px 0 var(--ui-ink-950)}
 
-/* --- 按键卡：电脑端左下，读数条上方 -------------------------------------------------------------- */
-/* IDOK-542：一块墨青匾（同 .hud-me / 时辰栏 / 读数条）：实色墨青、内衬 3px 印框、方角，无投影；边框留 1px 透明，盒子与定位不动。
-   街头皮肤下整块不出（见下），不另加 :not([data-hud=street])。 */
-.keys-card{position:fixed;z-index:5;left:calc(12px + env(safe-area-inset-left));bottom:calc(44px + env(safe-area-inset-bottom));width:268px;box-sizing:border-box;
-  color:var(--ui-paper);background:var(--ui-plaque);border:1px solid transparent;border-radius:var(--ui-plaque-r);
-  box-shadow:none;font-family:var(--ui-serif);
-  transition:width var(--ui-slow) var(--ui-ease),opacity var(--ui-fast)}
-.keys-card::after{content:"";position:absolute;inset:calc(var(--ui-plaque-inset) - 1px);border:1px solid var(--ui-plaque-frame);border-radius:var(--ui-r-xs);pointer-events:none}
-.keys-head{display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px 6px;background:none;border:0;color:inherit;cursor:pointer;font:inherit;text-align:left}
-.keys-title{font-size:12px;font-weight:600;letter-spacing:.2em;color:var(--ui-jade-300)}
-.keys-ctx{font-size:12px;letter-spacing:.12em;color:var(--ui-paper-dim)}
-.keys-fold{margin-left:auto;width:7px;height:7px;border:solid var(--ui-paper-dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform var(--ui-fast)}
-.keys-list{list-style:none;margin:0;padding:2px 12px 6px;display:grid;grid-template-columns:1fr 1fr;gap:5px 10px}
+/* --- 侧边快捷键列表：电脑端右侧中部 ----------------------------------------------------------------
+   深色圆角半透明底 + 白字、白描边小键帽（theme.css 令牌），不垫印框。只在 html[data-input-mode="desktop"] 显示。
+   右上 × 关闭（记在 localStorage glol.keys.card），玩法指南底部「侧边快捷键」开关重新打开。 */
+.keys-card{position:fixed;z-index:4;right:calc(14px + env(safe-area-inset-right));top:50%;transform:translateY(-50%);
+  width:200px;box-sizing:border-box;padding:8px 0 4px;color:var(--ui-text);background:var(--ui-surface-float);
+  border:1px solid var(--ui-line);border-radius:var(--ui-r-md);font-family:var(--ui-serif);user-select:none;-webkit-user-select:none}
+.keys-card[hidden]{display:none!important}
+.keys-card kbd{min-width:20px;height:20px;padding:0 5px;font-size:10.5px;color:var(--ui-text);background:rgba(255,255,255,.1);
+  border:1px solid var(--ui-line-strong);box-shadow:none}
+.keys-head{display:flex;align-items:center;gap:8px;padding:0 6px 6px 12px;border-bottom:1px solid var(--ui-line)}
+.keys-title{font-size:var(--ui-fs-xs);font-weight:600;letter-spacing:.12em}
+.keys-ctx{font-size:var(--ui-fs-xs);letter-spacing:.08em;color:var(--ui-text-3)}
+.keys-close{margin-left:auto;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--ui-r-xs);
+  background:none;color:var(--ui-text-2);cursor:pointer}
+.keys-close::before{content:"";width:12px;height:12px;background:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center/contain no-repeat}
+.keys-close:hover{background:var(--ui-wash-hover);color:var(--ui-text)}
+.keys-list{list-style:none;margin:0;padding:6px 12px;display:grid;gap:5px}
 .keys-list li,.guide-keygrid li{display:flex;align-items:center;gap:6px;font-size:12px;letter-spacing:.04em;line-height:1.2;white-space:nowrap;min-width:0}
-.keys-list li>span:last-child{overflow:hidden;text-overflow:ellipsis;color:rgba(244,239,226,.92)}
+.keys-list li{justify-content:space-between;gap:10px}
+.keys-list li>span:last-child{overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-2);text-align:right}
 .keys-caps{display:inline-flex;flex:none}
-.keys-list li:first-child{grid-column:1/-1}
-.keys-more{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:6px 12px 8px;background:none;border:0;border-top:1px solid var(--ui-glass-line-soft);
-  color:var(--ui-paper-dim);font:12px/1.2 var(--ui-serif);letter-spacing:.12em;cursor:pointer;border-radius:0 0 var(--ui-plaque-r) var(--ui-plaque-r)}
-.keys-more:hover,.keys-head:hover .keys-ctx{color:var(--ui-paper)}
-.keys-more kbd{height:18px;min-width:18px;font-size:10px}
-/* 折叠：只剩一块小方匾「按键 · 步行 ˄」（IDOK-542 起不再是药丸） */
-.keys-card.folded{width:auto}
-.keys-card.folded .keys-head{padding:6px 14px}
-.keys-card.folded :is(.keys-list,.keys-more){display:none}
-.keys-card.folded .keys-fold{transform:rotate(-135deg) translate(-2px,-2px)}
+.keys-more{display:block;width:100%;padding:6px 12px 4px;background:none;border:0;border-top:1px solid var(--ui-line);
+  color:var(--ui-text-3);font:var(--ui-fs-xs)/1.2 var(--ui-serif);letter-spacing:.08em;cursor:pointer;text-align:center}
+.keys-more:hover{color:var(--ui-text)}
 /* 第一次上某种车时闪一下 */
 .keys-card.pulse{animation:keys-pulse 1.6s var(--ui-ease) 2}
-@keyframes keys-pulse{0%,100%{box-shadow:none}40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-seal-light) 75%,transparent)}}
-/* 手机 / 平板 / 窄屏没有键盘提示的意义；拍照、首页、街头 HUD 也不出 */
-@media (pointer:coarse) and (not (any-pointer:fine)),(max-width:560px),(max-height:420px){.keys-card{display:none}}
+@keyframes keys-pulse{0%,100%{box-shadow:none}40%{box-shadow:0 0 0 3px rgba(255,255,255,.35)}}
+/* 触屏界面、窄屏 / 矮屏不出；拍照、首页、街头 HUD、商店和聊天展开时也收起 */
+html:not([data-input-mode="desktop"]) .keys-card{display:none}
+@media (max-width:560px),(max-height:480px){.keys-card{display:none}}
 body:is([data-home],[data-photo=on],[data-hud=street],[data-shop-open="1"]) .keys-card{display:none}
-body:has(.chat-dock[data-open="1"],.mp-roster:not([hidden])) .keys-card{display:none}
-html[data-touch] .keys-card{display:none}
 /* 旧的一行键位提示被按键卡取代 */
 .hint{display:none!important}
 
@@ -123,6 +122,7 @@ body[data-home] .btn-guide{visibility:hidden}
 .guide-keygrid [data-group=bicycle]{--ico:url("./ico-bicycle.svg")}
 .guide-keygrid [data-group=car]{--ico:url("./ico-car.svg")}
 .guide-keygrid [data-group=boat]{--ico:url("./ico-boat.svg")}
+.guide-keygrid [data-group=ride]{--ico:url("./ico-car.svg")}
 .guide-keygrid [data-group=duty],.guide-keygrid [data-duty-keys-group]{--ico:url("./ico-duty.svg")}
 .guide-keygrid [data-group=ui]{--ico:url("./ico-ui.svg")}
 
@@ -208,4 +208,4 @@ body:is([data-home],[data-photo=on]) :is(.btn-unstuck,.btn-feedback){display:non
 .btn-unstuck.armed{background:rgba(169,80,60,.78);border-color:rgba(244,239,226,.75);animation:unstuck-armed 1s var(--ui-ease) infinite}
 @keyframes unstuck-armed{50%{box-shadow:0 0 0 3px rgba(208,105,76,.45)}}
 /* 窄屏：只留图标，跟「?」一样的圆钮；确认态仍显示文字 */
-@media (max-width:560px){:is(.btn-unstuck,.btn-feedback):not(.armed){width:var(--ui-h);padding:0;justify-content:center}:is(.btn-unstuck,.btn-feedback):not(.armed) span{display:none}}
+@media (max-width:560px){:is(.btn-unstuck,.btn-feedback):not(.armed){width:var(--ui-h);padding:0;justify-content:center}:is(.btn-unstuck,.btn-feedback):not(.armed) :is(span,.hud-key){display:none}}

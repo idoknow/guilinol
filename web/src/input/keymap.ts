@@ -63,7 +63,7 @@ export const ACTIONS: Definition[] = [
   {id: 'crouch', label: '蹲下', codes: ['KeyX']},
   {id: 'jump', label: '跳跃 / 起身', codes: ['Space']},
   {id: 'interact', label: '交互 / 上下车', codes: ['KeyF']},
-  {id: 'view', label: '第一 / 第三人称', codes: ['KeyT']},
+  {id: 'view', label: '第一 / 第三人称', codes: ['KeyV']},
   {id: 'stats', label: '显示 / 隐藏读数', codes: ['F3']},
   {id: 'emote', label: '表情动作（长按选择，短按重播）', codes: ['KeyG']},
   {id: 'useItem', label: '使用手中物品', codes: ['KeyY']},
@@ -179,7 +179,7 @@ export function hits(code: string, action: Action, scope?: ActionScope): boolean
 
 /** 这些键被别的固定功能占着（地图、景册、拍照、视距、骑行档位/灯/转向等），不让绑，免得一键两用。 */
 const RESERVED: Record<string, string> = {
-  Escape: '关闭', Enter: '聊天', Tab: '街头 HUD', KeyM: '地图', KeyJ: '景册', KeyP: '拍照', KeyV: '飞行/步行', KeyC: '视距', KeyO: '骑行',
+  Escape: '关闭', KeyT: '聊天', Tab: '街头 HUD', KeyM: '地图', KeyJ: '景册', KeyP: '拍照', KeyC: '视距', KeyO: '骑行',
   KeyE: '加档', KeyQ: '减档', KeyG: '改装', KeyK: '脚撑', KeyL: '车灯', KeyZ: '左转灯', KeyB: '双闪', KeyU: '定速',
   Digit0: '骑行', Digit1: '骑行', Digit2: '骑行', Digit3: '骑行', Digit4: '骑行',
 }
@@ -242,7 +242,7 @@ export interface GuideKeyRow {
   id?: string
 }
 
-/** 供左下角「按键」面板（.keys-card）在辅警执勤态展示的精简按键行。 */
+/** 供右侧快捷键列表（.keys-card）在辅警执勤态展示的精简按键行。 */
 export function getDutyCardRows(): GuideKeyRow[] {
   const firstKey = (action: Action) => bindingLabel(action).split(' / ')[0]
   return [

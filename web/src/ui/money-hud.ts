@@ -90,9 +90,11 @@ export function mountMoneyHud(parent: HTMLElement = document.body) {
   }
 
   // 触屏布局右上是小地图 dock（尺寸随机型 68–150px，键位编辑器还能挪它）：量一次真实盒子，
-  // 和余额默认位置相叠时把余额挪到 dock 左侧 GAP 处；桌面 dock 在左下，不相叠就回默认。只在尺寸 / 输入模式变化时量。
-  const GAP = 10
+  // 和余额默认位置相叠时把余额放到 dock 正下方 GAP 处（右对齐）。挪到 dock 左边会压住顶部「¥ 接活」和左上按钮条。
+  // 桌面 dock 在左下，不相叠就回默认。只在尺寸 / 输入模式变化时量；dock 懒加载，没挂上时隔一会儿再量。
+  const GAP = 6
   let dock: Element | null = null
+  let retry = 0
   const ro = new ResizeObserver(() => place())
   function place() {
     const next = document.querySelector('.dock')
@@ -101,13 +103,17 @@ export function mountMoneyHud(parent: HTMLElement = document.body) {
       dock = next
       if (dock) ro.observe(dock)
     }
-    root.style.removeProperty('--mh-right')
-    if (!dock || getComputedStyle(dock).display === 'none') return
+    root.style.removeProperty('--mh-top')
+    if (!dock) {
+      if (retry++ < 40) setTimeout(place, 500)
+      return
+    }
+    if (getComputedStyle(dock).display === 'none') return
     const d = dock.getBoundingClientRect(),
       m = root.getBoundingClientRect()
     if (!d.width || !m.width) return
     if (d.left < m.right && d.right > m.left && d.top < m.bottom && d.bottom > m.top) {
-      root.style.setProperty('--mh-right', `${Math.max(0, Math.round(innerWidth - d.left + GAP))}px`)
+      root.style.setProperty('--mh-top', `${Math.round(d.bottom + GAP)}px`)
     }
   }
   const modeObserver = new MutationObserver(() => place())

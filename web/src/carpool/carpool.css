@@ -40,7 +40,7 @@
 body:is([data-home],[data-photo=on]) :is(.cp-panel,.cp-prompt){display:none!important}
 /* 上车提示和「开车 / 骑车」提示只留一个，F 键对应的就是看得见的那个 */
 body[data-carpool-offer] .vehicle-action{display:none!important}
-body[data-carpool=passenger] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.keys-card,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls){display:none!important}
+body[data-carpool=passenger] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,.hotbar,.gl-mission-entry,.gl-mission-hud,.cb-vitals,.cb-controls){display:none!important}
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .cp-panel .ui-key,.cp-prompt .ui-key{display:none}
   .cp-leave,.cp-prompt{min-height:var(--ui-hit)}

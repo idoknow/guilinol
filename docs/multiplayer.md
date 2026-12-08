@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
 > 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-08
 
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
@@ -150,6 +150,6 @@ curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
 
 ## 联机受限与申诉
 
-首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机系统传送通过 `travel` / `travel_result` 协议完成，官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。新角色第一次进城的 `join` 可以声明 `arrival:'creator'`（两江机场 T2 落点，只给还没有联机存位的账号放行一次），见 [新手引导](onboarding.md)「入场落点和回落」。
+首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机不能传送：去哪都坐龟龟打车。`travel` / `travel_result` 协议只批四种许可——龟龟打车下车点（`target:'taxi'`）、复位就近挪（`target:'unstuck'`，带 `x` / `z`）、救护车送医（`reason:'hospital'`，`hospital:*` 站点）和新角色机场落点（`reason:'creator'`）；地图点选、名胜 / 码头 / 店铺 / 岗位直达和不带目标的就近换位都已撤掉（客户端 `web/src/net.ts` 不再申请，`web/src/mp-travel.ts` 的 `travelTarget` 只认 `hospital` / `creator`）。联机「复位」：24 m 内本机直接挪；24–60 m 向服务端申请 `unstuck` 许可，服务端按它记录的玩家位置核对距离 ≤ 60 m（`web/src/mp-travel.ts` 的 `UNSTUCK_RANGE_M`，超出回 `code:'range'`），并有冷却；批准后同打车一样下线换位，重连只能落在申请点。再远复位不试，提示长按求助或打车。官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。新角色第一次进城的 `join` 可以声明 `arrival:'creator'`（两江机场 T2 落点，只给还没有联机存位的账号放行一次），见 [新手引导](onboarding.md)「入场落点和回落」。
 
 当账号或设备触发联机保护时，服务端下发 `banned` 事件（含 `recordId`、`tier`、`reason`、`until` 等字段；`until` 为 Unix 毫秒，`null` 表示长期限制），客户端展示对应提示并允许继续单人游览、查看地图以及通过游戏内「反馈 → 封禁申诉」提交复核。具体的风控规则、复核队列与运维回归测试均维护在私有运维仓，不在公开文档展开。

@@ -101,8 +101,8 @@ export function play(host:Host) {
   mountFullscreenEntry(bar)
   mountHotbar()
   const modeButton = document.querySelector<HTMLButtonElement>('.btn-mode')
-  // 起飞 / 落地是 main.ts 的 V 键；册页条目的键帽由 play.css ::after 读 aria-keyshortcuts 画（IDOK-542），不加子节点
-  if(modeButton){bar.prepend(modeButton); modeButton.setAttribute('aria-keyshortcuts','V')}
+  // 起飞 / 落地不占快捷键（V 是第一 / 第三人称）：电脑在 L 互动菜单「载具与出行」里，按钮本身不画键帽
+  if(modeButton){bar.prepend(modeButton); modeButton.removeAttribute('aria-keyshortcuts')}
   function button(text:string,label:string,cls:string,key?:string){const b = document.createElement('button'); b.className = cls; b.textContent = text
     b.setAttribute('aria-label',label); b.title = label; if(key) b.setAttribute('aria-keyshortcuts',key); return b}
   const refreshCount = ()=>{count.textContent = `${stamps.size}/${spots.length}`}
@@ -216,8 +216,16 @@ export function play(host:Host) {
     const hint = getKeyPHotkeyHint(admin)
     feedbackEntry.setAttribute('aria-label', hint.feedbackLabel)
     feedbackEntry.title = hint.feedbackLabel
-    if (hint.feedbackKey) feedbackEntry.setAttribute('aria-keyshortcuts', hint.feedbackKey)
-    else feedbackEntry.removeAttribute('aria-keyshortcuts')
+    // 管理员 P 直达反馈：按钮上放统一键帽（.hud-key，触屏不显示）；普通玩家没有快捷键就不放
+    let feedbackKey = feedbackEntry.querySelector<HTMLElement>('.hud-key')
+    if (hint.feedbackKey) {
+      feedbackEntry.setAttribute('aria-keyshortcuts', hint.feedbackKey)
+      if (!feedbackKey) { feedbackKey = document.createElement('kbd'); feedbackKey.className = 'hud-key'; feedbackKey.setAttribute('aria-hidden', 'true'); feedbackEntry.append(feedbackKey) }
+      feedbackKey.textContent = hint.feedbackKey
+    } else {
+      feedbackEntry.removeAttribute('aria-keyshortcuts')
+      feedbackKey?.remove()
+    }
     shutter.setAttribute('aria-label', hint.photoLabel)
     shutter.title = hint.photoLabel
     shutter.setAttribute('aria-keyshortcuts', hint.photoKey)

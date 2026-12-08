@@ -46,6 +46,9 @@ function modPos(n: number, m: number): number {
   return ((n % m) + m) % m
 }
 
+/** 天空云层漂移速度的整体系数（作用于 uSkyFx.xy，体积云和简化云同步变慢）。1 为原速。 */
+const SKY_CLOUD_DRIFT_SCALE = 0.5
+
 let pinnedDay: number | null = readInitialSkyDay()
 let localDayOffset = 0
 let lastTrackedHour: number | null = null
@@ -562,7 +565,12 @@ export function syncSkyOverhaulEnv(worldMs?: number, cameraY?: number): void {
   const w = atmo.uWind.value
   const windSpeed = Math.min(45, Math.max(3, w.w)) * 0.00055
   const seed = skyOverhaulUniforms.uSkyCloud.value.w
-  skyOverhaulUniforms.uSkyFx.value.set(w.x * windSpeed + 0.0022, w.z * windSpeed + 0.0014, crepuscular, lightning)
+  skyOverhaulUniforms.uSkyFx.value.set(
+    (w.x * windSpeed + 0.0022) * SKY_CLOUD_DRIFT_SCALE,
+    (w.z * windSpeed + 0.0014) * SKY_CLOUD_DRIFT_SCALE,
+    crepuscular,
+    lightning,
+  )
   skyOverhaulUniforms.uSkyMood.value.set(twilight, dawn, blueHour, mist)
   skyOverhaulUniforms.uSkyCloud.value.set(storm, cover, cirrus, seed)
 

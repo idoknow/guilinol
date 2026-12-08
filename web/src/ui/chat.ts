@@ -1,11 +1,12 @@
 // 游戏内聊天框（IDOK-248）：附近 60 m / 世界 两个频道。只读写 chat-store，不碰 three。
 // 收起 = 左侧一枚青玉小气泡，显示最新一条；展开 = 可拖动、可调高的墨青玻璃面板。
-// 回车打开并聚焦输入框；输入框里回车发送、Shift+回车换行、Esc 收起。
+// T 打开并聚焦输入框；输入框里回车发送、Shift+回车换行、Esc 收起。
 import './chat.css'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {chatStore, type Channel, type ChatAck, type ChatMessage} from '../chat-store'
 import {inviteCard} from '../cards/chat-invite'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
+import {hits} from '../input/keymap'
 import type {MpStatus} from './mp-pref'
 
 const LABEL: Record<Channel, string> = {near: '附近', world: '世界'}
@@ -139,7 +140,9 @@ function paintBubble() {
   bubbleCount.textContent = total ? String(Math.min(total, 99)) : ''
   registerPageUI(bubbleCount,true)
   bubbleCount.hidden = !total
-  if (!m) { bubbleText.textContent = online ? '聊天 · 回车说话' : '联机后可聊天';registerPageUI(bubbleText,true); bubble.dataset.ch = ''; return }
+  // 键帽 T 只在联机时有用（离线按 T 不开聊天）
+  bubble.querySelector<HTMLElement>('.hud-key')?.toggleAttribute('hidden', !online)
+  if (!m) { bubbleText.textContent = online ? '聊天' : '联机后可聊天';registerPageUI(bubbleText,true); bubble.dataset.ch = ''; return }
   bubble.dataset.ch = m.sys ? 'sys' : m.ch
   bubbleText.replaceChildren()
   const tag = document.createElement('span'); tag.className = 'chat-tag'; tag.dataset.ch = m.ch
@@ -253,8 +256,8 @@ function build() {
   root.setAttribute('aria-label', '聊天')
   root.hidden = true
   root.innerHTML = `
-    <button type="button" class="chat-bubble ui-hit" title="聊天（回车）">
-      <span class="chat-bubble-mark" aria-hidden="true">聊</span><span class="chat-bubble-text"></span><span class="chat-bubble-count" hidden></span>
+    <button type="button" class="chat-bubble ui-hit" title="聊天（T）">
+      <span class="chat-bubble-mark" aria-hidden="true">聊</span><span class="chat-bubble-text"></span><span class="chat-bubble-count" hidden></span><kbd class="hud-key" aria-hidden="true">T</kbd>
     </button>
     <div class="chat-panel" role="dialog" aria-label="聊天">
       <div class="chat-grip" title="上下拖动调整高度，双击复位" aria-hidden="true"></div>
@@ -307,9 +310,12 @@ function build() {
   drag(root.querySelector('.chat-head')!, 'move')
   drag(root.querySelector('.chat-grip')!, 'height')
   addEventListener('resize', () => { if (open) placePanel() })
+  // T 打开聊天（像大多数联机游戏）；preventDefault 让这一下 T 不落进刚聚焦的输入框。
+  // 遥控无人机时 T 归「换导航目标」（drone/index.ts），带修饰键的组合（Cmd+T 等）留给浏览器。
   addEventListener('keydown', event => {
-    if (event.code !== 'Enter' || event.repeat || event.defaultPrevented || !online || root.hidden) return
-    if (isGlobalHotkeyBlocked(event.target)) return
+    if (event.code !== 'KeyT' || event.repeat || event.defaultPrevented || !online || root.hidden) return
+    if (event.metaKey || event.ctrlKey || event.altKey || document.body.dataset.drone === 'rc') return
+    if (isGlobalHotkeyBlocked(event.target) || hits(event.code, 'view')) return
     event.preventDefault()
     openChat(true)
   })

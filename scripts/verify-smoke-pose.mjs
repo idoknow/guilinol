@@ -296,7 +296,7 @@ try {
   assertNaturalIdleArms(postMoveSmoking, baseline, 'post-move-smoking')
 
   // 2. First-person <-> Third-person mid-smoking + opening Wardrobe from 1P smoking!
-  await page.keyboard.press('KeyT') // enter 1P while smoking
+  await page.keyboard.press('KeyV') // enter 1P while smoking
   await waitFrames(10)
   const fpSmoking = await samplePose('fp-smoking')
   assert(fpSmoking.visible, 'avatar must stay visible (forearms subset) during 1P smoking')
@@ -317,7 +317,7 @@ try {
   await waitFrames(6)
 
   // Switch back to 3P while still smoking
-  await page.keyboard.press('KeyT')
+  await page.keyboard.press('KeyV')
   await waitFrames(10)
   const backTo3P = await samplePose('back-to-3p-smoking')
   assert.equal(backTo3P.geomVerts, baseline.geomVerts, '3P return must restore full body geometry')
