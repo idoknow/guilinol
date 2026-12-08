@@ -3,14 +3,15 @@
 // 用法：npm run docs:check [-- --base=origin/main]
 import {execFileSync} from 'node:child_process'
 import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs'
-import {dirname, join, relative, resolve} from 'node:path'
+import {dirname, join, relative, resolve, sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
 
-const root = resolve(dirname(new URL(import.meta.url).pathname), '..')
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const docs = join(root, 'docs')
 const index = join(docs, 'README.md')
 const errors = []
 const warnings = []
-const rel = p => relative(root, p)
+const rel = p => relative(root, p).split(sep).join('/')
 const base = (process.argv.find(a => a.startsWith('--base=')) || '--base=origin/main').slice(7)
 
 function walk(dir, out = []) {

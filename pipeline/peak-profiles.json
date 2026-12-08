@@ -8,31 +8,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "桂林景点资料 newguilin.com/scenery_view.asp?id=4",
     "reliefM": 63.6,
-    "plan": {"widthM": 137, "lengthM": 95, "aspect": 1.44, "longAxisAzimuth": 90, "note": "临漓江西岸，东、北两面是临江陡崖；还珠洞在北麓水面"},
+    "plan": {"widthM": 74, "lengthM": 118, "aspect": 1.59, "longAxisAzimuth": 20, "basis": "osm 轮廓 + 照片（临江一侧被江水切断）", "note": "临漓江西岸，东面是临江陡崖；还珠洞在东麓水面"},
+    "lobes": [
+      {"name": "伏波山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 48, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.86], [0.1, 0.86], [0.2, 0.85], [0.3, 0.84], [0.4, 0.82], [0.5, 0.79], [0.6, 0.76], [0.7, 0.7], [0.8, 0.63], [0.88, 0.56], [0.94, 0.5], [1, 0.43]],
-        "basis": "dem-plan + hand",
-        "note": "临漓江西岸，东、北两面是临江陡崖；还珠洞在北麓水面"
+        "points": [[0, 0.92], [0.1, 0.92], [0.2, 0.91], [0.3, 0.9], [0.4, 0.88], [0.5, 0.85], [0.6, 0.81], [0.7, 0.75], [0.8, 0.68], [0.88, 0.6], [0.94, 0.54], [1, 0.46]],
+        "basis": "class-curve × dem-radius",
+        "note": "tower 类曲线 × 50 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.5], [0.3, 1.5], [0.4, 1.5], [0.5, 1.5], [0.6, 1.44], [0.7, 1.34], [0.8, 1.21], [0.88, 1.07], [0.94, 0.95], [1, 0.82]],
-        "basis": "dem-plan + hand",
-        "note": "临漓江西岸，东、北两面是临江陡崖；还珠洞在北麓水面"
+        "points": [[0, 1.47], [0.1, 1.47], [0.2, 1.45], [0.3, 1.43], [0.4, 1.4], [0.5, 1.36], [0.6, 1.3], [0.7, 1.21], [0.8, 1.09], [0.88, 0.97], [0.94, 0.86], [1, 0.74]],
+        "basis": "class-curve × dem-radius",
+        "note": "tower 类曲线 × 80 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.78], [0.1, 0.77], [0.2, 0.76], [0.3, 0.75], [0.4, 0.74], [0.5, 0.72], [0.6, 0.68], [0.7, 0.63], [0.8, 0.57], [0.88, 0.51], [0.94, 0.45], [1, 0.39]],
-        "basis": "dem-plan + hand",
-        "note": "临漓江西岸，东、北两面是临江陡崖；还珠洞在北麓水面"
+        "points": [[0, 0.83], [0.1, 0.82], [0.2, 0.82], [0.3, 0.81], [0.4, 0.79], [0.5, 0.76], [0.6, 0.73], [0.7, 0.68], [0.8, 0.61], [0.88, 0.54], [0.94, 0.48], [1, 0.41]],
+        "basis": "class-curve × dem-radius",
+        "note": "tower 类曲线 × 45 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.72], [0.1, 0.72], [0.2, 0.71], [0.3, 0.7], [0.4, 0.69], [0.5, 0.67], [0.6, 0.64], [0.7, 0.59], [0.8, 0.53], [0.88, 0.47], [0.94, 0.42], [1, 0.36]],
-        "basis": "dem-plan + hand",
-        "note": "临漓江西岸，东、北两面是临江陡崖；还珠洞在北麓水面"
+        "points": [[0, 0.77], [0.1, 0.77], [0.2, 0.76], [0.3, 0.75], [0.4, 0.74], [0.5, 0.71], [0.6, 0.68], [0.7, 0.63], [0.8, 0.57], [0.88, 0.51], [0.94, 0.45], [1, 0.39]],
+        "basis": "class-curve × dem-radius",
+        "note": "tower 类曲线 × 42 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -60,7 +63,8 @@
       {"title": "伏波公园 - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E4%BC%8F%E6%B3%A2%E5%85%AC%E5%9B%AD_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 43, "source": "commons-geosearch"},
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (2).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(2).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 51, "source": "commons-geosearch"},
       {"title": "OSM node/1618571712", "url": "https://www.openstreetmap.org/node/1618571712", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "tower"
   },
   {
     "name": "犁头山",
@@ -71,31 +75,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 133,
-    "plan": {"widthM": 398, "lengthM": 284, "aspect": 1.4, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 308, "lengthM": 424, "aspect": 1.38, "longAxisAzimuth": 158, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": 9, "dz": 18, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.56], [0.1, 0.55], [0.2, 0.53], [0.3, 0.5], [0.4, 0.47], [0.5, 0.42], [0.6, 0.36], [0.7, 0.3], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.56], [0.1, 0.55], [0.2, 0.53], [0.3, 0.5], [0.4, 0.47], [0.5, 0.42], [0.6, 0.36], [0.7, 0.3], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 96 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.14], [0.1, 1.12], [0.2, 1.08], [0.3, 1.02], [0.4, 0.94], [0.5, 0.85], [0.6, 0.74], [0.7, 0.61], [0.8, 0.45], [0.88, 0.31], [0.94, 0.18], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.14], [0.1, 1.12], [0.2, 1.08], [0.3, 1.02], [0.4, 0.94], [0.5, 0.85], [0.6, 0.74], [0.7, 0.61], [0.8, 0.45], [0.88, 0.31], [0.94, 0.18], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 194 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.1], [0.1, 1.09], [0.2, 1.05], [0.3, 0.99], [0.4, 0.91], [0.5, 0.82], [0.6, 0.71], [0.7, 0.59], [0.8, 0.44], [0.88, 0.3], [0.94, 0.17], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.1], [0.1, 1.09], [0.2, 1.05], [0.3, 0.99], [0.4, 0.91], [0.5, 0.82], [0.6, 0.71], [0.7, 0.59], [0.8, 0.44], [0.88, 0.3], [0.94, 0.17], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 188 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.2], [0.1, 1.18], [0.2, 1.13], [0.3, 1.07], [0.4, 0.99], [0.5, 0.89], [0.6, 0.77], [0.7, 0.64], [0.8, 0.48], [0.88, 0.32], [0.94, 0.19], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.2], [0.1, 1.18], [0.2, 1.13], [0.3, 1.07], [0.4, 0.99], [0.5, 0.89], [0.6, 0.77], [0.7, 0.64], [0.8, 0.48], [0.88, 0.32], [0.94, 0.19], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 204 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -107,7 +114,8 @@
       {"title": "西清湖夜景 Night View of Xiqing Lake - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E8%A5%BF%E6%B8%85%E6%B9%96%E5%A4%9C%E6%99%AF_Night_View_of_Xiqing_Lake_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 864, "source": "commons-geosearch"},
       {"title": "China Railways DF4B 6531 20130808.jpg", "url": "https://commons.wikimedia.org/wiki/File:China_Railways_DF4B_6531_20130808.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 353, "source": "commons-geosearch"},
       {"title": "OSM node/3792773488", "url": "https://www.openstreetmap.org/node/3792773488", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "穿山",
@@ -118,31 +126,37 @@
     "heightKind": "summit-elevation",
     "heightSource": "OSM ele（未验证测绘来源）",
     "reliefM": 75.9,
-    "plan": {"widthM": 472, "lengthM": 376, "aspect": 1.26, "longAxisAzimuth": 90, "note": "五峰相连，西峰山腰有南北贯通的月岩"},
+    "plan": {"widthM": 419, "lengthM": 498, "aspect": 1.19, "longAxisAzimuth": 76, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "五峰相连，西峰山腰有南北贯通的月岩"},
+    "lobes": [
+      {"name": "子峰1", "dx": 72, "dz": -45, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 144, "dz": -72, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": 252, "dz": -63, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰4", "dx": 63, "dz": -234, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.94], [0.1, 0.94], [0.2, 0.94], [0.3, 0.94], [0.4, 0.93], [0.5, 0.92], [0.6, 0.89], [0.7, 0.82], [0.8, 0.72], [0.88, 0.57], [0.94, 0.4], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "五峰相连，西峰山腰有南北贯通的月岩"
+        "points": [[0, 0.94], [0.1, 0.94], [0.2, 0.94], [0.3, 0.94], [0.4, 0.93], [0.5, 0.92], [0.6, 0.89], [0.7, 0.82], [0.8, 0.72], [0.88, 0.57], [0.94, 0.4], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 200 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.18], [0.1, 1.18], [0.2, 1.18], [0.3, 1.18], [0.4, 1.17], [0.5, 1.15], [0.6, 1.11], [0.7, 1.03], [0.8, 0.9], [0.88, 0.72], [0.94, 0.5], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "五峰相连，西峰山腰有南北贯通的月岩"
+        "points": [[0, 1.18], [0.1, 1.18], [0.2, 1.18], [0.3, 1.18], [0.4, 1.17], [0.5, 1.15], [0.6, 1.11], [0.7, 1.03], [0.8, 0.9], [0.88, 0.72], [0.94, 0.5], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 250 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.83], [0.1, 0.83], [0.2, 0.83], [0.3, 0.83], [0.4, 0.82], [0.5, 0.81], [0.6, 0.78], [0.7, 0.73], [0.8, 0.63], [0.88, 0.51], [0.94, 0.36], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "五峰相连，西峰山腰有南北贯通的月岩"
+        "points": [[0, 0.83], [0.1, 0.83], [0.2, 0.83], [0.3, 0.83], [0.4, 0.82], [0.5, 0.81], [0.6, 0.78], [0.7, 0.73], [0.8, 0.63], [0.88, 0.51], [0.94, 0.36], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 176 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.05], [0.1, 1.05], [0.2, 1.05], [0.3, 1.04], [0.4, 1.04], [0.5, 1.02], [0.6, 0.98], [0.7, 0.92], [0.8, 0.8], [0.88, 0.64], [0.94, 0.45], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "五峰相连，西峰山腰有南北贯通的月岩"
+        "points": [[0, 1.05], [0.1, 1.05], [0.2, 1.05], [0.3, 1.04], [0.4, 1.04], [0.5, 1.02], [0.6, 0.98], [0.7, 0.92], [0.8, 0.8], [0.88, 0.64], [0.94, 0.45], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 222 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -152,7 +166,15 @@
         "azimuth": 250,
         "heightFraction": 0.52,
         "sizeM": {"width": 13.3, "height": 9, "depth": 31},
-        "note": "西峰山腰南北贯通，洞底高出小东江水面约39m"
+        "note": "西峰山腰南北贯通，洞底高出小东江水面约 39 m"
+      },
+      {
+        "kind": "double-summit",
+        "name": "五峰",
+        "azimuth": 76,
+        "heightFraction": 1,
+        "sizeM": {"width": 500},
+        "note": "五个峰头沿长轴排列，见 lobes"
       }
     ],
     "refs": [
@@ -163,7 +185,8 @@
       {"title": "Chuanshan Park 20250204 19.jpg", "url": "https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_19.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 225, "source": "commons-geosearch"},
       {"title": "Chuanshan Park 20250204 20.jpg", "url": "https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_20.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 225, "source": "commons-geosearch"},
       {"title": "OSM node/4553931195", "url": "https://www.openstreetmap.org/node/4553931195", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "明月峰",
@@ -174,31 +197,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "JICA 桂林市旅游发展总体规划 11377884_05",
     "reliefM": 74.8,
-    "plan": {"widthM": 222, "lengthM": 294, "aspect": 1.32, "longAxisAzimuth": 0, "note": "叠彩山北峰，峰顶有拿云亭，北面与于越山隔鞍部"},
+    "plan": {"widthM": 231, "lengthM": 340, "aspect": 1.47, "longAxisAzimuth": 80, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "叠彩山北峰，峰顶有拿云亭，南与仙鹤峰、四望山连成一组"},
+    "lobes": [
+      {"name": "仙鹤峰", "dx": -325, "dz": -45, "heightFraction": 0.78, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "四望山", "dx": -323, "dz": 71, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "于越山", "dx": -93, "dz": 119, "heightFraction": 0.55, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 1.16], [0.1, 1.16], [0.2, 1.16], [0.3, 1.16], [0.4, 1.15], [0.5, 1.13], [0.6, 1.09], [0.7, 1.02], [0.8, 0.88], [0.88, 0.71], [0.94, 0.5], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "叠彩山北峰，峰顶有拿云亭，北面与于越山隔鞍部"
+        "points": [[0, 1.16], [0.1, 1.16], [0.2, 1.16], [0.3, 1.16], [0.4, 1.15], [0.5, 1.13], [0.6, 1.09], [0.7, 1.02], [0.8, 0.88], [0.88, 0.71], [0.94, 0.5], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 150 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.91], [0.1, 0.91], [0.2, 0.91], [0.3, 0.91], [0.4, 0.91], [0.5, 0.89], [0.6, 0.86], [0.7, 0.8], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "叠彩山北峰，峰顶有拿云亭，北面与于越山隔鞍部"
+        "points": [[0, 0.91], [0.1, 0.91], [0.2, 0.91], [0.3, 0.91], [0.4, 0.91], [0.5, 0.89], [0.6, 0.86], [0.7, 0.8], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 118 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.12], [0.1, 1.12], [0.2, 1.12], [0.3, 1.11], [0.4, 1.11], [0.5, 1.09], [0.6, 1.05], [0.7, 0.98], [0.8, 0.85], [0.88, 0.68], [0.94, 0.48], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "叠彩山北峰，峰顶有拿云亭，北面与于越山隔鞍部"
+        "points": [[0, 1.12], [0.1, 1.12], [0.2, 1.12], [0.3, 1.11], [0.4, 1.11], [0.5, 1.09], [0.6, 1.05], [0.7, 0.98], [0.8, 0.85], [0.88, 0.68], [0.94, 0.48], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 144 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.81], [0.1, 0.81], [0.2, 0.81], [0.3, 0.8], [0.4, 0.8], [0.5, 0.78], [0.6, 0.76], [0.7, 0.7], [0.8, 0.61], [0.88, 0.49], [0.94, 0.35], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "叠彩山北峰，峰顶有拿云亭，北面与于越山隔鞍部"
+        "points": [[0, 0.81], [0.1, 0.81], [0.2, 0.81], [0.3, 0.8], [0.4, 0.8], [0.5, 0.78], [0.6, 0.76], [0.7, 0.7], [0.8, 0.61], [0.88, 0.49], [0.94, 0.35], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 104 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -220,7 +248,8 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (7).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(7).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 111, "source": "commons-geosearch"},
       {"title": "广西.桂林.伏波山 - panoramio (2).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%B9%BF%E8%A5%BF.%E6%A1%82%E6%9E%97.%E4%BC%8F%E6%B3%A2%E5%B1%B1_-_panoramio_(2).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 112, "source": "commons-geosearch"},
       {"title": "OSM node/4780961462", "url": "https://www.openstreetmap.org/node/4780961462", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "仙鹤峰",
@@ -231,31 +260,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 60,
-    "plan": {"widthM": 148, "lengthM": 128, "aspect": 1.16, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 120, "lengthM": 150, "aspect": 1.25, "longAxisAzimuth": 60, "basis": "人工（与明月峰、四望山连体，DEM 分不开）", "note": "叠彩山组中峰"},
+    "lobes": [
+      {"name": "明月峰", "dx": 325, "dz": 45, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "四望山", "dx": 2, "dz": 116, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "于越山", "dx": 232, "dz": 164, "heightFraction": 0.53, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.7], [0.1, 0.68], [0.2, 0.66], [0.3, 0.62], [0.4, 0.58], [0.5, 0.52], [0.6, 0.45], [0.7, 0.37], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.7], [0.1, 0.68], [0.2, 0.66], [0.3, 0.62], [0.4, 0.58], [0.5, 0.52], [0.6, 0.45], [0.7, 0.37], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 48 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.01], [0.1, 1], [0.2, 0.96], [0.3, 0.91], [0.4, 0.84], [0.5, 0.76], [0.6, 0.66], [0.7, 0.54], [0.8, 0.4], [0.88, 0.27], [0.94, 0.16], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.01], [0.1, 1], [0.2, 0.96], [0.3, 0.91], [0.4, 0.84], [0.5, 0.76], [0.6, 0.66], [0.7, 0.54], [0.8, 0.4], [0.88, 0.27], [0.94, 0.16], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 70 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.16], [0.1, 1.14], [0.2, 1.1], [0.3, 1.04], [0.4, 0.96], [0.5, 0.86], [0.6, 0.75], [0.7, 0.62], [0.8, 0.46], [0.88, 0.31], [0.94, 0.18], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.16], [0.1, 1.14], [0.2, 1.1], [0.3, 1.04], [0.4, 0.96], [0.5, 0.86], [0.6, 0.75], [0.7, 0.62], [0.8, 0.46], [0.88, 0.31], [0.94, 0.18], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 80 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.13], [0.1, 1.11], [0.2, 1.07], [0.3, 1.01], [0.4, 0.94], [0.5, 0.84], [0.6, 0.73], [0.7, 0.6], [0.8, 0.45], [0.88, 0.31], [0.94, 0.18], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.13], [0.1, 1.11], [0.2, 1.07], [0.3, 1.01], [0.4, 0.94], [0.5, 0.84], [0.6, 0.73], [0.7, 0.6], [0.8, 0.45], [0.88, 0.31], [0.94, 0.18], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 78 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -267,7 +301,8 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (11).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(11).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 220, "source": "commons-geosearch"},
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (8).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(8).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 226, "source": "commons-geosearch"},
       {"title": "OSM node/4780961463", "url": "https://www.openstreetmap.org/node/4780961463", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "四望山",
@@ -278,31 +313,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 77.2,
-    "plan": {"widthM": 318, "lengthM": 270, "aspect": 1.18, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 249, "lengthM": 383, "aspect": 1.54, "longAxisAzimuth": 68, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "叠彩山南峰，与明月峰、仙鹤峰、于越山同属一个山体"},
+    "lobes": [
+      {"name": "明月峰", "dx": 323, "dz": -71, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "仙鹤峰", "dx": -2, "dz": -116, "heightFraction": 0.77, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "于越山", "dx": 230, "dz": 48, "heightFraction": 0.52, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.68], [0.1, 0.67], [0.2, 0.64], [0.3, 0.61], [0.4, 0.56], [0.5, 0.51], [0.6, 0.44], [0.7, 0.36], [0.8, 0.27], [0.88, 0.18], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.68], [0.1, 0.67], [0.2, 0.64], [0.3, 0.61], [0.4, 0.56], [0.5, 0.51], [0.6, 0.44], [0.7, 0.36], [0.8, 0.27], [0.88, 0.18], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 100 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.27], [0.1, 1.25], [0.2, 1.2], [0.3, 1.13], [0.4, 1.05], [0.5, 0.94], [0.6, 0.82], [0.7, 0.67], [0.8, 0.5], [0.88, 0.34], [0.94, 0.2], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.27], [0.1, 1.25], [0.2, 1.2], [0.3, 1.13], [0.4, 1.05], [0.5, 0.94], [0.6, 0.82], [0.7, 0.67], [0.8, 0.5], [0.88, 0.34], [0.94, 0.2], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 186 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.16], [0.1, 1.14], [0.2, 1.1], [0.3, 1.04], [0.4, 0.96], [0.5, 0.86], [0.6, 0.75], [0.7, 0.62], [0.8, 0.46], [0.88, 0.31], [0.94, 0.18], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.16], [0.1, 1.14], [0.2, 1.1], [0.3, 1.04], [0.4, 0.96], [0.5, 0.86], [0.6, 0.75], [0.7, 0.62], [0.8, 0.46], [0.88, 0.31], [0.94, 0.18], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 170 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.9], [0.1, 0.88], [0.2, 0.85], [0.3, 0.8], [0.4, 0.74], [0.5, 0.67], [0.6, 0.58], [0.7, 0.48], [0.8, 0.36], [0.88, 0.24], [0.94, 0.14], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.9], [0.1, 0.88], [0.2, 0.85], [0.3, 0.8], [0.4, 0.74], [0.5, 0.67], [0.6, 0.58], [0.7, 0.48], [0.8, 0.36], [0.88, 0.24], [0.94, 0.14], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 132 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -312,7 +352,8 @@
       {"title": "游走两江四湖-桂穿越 - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%B8%B8%E8%B5%B0%E4%B8%A4%E6%B1%9F%E5%9B%9B%E6%B9%96-%E6%A1%82%E7%A9%BF%E8%B6%8A_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-明月峰"},
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (6).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(6).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-明月峰"},
       {"title": "OSM node/4780961464", "url": "https://www.openstreetmap.org/node/4780961464", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "于越山",
@@ -323,31 +364,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 46.5,
-    "plan": {"widthM": 396, "lengthM": 190, "aspect": 2.08, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 220, "lengthM": 320, "aspect": 1.45, "longAxisAzimuth": 70, "basis": "人工（与明月峰连体，DEM footprint 混入鞍部）", "note": "叠彩山组西侧低峰，北面与明月峰隔鞍部"},
+    "lobes": [
+      {"name": "明月峰", "dx": 93, "dz": -119, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "仙鹤峰", "dx": -232, "dz": -164, "heightFraction": 0.78, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
+      {"name": "四望山", "dx": -230, "dz": -48, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.89], [0.1, 0.87], [0.2, 0.84], [0.3, 0.79], [0.4, 0.73], [0.5, 0.66], [0.6, 0.57], [0.7, 0.47], [0.8, 0.35], [0.88, 0.24], [0.94, 0.14], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.96], [0.1, 0.95], [0.2, 0.91], [0.3, 0.86], [0.4, 0.8], [0.5, 0.72], [0.6, 0.62], [0.7, 0.51], [0.8, 0.38], [0.88, 0.26], [0.94, 0.15], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 130 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.5], [0.3, 1.5], [0.4, 1.5], [0.5, 1.5], [0.6, 1.31], [0.7, 1.08], [0.8, 0.8], [0.88, 0.55], [0.94, 0.32], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.48], [0.1, 1.46], [0.2, 1.4], [0.3, 1.33], [0.4, 1.23], [0.5, 1.1], [0.6, 0.96], [0.7, 0.79], [0.8, 0.59], [0.88, 0.4], [0.94, 0.23], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 200 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.41], [0.1, 0.4], [0.2, 0.39], [0.3, 0.37], [0.4, 0.34], [0.5, 0.31], [0.6, 0.27], [0.7, 0.22], [0.8, 0.16], [0.88, 0.11], [0.94, 0.06], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.81], [0.1, 0.8], [0.2, 0.77], [0.3, 0.73], [0.4, 0.67], [0.5, 0.61], [0.6, 0.53], [0.7, 0.43], [0.8, 0.32], [0.88, 0.22], [0.94, 0.13], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 110 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.68], [0.1, 0.67], [0.2, 0.65], [0.3, 0.61], [0.4, 0.56], [0.5, 0.51], [0.6, 0.44], [0.7, 0.36], [0.8, 0.27], [0.88, 0.18], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.74], [0.1, 0.73], [0.2, 0.7], [0.3, 0.66], [0.4, 0.61], [0.5, 0.55], [0.6, 0.48], [0.7, 0.39], [0.8, 0.29], [0.88, 0.2], [0.94, 0.12], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 100 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -359,7 +405,8 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (6).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(6).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 87, "source": "commons-geosearch"},
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (11).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(11).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 91, "source": "commons-geosearch"},
       {"title": "OSM node/4780961465", "url": "https://www.openstreetmap.org/node/4780961465", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "独秀峰",
@@ -370,31 +417,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "OSM ele（未验证测绘来源）",
     "reliefM": 65.6,
-    "plan": {"widthM": 75, "lengthM": 95, "aspect": 1.27, "longAxisAzimuth": 0, "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"},
+    "plan": {"widthM": 54, "lengthM": 62, "aspect": 1.15, "longAxisAzimuth": 20, "basis": "文献/照片（9 m DEM 量到的是王城城台，已剔除）", "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"},
+    "lobes": [
+      {"name": "独秀峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 27, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.82], [0.1, 0.82], [0.2, 0.82], [0.3, 0.82], [0.4, 0.81], [0.5, 0.81], [0.6, 0.81], [0.7, 0.81], [0.8, 0.63], [0.88, 0.42], [0.94, 0.25], [1, 0.07]],
-        "basis": "dem-plan + hand",
-        "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"
+        "points": [[0, 1.03], [0.1, 1.03], [0.2, 1.03], [0.3, 1.03], [0.4, 1.02], [0.5, 1.02], [0.6, 1.02], [0.7, 1.01], [0.8, 0.79], [0.88, 0.52], [0.94, 0.31], [1, 0.08]],
+        "basis": "class-curve × dem-radius",
+        "note": "belfry 类曲线 × 30 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.71], [0.1, 0.7], [0.2, 0.7], [0.3, 0.7], [0.4, 0.7], [0.5, 0.7], [0.6, 0.69], [0.7, 0.69], [0.8, 0.54], [0.88, 0.36], [0.94, 0.21], [1, 0.06]],
-        "basis": "dem-plan + hand",
-        "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"
+        "points": [[0, 0.9], [0.1, 0.89], [0.2, 0.89], [0.3, 0.89], [0.4, 0.89], [0.5, 0.88], [0.6, 0.88], [0.7, 0.88], [0.8, 0.69], [0.88, 0.45], [0.94, 0.27], [1, 0.07]],
+        "basis": "class-curve × dem-radius",
+        "note": "belfry 类曲线 × 26 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.41], [0.1, 1.41], [0.2, 1.4], [0.3, 1.4], [0.4, 1.39], [0.5, 1.39], [0.6, 1.39], [0.7, 1.38], [0.8, 1.08], [0.88, 0.72], [0.94, 0.42], [1, 0.11]],
-        "basis": "dem-plan + hand",
-        "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"
+        "points": [[0, 1.1], [0.1, 1.1], [0.2, 1.1], [0.3, 1.09], [0.4, 1.09], [0.5, 1.09], [0.6, 1.08], [0.7, 1.08], [0.8, 0.85], [0.88, 0.56], [0.94, 0.33], [1, 0.09]],
+        "basis": "class-curve × dem-radius",
+        "note": "belfry 类曲线 × 32 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.06], [0.1, 1.06], [0.2, 1.05], [0.3, 1.05], [0.4, 1.05], [0.5, 1.04], [0.6, 1.04], [0.7, 1.04], [0.8, 0.81], [0.88, 0.54], [0.94, 0.32], [1, 0.08]],
-        "basis": "dem-plan + hand",
-        "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"
+        "points": [[0, 0.97], [0.1, 0.96], [0.2, 0.96], [0.3, 0.96], [0.4, 0.95], [0.5, 0.95], [0.6, 0.95], [0.7, 0.95], [0.8, 0.74], [0.88, 0.49], [0.94, 0.29], [1, 0.08]],
+        "basis": "class-curve × dem-radius",
+        "note": "belfry 类曲线 × 28 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -423,7 +473,8 @@
       {"title": "御碑亭 Yubei Pavilion - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%BE%A1%E7%A2%91%E4%BA%AD_Yubei_Pavilion_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 138, "source": "commons-geosearch"},
       {"title": "國學堂 Guoxue Hall - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%9C%8B%E5%AD%B8%E5%A0%82_Guoxue_Hall_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 143, "source": "commons-geosearch"},
       {"title": "OSM node/5981119758", "url": "https://www.openstreetmap.org/node/5981119758", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "belfry"
   },
   {
     "name": "骆驼山",
@@ -434,41 +485,46 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：桂林市体育局《桂林十二时辰 最佳旅游路线》",
     "reliefM": 28,
-    "plan": {"widthM": 90, "lengthM": 92, "aspect": 1.02, "longAxisAzimuth": 0, "note": "东西向驼峰，东端驼首低、西端驼身隆起"},
+    "plan": {"widthM": 90, "lengthM": 196, "aspect": 2.18, "longAxisAzimuth": 90, "basis": "osm 轮廓 + 照片（山体仅约 200 m，9 m DEM 量不出）", "note": "东西向驼峰，东端驼首低、西端驼身隆起"},
+    "lobes": [
+      {"name": "驼身", "dx": -70, "dz": 0, "heightFraction": 1, "radiusM": 52, "basis": "照片"},
+      {"name": "驼首", "dx": 70, "dz": 0, "heightFraction": 0.62, "radiusM": 34, "basis": "照片"},
+      {"name": "鞍部", "dx": 0, "dz": 0, "heightFraction": 0.55, "radiusM": 30, "basis": "照片"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.88], [0.1, 0.87], [0.2, 0.87], [0.3, 0.87], [0.4, 0.86], [0.5, 0.86], [0.6, 0.75], [0.7, 0.57], [0.8, 0.41], [0.88, 0.29], [0.94, 0.2], [1, 0.11]],
-        "basis": "dem-plan + hand",
-        "note": "东西向驼峰，东端驼首低、西端驼身隆起"
+        "points": [[0, 0.62], [0.1, 0.61], [0.2, 0.61], [0.3, 0.61], [0.4, 0.6], [0.5, 0.6], [0.6, 0.52], [0.7, 0.4], [0.8, 0.29], [0.88, 0.2], [0.94, 0.14], [1, 0.07]],
+        "basis": "class-curve × dem-radius",
+        "note": "camel 类曲线 × 44 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.21], [0.1, 1.2], [0.2, 1.2], [0.3, 1.19], [0.4, 1.18], [0.5, 1.18], [0.6, 1.03], [0.7, 0.79], [0.8, 0.57], [0.88, 0.4], [0.94, 0.27], [1, 0.15]],
-        "basis": "dem-plan + hand",
-        "note": "东西向驼峰，东端驼首低、西端驼身隆起"
+        "points": [[0, 1.4], [0.1, 1.39], [0.2, 1.38], [0.3, 1.38], [0.4, 1.37], [0.5, 1.36], [0.6, 1.19], [0.7, 0.91], [0.8, 0.66], [0.88, 0.46], [0.94, 0.31], [1, 0.17]],
+        "basis": "class-curve × dem-radius",
+        "note": "camel 类曲线 × 100 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.14], [0.1, 1.14], [0.2, 1.13], [0.3, 1.13], [0.4, 1.12], [0.5, 1.11], [0.6, 0.97], [0.7, 0.75], [0.8, 0.54], [0.88, 0.37], [0.94, 0.25], [1, 0.14]],
-        "basis": "dem-plan + hand",
-        "note": "东西向驼峰，东端驼首低、西端驼身隆起"
+        "points": [[0, 0.64], [0.1, 0.64], [0.2, 0.64], [0.3, 0.63], [0.4, 0.63], [0.5, 0.63], [0.6, 0.55], [0.7, 0.42], [0.8, 0.3], [0.88, 0.21], [0.94, 0.14], [1, 0.08]],
+        "basis": "class-curve × dem-radius",
+        "note": "camel 类曲线 × 46 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.77], [0.1, 0.77], [0.2, 0.76], [0.3, 0.76], [0.4, 0.75], [0.5, 0.75], [0.6, 0.66], [0.7, 0.5], [0.8, 0.36], [0.88, 0.25], [0.94, 0.17], [1, 0.09]],
-        "basis": "dem-plan + hand",
-        "note": "东西向驼峰，东端驼首低、西端驼身隆起"
+        "points": [[0, 1.34], [0.1, 1.34], [0.2, 1.33], [0.3, 1.32], [0.4, 1.32], [0.5, 1.31], [0.6, 1.14], [0.7, 0.88], [0.8, 0.63], [0.88, 0.44], [0.94, 0.3], [1, 0.16]],
+        "basis": "class-curve × dem-radius",
+        "note": "camel 类曲线 × 96 m 270° 山脚半径"
       }
     ],
     "features": [
       {
         "kind": "double-summit",
-        "name": "驼首/驼身",
+        "name": "驼身/驼首",
         "azimuth": 90,
-        "heightFraction": 0.6,
-        "sizeM": {"width": 120},
-        "note": "东端驼首低、西端驼身隆起，鞍部在中间"
+        "heightFraction": 1,
+        "sizeM": {"width": 196},
+        "note": "西端驼身隆起、东端驼首低，鞍部在中间"
       }
     ],
     "refs": [
@@ -479,7 +535,8 @@
       {"title": "桂林市七星公园景色 - panoramio (37).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD%E6%99%AF%E8%89%B2_-_panoramio_(37).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 64, "source": "commons-geosearch"},
       {"title": "七星公园 - panoramio (3).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD_-_panoramio_(3).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 85, "source": "commons-geosearch"},
       {"title": "OSM node/6316468647", "url": "https://www.openstreetmap.org/node/6316468647", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "camel"
   },
   {
     "name": "普陀山",
@@ -490,31 +547,38 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：桂林七星区政府《区情概况·自然环境》",
     "reliefM": 112.7,
-    "plan": {"widthM": 510, "lengthM": 382, "aspect": 1.34, "longAxisAzimuth": 90, "note": "七星公园主体，山腹有七星岩"},
+    "plan": {"widthM": 382, "lengthM": 510, "aspect": 1.34, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "七星公园主体，山腹有七星岩"},
+    "lobes": [
+      {"name": "子峰1", "dx": 153, "dz": -63, "heightFraction": 0.9, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 9, "dz": 0, "heightFraction": 0.84, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": 261, "dz": -36, "heightFraction": 0.82, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰4", "dx": 153, "dz": -234, "heightFraction": 0.75, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰5", "dx": 207, "dz": -198, "heightFraction": 0.68, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.9], [0.1, 0.88], [0.2, 0.85], [0.3, 0.8], [0.4, 0.74], [0.5, 0.67], [0.6, 0.58], [0.7, 0.48], [0.8, 0.36], [0.88, 0.24], [0.94, 0.14], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "七星公园主体，山腹有七星岩"
+        "points": [[0, 0.9], [0.1, 0.88], [0.2, 0.85], [0.3, 0.8], [0.4, 0.74], [0.5, 0.67], [0.6, 0.58], [0.7, 0.48], [0.8, 0.36], [0.88, 0.24], [0.94, 0.14], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 200 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.35], [0.1, 1.32], [0.2, 1.28], [0.3, 1.2], [0.4, 1.11], [0.5, 1], [0.6, 0.87], [0.7, 0.72], [0.8, 0.53], [0.88, 0.36], [0.94, 0.21], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "七星公园主体，山腹有七星岩"
+        "points": [[0, 1.35], [0.1, 1.32], [0.2, 1.28], [0.3, 1.2], [0.4, 1.11], [0.5, 1], [0.6, 0.87], [0.7, 0.72], [0.8, 0.53], [0.88, 0.36], [0.94, 0.21], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 300 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.82], [0.1, 0.8], [0.2, 0.77], [0.3, 0.73], [0.4, 0.68], [0.5, 0.61], [0.6, 0.53], [0.7, 0.43], [0.8, 0.32], [0.88, 0.22], [0.94, 0.13], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "七星公园主体，山腹有七星岩"
+        "points": [[0, 0.82], [0.1, 0.8], [0.2, 0.77], [0.3, 0.73], [0.4, 0.68], [0.5, 0.61], [0.6, 0.53], [0.7, 0.43], [0.8, 0.32], [0.88, 0.22], [0.94, 0.13], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 182 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.89], [0.3, 0.84], [0.4, 0.78], [0.5, 0.7], [0.6, 0.61], [0.7, 0.5], [0.8, 0.37], [0.88, 0.25], [0.94, 0.15], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "七星公园主体，山腹有七星岩"
+        "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.89], [0.3, 0.84], [0.4, 0.78], [0.5, 0.7], [0.6, 0.61], [0.7, 0.5], [0.8, 0.37], [0.88, 0.25], [0.94, 0.15], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 210 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -535,7 +599,8 @@
       {"title": "桂林市七星公园景色 - panoramio (36).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD%E6%99%AF%E8%89%B2_-_panoramio_(36).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 126, "source": "commons-geosearch"},
       {"title": "桂林市七星公园景色 - panoramio (30).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD%E6%99%AF%E8%89%B2_-_panoramio_(30).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 149, "source": "commons-geosearch"},
       {"title": "OSM node/6316468650", "url": "https://www.openstreetmap.org/node/6316468650", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "宝积山",
@@ -546,31 +611,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：《广西文物考古报告集 1950–1990》宝积岩遗址",
     "reliefM": 52.8,
-    "plan": {"widthM": 165, "lengthM": 117, "aspect": 1.41, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 120, "lengthM": 160, "aspect": 1.33, "longAxisAzimuth": 45, "basis": "osm 轮廓（山体小，DEM 混入西侧城区）", "note": ""},
+    "lobes": [
+      {"name": "宝积山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 59, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.64], [0.1, 0.63], [0.2, 0.6], [0.3, 0.57], [0.4, 0.53], [0.5, 0.48], [0.6, 0.41], [0.7, 0.34], [0.8, 0.25], [0.88, 0.17], [0.94, 0.1], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.69], [0.1, 0.68], [0.2, 0.65], [0.3, 0.62], [0.4, 0.57], [0.5, 0.51], [0.6, 0.44], [0.7, 0.37], [0.8, 0.27], [0.88, 0.19], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 45 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.5], [0.3, 1.5], [0.4, 1.41], [0.5, 1.27], [0.6, 1.1], [0.7, 0.91], [0.8, 0.68], [0.88, 0.46], [0.94, 0.27], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.53], [0.1, 1.5], [0.2, 1.45], [0.3, 1.37], [0.4, 1.26], [0.5, 1.14], [0.6, 0.99], [0.7, 0.81], [0.8, 0.61], [0.88, 0.41], [0.94, 0.24], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 100 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.02], [0.1, 1], [0.2, 0.97], [0.3, 0.91], [0.4, 0.85], [0.5, 0.76], [0.6, 0.66], [0.7, 0.54], [0.8, 0.41], [0.88, 0.28], [0.94, 0.16], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.1], [0.1, 1.08], [0.2, 1.04], [0.3, 0.98], [0.4, 0.91], [0.5, 0.82], [0.6, 0.71], [0.7, 0.59], [0.8, 0.44], [0.88, 0.3], [0.94, 0.17], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 72 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.64], [0.1, 0.63], [0.2, 0.6], [0.3, 0.57], [0.4, 0.53], [0.5, 0.48], [0.6, 0.41], [0.7, 0.34], [0.8, 0.25], [0.88, 0.17], [0.94, 0.1], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.69], [0.1, 0.68], [0.2, 0.65], [0.3, 0.62], [0.4, 0.57], [0.5, 0.51], [0.6, 0.44], [0.7, 0.37], [0.8, 0.27], [0.88, 0.19], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 45 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -591,7 +659,8 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (9).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(9).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 538, "source": "commons-geosearch"},
       {"title": "桂林貢院 Guilin Examination Hall - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E8%B2%A2%E9%99%A2_Guilin_Examination_Hall_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 546, "source": "commons-geosearch"},
       {"title": "OSM node/6318048584", "url": "https://www.openstreetmap.org/node/6318048584", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "老人山",
@@ -602,31 +671,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：百度百科 桂林市老人山",
     "reliefM": 134.5,
-    "plan": {"widthM": 570, "lengthM": 444, "aspect": 1.28, "longAxisAzimuth": 90, "note": "南望如老人侧脸，脊线南北向"},
+    "plan": {"widthM": 410, "lengthM": 480, "aspect": 1.17, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "近方形山体、东西略长，南望轮廓似老人侧脸"},
+    "lobes": [
+      {"name": "子峰1", "dx": -234, "dz": 18, "heightFraction": 0.83, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 36, "dz": -9, "heightFraction": 0.71, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": -81, "dz": 207, "heightFraction": 0.47, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.57], [0.1, 0.57], [0.2, 0.57], [0.3, 0.57], [0.4, 0.56], [0.5, 0.55], [0.6, 0.53], [0.7, 0.5], [0.8, 0.43], [0.88, 0.35], [0.94, 0.24], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南望如老人侧脸，脊线南北向"
+        "points": [[0, 0.67], [0.1, 0.67], [0.2, 0.67], [0.3, 0.67], [0.4, 0.67], [0.5, 0.66], [0.6, 0.63], [0.7, 0.59], [0.8, 0.51], [0.88, 0.41], [0.94, 0.29], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 150 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.99], [0.1, 0.99], [0.2, 0.99], [0.3, 0.98], [0.4, 0.98], [0.5, 0.96], [0.6, 0.93], [0.7, 0.86], [0.8, 0.75], [0.88, 0.6], [0.94, 0.42], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南望如老人侧脸，脊线南北向"
+        "points": [[0, 1.12], [0.1, 1.12], [0.2, 1.12], [0.3, 1.12], [0.4, 1.11], [0.5, 1.09], [0.6, 1.05], [0.7, 0.98], [0.8, 0.85], [0.88, 0.68], [0.94, 0.48], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 250 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.18], [0.1, 1.18], [0.2, 1.18], [0.3, 1.18], [0.4, 1.17], [0.5, 1.15], [0.6, 1.11], [0.7, 1.03], [0.8, 0.9], [0.88, 0.72], [0.94, 0.51], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南望如老人侧脸，脊线南北向"
+        "points": [[0, 1.17], [0.1, 1.17], [0.2, 1.17], [0.3, 1.17], [0.4, 1.16], [0.5, 1.14], [0.6, 1.1], [0.7, 1.02], [0.8, 0.89], [0.88, 0.71], [0.94, 0.5], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 260 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.26], [0.1, 1.26], [0.2, 1.26], [0.3, 1.26], [0.4, 1.25], [0.5, 1.23], [0.6, 1.18], [0.7, 1.1], [0.8, 0.96], [0.88, 0.77], [0.94, 0.54], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南望如老人侧脸，脊线南北向"
+        "points": [[0, 1.03], [0.1, 1.03], [0.2, 1.03], [0.3, 1.03], [0.4, 1.02], [0.5, 1.01], [0.6, 0.97], [0.7, 0.9], [0.8, 0.79], [0.88, 0.63], [0.94, 0.44], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 230 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -647,7 +721,8 @@
       {"title": "桂林市街道景色 - panoramio (162).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio_(162).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 756, "source": "commons-geosearch"},
       {"title": "桂林市郊区景色 - panoramio (1).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E9%83%8A%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(1).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 766, "source": "commons-geosearch"},
       {"title": "OSM node/6327029379", "url": "https://www.openstreetmap.org/node/6327029379", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "骝马山",
@@ -658,31 +733,35 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：《桂林晚报》2026-02-06 引《桂林市志》",
     "reliefM": 73.9,
-    "plan": {"widthM": 314, "lengthM": 262, "aspect": 1.2, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 220, "lengthM": 300, "aspect": 1.36, "longAxisAzimuth": 60, "basis": "人工（DEM 把东侧街区算进山脚）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": 9, "dz": 0, "heightFraction": 0.93, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 252, "dz": 63, "heightFraction": 0.77, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.75], [0.1, 0.74], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.49], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.75], [0.1, 0.74], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.49], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 108 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.9], [0.3, 0.85], [0.4, 0.78], [0.5, 0.7], [0.6, 0.61], [0.7, 0.5], [0.8, 0.38], [0.88, 0.26], [0.94, 0.15], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.9], [0.3, 0.85], [0.4, 0.78], [0.5, 0.7], [0.6, 0.61], [0.7, 0.5], [0.8, 0.38], [0.88, 0.26], [0.94, 0.15], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 136 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.07], [0.1, 1.05], [0.2, 1.01], [0.3, 0.96], [0.4, 0.89], [0.5, 0.8], [0.6, 0.69], [0.7, 0.57], [0.8, 0.43], [0.88, 0.29], [0.94, 0.17], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.07], [0.1, 1.05], [0.2, 1.01], [0.3, 0.96], [0.4, 0.89], [0.5, 0.8], [0.6, 0.69], [0.7, 0.57], [0.8, 0.43], [0.88, 0.29], [0.94, 0.17], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 154 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.24], [0.1, 1.22], [0.2, 1.17], [0.3, 1.11], [0.4, 1.02], [0.5, 0.92], [0.6, 0.8], [0.7, 0.66], [0.8, 0.49], [0.88, 0.33], [0.94, 0.2], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.24], [0.1, 1.22], [0.2, 1.17], [0.3, 1.11], [0.4, 1.02], [0.5, 0.92], [0.6, 0.8], [0.7, 0.66], [0.8, 0.49], [0.88, 0.33], [0.94, 0.2], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 178 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -694,7 +773,8 @@
       {"title": "游走两江四湖-桂穿越 - panoramio (1).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%B8%B8%E8%B5%B0%E4%B8%A4%E6%B1%9F%E5%9B%9B%E6%B9%96-%E6%A1%82%E7%A9%BF%E8%B6%8A_-_panoramio_(1).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 650, "source": "commons-geosearch"},
       {"title": "桂林市区景色 - panoramio (3).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(3).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 667, "source": "commons-geosearch"},
       {"title": "OSM node/6327033758", "url": "https://www.openstreetmap.org/node/6327033758", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "雉山",
@@ -705,31 +785,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：《桂林市志·山水志》雉山条（转引）",
     "reliefM": 50.7,
-    "plan": {"widthM": 102, "lengthM": 140, "aspect": 1.37, "longAxisAzimuth": 0, "note": ""},
+    "plan": {"widthM": 110, "lengthM": 150, "aspect": 1.36, "longAxisAzimuth": 65, "basis": "dem 主轴 + 人工（东侧被铁路路堤切断）", "note": "东侧被铁路路堤切断，锥状孤峰"},
+    "lobes": [
+      {"name": "雉山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 52, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.99], [0.1, 0.98], [0.2, 0.94], [0.3, 0.89], [0.4, 0.82], [0.5, 0.74], [0.6, 0.64], [0.7, 0.53], [0.8, 0.39], [0.88, 0.27], [0.94, 0.16], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.02], [0.1, 0.93], [0.2, 0.84], [0.3, 0.75], [0.4, 0.66], [0.5, 0.57], [0.6, 0.47], [0.7, 0.36], [0.8, 0.25], [0.88, 0.15], [0.94, 0.08], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "cone 类曲线 × 62 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.66], [0.1, 0.65], [0.2, 0.63], [0.3, 0.59], [0.4, 0.55], [0.5, 0.49], [0.6, 0.43], [0.7, 0.35], [0.8, 0.26], [0.88, 0.18], [0.94, 0.1], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.72], [0.1, 0.66], [0.2, 0.6], [0.3, 0.53], [0.4, 0.47], [0.5, 0.4], [0.6, 0.33], [0.7, 0.26], [0.8, 0.18], [0.88, 0.11], [0.94, 0.06], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "cone 类曲线 × 44 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.32], [0.1, 1.3], [0.2, 1.25], [0.3, 1.18], [0.4, 1.09], [0.5, 0.99], [0.6, 0.86], [0.7, 0.7], [0.8, 0.53], [0.88, 0.36], [0.94, 0.21], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.28], [0.1, 1.17], [0.2, 1.06], [0.3, 0.95], [0.4, 0.83], [0.5, 0.71], [0.6, 0.59], [0.7, 0.45], [0.8, 0.31], [0.88, 0.19], [0.94, 0.1], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "cone 类曲线 × 78 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.02], [0.1, 1.01], [0.2, 0.97], [0.3, 0.92], [0.4, 0.85], [0.5, 0.76], [0.6, 0.66], [0.7, 0.55], [0.8, 0.41], [0.88, 0.28], [0.94, 0.16], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.98], [0.1, 0.9], [0.2, 0.82], [0.3, 0.73], [0.4, 0.64], [0.5, 0.55], [0.6, 0.45], [0.7, 0.35], [0.8, 0.24], [0.88, 0.15], [0.94, 0.08], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "cone 类曲线 × 60 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -741,7 +824,8 @@
       {"title": "雉山石刻 9416.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E9%9B%89%E5%B1%B1%E7%9F%B3%E5%88%BB_9416.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 54, "source": "commons-geosearch"},
       {"title": "雉山石刻 9427.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E9%9B%89%E5%B1%B1%E7%9F%B3%E5%88%BB_9427.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 55, "source": "commons-geosearch"},
       {"title": "OSM node/6329025747", "url": "https://www.openstreetmap.org/node/6329025747", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "cone"
   },
   {
     "name": "塔山",
@@ -752,31 +836,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "OSM ele（未验证测绘来源）",
     "reliefM": 46.2,
-    "plan": {"widthM": 96, "lengthM": 108, "aspect": 1.13, "longAxisAzimuth": 0, "note": "山顶有普贤塔，山下小东江与漓江汇流"},
+    "plan": {"widthM": 96, "lengthM": 108, "aspect": 1.13, "longAxisAzimuth": 0, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "山顶有普贤塔，山下小东江与漓江汇流"},
+    "lobes": [
+      {"name": "子峰1", "dx": 144, "dz": 153, "heightFraction": 0.5, "radiusM": 71, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
         "points": [[0, 0.75], [0.1, 0.74], [0.2, 0.72], [0.3, 0.7], [0.4, 0.67], [0.5, 0.63], [0.6, 0.58], [0.7, 0.52], [0.8, 0.44], [0.88, 0.36], [0.94, 0.29], [1, 0.22]],
-        "basis": "dem-plan + hand",
-        "note": "山顶有普贤塔，山下小东江与漓江汇流"
+        "basis": "class-curve × dem-radius",
+        "note": "spire 类曲线 × 38 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
         "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.91], [0.3, 0.89], [0.4, 0.85], [0.5, 0.8], [0.6, 0.74], [0.7, 0.65], [0.8, 0.55], [0.88, 0.45], [0.94, 0.37], [1, 0.28]],
-        "basis": "dem-plan + hand",
-        "note": "山顶有普贤塔，山下小东江与漓江汇流"
+        "basis": "class-curve × dem-radius",
+        "note": "spire 类曲线 × 48 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
         "points": [[0, 1.37], [0.1, 1.36], [0.2, 1.33], [0.3, 1.3], [0.4, 1.24], [0.5, 1.17], [0.6, 1.07], [0.7, 0.95], [0.8, 0.8], [0.88, 0.66], [0.94, 0.54], [1, 0.41]],
-        "basis": "dem-plan + hand",
-        "note": "山顶有普贤塔，山下小东江与漓江汇流"
+        "basis": "class-curve × dem-radius",
+        "note": "spire 类曲线 × 70 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
         "points": [[0, 0.94], [0.1, 0.93], [0.2, 0.91], [0.3, 0.89], [0.4, 0.85], [0.5, 0.8], [0.6, 0.74], [0.7, 0.65], [0.8, 0.55], [0.88, 0.45], [0.94, 0.37], [1, 0.28]],
-        "basis": "dem-plan + hand",
-        "note": "山顶有普贤塔，山下小东江与漓江汇流"
+        "basis": "class-curve × dem-radius",
+        "note": "spire 类曲线 × 48 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -797,7 +884,8 @@
       {"title": "兴进塔山周年庆典 12.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%85%B4%E8%BF%9B%E5%A1%94%E5%B1%B1%E5%91%A8%E5%B9%B4%E5%BA%86%E5%85%B8_12.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 209, "source": "commons-geosearch"},
       {"title": "兴进塔山周年庆典 17.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%85%B4%E8%BF%9B%E5%A1%94%E5%B1%B1%E5%91%A8%E5%B9%B4%E5%BA%86%E5%85%B8_17.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 211, "source": "commons-geosearch"},
       {"title": "OSM node/6337543756", "url": "https://www.openstreetmap.org/node/6337543756", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "spire"
   },
   {
     "name": "铁封山",
@@ -808,31 +896,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：中国文化研究院《桂林的山“奇”在哪里？》",
     "reliefM": 96.1,
-    "plan": {"widthM": 444, "lengthM": 282, "aspect": 1.57, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 282, "lengthM": 404, "aspect": 1.43, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": ""},
+    "lobes": [
+      {"name": "铁封山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 141, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.83], [0.1, 0.83], [0.2, 0.83], [0.3, 0.82], [0.4, 0.82], [0.5, 0.8], [0.6, 0.78], [0.7, 0.72], [0.8, 0.63], [0.88, 0.5], [0.94, 0.35], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.87], [0.1, 0.87], [0.2, 0.87], [0.3, 0.87], [0.4, 0.87], [0.5, 0.85], [0.6, 0.82], [0.7, 0.76], [0.8, 0.67], [0.88, 0.53], [0.94, 0.37], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 150 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.5], [0.3, 1.5], [0.4, 1.5], [0.5, 1.5], [0.6, 1.5], [0.7, 1.44], [0.8, 1.26], [0.88, 1.01], [0.94, 0.71], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.52], [0.1, 1.52], [0.2, 1.52], [0.3, 1.51], [0.4, 1.5], [0.5, 1.48], [0.6, 1.42], [0.7, 1.33], [0.8, 1.15], [0.88, 0.92], [0.94, 0.65], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 260 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.73], [0.1, 0.73], [0.2, 0.73], [0.3, 0.73], [0.4, 0.72], [0.5, 0.71], [0.6, 0.68], [0.7, 0.64], [0.8, 0.55], [0.88, 0.44], [0.94, 0.31], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.77], [0.1, 0.77], [0.2, 0.77], [0.3, 0.77], [0.4, 0.76], [0.5, 0.75], [0.6, 0.72], [0.7, 0.67], [0.8, 0.59], [0.88, 0.47], [0.94, 0.33], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 132 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.79], [0.1, 0.79], [0.2, 0.79], [0.3, 0.79], [0.4, 0.79], [0.5, 0.77], [0.6, 0.74], [0.7, 0.69], [0.8, 0.6], [0.88, 0.48], [0.94, 0.34], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.84], [0.1, 0.84], [0.2, 0.84], [0.3, 0.84], [0.4, 0.83], [0.5, 0.82], [0.6, 0.79], [0.7, 0.73], [0.8, 0.64], [0.88, 0.51], [0.94, 0.36], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 144 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -844,7 +935,8 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (9).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(9).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 402, "source": "commons-geosearch"},
       {"title": "桂林市区景色 - panoramio (18).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(18).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 403, "source": "commons-geosearch"},
       {"title": "OSM node/6360310148", "url": "https://www.openstreetmap.org/node/6360310148", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "鹦鹉山",
@@ -855,31 +947,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：百度百科 鹦鹉山（桂林）",
     "reliefM": 112.6,
-    "plan": {"widthM": 228, "lengthM": 126, "aspect": 1.81, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 130, "lengthM": 230, "aspect": 1.77, "longAxisAzimuth": 90, "basis": "osm 轮廓（DEM footprint 不足）", "note": ""},
+    "lobes": [
+      {"name": "鹦鹉山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 63, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.68], [0.1, 0.67], [0.2, 0.64], [0.3, 0.61], [0.4, 0.56], [0.5, 0.51], [0.6, 0.44], [0.7, 0.36], [0.8, 0.27], [0.88, 0.18], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.68], [0.1, 0.67], [0.2, 0.64], [0.3, 0.61], [0.4, 0.56], [0.5, 0.51], [0.6, 0.44], [0.7, 0.36], [0.8, 0.27], [0.88, 0.18], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 60 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.02], [0.1, 1], [0.2, 0.96], [0.3, 0.91], [0.4, 0.84], [0.5, 0.76], [0.6, 0.66], [0.7, 0.54], [0.8, 0.4], [0.88, 0.28], [0.94, 0.16], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.02], [0.1, 1], [0.2, 0.96], [0.3, 0.91], [0.4, 0.84], [0.5, 0.76], [0.6, 0.66], [0.7, 0.54], [0.8, 0.4], [0.88, 0.28], [0.94, 0.16], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 90 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.75], [0.1, 0.73], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.48], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.75], [0.1, 0.73], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.48], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 66 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.48], [0.3, 1.4], [0.4, 1.29], [0.5, 1.16], [0.6, 1.01], [0.7, 0.83], [0.8, 0.62], [0.88, 0.42], [0.94, 0.25], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.56], [0.1, 1.53], [0.2, 1.48], [0.3, 1.4], [0.4, 1.29], [0.5, 1.16], [0.6, 1.01], [0.7, 0.83], [0.8, 0.62], [0.88, 0.42], [0.94, 0.25], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 138 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -891,7 +986,8 @@
       {"title": "桂林市区景色 - panoramio (18).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(18).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 545, "source": "commons-geosearch"},
       {"title": "桂林市街道景色 - panoramio (158).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio_(158).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 549, "source": "commons-geosearch"},
       {"title": "OSM node/6360310177", "url": "https://www.openstreetmap.org/node/6360310177", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "教子山",
@@ -902,31 +998,37 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 28.6,
-    "plan": {"widthM": 254, "lengthM": 128, "aspect": 1.98, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 150, "lengthM": 370, "aspect": 2.47, "longAxisAzimuth": 122, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": 18, "dz": 18, "heightFraction": 0.77, "radiusM": 71, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 225, "dz": 153, "heightFraction": 0.74, "radiusM": 104, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": -54, "dz": 9, "heightFraction": 0.66, "radiusM": 69, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰4", "dx": 144, "dz": 135, "heightFraction": 0.65, "radiusM": 75, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.54], [0.1, 0.54], [0.2, 0.52], [0.3, 0.49], [0.4, 0.45], [0.5, 0.41], [0.6, 0.35], [0.7, 0.29], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.54], [0.1, 0.54], [0.2, 0.52], [0.3, 0.49], [0.4, 0.45], [0.5, 0.41], [0.6, 0.35], [0.7, 0.29], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 52 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.07], [0.1, 1.05], [0.2, 1.01], [0.3, 0.96], [0.4, 0.88], [0.5, 0.8], [0.6, 0.69], [0.7, 0.57], [0.8, 0.42], [0.88, 0.29], [0.94, 0.17], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.07], [0.1, 1.05], [0.2, 1.01], [0.3, 0.96], [0.4, 0.88], [0.5, 0.8], [0.6, 0.69], [0.7, 0.57], [0.8, 0.42], [0.88, 0.29], [0.94, 0.17], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 102 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.8], [0.1, 0.78], [0.2, 0.75], [0.3, 0.71], [0.4, 0.66], [0.5, 0.59], [0.6, 0.51], [0.7, 0.42], [0.8, 0.32], [0.88, 0.22], [0.94, 0.13], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.8], [0.1, 0.78], [0.2, 0.75], [0.3, 0.71], [0.4, 0.66], [0.5, 0.59], [0.6, 0.51], [0.7, 0.42], [0.8, 0.32], [0.88, 0.22], [0.94, 0.13], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 76 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.5], [0.1, 1.5], [0.2, 1.5], [0.3, 1.42], [0.4, 1.32], [0.5, 1.19], [0.6, 1.03], [0.7, 0.85], [0.8, 0.63], [0.88, 0.43], [0.94, 0.25], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.59], [0.1, 1.57], [0.2, 1.51], [0.3, 1.42], [0.4, 1.32], [0.5, 1.19], [0.6, 1.03], [0.7, 0.85], [0.8, 0.63], [0.88, 0.43], [0.94, 0.25], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 152 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -934,7 +1036,8 @@
       {"title": "桂林市区景色 - panoramio (23).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(23).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-铁封山"},
       {"title": "Infiniti ESQ.jpg", "url": "https://commons.wikimedia.org/wiki/File:Infiniti_ESQ.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-铁封山"},
       {"title": "OSM node/6360310205", "url": "https://www.openstreetmap.org/node/6360310205", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "观音阁山",
@@ -945,31 +1048,35 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 68,
-    "plan": {"widthM": 304, "lengthM": 286, "aspect": 1.06, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 175, "lengthM": 311, "aspect": 1.78, "longAxisAzimuth": 112, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": -9, "dz": 9, "heightFraction": 0.79, "radiusM": 108, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": -90, "dz": -54, "heightFraction": 0.72, "radiusM": 108, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.92], [0.1, 0.92], [0.2, 0.92], [0.3, 0.92], [0.4, 0.91], [0.5, 0.9], [0.6, 0.87], [0.7, 0.81], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.92], [0.1, 0.92], [0.2, 0.92], [0.3, 0.92], [0.4, 0.91], [0.5, 0.9], [0.6, 0.87], [0.7, 0.81], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 136 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.71], [0.1, 0.71], [0.2, 0.7], [0.3, 0.7], [0.4, 0.7], [0.5, 0.69], [0.6, 0.66], [0.7, 0.62], [0.8, 0.54], [0.88, 0.43], [0.94, 0.3], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.71], [0.1, 0.71], [0.2, 0.7], [0.3, 0.7], [0.4, 0.7], [0.5, 0.69], [0.6, 0.66], [0.7, 0.62], [0.8, 0.54], [0.88, 0.43], [0.94, 0.3], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 104 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.02], [0.1, 1.02], [0.2, 1.02], [0.3, 1.01], [0.4, 1.01], [0.5, 0.99], [0.6, 0.95], [0.7, 0.89], [0.8, 0.77], [0.88, 0.62], [0.94, 0.44], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.02], [0.1, 1.02], [0.2, 1.02], [0.3, 1.01], [0.4, 1.01], [0.5, 0.99], [0.6, 0.95], [0.7, 0.89], [0.8, 0.77], [0.88, 0.62], [0.94, 0.44], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 150 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.36], [0.1, 1.36], [0.2, 1.36], [0.3, 1.35], [0.4, 1.34], [0.5, 1.32], [0.6, 1.27], [0.7, 1.19], [0.8, 1.03], [0.88, 0.83], [0.94, 0.58], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.36], [0.1, 1.36], [0.2, 1.36], [0.3, 1.35], [0.4, 1.34], [0.5, 1.32], [0.6, 1.27], [0.7, 1.19], [0.8, 1.03], [0.88, 0.83], [0.94, 0.58], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 200 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -978,7 +1085,8 @@
       {"title": "Infiniti ESQ.jpg", "url": "https://commons.wikimedia.org/wiki/File:Infiniti_ESQ.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-铁封山"},
       {"title": "桂林市街道景色 - panoramio (162).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio_(162).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-鹦鹉山"},
       {"title": "OSM node/6360310224", "url": "https://www.openstreetmap.org/node/6360310224", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "蜈蚣山",
@@ -989,31 +1097,35 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 91.4,
-    "plan": {"widthM": 284, "lengthM": 214, "aspect": 1.33, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 200, "lengthM": 280, "aspect": 1.4, "longAxisAzimuth": 20, "basis": "人工（DEM 把北侧山脚并进邻峰）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": -63, "dz": 45, "heightFraction": 0.81, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 0, "dz": 9, "heightFraction": 0.75, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.93], [0.1, 0.93], [0.2, 0.93], [0.3, 0.93], [0.4, 0.92], [0.5, 0.91], [0.6, 0.87], [0.7, 0.81], [0.8, 0.71], [0.88, 0.57], [0.94, 0.4], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.93], [0.1, 0.93], [0.2, 0.93], [0.3, 0.93], [0.4, 0.92], [0.5, 0.91], [0.6, 0.87], [0.7, 0.81], [0.8, 0.71], [0.88, 0.57], [0.94, 0.4], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 116 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.84], [0.1, 0.84], [0.2, 0.83], [0.3, 0.83], [0.4, 0.83], [0.5, 0.81], [0.6, 0.78], [0.7, 0.73], [0.8, 0.64], [0.88, 0.51], [0.94, 0.36], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.84], [0.1, 0.84], [0.2, 0.83], [0.3, 0.83], [0.4, 0.83], [0.5, 0.81], [0.6, 0.78], [0.7, 0.73], [0.8, 0.64], [0.88, 0.51], [0.94, 0.36], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 104 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.79], [0.1, 0.79], [0.2, 0.79], [0.3, 0.79], [0.4, 0.78], [0.5, 0.77], [0.6, 0.74], [0.7, 0.69], [0.8, 0.6], [0.88, 0.48], [0.94, 0.34], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.79], [0.1, 0.79], [0.2, 0.79], [0.3, 0.79], [0.4, 0.78], [0.5, 0.77], [0.6, 0.74], [0.7, 0.69], [0.8, 0.6], [0.88, 0.48], [0.94, 0.34], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 98 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.45], [0.1, 1.45], [0.2, 1.45], [0.3, 1.44], [0.4, 1.43], [0.5, 1.41], [0.6, 1.36], [0.7, 1.26], [0.8, 1.1], [0.88, 0.88], [0.94, 0.62], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.45], [0.1, 1.45], [0.2, 1.45], [0.3, 1.44], [0.4, 1.43], [0.5, 1.41], [0.6, 1.36], [0.7, 1.26], [0.8, 1.1], [0.88, 0.88], [0.94, 0.62], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 180 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -1023,7 +1135,8 @@
       {"title": "桂林市郊区景色 - panoramio (2).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E9%83%8A%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(2).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-骝马山"},
       {"title": "China Railways DF4B 6531 20130808.jpg", "url": "https://commons.wikimedia.org/wiki/File:China_Railways_DF4B_6531_20130808.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-骝马山"},
       {"title": "OSM node/6360310303", "url": "https://www.openstreetmap.org/node/6360310303", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "飞凤山",
@@ -1034,31 +1147,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 166.6,
-    "plan": {"widthM": 404, "lengthM": 462, "aspect": 1.14, "longAxisAzimuth": 0, "note": ""},
+    "plan": {"widthM": 404, "lengthM": 462, "aspect": 1.14, "longAxisAzimuth": 0, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": -18, "dz": 0, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": -297, "dz": -63, "heightFraction": 0.6, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": -162, "dz": -45, "heightFraction": 0.57, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 1.22], [0.1, 1.22], [0.2, 1.22], [0.3, 1.22], [0.4, 1.21], [0.5, 1.19], [0.6, 1.14], [0.7, 1.07], [0.8, 0.93], [0.88, 0.74], [0.94, 0.52], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.22], [0.1, 1.22], [0.2, 1.22], [0.3, 1.22], [0.4, 1.21], [0.5, 1.19], [0.6, 1.14], [0.7, 1.07], [0.8, 0.93], [0.88, 0.74], [0.94, 0.52], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 264 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.76], [0.1, 0.76], [0.2, 0.76], [0.3, 0.76], [0.4, 0.75], [0.5, 0.74], [0.6, 0.71], [0.7, 0.66], [0.8, 0.58], [0.88, 0.46], [0.94, 0.32], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.76], [0.1, 0.76], [0.2, 0.76], [0.3, 0.76], [0.4, 0.75], [0.5, 0.74], [0.6, 0.71], [0.7, 0.66], [0.8, 0.58], [0.88, 0.46], [0.94, 0.32], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 164 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.91], [0.1, 0.91], [0.2, 0.91], [0.3, 0.91], [0.4, 0.91], [0.5, 0.89], [0.6, 0.86], [0.7, 0.8], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.91], [0.1, 0.91], [0.2, 0.91], [0.3, 0.91], [0.4, 0.91], [0.5, 0.89], [0.6, 0.86], [0.7, 0.8], [0.8, 0.7], [0.88, 0.56], [0.94, 0.39], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 198 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.11], [0.1, 1.11], [0.2, 1.11], [0.3, 1.11], [0.4, 1.1], [0.5, 1.08], [0.6, 1.04], [0.7, 0.97], [0.8, 0.84], [0.88, 0.67], [0.94, 0.47], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.11], [0.1, 1.11], [0.2, 1.11], [0.3, 1.11], [0.4, 1.1], [0.5, 1.08], [0.6, 1.04], [0.7, 0.97], [0.8, 0.84], [0.88, 0.67], [0.94, 0.47], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 240 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -1070,7 +1188,8 @@
       {"title": "桂林市街道景色 - panoramio (154).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio_(154).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 826, "source": "commons-geosearch"},
       {"title": "桂林市郊区景色 - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E9%83%8A%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 833, "source": "commons-geosearch"},
       {"title": "OSM node/6360310547", "url": "https://www.openstreetmap.org/node/6360310547", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "月牙山",
@@ -1081,31 +1200,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 103.1,
-    "plan": {"widthM": 384, "lengthM": 302, "aspect": 1.27, "longAxisAzimuth": 90, "note": "山西麓龙隐洞、龙隐岩临小东江"},
+    "plan": {"widthM": 282, "lengthM": 401, "aspect": 1.42, "longAxisAzimuth": 93, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "山西麓龙隐洞、龙隐岩临小东江"},
+    "lobes": [
+      {"name": "子峰1", "dx": 45, "dz": 9, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": 99, "dz": -90, "heightFraction": 0.76, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": 270, "dz": 90, "heightFraction": 0.47, "radiusM": 99, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.97], [0.1, 0.97], [0.2, 0.97], [0.3, 0.97], [0.4, 0.96], [0.5, 0.94], [0.6, 0.91], [0.7, 0.85], [0.8, 0.74], [0.88, 0.59], [0.94, 0.41], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "山西麓龙隐洞、龙隐岩临小东江"
+        "points": [[0, 0.97], [0.1, 0.97], [0.2, 0.97], [0.3, 0.97], [0.4, 0.96], [0.5, 0.94], [0.6, 0.91], [0.7, 0.85], [0.8, 0.74], [0.88, 0.59], [0.94, 0.41], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 166 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.1], [0.1, 1.1], [0.2, 1.1], [0.3, 1.09], [0.4, 1.09], [0.5, 1.07], [0.6, 1.03], [0.7, 0.96], [0.8, 0.83], [0.88, 0.67], [0.94, 0.47], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "山西麓龙隐洞、龙隐岩临小东江"
+        "points": [[0, 1.1], [0.1, 1.1], [0.2, 1.1], [0.3, 1.09], [0.4, 1.09], [0.5, 1.07], [0.6, 1.03], [0.7, 0.96], [0.8, 0.83], [0.88, 0.67], [0.94, 0.47], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 188 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.79], [0.1, 0.79], [0.2, 0.79], [0.3, 0.79], [0.4, 0.79], [0.5, 0.77], [0.6, 0.74], [0.7, 0.69], [0.8, 0.6], [0.88, 0.48], [0.94, 0.34], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "山西麓龙隐洞、龙隐岩临小东江"
+        "points": [[0, 0.79], [0.1, 0.79], [0.2, 0.79], [0.3, 0.79], [0.4, 0.79], [0.5, 0.77], [0.6, 0.74], [0.7, 0.69], [0.8, 0.6], [0.88, 0.48], [0.94, 0.34], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 136 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.14], [0.1, 1.14], [0.2, 1.14], [0.3, 1.14], [0.4, 1.13], [0.5, 1.11], [0.6, 1.07], [0.7, 1], [0.8, 0.87], [0.88, 0.7], [0.94, 0.49], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "山西麓龙隐洞、龙隐岩临小东江"
+        "points": [[0, 1.14], [0.1, 1.14], [0.2, 1.14], [0.3, 1.14], [0.4, 1.13], [0.5, 1.11], [0.6, 1.07], [0.7, 1], [0.8, 0.87], [0.88, 0.7], [0.94, 0.49], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 196 m 270° 山脚半径"
       }
     ],
     "features": [
@@ -1126,7 +1250,8 @@
       {"title": "Guilin Longyinyan Longyindong Moya Shike 2012.09.28 15-53-25.jpg", "url": "https://commons.wikimedia.org/wiki/File:Guilin_Longyinyan_Longyindong_Moya_Shike_2012.09.28_15-53-25.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 136, "source": "commons-geosearch"},
       {"title": "Guilin Longyinyan Longyindong Moya Shike 2012.09.28 15-53-52.jpg", "url": "https://commons.wikimedia.org/wiki/File:Guilin_Longyinyan_Longyindong_Moya_Shike_2012.09.28_15-53-52.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 136, "source": "commons-geosearch"},
       {"title": "OSM node/6360357979", "url": "https://www.openstreetmap.org/node/6360357979", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   },
   {
     "name": "辅星山",
@@ -1137,31 +1262,36 @@
     "heightKind": "summit-elevation",
     "heightSource": "资料：七星公园导游词·辅星山",
     "reliefM": 66.4,
-    "plan": {"widthM": 226, "lengthM": 188, "aspect": 1.2, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 180, "lengthM": 230, "aspect": 1.28, "longAxisAzimuth": 150, "basis": "人工（DEM 混入西侧街区）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": -216, "dz": -90, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": -162, "dz": -198, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰3", "dx": 9, "dz": -9, "heightFraction": 0.66, "radiusM": 102, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.91], [0.1, 0.89], [0.2, 0.86], [0.3, 0.81], [0.4, 0.75], [0.5, 0.68], [0.6, 0.59], [0.7, 0.48], [0.8, 0.36], [0.88, 0.25], [0.94, 0.14], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.91], [0.1, 0.89], [0.2, 0.86], [0.3, 0.81], [0.4, 0.75], [0.5, 0.68], [0.6, 0.59], [0.7, 0.48], [0.8, 0.36], [0.88, 0.25], [0.94, 0.14], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 94 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.43], [0.1, 1.41], [0.2, 1.36], [0.3, 1.28], [0.4, 1.18], [0.5, 1.07], [0.6, 0.93], [0.7, 0.76], [0.8, 0.57], [0.88, 0.39], [0.94, 0.23], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.43], [0.1, 1.41], [0.2, 1.36], [0.3, 1.28], [0.4, 1.18], [0.5, 1.07], [0.6, 0.93], [0.7, 0.76], [0.8, 0.57], [0.88, 0.39], [0.94, 0.23], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 148 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.91], [0.1, 0.89], [0.2, 0.86], [0.3, 0.81], [0.4, 0.75], [0.5, 0.68], [0.6, 0.59], [0.7, 0.48], [0.8, 0.36], [0.88, 0.25], [0.94, 0.14], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.91], [0.1, 0.89], [0.2, 0.86], [0.3, 0.81], [0.4, 0.75], [0.5, 0.68], [0.6, 0.59], [0.7, 0.48], [0.8, 0.36], [0.88, 0.25], [0.94, 0.14], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 94 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 0.75], [0.1, 0.74], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.49], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.75], [0.1, 0.74], [0.2, 0.71], [0.3, 0.67], [0.4, 0.62], [0.5, 0.56], [0.6, 0.49], [0.7, 0.4], [0.8, 0.3], [0.88, 0.2], [0.94, 0.12], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 78 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -1173,7 +1303,8 @@
       {"title": "桂林市七星公园景色 - panoramio (12).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD%E6%99%AF%E8%89%B2_-_panoramio_(12).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 106, "source": "commons-geosearch"},
       {"title": "桂林市七星公园景色 - panoramio (23).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E4%B8%83%E6%98%9F%E5%85%AC%E5%9B%AD%E6%99%AF%E8%89%B2_-_panoramio_(23).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 111, "source": "commons-geosearch"},
       {"title": "OSM node/6360357980", "url": "https://www.openstreetmap.org/node/6360357980", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "回龙山",
@@ -1184,31 +1315,35 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 23,
-    "plan": {"widthM": 122, "lengthM": 104, "aspect": 1.17, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 121, "lengthM": 259, "aspect": 2.14, "longAxisAzimuth": 120, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
+    "lobes": [
+      {"name": "子峰1", "dx": -108, "dz": 243, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
+      {"name": "子峰2", "dx": -198, "dz": 180, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.78], [0.1, 0.77], [0.2, 0.74], [0.3, 0.7], [0.4, 0.64], [0.5, 0.58], [0.6, 0.5], [0.7, 0.41], [0.8, 0.31], [0.88, 0.21], [0.94, 0.12], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.78], [0.1, 0.77], [0.2, 0.74], [0.3, 0.7], [0.4, 0.64], [0.5, 0.58], [0.6, 0.5], [0.7, 0.41], [0.8, 0.31], [0.88, 0.21], [0.94, 0.12], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 44 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 0.71], [0.1, 0.7], [0.2, 0.67], [0.3, 0.63], [0.4, 0.59], [0.5, 0.53], [0.6, 0.46], [0.7, 0.38], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.71], [0.1, 0.7], [0.2, 0.67], [0.3, 0.63], [0.4, 0.59], [0.5, 0.53], [0.6, 0.46], [0.7, 0.38], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 40 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.06], [0.1, 1.04], [0.2, 1.01], [0.3, 0.95], [0.4, 0.88], [0.5, 0.79], [0.6, 0.69], [0.7, 0.57], [0.8, 0.42], [0.88, 0.29], [0.94, 0.17], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.06], [0.1, 1.04], [0.2, 1.01], [0.3, 0.95], [0.4, 0.88], [0.5, 0.79], [0.6, 0.69], [0.7, 0.57], [0.8, 0.42], [0.88, 0.29], [0.94, 0.17], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 60 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.45], [0.1, 1.43], [0.2, 1.38], [0.3, 1.3], [0.4, 1.2], [0.5, 1.08], [0.6, 0.94], [0.7, 0.77], [0.8, 0.58], [0.88, 0.39], [0.94, 0.23], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.45], [0.1, 1.43], [0.2, 1.38], [0.3, 1.3], [0.4, 1.2], [0.5, 1.08], [0.6, 0.94], [0.7, 0.77], [0.8, 0.58], [0.88, 0.39], [0.94, 0.23], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 82 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -1220,7 +1355,8 @@
       {"title": "桂林市区景色 - panoramio (20).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E5%8C%BA%E6%99%AF%E8%89%B2_-_panoramio_(20).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 349, "source": "commons-geosearch"},
       {"title": "桂林市街道景色 - panoramio (153).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio_(153).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 413, "source": "commons-geosearch"},
       {"title": "OSM node/6440281892", "url": "https://www.openstreetmap.org/node/6440281892", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "毅峰",
@@ -1231,31 +1367,34 @@
     "heightKind": "summit-elevation",
     "heightSource": "估算：周边地面 + max(22 m, 1.25 × DEM 局部地形起伏)",
     "reliefM": 20.2,
-    "plan": {"widthM": 194, "lengthM": 90, "aspect": 2.16, "longAxisAzimuth": 90, "note": ""},
+    "plan": {"widthM": 110, "lengthM": 200, "aspect": 1.82, "longAxisAzimuth": 100, "basis": "人工（DEM 混入南侧平地）", "note": ""},
+    "lobes": [
+      {"name": "毅峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 45, "basis": "单峰"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.7], [0.1, 0.69], [0.2, 0.67], [0.3, 0.63], [0.4, 0.58], [0.5, 0.52], [0.6, 0.46], [0.7, 0.37], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.7], [0.1, 0.69], [0.2, 0.67], [0.3, 0.63], [0.4, 0.58], [0.5, 0.52], [0.6, 0.46], [0.7, 0.37], [0.8, 0.28], [0.88, 0.19], [0.94, 0.11], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 50 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.32], [0.1, 1.3], [0.2, 1.25], [0.3, 1.19], [0.4, 1.1], [0.5, 0.99], [0.6, 0.86], [0.7, 0.7], [0.8, 0.53], [0.88, 0.36], [0.94, 0.21], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.32], [0.1, 1.3], [0.2, 1.25], [0.3, 1.19], [0.4, 1.1], [0.5, 0.99], [0.6, 0.86], [0.7, 0.7], [0.8, 0.53], [0.88, 0.36], [0.94, 0.21], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 94 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 0.56], [0.1, 0.55], [0.2, 0.53], [0.3, 0.5], [0.4, 0.47], [0.5, 0.42], [0.6, 0.36], [0.7, 0.3], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 0.56], [0.1, 0.55], [0.2, 0.53], [0.3, 0.5], [0.4, 0.47], [0.5, 0.42], [0.6, 0.36], [0.7, 0.3], [0.8, 0.22], [0.88, 0.15], [0.94, 0.09], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 40 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.41], [0.1, 1.39], [0.2, 1.33], [0.3, 1.26], [0.4, 1.17], [0.5, 1.05], [0.6, 0.91], [0.7, 0.75], [0.8, 0.56], [0.88, 0.38], [0.94, 0.22], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": ""
+        "points": [[0, 1.41], [0.1, 1.39], [0.2, 1.33], [0.3, 1.26], [0.4, 1.17], [0.5, 1.05], [0.6, 0.91], [0.7, 0.75], [0.8, 0.56], [0.88, 0.38], [0.94, 0.22], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "dome 类曲线 × 100 m 270° 山脚半径"
       }
     ],
     "features": [],
@@ -1267,7 +1406,8 @@
       {"title": "Chuanshan Park 20250204 02.jpg", "url": "https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_02.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 451, "source": "commons-geosearch"},
       {"title": "Chuanshan Park 20250204 01.jpg", "url": "https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_01.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 451, "source": "commons-geosearch"},
       {"title": "OSM node/9210228386", "url": "https://www.openstreetmap.org/node/9210228386", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "dome"
   },
   {
     "name": "南溪山",
@@ -1278,35 +1418,46 @@
     "heightKind": "summit-elevation",
     "heightSource": "广西气象 gx.weather.com.cn/zt/2017/09/2776178.shtml",
     "reliefM": 138.9,
-    "plan": {"widthM": 344, "lengthM": 218, "aspect": 1.58, "longAxisAzimuth": 90, "note": "南北两峰对峙，北峰白龙洞，南溪临西南麓"},
+    "plan": {"widthM": 218, "lengthM": 344, "aspect": 1.58, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "南北两峰相连（北峰白龙洞），山体东西向展开，南溪临西南麓"},
+    "lobes": [
+      {"name": "北峰（白龙洞）", "dx": -10, "dz": -70, "heightFraction": 1, "radiusM": 95, "basis": "文献估计"},
+      {"name": "南峰", "dx": 15, "dz": 75, "heightFraction": 0.92, "radiusM": 90, "basis": "文献估计"}
+    ],
     "profiles": [
       {
         "azimuth": 0,
-        "points": [[0, 0.48], [0.1, 0.48], [0.2, 0.48], [0.3, 0.48], [0.4, 0.48], [0.5, 0.47], [0.6, 0.45], [0.7, 0.42], [0.8, 0.37], [0.88, 0.29], [0.94, 0.21], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南北两峰对峙，北峰白龙洞，南溪临西南麓"
+        "points": [[0, 0.48], [0.1, 0.48], [0.2, 0.48], [0.3, 0.48], [0.4, 0.48], [0.5, 0.47], [0.6, 0.45], [0.7, 0.42], [0.8, 0.37], [0.88, 0.29], [0.94, 0.21], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 68 m 0° 山脚半径"
       },
       {
         "azimuth": 90,
-        "points": [[0, 1.44], [0.1, 1.44], [0.2, 1.44], [0.3, 1.43], [0.4, 1.42], [0.5, 1.4], [0.6, 1.35], [0.7, 1.26], [0.8, 1.09], [0.88, 0.88], [0.94, 0.62], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南北两峰对峙，北峰白龙洞，南溪临西南麓"
+        "points": [[0, 1.44], [0.1, 1.44], [0.2, 1.44], [0.3, 1.43], [0.4, 1.42], [0.5, 1.4], [0.6, 1.35], [0.7, 1.26], [0.8, 1.09], [0.88, 0.88], [0.94, 0.62], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 202 m 90° 山脚半径"
       },
       {
         "azimuth": 180,
-        "points": [[0, 1.07], [0.1, 1.07], [0.2, 1.07], [0.3, 1.06], [0.4, 1.06], [0.5, 1.04], [0.6, 1], [0.7, 0.93], [0.8, 0.81], [0.88, 0.65], [0.94, 0.46], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南北两峰对峙，北峰白龙洞，南溪临西南麓"
+        "points": [[0, 1.07], [0.1, 1.07], [0.2, 1.07], [0.3, 1.06], [0.4, 1.06], [0.5, 1.04], [0.6, 1], [0.7, 0.93], [0.8, 0.81], [0.88, 0.65], [0.94, 0.46], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 150 m 180° 山脚半径"
       },
       {
         "azimuth": 270,
-        "points": [[0, 1.01], [0.1, 1.01], [0.2, 1.01], [0.3, 1.01], [0.4, 1], [0.5, 0.98], [0.6, 0.95], [0.7, 0.88], [0.8, 0.77], [0.88, 0.62], [0.94, 0.43], [1, 0.05]],
-        "basis": "dem-plan + hand",
-        "note": "南北两峰对峙，北峰白龙洞，南溪临西南麓"
+        "points": [[0, 1.01], [0.1, 1.01], [0.2, 1.01], [0.3, 1.01], [0.4, 1], [0.5, 0.98], [0.6, 0.95], [0.7, 0.88], [0.8, 0.77], [0.88, 0.62], [0.94, 0.43], [1, 0.04]],
+        "basis": "class-curve × dem-radius",
+        "note": "ridge 类曲线 × 142 m 270° 山脚半径"
       }
     ],
     "features": [
-      {"kind": "double-summit", "name": "南溪山双峰", "azimuth": 0, "heightFraction": 0.8, "note": "南北两峰，北峰白龙洞，南峰刘仙岩"}
+      {
+        "kind": "double-summit",
+        "name": "南北两峰",
+        "azimuth": 180,
+        "heightFraction": 1,
+        "sizeM": {"width": 220},
+        "note": "北峰白龙洞，南峰略低，见 lobes"
+      }
     ],
     "refs": [
       {"title": "桂林市街道景色 - panoramio.jpg", "url": "https://commons.wikimedia.org/wiki/File:%E6%A1%82%E6%9E%97%E5%B8%82%E8%A1%97%E9%81%93%E6%99%AF%E8%89%B2_-_panoramio.jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 75, "source": "commons-geosearch"},
@@ -1316,6 +1467,7 @@
       {"title": "Xiangshan, Guilin, Guangxi, China - panoramio (10).jpg", "url": "https://commons.wikimedia.org/wiki/File:Xiangshan%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(10).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 267, "source": "commons-geosearch"},
       {"title": "Xiangshan, Guilin, Guangxi, China - panoramio (15).jpg", "url": "https://commons.wikimedia.org/wiki/File:Xiangshan%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(15).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 267, "source": "commons-geosearch"},
       {"title": "OSM node/9228917275", "url": "https://www.openstreetmap.org/node/9228917275", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
-    ]
+    ],
+    "shapeClass": "ridge"
   }
 ]
