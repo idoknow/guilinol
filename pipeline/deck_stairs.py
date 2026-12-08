@@ -15,6 +15,8 @@ the walker climbs them (autostep 0.62 m). The refit that follows lands the foot 
 A flight is only built where it fits: not over water, no other deck within its height range above its footprint, and
 the drawn ground under every tread below the tread. The whole flight goes into the end's tile, even where it runs a
 few metres past the tile border, so it is drawn and collided as one piece.
+A blocked straight flight is tried turned (IDOK-1204): a landing slab beyond the end, as deep as the end is wide
+(1.5-3 m), and the flight leaving its left or right side along the end line; both must fit the same way.
 """
 import numpy as np
 
@@ -26,6 +28,9 @@ DEFAULTS = {
     'riser': 0.17,       # m
     'tread': 0.30,       # m
     'foot': 0.6,         # m landing slab at the bottom
+    'turn': True,        # a blocked straight flight is tried turned 90 degrees off a landing slab (IDOK-1204)
+    'turnLanding': 3.0,  # m; the landing is as deep as the end is wide, within turnMin..turnLanding
+    'turnMin': 1.5,      # m
 }
 
 
@@ -44,8 +49,56 @@ def flight(end, vert, ground, p):
     """(world-metre triangles, info) of a flight from `end` down to where its slope meets `ground(x, z)`, or
     (None, reason)."""
     ids = sorted({v for a, b, _ in end['edges'] for v in (a, b)})
+    return _flight(vert[ids], end['centre'], end['normal'], end['along'], ground, p)
+
+
+def turned(end, vert, ground, at, decks, p):
+    """A flight turned 90 degrees (IDOK-1204), for ends whose straight flight is blocked by water, rising ground or
+    another deck: a landing slab `turnLanding` m deep beyond the end, and the flight leaving its left or right side
+    along the end line. (triangles, info, side end) of the first that fits, or (None, reason)."""
+    ids = sorted({v for a, b, _ in end['edges'] for v in (a, b)})
     anchors = vert[ids]
-    normal, along = end['normal'], end['along']
+    normal, along, centre = end['normal'], end['along'], end['centre']
+    u = (anchors[:, [0, 2]] - centre) @ along
+    order = np.argsort(u)
+    anchors, u = anchors[order], u[order]
+    if len(anchors) < 2:
+        return None, 'short'
+    top = float(anchors[:, 1].mean())
+    out0 = float(((anchors[:, [0, 2]] - centre) @ normal).max())
+    deep = min(max(float(u[-1] - u[0]), p['turnMin']), p['turnLanding'])
+    nrm = np.array([normal[0], 0.0, normal[1]])
+    base = np.array([centre[0], top, centre[1]])
+    side = np.array([along[0], 0.0, along[1]])
+    edge = [tuple(a) for a in anchors]
+    outer = [tuple(base + side*uu + nrm*(out0 + deep)) for uu in u]
+    landing = _quad_strip(edge, outer, [0, 1, 0])
+    pad = dict(top=top, bottom=top, length=deep, steps=0, u=(u[0], u[-1]), out0=out0)
+    reason = fits(pad, end, decks, at, p)
+    if reason:
+        return None, 'landing ' + reason
+    last = 'turn'
+    for sign, k in ((1, -1), (-1, 0)):
+        corner = np.array(edge[k])
+        far = np.array(outer[k])
+        pts = np.array([corner, far])
+        n2 = along*sign
+        mid = pts[:, [0, 2]].mean(axis=0)
+        tris, info = _flight(pts, mid, n2, normal, ground, p)
+        if tris is None:
+            last = info
+            continue
+        reason = fits(info, dict(centre=mid, normal=n2, along=normal), decks, at, p)
+        if reason:
+            last = reason
+            continue
+        return np.concatenate([np.array(landing), tris]), info, None
+    return None, last
+
+
+def _flight(anchors, centre, normal, along, ground, p):
+    """Flight from the edge through `anchors` (world m) outward along `normal`."""
+    end = dict(centre=centre)
     u = (anchors[:, [0, 2]] - end['centre']) @ along
     order = np.argsort(u)
     anchors, u = anchors[order], u[order]
@@ -149,10 +202,18 @@ def add_stairs(tiles, decks, ends, tiles_at, p, tile_of):
         if reason is None:
             tris, info = flight(end, decks.vert, ground, p)
             reason = info if tris is None else fits(info, end, decks, at, p)
+            if reason in ('water', 'ground', 'deck') and p['turn']:
+                got = turned(end, decks.vert, ground, at, decks, p)
+                if got[0] is None:
+                    reason = f'{reason}, turned: {got[1]}'
+                else:
+                    tris, info, reason = got
+                    info['turned'] = True
         if reason:
             left[reason] = left.get(reason, 0) + 1
             continue
         built.setdefault(at(*end['centre']).name, []).append(tris)
         report.append(dict(x=round(float(end['centre'][0]), 1), z=round(float(end['centre'][1]), 1),
-                           height=round(info['top'] - info['bottom'], 2), steps=info['steps']))
+                           height=round(info['top'] - info['bottom'], 2), steps=info['steps'],
+                           **({'turned': True} if info.get('turned') else {})))
     return built, report, left

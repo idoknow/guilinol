@@ -55,14 +55,14 @@ DEFAULTS = {
     'minRamp': 4.0,      # m
     'waterClear': 2.0,   # m above water a lowered deck keeps
     'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
-    'bankReach': 8.0,    # m
+    'bankReach': 3.0,    # m (8 m held pond-side ends 0.5-0.8 m above dry landings, IDOK-1204)
     'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
     'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
     'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
     **STAIRS,
     'risers': True,
     'riserMax': 0.4,     # m; taller faces between treads on one plan edge are not a stair's risers
-    'passes': 3,         # re-measure and refit; skewed ends and shared ramps converge in two or three
+    'passes': 6,         # re-measure and refit; skewed ends and shared ramps converge in up to six
 }
 
 
