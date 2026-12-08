@@ -180,8 +180,8 @@ function ensureMounted() {
       <section class="pm-page" data-page="role" role="tabpanel" aria-label="我的角色" hidden>
         <div class="pm-role-card"><span class="pm-avatar" aria-hidden="true"></span><span class="pm-role-text"><b class="pm-role-name"></b><small class="pm-role-sub"></small></span></div>
         <div class="pm-links">
+          <button type="button" class="pm-link" data-act="assets" data-need-solo>${ico('wardrobe')}<span>我的资产</span></button>
           <button type="button" class="pm-link" data-act="look" data-need-user>${ico('look')}<span>修改外形</span></button>
-          <button type="button" class="pm-link" data-act="wardrobe" data-need-solo>${ico('wardrobe')}<span>随身衣橱</span></button>
           <button type="button" class="pm-link" data-act="pack" data-need-user>${ico('pack')}<span>我的背包</span></button>
           <button type="button" class="pm-link" data-act="account" data-need-user>${ico('role')}<span>账号资料</span></button>
           <button type="button" class="pm-link" data-act="account" data-need-guest>${ico('role')}<span>登录 / 注册</span></button>
@@ -209,7 +209,8 @@ function ensureMounted() {
     else if (act === 'admin') window.open('/admin/', '_blank', 'noopener')
     else if (act === 'account') void openAccount()
     else if (act === 'look') void editCharacter()
-    else if (act === 'wardrobe') window.dispatchEvent(new CustomEvent('game:open-wardrobe'))
+    else if (act === 'assets')
+      window.dispatchEvent(new CustomEvent('game:open-assets', {detail: {category: 'clothing'}}))
     else if (act === 'pack') location.assign('/backpack.html')
   }
 

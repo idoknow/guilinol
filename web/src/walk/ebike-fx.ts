@@ -416,14 +416,14 @@ export function createEbikeFxController() {
     } else {
       // Local presentation state machine when Hy2 physics telemetry isn't attached yet.
       if (crashPhase === 'none') {
-        if (input.wheelie && vehicleType !== 'shared' && base.speed > 1.2) {
-          // IDOK-153: presentation-only fallback — slow rise to the 52° max, never crashes by itself
+        if (input.wheelie && vehicleType !== 'shared' && base.speed > 0.6) {
+          // Presentation-only fallback: brisk rise to the 52° max, never crashes by itself
           // (the physics path in ride.ts owns the hard-turn-in-wheelie tip-over).
           const cap = 52 * Math.PI / 180
-          const targetWheelie = T.MathUtils.clamp(.8 * gearSpec.wheelieEase * T.MathUtils.clamp(base.speed / 4.5, .4, 1.15), .22, cap)
-          wheelie = T.MathUtils.damp(wheelie, targetWheelie, 2.5, cdt)
+          const targetWheelie = T.MathUtils.clamp(.85 * gearSpec.wheelieEase * T.MathUtils.clamp(base.speed / 3.2, .55, 1.25), .28, cap)
+          wheelie = T.MathUtils.damp(wheelie, targetWheelie, 8.5, cdt)
         } else {
-          wheelie = T.MathUtils.damp(wheelie, 0, 11, cdt)
+          wheelie = T.MathUtils.damp(wheelie, 0, 12, cdt)
         }
 
         const tuckBoost = input.tuck && Math.abs(base.steerInput) > .15 && base.speed > 2.2

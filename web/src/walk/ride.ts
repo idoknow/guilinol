@@ -283,7 +283,7 @@ const OFF_ROAD_CAP = 4.2
  * (speed × yaw rate) above a limit that shrinks as the front rises, plus yanking the bars, fills a tip meter;
  * calm riding drains it. Meter 1 → the bike tips over toward the turn.
  */
-const WHEELIE_SENSITIVITY = .5
+const WHEELIE_SENSITIVITY = 1.35
 const WHEELIE_MAX_RAD = 52 * Math.PI / 180
 /** Lateral acceleration (m/s²) a wheelie tolerates at a low front lift → at the 52° max. */
 const WHEELIE_TURN_LAT_LOW = 4.2
@@ -1750,14 +1750,14 @@ export function createBikeControl() {
       // Shared commuter e-bikes prohibit wheelies regardless of speed or throttle input.
       const torqueBias = canWheelie ? gSpec.wheelieGain * (kind === 'bike' ? profile.wheelieTorqueMul : 1) : 0
       if (canWheelie && wheelieLoad > .05 && speed >= s.crash.wheelieMinSpeedMs && !braking) {
-        const speedEase = T.MathUtils.clamp(speed / 3.8, .48, 1.25)
-        // IDOK-153: half the old lift rate and a softer ramp, so the front comes up gradually.
-        const liftAccel = s.crash.wheelieRaiseRate * wheelieLoad * torqueBias * speedEase * WHEELIE_SENSITIVITY
-        wheelieVel = T.MathUtils.damp(wheelieVel, Math.max(0, liftAccel * .32), 3.5, cdt)
+        // 按 Space 立即起头并保持轻快响应，松手回落也利落，方便点按微调翘头角度
+        const targetVel = Math.max(0, s.crash.wheelieRaiseRate * wheelieLoad * torqueBias * T.MathUtils.clamp(speed / 2.6, .72, 1.35) * WHEELIE_SENSITIVITY * .46)
+        if (wheelie < .14 && wheelieVel < targetVel * .55) wheelieVel = targetVel * .55
+        wheelieVel = T.MathUtils.damp(wheelieVel, targetVel, 11, cdt)
         wheelie = T.MathUtils.clamp(wheelie + wheelieVel * cdt, 0, WHEELIE_MAX_RAD)
         if (wheelie >= WHEELIE_MAX_RAD - 1e-3) wheelieVel = 0
       } else {
-        wheelieVel = T.MathUtils.damp(wheelieVel, -s.crash.wheelieFallRate * (wheelie > 0 ? .38 : 0), 10, cdt)
+        wheelieVel = T.MathUtils.damp(wheelieVel, -s.crash.wheelieFallRate * (wheelie > 0 ? .45 : 0), 13, cdt)
         wheelie = Math.max(0, T.MathUtils.damp(wheelie, 0, s.crash.wheelieFallRate, cdt))
       }
 

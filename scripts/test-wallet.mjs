@@ -253,7 +253,11 @@ test('executePurchase: upgrades respect model caps, ownership and shared vehicle
     assert.ok(['OK', 'UPGRADE_CAP_EXCEEDED'].includes(r.code), `${id}: ${r.code}`)
   }
   const v = snap().garage.vehicles[gt]
-  assert.ok(catalog.resolvePersonalEbikeProfile(v.modelId, v.upgrades).tierMaxKmh <= 70, 'speed cap holds after any upgrade path')
+  assert.equal(catalog.resolvePersonalEbikeProfile('lijiang_light', {motorLevel: 1, controllerLevel: 1}).tierMaxKmh, 50)
+  assert.equal(catalog.resolvePersonalEbikeProfile('city_range', {motorLevel: 0, controllerLevel: 0}).tierMaxKmh, 60)
+  assert.equal(catalog.resolvePersonalEbikeProfile('city_range', {motorLevel: 2, controllerLevel: 2}).tierMaxKmh, 85)
+  assert.equal(catalog.resolvePersonalEbikeProfile('xiangshan_gt', {motorLevel: 0, controllerLevel: 0}).tierMaxKmh, 90)
+  assert.equal(catalog.resolvePersonalEbikeProfile(v.modelId, v.upgrades).tierMaxKmh, 120, 'speed cap holds after any upgrade path')
 })
 
 test('executePurchase: visuals respect allowed slots and skip already-applied patches', () => {

@@ -25,6 +25,7 @@ import type {TrafficDutyController} from '../traffic-duty'
 import {dutyEmoteByKey} from '../emote/emotes'
 import {shouldPersistSpot} from '../safe-spot'
 import {CAR_SCALE} from '../drive/scale'
+import {closeAssetsView, isAssetsViewOpen, openAssetsView, renderAssetsView} from './shop-hooks'
 import type {WalkCtx} from './walker-ctx'
 import type {HoldSource} from './hold-locks'
 
@@ -464,6 +465,7 @@ export function createWalkerApi(ctx: WalkCtx) {
         !ctx.rides?.boat &&
         !ctx.inDeepSwim() &&
         !ctx.shopOverlay?.isOpen() &&
+        !isAssetsViewOpen(ctx) &&
         !ctx.cigarette.active &&
         !ctx.crashSession &&
         !ctx.standUpSession &&
@@ -867,8 +869,13 @@ export function createWalkerApi(ctx: WalkCtx) {
       openService: (shopId: string) => ctx.shopOverlay?.openServiceBay(shopId),
       openWardrobe: () => ctx.openSafeWardrobe(),
       openGarage: () => ctx.shopOverlay?.openGarage(),
-      close: (reason?: ShopCloseReason) => ctx.shopOverlay?.close(reason),
-      isOpen: () => ctx.shopOverlay?.isOpen(),
+      openAssets: (opts?: {category?: 'clothing' | 'vehicle'; vehicleId?: string; celebrate?: boolean}) =>
+        openAssetsView(ctx, opts),
+      close: (reason?: ShopCloseReason) => {
+        closeAssetsView(ctx)
+        ctx.shopOverlay?.close(reason)
+      },
+      isOpen: () => Boolean(ctx.shopOverlay?.isOpen() || isAssetsViewOpen(ctx)),
       triggerInteract: () => ctx.interactArbiter.trigger(),
       getInteractDecision: () => ctx.interactArbiter.getLastDecision(),
       getShowroomStands: () =>
@@ -898,7 +905,8 @@ export function createWalkerApi(ctx: WalkCtx) {
           peerCount: 0,
         },
     },
-    renderFittingStage: (targetRenderer: THREE.WebGLRenderer) => Boolean(ctx.fittingStage?.render(targetRenderer)),
+    renderFittingStage: (targetRenderer: THREE.WebGLRenderer) =>
+      Boolean(renderAssetsView(ctx, targetRenderer) || ctx.fittingStage?.render(targetRenderer)),
     outfit: {
       getSnapshot: () => ctx.outfitController.getSnapshot(),
       setPreview: (equipped: EquippedOutfit | null) => ctx.outfitController.setPreview(equipped),
