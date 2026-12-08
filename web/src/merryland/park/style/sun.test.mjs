@@ -136,13 +136,13 @@ test('3. 生产结构守门：park.ts placeSun 首句调 aimSun、保留桌面�
   const firstStmt = body.replace(/^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, '')
   assert.match(
     firstStmt,
-    /^if\s*\(\s*!desktop\s*\)\s*return\s+aimSun\(\s*sun\s*,\s*env\.sunDir\s*,\s*sunDir\s*\)\s*;?/,
-    'placeSun 函数体第一条语句应为 if (!desktop) return aimSun(sun, env.sunDir, sunDir)',
+    /^if\s*\(\s*!desktop\s*\)\s*return\s+aimSun\(\s*sun\s*,\s*(?:festivalMood\.sunDirOverride\s*\?\?\s*)?env\.sunDir\s*,\s*sunDir\s*\)\s*;?/,
+    'placeSun 函数体第一条语句应为 if (!desktop) return aimSun(sun, [festivalMood.sunDirOverride ??] env.sunDir, sunDir)',
   )
 
   assert.match(parkSrc, /\bsun\.castShadow\s*=\s*desktop\b/, 'core/park.ts 应保留 sun.castShadow = desktop')
 
-  const aimPos = body.search(/if\s*\(\s*!desktop\s*\)\s*return\s+aimSun\(\s*sun\s*,\s*env\.sunDir\s*,\s*sunDir\s*\)/)
+  const aimPos = body.search(/if\s*\(\s*!desktop\s*\)\s*return\s+aimSun\(\s*sun\s*,\s*(?:festivalMood\.sunDirOverride\s*\?\?\s*)?env\.sunDir\s*,\s*sunDir\s*\)/)
   const shadowGuardPos = body.search(/if\s*\(\s*sun\.shadow\.intensity\s*<=\s*0\s*\)\s*return\s+false/)
   assert.ok(aimPos >= 0 && shadowGuardPos > aimPos, 'placeSun 中 if (sun.shadow.intensity <= 0) return false 应在 aimSun 之后')
 
