@@ -462,28 +462,35 @@ scenario('两车道：前车停住不走（临时停车、被拦停），后车�
   assert.ok(a.v < 0.05, 'held car still there')
 })
 
-scenario('两车道：玩家的车斜着压在车道线上（两条道都挡一部分），公交不来回换道，从空的一侧绕过去', {lanes: 2}, ({world, sim}) => {
-  for (const [idx, side] of [[1, -1], [0, 1]]) {
-    const lane = world.in('W', idx)
-    const bus = sim.spawn({lane, s: 40, v: 10, kind: 'bus', length: 12, width: 2.5, goal: world.out('E')})
-    sim.step(DT, {time: sim.time + DT})
-    const a = (35 * Math.PI) / 180
-    // Head-on, 35° askew, centre 1.6 m towards the other lane: it stands across the lane line.
-    const ob = {x: bus.x + 25, z: bus.z + side * 1.6, r: 1, half: 2.3, hx: -Math.cos(a), hz: Math.sin(a), v: 0}
-    let changes = 0,
-      wasLc = false,
-      passed = false
-    for (let t = 0; t < 40 && !passed; t += DT) {
-      sim.step(DT, {time: sim.time + DT, obstacles: [ob]})
-      if (bus.lc && !wasLc) changes++
-      wasLc = Boolean(bus.lc)
-      passed = bus.x - bus.length / 2 > ob.x + 3
+scenario(
+  '两车道：玩家的车斜着压在车道线上（两条道都挡一部分），公交不来回换道，从空的一侧绕过去',
+  {lanes: 2},
+  ({world, sim}) => {
+    for (const [idx, side] of [
+      [1, -1],
+      [0, 1],
+    ]) {
+      const lane = world.in('W', idx)
+      const bus = sim.spawn({lane, s: 40, v: 10, kind: 'bus', length: 12, width: 2.5, goal: world.out('E')})
+      sim.step(DT, {time: sim.time + DT})
+      const a = (35 * Math.PI) / 180
+      // Head-on, 35° askew, centre 1.6 m towards the other lane: it stands across the lane line.
+      const ob = {x: bus.x + 25, z: bus.z + side * 1.6, r: 1, half: 2.3, hx: -Math.cos(a), hz: Math.sin(a), v: 0}
+      let changes = 0,
+        wasLc = false,
+        passed = false
+      for (let t = 0; t < 40 && !passed; t += DT) {
+        sim.step(DT, {time: sim.time + DT, obstacles: [ob]})
+        if (bus.lc && !wasLc) changes++
+        wasLc = Boolean(bus.lc)
+        passed = bus.x - bus.length / 2 > ob.x + 3
+      }
+      assert.ok(passed, `lane ${idx}: got past (s ${bus.s.toFixed(1)}, ${changes} lane changes)`)
+      assert.ok(changes <= 1, `lane ${idx}: no swapping back and forth (${changes} lane changes)`)
+      sim.remove?.(bus)
     }
-    assert.ok(passed, `lane ${idx}: got past (s ${bus.s.toFixed(1)}, ${changes} lane changes)`)
-    assert.ok(changes <= 1, `lane ${idx}: no swapping back and forth (${changes} lane changes)`)
-    sim.remove?.(bus)
-  }
-})
+  },
+)
 
 scenario('正常排队（红灯）不绕行', {}, ({world, sim, colors, run}) => {
   colors.ew = 'red'
