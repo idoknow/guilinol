@@ -2,10 +2,10 @@
 
 > 状态：现行
 > 负责范围：地形、街道、水岸、桥面、碰撞面之间衔接问题的全城量化与回归门
-> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`scripts/verify-street-crossing.mjs`
+> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
 > 最后核对：2026-12-08
 
-把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
+把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致、地标铺装边缘接不上世界路面、驾驶相机钻到地面/桥面下面。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
 
 ## 怎么用
 
@@ -50,8 +50,12 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 | D 水岸 | 岸线向陆 12 m 内最近路面比水面高；向陆 8 m 内可见表面 0.5 m 内突升（竖墙），已登记堤岸（街道 section 2）除外 | 3 m；竖墙 1 m |
 | E 桥头 | 本块桥面连同周围 8 块的桥面焊成整桥，取边附近 25 m 内桥面的主轴判断是桥端还是侧边（跨块桥不再按每块碎片各算主轴）；同一平面点上高差 ≤ 0.35 m 的顶点也焊在一起（只有踏面没有踢面的楼梯算一整段，不再把每级踏面的两侧当桥端）；主轴判成桥端的边，再从边中点向桥内量桥面有多深、沿边方向有多长，深 ≤ 6 m 且长 ≥ 深的 2 倍的仍算侧边（窄桥的支线、拐弯内侧、T 形接到宽桥面、两条步道交叉时主轴会判错；真正的桥端身后是桥长，侧边身后只有桥宽）；只在本块的开口边上找桥端，端头外 0.3 m 的路面/桥面/地面与桥面高差、到下一处同高表面的平面缝、端头下方悬空；水上的端头不算 | 0.1 m / 0.2 m / 0.3 m |
 | F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）：先看行走胶囊站的面——从路面上方 0.35 m 往下第一个可走碰撞体（`walk-sinks` / `walk-floats` / `walk-no-collider`）；对得上再看落点探针 `supportAt(x, z, 路面高)`（`support-below/above`，只影响起身、对齐、撞后偏移、商店站位这类落点）。上方 1.7 m（一人高）内还有别的画出来的路面/桥面的层站不上去，不计（报告头部记为「被上层压住」） | ±0.25 m |
+| G 地标边缘 | B/C/F 都跳过地标覆盖区（IDOK-1214 起补上）：1 m 网格上，离同点世界表面（路面顶、桥面、地面取最高）0.6 m（`gGround`）以内的地标面算「铺装」；它 1 m 外的邻格没有同层地标面（下 0.5 m 到上 2.5 m 内都没有）就是地标边缘，量边缘外世界表面与铺装的高差；地标自己的竖直面（台基、裙边）或路面竖直侧面 0.6 m 内盖满整段高差的算收口，不报；边缘外是水的交给 D。`landmark-edge-above` 地标比世界高，`landmark-edge-below` 地标比世界低 | 0.3 m（`gSeam`），连续 ≥ 2 m |
+| H 驾驶相机入地 | 每 2 m 桥面采样、8 个朝向，按 `walk/camera.ts` 的追尾相机放相机（焦点脚下 +1.4 m，臂长 11 m，俯仰 0.3，沿臂 10 个点用 `walk/camera-roof.ts` 的 `deckRoof` 求桥面「顶棚」并压低相机）；相机 x, z 处在相机和焦点之间还有画出来的桥面/路面/地标面/地面，就是相机钻到玩家脚下那层面下面。`AUDIT_ROOF_HEADROOM=-100` 复现修复前的规则（上坡的同一座桥面被当成头顶的桥） | 0.05 m（`hFloor`） |
 
-**已收口（不计入，IDOK-1200）**：B/C 的路缘采样点，如果 0.12 m 内的路面竖直侧面（roadbed/小路 skirt、人行道路缘立面、路堑旁延长的路缘立面，任何种类都算）合起来从外侧地面 +0.15 m 一直覆盖到路面 −0.1 m（中间断开不超过 6 cm），就算「已收口」：落差由受光侧面收住（#1058 起竖直面按坡面受光），看起来是挡墙而不是悬空。收口点和未收口点一起聚类，一段里只要还有一个点没收口，这段就照常按未收口的点报 B/C（长度只算未收口部分），所以收口不会把一段拆成多条；整段都收口才记入报告的 `closed` 列表（id 以 `K` 开头，`cause` 为 `closed-by-face`），不进 `counts`，`report.md` 单列一节。落差 ≥ 3 m（`elevated`）的高架只有路边结构（碰撞第 10 项，`zz-edge-structures` 的挡土墙或高架边梁，IDOK-1201）才算收口：0.2 m 内的结构竖面从 max(外侧地面 +0.15 m, 路面 −1 m) 覆盖到路面 −0.1 m，`cause` 为 `closed-by-structure`；没有结构的仍是 `elevated-road-without-structure`。
+**地面无数据坑（A `ground-pit`，IDOK-1214）**：底图/地形格点低于 50 m（`groundFloor`，DEM 无数据值 −3,276.8 m 被后续步骤加了几米）时 world.ts 照画，地面在那里塌成 3 km 深的坑；按块聚类报 A，`cause` 为 `ground-nodata`，B/C 跳过外侧地面落在坑里的采样点（以前这类点被读成 3,428 m 的落差）。修法是 `pipeline/fixes/zzz-ground-nodata.json`。
+
+**已收口（不计入，IDOK-1200）**：B/C 的路缘采样点，如果 0.12 m 内的路面竖直侧面（roadbed/小路 skirt、人行道路缘立面、路堑旁延长的路缘立面，任何种类都算）合起来从外侧地面 +0.15 m 一直覆盖到路面 −0.1 m（中间断开不超过 6 cm），就算「已收口」：落差由受光侧面收住（#1058 起竖直面按坡面受光），看起来是挡墙而不是悬空。只有竖直侧面的收口限落差 < 1.5 m（`closedMax`，IDOK-1214）；更高的照常计入 B/C，子类 `cliff-faced`，`cause` 为 `faced-drop-over-closed-max`。收口点和未收口点一起聚类，一段里只要还有一个点没收口，这段就照常按未收口的点报 B/C（长度只算未收口部分），所以收口不会把一段拆成多条；整段都收口才记入报告的 `closed` 列表（id 以 `K` 开头，`cause` 为 `closed-by-face`），不进 `counts`，`report.md` 单列一节。落差 ≥ 3 m（`elevated`）的高架只有路边结构（碰撞第 10 项，`zz-edge-structures` 的挡土墙或高架边梁，IDOK-1201）才算收口：0.2 m 内的结构竖面从 max(外侧地面 +0.15 m, 路面 −1 m) 覆盖到路面 −0.1 m，`cause` 为 `closed-by-structure`；没有结构的仍是 `elevated-road-without-structure`。
 
 `--edges <文件> [--edges-min 0.4]` 只跑 B/C 路缘采样，把落差 ≥ edges-min 的采样点按块写成 JSON（`[环号, 沿环距离, x, z, nx, nz, 路面高, 外侧地面高, 种类, x0, z0, x1, z1]`，块局部米，最后四个是该点负责的那段路缘），不出报告；`pipeline/edge_structures.py` 用它生成路边结构。
 

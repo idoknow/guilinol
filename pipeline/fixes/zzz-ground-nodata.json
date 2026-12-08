@@ -1,0 +1,8 @@
+{
+  "fix": "zzz-ground-nodata",
+  "class": "A",
+  "step": "ground_nodata",
+  "summary": "地面无数据格点回填（IDOK-1214）：冻结核心区个别块（105_42、114_11）的地形/底图格点还是 DEM 无数据值（约 -3,270 m，经过 z-road-terrain-grade 等步骤又被加了几米），world.ts 照画，地面在那里直接塌成 3 km 深的坑，看上去就是路边「缺一块」；审计也因此读出 3,428 m 的落差。本步骤把低于 floor 米的格点用周围有效格点做调和插值（窗口含 8 个邻块，接缝不留台阶），水格点和块内其他字节不动。",
+  "params": {"floor": 50.0, "iterations": 3000},
+  "places": []
+}
