@@ -2,6 +2,7 @@ import {worldUrl} from './world-url'
 import * as THREE from 'three'
 import {look} from './look/config'
 import {nightLit, nightPeaks} from './look/night'
+import {peakDetail} from './look/peak-detail'
 import {sharedKtx2Loader} from './look/tiles'
 import {fetchAsset} from './world'
 import type {PeakWorkerInput, PeakWorkerOutput} from './peaks-worker'
@@ -173,8 +174,12 @@ export async function loadPeaks(asset:Peaks):Promise<PeaksGroup> {
 
 function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGroup {
 
-  const material = new THREE.MeshStandardMaterial({flatShading:true,vertexColors:true,roughness:look.roughness,metalness:look.metalness})
+  const material = new THREE.MeshStandardMaterial({flatShading:false,vertexColors:true,roughness:look.roughness,metalness:look.metalness})
   nightPeaks(material)
+  // IDOK-1215: smooth-shaded refined peaks + per-pixel rock/canopy detail.
+  const night = material.onBeforeCompile
+  material.onBeforeCompile = (shader,renderer)=>{night.call(material,shader,renderer);peakDetail(shader)}
+  material.customProgramCacheKey = ()=>'guilinol-peaks-night-detail'
 
   const worldSphere = new THREE.Sphere(new THREE.Vector3(0,200,0),25000)
 
