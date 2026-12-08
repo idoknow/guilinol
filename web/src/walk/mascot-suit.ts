@@ -8,8 +8,9 @@
  * - Geometry is authored in the canonical `figure.glb` bind pose (+z front, +x anatomical left, T-pose arms, height
  *   1.77 m) and scaled by the body's bind head height, so `figure_m` / `figure_f` wear the same suit. One geometry and one
  *   material per body scale are shared by every wearer (1 draw per wearer, the hidden body costs 0).
- * - The arms are modelled raised by `ARM_RAISE` and offset outward in the T-pose, so after the rig's arms-down drop they
- *   hang around the round belly instead of through it (held props stay on the real hand bone, a few cm inboard).
+ * - The arms are authored in the hanging pose (bowed round the belly) and rotated into the T-pose about the shoulder
+ *   joint, so after the rig's arms-down drop they hang where they were drawn; the legs are offset outward from the hip
+ *   bones. Held props stay on the real hand bone, so they sit inboard of the mitten.
  * - It is the character itself, not a person in a costume (IDOK-1216 feedback): no ink outline (seams where the arms
  *   meet the body would read as separate clothing), no stitches or zip, a belly that blends into the body, brown only
  *   on the hands and feet. The toon `characterLight` ramp is warmed toward amber on the shadow side.
@@ -32,11 +33,11 @@ interface MascotPalette {
 /** Costume top id -> palette. Shapes are shared; a new costume colourway is one entry here + one catalog item. */
 export const MASCOT_SUITS: Readonly<Record<string, MascotPalette>> = {
   top_naiwa_suit: {
-    body: '#f7c623',
+    body: '#fdcd2e',
     belly: '#f2e4c6',
     limb: '#5e4d2b',
     limbDark: '#43371f',
-    iris: '#7fc447',
+    iris: '#8ccd58',
     irisRim: '#2e4a1c',
     pupil: '#101410',
     mouth: '#4a3618',
@@ -47,16 +48,16 @@ export function isMascotSuit(topId: string | undefined | null): boolean {
   return !!topId && Object.hasOwn(MASCOT_SUITS, topId)
 }
 
-const ARM_RAISE = THREE_DEG(14)
-const ARM_OUT = 0.07
-const ARM_EXTRA = 0.16
-const LEG_SPLAY = 0.055
-function THREE_DEG(d: number) {
-  return (d * Math.PI) / 180
-}
+/** The rig drops T-pose arms by 0.48 pi (avatar-rig ARMS_DROP_ANGLE); arms are authored hanging and rotated back. */
+const ARM_DROP = Math.PI * 0.48
+/** Leg mesh offset outward from the hip bones (m): wide stance at the thigh, wider at the feet, as in the four-view. */
+const LEG_OUT_TOP = 0.1
+const LEG_OUT_FOOT = 0.14
 
 // Region ids carried in aSuit.z (the shader picks surface detail by it).
 const R_BODY = 0
+/** Body-coloured arm: plush shading but no belly patch (arms are authored in hanging space, inside the patch box). */
+const R_ARM = 0.3
 const R_LIMB = 1
 const R_EYE = 2
 const R_DETAIL = 3
@@ -64,23 +65,27 @@ const R_DETAIL = 3
 // ---------------------------------------------------------------- body profile (canonical bind space)
 // [y, rx, rz front, rz back, z centre] from the bottom pole to the crown; Catmull-Rom between rows.
 const PROFILE: readonly (readonly [number, number, number, number, number])[] = [
-  [0.525, 0, 0, 0, -0.03],
-  [0.532, 0.1, 0.1, 0.09, -0.03],
-  [0.556, 0.18, 0.185, 0.155, -0.03],
-  [0.605, 0.255, 0.27, 0.21, -0.03],
-  [0.69, 0.318, 0.34, 0.25, -0.03],
-  [0.83, 0.356, 0.385, 0.275, -0.03],
-  [0.985, 0.36, 0.39, 0.285, -0.03],
-  [1.135, 0.334, 0.345, 0.28, -0.03],
-  [1.275, 0.335, 0.29, 0.27, -0.026],
-  [1.405, 0.292, 0.235, 0.24, -0.02],
-  [1.515, 0.238, 0.195, 0.205, -0.012],
-  [1.605, 0.19, 0.166, 0.178, -0.005],
-  [1.675, 0.162, 0.148, 0.156, 0],
-  [1.728, 0.126, 0.118, 0.122, 0],
-  [1.763, 0.085, 0.08, 0.083, 0],
-  [1.781, 0.04, 0.038, 0.04, 0],
-  [1.786, 0, 0, 0, 0],
+  [0.548, 0, 0, 0, 0],
+  [0.556, 0.12, 0.11, 0.12, 0],
+  [0.58, 0.21, 0.19, 0.18, 0],
+  [0.625, 0.29, 0.245, 0.25, 0],
+  [0.714, 0.339, 0.304, 0.3, 0],
+  [0.804, 0.36, 0.33, 0.321, 0],
+  [0.893, 0.39, 0.341, 0.321, 0],
+  [0.982, 0.393, 0.325, 0.321, 0],
+  [1.072, 0.384, 0.298, 0.318, 0],
+  [1.161, 0.372, 0.248, 0.315, 0],
+  [1.25, 0.35, 0.205, 0.31, 0],
+  [1.322, 0.31, 0.18, 0.3, 0],
+  [1.393, 0.262, 0.166, 0.288, 0],
+  [1.465, 0.218, 0.172, 0.265, 0],
+  [1.518, 0.193, 0.19, 0.24, 0],
+  [1.572, 0.176, 0.196, 0.206, 0],
+  [1.605, 0.166, 0.186, 0.19, 0],
+  [1.69, 0.142, 0.152, 0.14, 0],
+  [1.74, 0.106, 0.112, 0.092, 0],
+  [1.763, 0.058, 0.058, 0.05, 0],
+  [1.774, 0, 0, 0, 0],
 ]
 
 function catmull(t: number, ch: number): number {
@@ -146,13 +151,16 @@ class Builder {
   si: number[] = []
   sw: number[] = []
   idx: number[] = []
+  /** Optional rigid map from authoring space to bind space (arms are authored hanging, see `hangToBind`). */
+  xf: ((p: T.Vector3) => T.Vector3) | null = null
   constructor(
     readonly scale: number,
     readonly bone: (name: string) => number,
   ) {}
   vert(p: T.Vector3, color: T.Color, w: Weights, gloss: number, outline: number, region: number) {
     const s = this.scale
-    this.pos.push(p.x * s, p.y * s, p.z * s)
+    const q = this.xf ? this.xf(p) : p
+    this.pos.push(q.x * s, q.y * s, q.z * s)
     this.canon.push(p.x, p.y, p.z)
     this.col.push(color.r, color.g, color.b)
     this.suit.push(gloss, outline, region)
@@ -367,7 +375,7 @@ function bodyWeights(p: T.Vector3): Weights {
       }
     }
   // The skirt of the egg follows the thighs a little so a stride lifts the hem instead of piercing it.
-  const leg = (1 - smooth(0.53, 0.8, p.y)) * Math.exp(-(((Math.abs(p.x) - 0.09) / 0.11) ** 2)) * 0.45
+  const leg = (1 - smooth(0.55, 0.8, p.y)) * Math.exp(-(((Math.abs(p.x) - 0.19) / 0.13) ** 2)) * 0.45
   if (leg > 0.01) {
     for (const k of Object.keys(w)) w[k] *= 1 - leg
     w[p.x >= 0 ? 'thigh_l' : 'thigh_r'] = leg
@@ -401,54 +409,55 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     b.grid(rings)
   }
 
-  // Arms: raised + pushed outward in the T-pose so they hang clear of the belly; hand mitten with 3 fingers + thumb.
+  // Arms: authored in the hanging pose (bowed round the belly, hands back in at the hips, as in the four-view) and
+  // rotated into the T-pose about the shoulder joint, so the rig's arms-down drop puts them back where they were drawn.
   for (const side of [1, -1]) {
     const sfx = side > 0 ? '_l' : '_r'
     const S = CANON.shoulder.clone().setX(CANON.shoulder.x * side)
-    const along = new T.Vector3(side * Math.cos(ARM_RAISE), Math.sin(ARM_RAISE), 0)
-    const up = new T.Vector3(-side * Math.sin(ARM_RAISE), Math.cos(ARM_RAISE), 0)
-    const fwd = new T.Vector3(0, 0, 1)
-    const Le = CANON.elbow.x - CANON.shoulder.x,
-      Lw = CANON.wrist.x - CANON.shoulder.x,
-      // the costume's forearm runs past the wrist bone so the hands hang below the belly line, as drawn
-      Lh = Lw + ARM_EXTRA
-    const at = (s: number, u = 0, f = 0) =>
-      S.clone()
-        .addScaledVector(along, s)
-        .addScaledVector(up, ARM_OUT * smooth(0, 0.2, s) + u)
-        .addScaledVector(fwd, f)
-    const armW = (s: number): Weights => {
-      const a = smooth(Le - 0.05, Le + 0.04, s),
-        h = smooth(Lh - 0.07, Lh - 0.01, s)
+    const drop = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), side * ARM_DROP)
+    b.xf = p => p.clone().sub(S).applyQuaternion(drop).add(S)
+    const m = (x: number, y: number, z: number) => new T.Vector3(x * side, y, z)
+    const curve = new T.CatmullRomCurve3([
+      m(0.17, 1.34, 0.02),
+      m(0.3, 1.24, 0.035),
+      m(0.4, 1.1, 0.045),
+      m(0.435, 0.93, 0.055),
+      m(0.425, 0.79, 0.07),
+      m(0.4, 0.7, 0.085),
+    ])
+    const steps = 34
+    const pts = curve.getSpacedPoints(steps)
+    const radii = pts.map((_, i) => {
+      const t = i / steps
+      return 0.082 - 0.008 * smooth(0, 0.45, t) - 0.016 * smooth(0.45, 1, t)
+    })
+    const armW = (t: number): Weights => {
+      const a = smooth(0.4, 0.55, t),
+        h = smooth(0.88, 0.99, t)
       return {[`upperarm${sfx}`]: 1 - a, [`lowerarm${sfx}`]: a * (1 - h), [`hand${sfx}`]: h}
-    }
-    const steps = 32
-    const pts: T.Vector3[] = [],
-      radii: number[] = []
-    for (let i = 0; i <= steps; i++) {
-      const s = -0.02 + (i / steps) * (Lh + 0.03)
-      pts.push(at(s))
-      radii.push(
-        0.09 - 0.004 * smooth(0, 0.16, s) - 0.022 * smooth(0.16, Lh, s) + 0.004 * Math.exp(-(((s - Le) / 0.06) ** 2)),
-      )
     }
     tube(b, {
       points: pts,
       radii,
-      segs: 22,
-      up,
-      color: u => mix(body, limb, smooth(0.95, 1.0, u)),
-      weights: u => armW(-0.02 + u * (Lh + 0.03)),
-      region: R_BODY,
+      segs: 24,
+      up: new T.Vector3(0, 0, 1),
+      color: u => mix(body, limb, smooth(0.93, 1.0, u)),
+      weights: u => armW(u),
+      region: R_ARM,
     })
-    // mitten: palm flat in the T-pose (palm down) -> faces the belly once the arm hangs
+    // mitten hand: palm faces the hip, three short fingers pointing down, thumb forward
     const handW: Weights = {[`hand${sfx}`]: 1}
-    const handCol = (p: T.Vector3) => mix(limb, limbDark, smooth(Lh + 0.06, Lh + 0.13, along.dot(p.clone().sub(S))))
+    const down = m(-0.2, -1, 0.05).normalize()
+    const across = m(1, -0.2, 0).normalize()
+    const wide = new T.Vector3().crossVectors(down, across).normalize()
+    if (wide.z < 0) wide.negate()
+    const palm = m(0.398, 0.645, 0.09)
+    const handCol = (p: T.Vector3) => mix(limb, limbDark, smooth(0.62, 0.55, p.y))
     ellipsoid(
       b,
-      at(Lh + 0.04, -0.004),
-      [along, up, fwd],
-      [0.06, 0.034, 0.05],
+      palm,
+      [down, across, wide],
+      [0.056, 0.032, 0.05],
       12,
       20,
       p => handCol(p),
@@ -457,19 +466,18 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       undefined,
       0.15,
     )
-    const fingers: [number, number][] = [
-      [0.027, 0.02],
-      [0, 0.03],
-      [-0.027, 0.02],
-    ]
-    for (const [f, splay] of fingers) {
-      const p0 = at(Lh + 0.07, -0.006, f)
-      const p1 = at(Lh + 0.07 + 0.048 + (f === 0 ? 0.006 : 0), -0.012, f + Math.sign(f) * splay * 0.5)
+    for (const f of [-0.026, 0, 0.026]) {
+      const p0 = palm.clone().addScaledVector(down, 0.035).addScaledVector(wide, f)
+      const p1 = palm
+        .clone()
+        .addScaledVector(down, 0.082 + (f === 0 ? 0.006 : 0))
+        .addScaledVector(wide, f * 1.35)
+        .addScaledVector(across, -0.006)
       tube(b, {
         points: [p0, p0.clone().lerp(p1, 0.5), p1],
         radii: [0.019, 0.018, 0.016],
         segs: 12,
-        up,
+        up: across,
         squash: [1, 0.85],
         color: (_u, p) => handCol(p),
         weights: () => handW,
@@ -477,21 +485,23 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         region: R_LIMB,
       })
     }
-    const t0 = at(Lh + 0.02, -0.004, 0.04),
-      t1 = at(Lh + 0.065, -0.016, 0.07)
+    const t0 = palm.clone().addScaledVector(wide, 0.04).addScaledVector(down, -0.005),
+      t1 = palm.clone().addScaledVector(wide, 0.066).addScaledVector(down, 0.04).addScaledVector(across, -0.008)
     tube(b, {
       points: [t0, t0.clone().lerp(t1, 0.5), t1],
       radii: [0.02, 0.018, 0.016],
       segs: 12,
-      up,
+      up: across,
       color: (_u, p) => handCol(p),
       weights: () => handW,
       gloss: 0.15,
       region: R_LIMB,
     })
+    b.xf = null
   }
 
-  // Legs: short tubes leaving the egg, darkening into broad three-toed feet.
+  // Legs: thick and set wide apart under the belly (the leg mesh is offset outward from the hip bones), tapering
+  // into long turned-out three-toed feet.
   for (const side of [1, -1]) {
     const sfx = side > 0 ? '_l' : '_r'
     const H = CANON.hip.clone().setX(CANON.hip.x * side),
@@ -499,17 +509,16 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       A = CANON.ankle.clone().setX(CANON.ankle.x * side)
     const pts: T.Vector3[] = [],
       radii: number[] = []
-    const yTop = 0.8,
-      yEnd = 0.075
+    const yTop = 0.66,
+      yEnd = 0.07
+    const out = (y: number) => LEG_OUT_TOP + (LEG_OUT_FOOT - LEG_OUT_TOP) * smooth(0.6, 0.1, y)
     for (let i = 0; i <= 30; i++) {
       const y = yTop + (yEnd - yTop) * (i / 30)
       const p = y > K.y ? H.clone().lerp(K, (H.y - y) / (H.y - K.y)) : K.clone().lerp(A, (K.y - y) / (K.y - A.y))
       if (y < A.y) p.copy(A).setY(y)
-      p.x += side * LEG_SPLAY * smooth(0.8, 0.1, y) // wide planted stance, feet set apart
+      p.x += side * out(y)
       pts.push(p)
-      const thigh = 0.084 + 0.026 * smooth(K.y, yTop, y),
-        shin = 0.062 + 0.018 * smooth(0.12, K.y, y)
-      radii.push((y > K.y ? thigh : shin) + 0.004 * Math.exp(-(((y - K.y) / 0.05) ** 2)))
+      radii.push(0.05 + 0.006 * smooth(0.08, 0.15, y) + 0.062 * smooth(0.12, 0.62, y) ** 1.3)
     }
     const legW = (y: number): Weights => {
       const c = smooth(K.y + 0.06, K.y - 0.05, y),
@@ -519,9 +528,9 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     tube(b, {
       points: pts,
       radii,
-      segs: 22,
+      segs: 24,
       caps: [true, true],
-      color: (_u, p) => mix(body, limb, smooth(0.14, 0.09, p.y)),
+      color: (_u, p) => mix(body, limb, smooth(0.15, 0.085, p.y)),
       weights: (_u, p) => legW(p.y),
       region: R_BODY,
     })
@@ -530,16 +539,16 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       return {[`foot${sfx}`]: 1 - t, [`ball${sfx}`]: t}
     }
     const footCol = (p: T.Vector3) => mix(limb, limbDark, smooth(0.04, 0.0, p.y) * 0.6)
-    // feet turned out ~9 degrees
-    const X = new T.Vector3(side * 0.156, 0, 0.988),
+    const turn = 0.2 // ~11 degrees, toes out
+    const X = new T.Vector3(side * Math.sin(turn), 0, Math.cos(turn)),
       Y = new T.Vector3(0, 1, 0),
-      Z = new T.Vector3(0.988, 0, -side * 0.156)
-    const fx = A.x + side * LEG_SPLAY
+      Z = new T.Vector3(Math.cos(turn), 0, -side * Math.sin(turn))
+    const fc = new T.Vector3(A.x + side * LEG_OUT_FOOT, 0.046, 0.03)
     ellipsoid(
       b,
-      new T.Vector3(fx + side * 0.008, 0.04, 0.05),
+      fc,
       [X, Y, Z],
-      [0.15, 0.045, 0.07],
+      [0.168, 0.054, 0.076],
       14,
       22,
       p => footCol(p),
@@ -553,15 +562,19 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       0.12,
     )
     for (const [dx, splay] of [
-      [-0.042, -0.03],
+      [-0.044, -0.032],
       [0, 0],
-      [0.042, 0.03],
+      [0.044, 0.032],
     ] as const) {
-      const p0 = new T.Vector3(fx + dx + side * 0.02, 0.026, 0.13),
-        p1 = new T.Vector3(fx + dx + splay + side * 0.037, 0.02, 0.24 + (dx === 0 ? 0.014 : 0))
+      const p0 = fc.clone().addScaledVector(X, 0.1).addScaledVector(Z, dx).setY(0.026)
+      const p1 = fc
+        .clone()
+        .addScaledVector(X, 0.215 + (dx === 0 ? 0.015 : 0))
+        .addScaledVector(Z, dx + splay)
+        .setY(0.02)
       tube(b, {
         points: [p0, p0.clone().lerp(p1, 0.5), p1],
-        radii: [0.028, 0.026, 0.021],
+        radii: [0.029, 0.027, 0.021],
         segs: 12,
         up: new T.Vector3(0, 1, 0),
         squash: [1, 0.7],
@@ -575,9 +588,9 @@ function buildSuit(b: Builder, pal: MascotPalette) {
 
   // Molded eyes: domes conforming to the head (rim / iris / pupil by radius) with a separate catch-light.
   for (const side of [1, -1]) {
-    const cx = 0.1 * side,
-      cy = 1.65,
-      R = 0.041
+    const cx = 0.104 * side,
+      cy = 1.66,
+      R = 0.043
     const {n: n0} = onBody(cx, cy)
     const tx = new T.Vector3(0, 1, 0).cross(n0).normalize(),
       ty = new T.Vector3().crossVectors(n0, tx).normalize()
@@ -596,14 +609,14 @@ function buildSuit(b: Builder, pal: MascotPalette) {
           .addScaledVector(tx, Math.cos(a) * rho * R)
           .addScaledVector(ty, Math.sin(a) * rho * R)
         const s = onBody(q.x, q.y)
-        const lift = 0.0015 + 0.0055 * (1 - rho * rho)
+        const lift = 0.002 + 0.012 * Math.sqrt(Math.max(0, 1 - rho * rho)) // bulging eyeball
         const p = s.p.addScaledVector(s.n, lift - (rho > 0.97 ? 0.003 : 0))
         const col =
-          rho > 0.86
+          rho > 0.92
             ? C(pal.irisRim)
-            : rho < 0.44
+            : rho < 0.52
               ? C(pal.pupil)
-              : mix(C(pal.iris), C(pal.irisRim), smooth(0.6, 0.88, rho) * 0.55)
+              : mix(C(pal.iris).multiplyScalar(1.12), C(pal.iris), smooth(0.6, 0.86, rho))
         ring.push(b.vert(p, col, {head: 1}, 1, 0, R_EYE))
       }
       rings.push(ring)
@@ -621,33 +634,6 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         }
       }
     }
-    // catch-light
-    const hq = centre
-      .clone()
-      .addScaledVector(tx, -0.011 * side)
-      .addScaledVector(ty, 0.012)
-    const hs = onBody(hq.x, hq.y)
-    const hc = hs.p.addScaledVector(hs.n, 0.0072)
-    const white = new T.Color('#fbfbf4')
-    const ring: number[] = []
-    const c0 = b.vert(hc, white, {head: 1}, 1, 0, R_EYE)
-    for (let j = 0; j < 12; j++) {
-      const a = (j / 12) * Math.PI * 2
-      ring.push(
-        b.vert(
-          hc
-            .clone()
-            .addScaledVector(tx, Math.cos(a) * 0.0068)
-            .addScaledVector(ty, Math.sin(a) * 0.0058),
-          white,
-          {head: 1},
-          1,
-          0,
-          R_EYE,
-        ),
-      )
-    }
-    for (let j = 0; j < 12; j++) b.tri(c0, ring[j], ring[(j + 1) % 12])
   }
 
   // Smile: a thin pressed line, half-sunk into the face, curling up at the corners.
@@ -655,8 +641,8 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     const pts: T.Vector3[] = []
     for (let i = 0; i <= 28; i++) {
       const u = -1 + (2 * i) / 28
-      const x = u * 0.062,
-        y = 1.574 + 0.016 * u * u * u * u + 0.006 * u * u
+      const x = u * 0.07,
+        y = 1.572 + 0.006 * u * u + 0.005 * u * u * u * u
       const s = onBody(x, y)
       pts.push(s.p.addScaledVector(s.n, 0.0008))
     }
@@ -678,7 +664,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
 function suitMaterial(pal: MascotPalette) {
   const mat = new T.MeshStandardMaterial({vertexColors: true, roughness: 0.85, metalness: 0})
   const uniforms = {uBelly: {value: new T.Color(pal.belly)}}
-  mat.customProgramCacheKey = () => 'mascot-suit-v2'
+  mat.customProgramCacheKey = () => 'mascot-suit-v4'
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, characterLight, uniforms)
     shader.vertexShader =
@@ -692,10 +678,10 @@ function suitMaterial(pal: MascotPalette) {
           '#include <color_fragment>',
           /* glsl */ `#include <color_fragment>
         float msAO = 1.0;
-        if (vSuit.z < 0.5) {
+        if (vSuit.z < 0.1) {
           vec3 p = vCanon;
           // cream belly: one piece with the body, its edge blends over ~2 cm (no seam, no stitching)
-          vec2 bq = abs(vec2(p.x / 0.355, (p.y - 1.0) / 0.25));
+          vec2 bq = abs(vec2(p.x / 0.36, (p.y - 1.025) / 0.248));
           float e = pow(pow(bq.x, 2.6) + pow(bq.y, 2.6), 1.0 / 2.6);
           float front = smoothstep(0.0, 0.1, p.z + 0.03);
           diffuseColor.rgb = mix(diffuseColor.rgb, uBelly, (1.0 - smoothstep(0.95, 1.02, e)) * front);

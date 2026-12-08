@@ -214,7 +214,7 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'hat_night_visor', slot: 'hat', name: '夜航全覆光镜盔', tier: 3, price: 320, colorHex: '#151920', accentHex: '#20d6c1', description: '流线型防风全盔配青色镜片'},
 
   // IDOK-1216 full-body mascot costume (walk/mascot-suit.ts): worn as the top, it covers the whole figure.
-  {id: 'top_naiwa_suit', slot: 'top', name: '奶娃玩偶服', tier: 3, price: 880, colorHex: '#f4c21f', accentHex: '#f2e4c6', description: '一体式毛绒连身玩偶服：明黄圆滚身体、奶白肚兜绣线、绿眼睛与小微笑，褐色手套脚蹼，背后隐形拉链', costume: true, style: 'street'},
+  {id: 'top_naiwa_suit', slot: 'top', name: '奶蛙玩偶服', tier: 3, price: 880, colorHex: '#fdcd2e', accentHex: '#f2e4c6', description: '一穿就变成奶蛙：明黄圆滚滚的胖身体、奶白大肚子、鼓鼓的绿眼睛和小微笑，褐色小手和三趾大脚', costume: true, style: 'street'},
 
   // Traffic volunteer / persuasion duty kit (compliant public-web civic guidance design)
   {id: 'top_traffic_volunteer', slot: 'top', name: '文明劝导反光背心', tier: 0, price: 0, colorHex: '#e2f524', accentHex: '#eef4f8', description: '荧光黄高反光交通劝导背心，含双银反光条与志愿袖标（原创合规志愿样式）', defaultOwned: true},
@@ -579,10 +579,10 @@ export const OUTFIT_PRESETS: readonly OutfitPresetDef[] = [
   },
   {
     id: 'outfit_naiwa_suit',
-    name: '奶娃玩偶服',
+    name: '奶蛙玩偶服',
     tier: 3,
     price: 880,
-    summary: '一体式明黄毛绒玩偶服，穿上就是圆滚滚的奶娃，走跑骑车动作照常。',
+    summary: '穿上就是圆滚滚的奶蛙，走、跑、骑车动作照常。',
     tag: 'T3 · 玩偶',
     items: {
       top: 'top_naiwa_suit',
