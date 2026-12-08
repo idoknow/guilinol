@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：机动车按交规驾驶的唯一实现（路线、跟车、换道、掉头、信号响应、让行、人行横道、临时停车、绕行、死锁处理）
-> 代码入口：`lib/traffic-core/network.mjs`、`lib/traffic-core/vehicles.mjs`、`lib/traffic-core/bypass.mjs`、`web/src/traffic/core-cars.ts`、`web/src/traffic/car-lights.ts`、`scripts/verify-core-cars.mjs`、`lib/traffic-core/vehicles.d.mts`、`scripts/test-traffic-rules.mjs`、`scripts/sim-traffic-world.mjs`
+> 代码入口：`lib/traffic-core/network.mjs`、`lib/traffic-core/vehicles.mjs`、`lib/traffic-core/pose.mjs`、`lib/traffic-core/axles.mjs`、`lib/traffic-core/bypass.mjs`、`web/src/traffic/core-cars.ts`、`web/src/traffic/car-lights.ts`、`scripts/verify-core-cars.mjs`、`lib/traffic-core/vehicles.d.mts`、`scripts/test-traffic-rules.mjs`、`scripts/sim-traffic-world.mjs`
 > 最后核对：2026-12-09
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 3 节为准（IDOK-1159 / IDOK-1162）。车辆核心是纯 JS 模块：不依赖 three.js、DOM、安静区或十字街，输入路网和信号灯，输出车辆状态。浏览器、rt 服务器、node 测试跑同一个文件。信号求值见 [红绿灯](traffic-signals.md)。
@@ -21,7 +21,7 @@ const sim = createVehicleSim(net, {
   visible: (x, z) => …,                                       // 任一玩家能看到这个点
   seed: 1,
 })
-const car = sim.spawn({lane: 1234, s: 20})                     // 车头距车道起点 20 m
+const car = sim.spawn({lane: 1234, s: 20})                     // 车头距车道起点 20 m；可选 length/width/axles
 sim.step(1 / 20, {time: worldSec, peds: [{x, z, vx, vz}], obstacles: [{x, z, r}]}) // obstacles：玩家、公交、两轮车
 for (const v of sim.vehicles) render(v.x, v.y, v.z, v.yaw, v.indicator, v.brake)
 for (const e of sim.drainEvents()) log(e)                     // deadlock / violation
@@ -31,7 +31,7 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 
 | 命令                                                                     | 作用                                                                          |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `npm run test:traffic-rules`                                             | 小路网场景测试（21 个场景，纯 node，约 2 s）                                  |
+| `npm run test:traffic-rules`                                             | 小路网场景测试（纯 node，约 2 s）                                             |
 | `npm run sim:traffic-world -- public/world --minutes 10 --vehicles 1000` | 完整世界跑城市车流，输出违规、视野内穿模/淡出、死锁兜底、每 tick 耗时（JSON） |
 
 ## 设计与接口
@@ -79,13 +79,31 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 2. **借道绕行**：哪边要偏的距离小走哪边，偏出 `车宽/2 + 挡路宽/2 + 0.5 m`。左边：单车道最多 4.2 m（借对向），左侧有同向车道时最多 5.6 m；右边：右侧有同向车道时最多 4.2 m，靠路沿的车道最多贴边 1.3 m。斜停的车按车身在本车道横向上的实际投影算挡路宽（`sideHalf`）。用 1.6 s 偏出、以 ≤ 5 m/s 开过去、车尾过挡路车头 3 m 后 1.6 s 回到车道中心；偏出时朝偏出的一侧打灯、回来时打另一侧。只在下列都满足时才开始：整个过程在下一条停止线前 5 m 以内完成；途中没有人行横道；挡路车前方到回车点之间本车道没车；左侧通道内没有车，对向来车按 `来车速度 × 预计用时 + 15 m` 留足距离。偏出途中、还没到挡路车旁时通道里出现车就回到原车道等着。前面是一串都在等绕的车时只换道，不借道。
 3. 借道中的车每 tick 作为障碍物（`swervers`）给所有车：对向和后面的车会停让；它自己的跟车、障碍物判断按横向偏移算，被绕的车/障碍物不再挡它。车的位姿（`x`/`z`）已含偏移，rt 下发和浏览器画车不用改。
 
+### 转弯：自行车模型（`pose.mjs`、`axles.mjs`）
+
+车身位姿按运动学自行车模型算，不是「车身中心放在车道线上、朝向取车道切线」（那样车绕中心原地转，车尾往弯外甩）：
+
+- 车是相距一个轴距的前后两根轴。**后轴被前轴拖着走**：每步沿自己指向前轴的方向挪，保持轴距不变（曳物线），后轮从不横滑。朝向 = 后轴 → 前轴，下发的 `x`/`z` 是车身中心。转弯时车头先转，后轴走在前轴弧线的内侧（约 R − √(R² − W²)）。
+- 前轴走哪条线由 `follow`（0…1）定：0 = 前轴压车道线，后轴切内侧；1 = 「大弯」，前轴放在后轴所在线点沿切线往前一个轴距处，后轴就正好沿车道线走、车头往外摆，长车车尾不扫路口内侧路沿。两者按 `follow` 线性混合；前轴离线最多 3 m（`MAX_SWING`，防线路数据里的尖角把车头甩出去）。切线用后轴线点前后各 3 m 的弦（`TANGENT_SPAN`），折线拐点不跳。
+- 轴距、前悬按车长（`axleSpec(length)`，`spawn({axles})` 可改）：
+
+| 车 | 轴距 | 前悬 | `follow` | 十字路口直角转弯（小路网，转弯半径约 7 m） |
+| --- | --- | --- | --- | --- |
+| 小汽车、出租车（< 8 m，4.6 m 车长） | 车长 × 0.6（2.76 m） | 车长 × 0.19（0.87 m） | 0.3 | 后轴在前轴轨迹内侧 0.5–0.7 m（掉头 1.7 m），车身不出车道 |
+| 公交（≥ 8 m，12 m 车长） | 车长 × 0.47（5.64 m） | 车长 × 0.27（3.24 m） | 1 | 后轴在前轴轨迹内侧 1.9–2.3 m，车身内侧离车道线 ≤ 1.46 m（路沿在 1.5 m）；起步转弯时车尾外摆 ≤ 0.5 m |
+
+- 换道、绕行、靠边的横向偏移（都在直车道上）整车平移，不让车身打横；换道落到相邻车道的那一刻（`edge` 换成相邻车道、`lateral` 反向跳一个车道宽），两根轴跟着车道线一起挪。
+- 状态：`fx`/`fz`、`rx`/`rz` 存在车上。前轴一步挪了 15 m 以上（生成、被挪位）就把后轴重新放到前轴后方一个轴距。车完全没动（同一边、同一 `s` 和偏移）不重算；在直车道上不回看，省掉三次取点。
+- 客户端不另算：rt 照常下发 `x`/`z`/`yaw`，`rt-cars.ts` 只插值。公交在客户端沿线路折线画（下发的是弧长 `s`），`BusRoutePolyline.samplePose` 用同一个 `axles.mjs`（`follow` 1、车模轴距 4.98 m）沿线路折线（含港湾停靠的偏移）按 64 m 一块按需烘焙前后轴轨迹（每块从前面 30 m 开始拖，接缝 < 1 cm；一块约 0.1 ms），位姿只由 `s` 决定，见 [服务车辆](traffic-services.md)。
+
 ### 输出
 
 每辆车（`sim.vehicles`，同一对象每 tick 原地更新）：
 
 | 字段                             | 含义                                                                                                                                         |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `x`、`y`、`z`、`yaw`、`hx`、`hz` | 车身中心；`y` 按车道 `heights` 插值（没有为 `null`）；`yaw = atan2(hz, hx)`，x 东 z 南                                                       |
+| `x`、`y`、`z`、`yaw`、`hx`、`hz` | 车身中心；朝向是后轴指向前轴（见下「转弯：自行车模型」）；`y` 按车道 `heights` 插值（没有为 `null`）；`yaw = atan2(hz, hx)`，x 东 z 南 |
+| `fx`、`fz`、`rx`、`rz`           | 前轴、后轴中心（不含换道/绕行的横向偏移）                                                                                                    |
 | `v`、`a`                         | 速度 m/s、加速度 m/s²                                                                                                                        |
 | `edge`、`s`、`lateral`           | 所在车道或连接、车头位置、换道中的横向偏移（m，向右为正）                                                                                    |
 | `indicator`                      | `none` / `left` / `right` / `hazard`：转弯前 60 m 起打灯，换道打灯，临时停靠双闪                                                             |
@@ -146,6 +164,6 @@ npm run sim:traffic-world -- public/world --minutes 10 --vehicles 1000
 npm run verify:core-cars
 ```
 
-`test:traffic-rules` 覆盖：红灯停线；黄灯可停则停、不可停则过；红灯右转让放行车和行人；左转让对向直行；对向右转让左转；无信号同级让右方；支路让主路；横道有行人必停；下游满不进路口；提前换道到左转车道且先打灯 ≥ 1.5 s；允许处掉头；横道上不掉头；死路掉头；第 63 条临时停车；转弯 ≤ 30 km/h；起步波；车道上有障碍（玩家）先停 ≥ 2.5 s 再借道绕过、净距 > 0.2 m、回到车道；对向有来车时不借道；两车道前车被拦停时后车从静止换道绕过；玩家的车斜着压线、两条道都挡一部分时公交不来回换道，从空的一侧绕过；红灯排队不绕。
+`test:traffic-rules` 覆盖：红灯停线；黄灯可停则停、不可停则过；红灯右转让放行车和行人；左转让对向直行；对向右转让左转；无信号同级让右方；支路让主路；横道有行人必停；下游满不进路口；提前换道到左转车道且先打灯 ≥ 1.5 s；允许处掉头；横道上不掉头；死路掉头；第 63 条临时停车；转弯 ≤ 30 km/h；起步波；车道上有障碍（玩家）先停 ≥ 2.5 s 再借道绕过、净距 > 0.2 m、回到车道；对向有来车时不借道；两车道前车被拦停时后车从静止换道绕过；玩家的车斜着压线、两条道都挡一部分时公交不来回换道，从空的一侧绕过；红灯排队不绕。；转弯时后轴走前轴轨迹内侧（小汽车右转/左转/掉头、公交右转/左转），公交车身不越过车道内侧边线、朝向连续；换道时车身不打横
 
 `sim:traffic-world` 退出码非 0 表示有违规（闯红灯、越停止线、横道未让行）或视野内穿模/移除。

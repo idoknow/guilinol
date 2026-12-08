@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：公交、出租车、执勤车流在通用车辆核心上的扩展：固定线路、站点停靠与出站、公交专用道、线路匹配
-> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`
+> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`web/src/bus/polyline.ts`、`web/src/bus/axle-pose.test.mjs`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`
 > 最后核对：2026-12-09
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 5 节为准（IDOK-1159 / IDOK-1165）。服务车辆不再各写一套行驶逻辑：跟车、信号、让行、换道都用[通用车辆核心](traffic-vehicles.md)，这里只记录服务车辆在核心上加的部分。
@@ -23,7 +23,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 - 核心车队看门狗：前面没有路（小路网的断头、数据缺口）停了 45 s 以上、车上没人、附近没人看着时回到时刻表位置（`stats.watchdog`）。
 - 都不传：旧的折线车队（只看时刻表、信号、前方公交、玩家）。只为 rt 还没加载路网时保留，rt 接入核心后删除（IDOK-1164 / IDOK-1165）。
 
-广播格式不变（线路弧长 `s`，客户端沿线路折线画车），末尾多三个字段：转向灯（0 无、1 左、2 右、3 双闪）、刹车灯（0/1）、绕行时的横向偏移（dm，向右为正，`side`），见 `encodeBus` / `decodeBus`。`follow.ts` 把 `side` 缓动后沿线路法向平移车身；旧客户端忽略多出的字段。
+广播格式不变（线路弧长 `s`，客户端沿线路折线画车；车身位姿用 `polyline.samplePose`，和核心同一个自行车模型：后轴沿线路、转弯时车头外摆，见 [通用车辆核心](traffic-vehicles.md)「转弯：自行车模型」），末尾多三个字段：转向灯（0 无、1 左、2 右、3 双闪）、刹车灯（0/1）、绕行时的横向偏移（dm，向右为正，`side`），见 `encodeBus` / `decodeBus`。`follow.ts` 把 `side` 缓动后沿线路法向平移车身；旧客户端忽略多出的字段。
 
 ## 设计与接口
 
@@ -86,10 +86,11 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 
 ```sh
 npm run test:traffic-services
+node --import tsx --test web/src/bus/axle-pose.test.mjs   # 也在 npm run test:unit 里
 npm run sim:bus-fleet -- public/world --minutes 20 --vehicles 600
 npm run sim:bus-fleet -- public/world --minutes 20 --legacy
 ```
 
-`test:traffic-services` 覆盖：公交等红灯；公交进站换到最右车道、打右灯 ≥ 1.5 s、靠边停在站点；出站先打左灯 ≥ 1.5 s、后车来不及停时等它；停在公交后面的社会车不超车、保持距离、公交先走；单车道公交停站时后车借道绕过（并排净距 > 0.3 m）；进同一个站的后一辆公交排队不绕；公交只按固定线路走；出租车接客不在路口和人行横道 30 m 内停靠。
+`test:traffic-services` 覆盖：公交等红灯；公交进站换到最右车道、打右灯 ≥ 1.5 s、靠边停在站点；出站先打左灯 ≥ 1.5 s、后车来不及停时等它；停在公交后面的社会车不超车、保持距离、公交先走；单车道公交停站时后车借道绕过（并排净距 > 0.3 m）；进同一个站的后一辆公交排队不绕；公交只按固定线路走；出租车接客不在路口和人行横道 30 m 内停靠。`axle-pose.test.mjs`：客户端公交转弯时后轴沿线路（偏离 < 0.35 m）、车头外摆 > 1 m、朝向连续；直路上位姿就是线路本身。
 
 `sim:bus-fleet` 输出各线路匹配覆盖率、准点率（|晚点| ≤ 60 s / 120 s 的占比）、停站数、漏站数、非等灯原因的最长停滞、公交与社会车辆重叠次数、违规计数（JSON 加 `--json`）。

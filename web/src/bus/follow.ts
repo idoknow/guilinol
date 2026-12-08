@@ -128,7 +128,8 @@ export function followAuthority(
   const moved = poly.forwardDist(prevS, agent.s)
   const travelled = moved > poly.totalLength / 2 ? 0 : moved
   agent.wheelSpin = (agent.wheelSpin + travelled / 0.48) % (Math.PI * 2)
-  poly.sample(agent.s, agent.pose)
+  // 车身位姿：和服务端核心同一个自行车模型（后轴沿线路、车头外摆），只由 s 决定
+  poly.samplePose(agent.s, agent.pose)
   // 核心公交绕开停着不走的车或挡路的玩家时偏出车道（lib/traffic-core/bypass.mjs）：沿线路法向平移。
   const side = (agent.side ?? 0) + ((a.side ?? 0) - (agent.side ?? 0)) * Math.min(1, dt * 3)
   agent.side = Math.abs(side) < 0.01 && !a.side ? 0 : side
