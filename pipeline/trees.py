@@ -1681,7 +1681,7 @@ def runtime_species_specs() -> list[dict]:
 def write_specs_json(out_path: Path = OUT_JSON) -> list[dict]:
     specs = runtime_species_specs()
     payload = {'version': 2, 'species': specs}
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     return specs
 
 

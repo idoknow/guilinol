@@ -25,7 +25,7 @@ def tile_rails(world, tile):
 
 
 def check(world, design, ways=None):
-    manifest = json.loads((world / "manifest.json").read_text())
+    manifest = json.loads((world / "manifest.json").read_text(encoding='utf-8'))
     ties = {int(key): sorted(pair) for key, pair in design["railTies"].items()}
     if ways is None:
         ways = load_tracks(ties)
@@ -115,13 +115,13 @@ if __name__ == "__main__":
             first_section / "01-hengliu.json",
             *sorted((pipeline / "rail-sections").glob("*.json")),
         ]
-        designs = {path.stem: json.loads(path.read_text()) for path in paths}
+        designs = {path.stem: json.loads(path.read_text(encoding='utf-8')) for path in paths}
         # A station yard survey includes unchanged tracks between the fitted alignments.
         # Baking checks the construction profiles; report the full specified domain here.
         for name in designs:
             survey = first_section / (name + ".json")
             if survey.is_file():
-                designs[name] = json.loads(survey.read_text())
+                designs[name] = json.loads(survey.read_text(encoding='utf-8'))
         ways = load_tracks({int(wid) for design in designs.values() for wid in design["railTies"]})
         reports = {}
         for name, design in designs.items():
@@ -130,7 +130,7 @@ if __name__ == "__main__":
         print(json.dumps(reports, indent=2))
         raise SystemExit(0 if reports and all(row["passed"] for row in reports.values()) else 1)
 
-    design = json.loads(args.design.read_text())
+    design = json.loads(args.design.read_text(encoding='utf-8'))
     report = check(args.world, design)
     print(json.dumps(report, indent=2))
     raise SystemExit(0 if passes(report, design) else 1)

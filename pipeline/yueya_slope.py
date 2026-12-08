@@ -238,7 +238,7 @@ def apply(world, fix):
     """Fix step for fixes/yueya-slope.json (see pipeline/fixes.py)."""
     world = Path(world)
     path = world/'manifest.json'
-    manifest = json.loads(path.read_text())
+    manifest = json.loads(path.read_text(encoding='utf-8'))
     lines = []
     for place in fix['places']:
         params = {**fix.get('params', {}), **place.get('params', {})}
@@ -249,8 +249,8 @@ def apply(world, fix):
         lines.append(f'{place["id"]}: vertices {peaks}, {trees} slope trees ({crossed} across a tile edge), {cells} terrain cells')
     old = f'"file":"{manifest["peaks"]["file"]}","bytes":{manifest["peaks"]["bytes"]}'
     new = f'"file":"{manifest["peaks"]["file"]}","bytes":{(world/manifest["peaks"]["file"]).stat().st_size}'
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     if text.count(old) != 1:
         raise ValueError('Cannot locate the peaks entry in the manifest')
-    path.write_text(text.replace(old, new))
+    path.write_text(text.replace(old, new), encoding='utf-8', newline='')
     return '; '.join(lines)

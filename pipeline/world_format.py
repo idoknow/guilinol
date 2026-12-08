@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-FORMAT = json.loads((Path(__file__).resolve().parent.parent / 'lib' / 'world-format.json').read_text())
+FORMAT = json.loads((Path(__file__).resolve().parent.parent / 'lib' / 'world-format.json').read_text(encoding='utf-8'))
 CURRENT = int(FORMAT['current'])
 
 
@@ -34,7 +34,7 @@ def main(world: str) -> None:
     if manifest.get('formatVersion') == CURRENT:
         return
     # Same style as the published manifest: compact, UTF-8, one trailing newline.
-    path.write_text(json.dumps(stamp(manifest), ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+    path.write_text(json.dumps(stamp(manifest), ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     print(f'formatVersion={CURRENT}')
 
 

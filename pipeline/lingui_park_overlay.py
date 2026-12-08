@@ -17,7 +17,7 @@ from service_streets import bake_footprints
 
 
 def jinshan_plaza(root):
-    outline = json.loads((root/'pipeline/data/jinshan_plaza.json').read_text())['outline']
+    outline = json.loads((root/'pipeline/data/jinshan_plaza.json').read_text(encoding='utf-8'))['outline']
     return Polygon([ll2xz(lat,lon) for lon,lat in outline])
 
 
@@ -64,7 +64,7 @@ def overlay(base, output):
             bytes=model.stat().st_size, **json.loads(model.with_suffix('.json').read_bytes())))
     bake_footprints(output, manifest, json.loads((root/'pipeline/palette.json').read_bytes()),
                     STRtree([jinshan_plaza(root)]), sidewalk=True)
-    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

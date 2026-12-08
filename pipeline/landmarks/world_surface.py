@@ -99,7 +99,7 @@ class Surface:
     def __init__(self, directory=WORLD, manifest=None):
         self.directory = Path(directory)
         if manifest is None:
-            manifest = json.loads((self.directory / 'manifest.json').read_text())
+            manifest = json.loads((self.directory / 'manifest.json').read_text(encoding='utf-8'))
         self.left, self.top, self.width, self.depth = manifest['extent']
         self.size = manifest['chunkSize']
         self.dev_source = manifest.get('source_world', {}) if 'dev_bbox' in manifest else {}

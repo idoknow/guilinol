@@ -162,7 +162,7 @@ def write_vehicles(output,data,triangles):
     root = Path(__file__).resolve().parents[1]
     spawns = {key: data[key] for key in ('bikes','sharedBikes','bicycles','cars') if key in data}
     filtered = subprocess.run([root/'node_modules/.bin/tsx', root/'scripts/filter-parked.ts'],
-                              input=json.dumps(spawns), capture_output=True, text=True, check=True)
+                              input=json.dumps(spawns), capture_output=True, text=True, check=True, encoding='utf-8')
     data.update(json.loads(filtered.stdout))
     align_jiefang_pickups(data['cars'])
     checked = audit_routes(data['routes'], triangles, select=True)

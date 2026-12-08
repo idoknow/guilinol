@@ -221,12 +221,12 @@ def _update_overview(world, manifest, terrain_updates, underlay_updates):
                     new_bytes = len(blob)
                     if new_bytes != old_bytes:
                         mpath = world / 'manifest.json'
-                        text = mpath.read_text()
+                        text = mpath.read_text(encoding='utf-8')
                         old = f'"file":"{packed_meta["file"]}","bytes":{old_bytes}'
                         new = f'"file":"{packed_meta["file"]}","bytes":{new_bytes}'
                         if text.count(old) != 1:
                             raise ValueError(f'Cannot locate {packed_meta["file"]} in manifest.json')
-                        mpath.write_text(text.replace(old, new))
+                        mpath.write_text(text.replace(old, new), encoding='utf-8', newline='')
                         packed_meta['bytes'] = new_bytes
     return heights_changed or underlay_changed
 
@@ -258,6 +258,7 @@ def grade_place(world, manifest, place, crs, base_params):
             building_tiles[(cx, cz)] = _Tile(world, chunk)
 
     if not tiles:
+        print(f'{place["id"]}: skipped (not in pack)')
         return dict(tiles=0, cells=0, trees=0, grass=0, maxRise=0.0, overview=False)
 
     left = min(x for x, _ in tiles)
@@ -412,7 +413,7 @@ def grade_place(world, manifest, place, crs, base_params):
 def apply(world, fix):
     """Fix step for fixes/road-depressions.json (see pipeline/fixes.py)."""
     world = Path(world)
-    manifest = json.loads((world / 'manifest.json').read_text())
+    manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     crs = fix.get('crs', 'lonlat')
     base_params = fix.get('params', {})
     total_tiles = total_cells = total_trees = total_grass = 0

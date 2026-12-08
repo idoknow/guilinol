@@ -63,6 +63,6 @@ if __name__ == '__main__':
     data = json.loads(gzip.decompress(vehicles.read_bytes()))
     align_jiefang_pickups(data['cars'])
     vehicles.write_bytes(gzip.compress(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode(), mtime=0))
-    index = json.loads(manifest.read_text())
+    index = json.loads(manifest.read_text(encoding='utf-8'))
     index['vehicles']['bytes'] = vehicles.stat().st_size
-    manifest.write_text(json.dumps(index, ensure_ascii=False, separators=(',', ':')))
+    manifest.write_text(json.dumps(index, ensure_ascii=False, separators=(',', ':')), encoding='utf-8', newline='')

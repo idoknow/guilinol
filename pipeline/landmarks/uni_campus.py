@@ -36,7 +36,7 @@ def nearest_swatch(hexcol):
 
 
 def catalog(campus_id):
-    return json.loads((ROOT / 'docs/refs/campus' / campus_id / 'catalog.json').read_text())
+    return json.loads((ROOT / 'docs/refs/campus' / campus_id / 'catalog.json').read_text(encoding='utf-8'))
 
 
 def footprints(sources, campus_id):
@@ -61,7 +61,7 @@ def footprints(sources, campus_id):
         key = f"way/{e['id']}" if e['type'] == 'way' else None
         if key in want and 'geometry' in e and len(e['geometry']) >= 4:
             out[key] = (Polygon([ll2xz(q['lat'], q['lon']) for q in e['geometry']]), e.get('tags', {}))
-    with open(Path(RAW) / 'overture_buildings.csv') as f:
+    with open(Path(RAW) / 'overture_buildings.csv', encoding='utf-8') as f:
         for r in csv.DictReader(f, delimiter='\t'):
             if r['id'] in want:
                 p = wkt.loads(r['wkt'])   # may be a MultiPolygon (twin blocks under one id)

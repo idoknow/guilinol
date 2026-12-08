@@ -65,7 +65,7 @@ def overlay(base, output):
     forecourt = Polygon([(365,1437),(511,1429),(511,1448),(365,1448)])
     bake_footprints(output, manifest, json.loads((root/'pipeline/palette.json').read_bytes()),
                     STRtree([forecourt]), sidewalk=True)
-    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')
 
 
 if __name__=='__main__':

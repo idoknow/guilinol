@@ -13,12 +13,14 @@ import {execFileSync} from 'node:child_process'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 
 export const LARGE_FILE_LINES = 1500
 const EXT = /\.(?:[cm]?js|[cm]?ts)$/
 const SKIP = /^(?:node_modules|dist|public|third_party|captures|private)\//
 
-const root = resolve(dirname(new URL(import.meta.url).pathname), '..')
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const biome = join(root, 'node_modules', '@biomejs', 'biome', 'bin', 'biome')
 const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', maxBuffer: 256 << 20})
 
 function parseArgs(argv) {
@@ -69,10 +71,9 @@ function biomeReport(dir, files) {
   config.vcs = {enabled: false}
   delete config.files
   writeFileSync(join(dir, 'biome.json'), JSON.stringify(config))
-  const bin = join(root, 'node_modules', '.bin', 'biome')
   let stdout
   try {
-    stdout = execFileSync(bin, ['check', '--reporter=json', '--max-diagnostics=none', ...files], {
+    stdout = execFileSync(process.execPath, [biome, 'check', '--reporter=json', '--max-diagnostics=none', ...files], {
       cwd: dir,
       encoding: 'utf8',
       maxBuffer: 256 << 20,
@@ -85,7 +86,7 @@ function biomeReport(dir, files) {
   const report = new Map(files.map(f => [f, {format: true, lint: new Map(), messages: []}]))
   for (const d of JSON.parse(stdout).diagnostics) {
     const file = typeof d.location?.path === 'string' ? d.location.path : d.location?.path?.file
-    const entry = report.get(file)
+    const entry = report.get(file?.replace(/\\/g, '/'))
     if (!entry) continue
     if (d.category === 'format') entry.format = false
     else if (d.category?.startsWith('lint/')) {
@@ -171,8 +172,8 @@ function main() {
   return 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
-  if (!existsSync(join(root, 'node_modules', '.bin', 'biome'))) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!existsSync(biome)) {
     console.error('check-style: 找不到 Biome，先运行 npm ci')
     process.exit(2)
   }

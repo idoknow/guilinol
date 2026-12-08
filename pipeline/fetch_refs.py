@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UA = {'User-Agent': 'guilinol-reference-research/0.1'}
 
-landmarks = json.loads((ROOT/'pipeline/landmark-refs.json').read_text())
+landmarks = json.loads((ROOT/'pipeline/landmark-refs.json').read_text(encoding='utf-8'))
 wanted = set(sys.argv[1:])
 for landmark in landmarks:
     if wanted and landmark['id'] not in wanted:
@@ -31,5 +31,5 @@ for landmark in landmarks:
                 print('retry', ref['title'], error)
                 time.sleep(10*(attempt+1))
         time.sleep(1.5)
-    (folder/'index.json').write_text(json.dumps(landmark['refs'], ensure_ascii=False, indent=1))
+    (folder/'index.json').write_text(json.dumps(landmark['refs'], ensure_ascii=False, indent=1), encoding='utf-8', newline='')
     print(landmark['id'], len(landmark['refs']), 'refs →', folder.relative_to(ROOT))

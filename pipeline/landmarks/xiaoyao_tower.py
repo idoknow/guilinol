@@ -483,7 +483,7 @@ def generate(name='xiaoyao_tower', build=tower, folder='E', lift=None, colors=No
     from c_kit import landmark_surface
     from native_paving import NativePaving
     config=Path(__file__).resolve().parents[1]/'seam-surfaces.json'
-    street_roles=json.loads(config.read_text())['surfaces'].get(name,{})
+    street_roles=json.loads(config.read_text(encoding='utf-8'))['surfaces'].get(name,{})
     pavement=None
     if street_roles:
         frame=landmark_surface(name)

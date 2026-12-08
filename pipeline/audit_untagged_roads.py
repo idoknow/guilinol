@@ -137,7 +137,7 @@ if __name__ == '__main__':
     parser.add_argument('--sheet', type=Path)
     args = parser.parse_args()
     report = audit(args.world)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8', newline='')
     if args.sheet:
         sheet(args.world, report['worst'], args.sheet)
     print(json.dumps({k: v for k, v in report.items() if k != 'worst'}))

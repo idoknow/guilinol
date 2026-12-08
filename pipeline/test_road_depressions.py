@@ -86,7 +86,7 @@ def _synthetic_world(with_underlay=True, with_wet=False):
         },
         'chunks': [c0, c1],
     }
-    (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+    (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     return folder
 
 
@@ -269,10 +269,10 @@ class RoadDepressionsTest(unittest.TestCase):
         ov.tofile(world / 'underlay.i16')
         packed = gzip.compress(ov.tobytes(), mtime=0)
         (world / 'underlay-packed.bin').write_bytes(packed)
-        manifest = json.loads((world / 'manifest.json').read_text())
+        manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
         manifest['chunks'][0]['bytes'] = len(gz0)
         manifest['overview']['packedUnderlay']['bytes'] = len(packed)
-        (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+        (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
 
         fix = {
             'fix': 'road-depressions',
@@ -297,7 +297,7 @@ class RoadDepressionsTest(unittest.TestCase):
             ],
         }
         road_depressions.apply(world, fix)
-        updated = json.loads((world / 'manifest.json').read_text())
+        updated = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
         actual_bytes = (world / 'underlay-packed.bin').stat().st_size
         self.assertEqual(updated['overview']['packedUnderlay']['bytes'], actual_bytes)
         ov_after = np.fromfile(world / 'overview.i16', '<i2').reshape(9, 17)

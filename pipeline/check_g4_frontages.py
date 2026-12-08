@@ -39,9 +39,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     current = snapshot()
     if args.record:
-        args.record.write_text(json.dumps(current, indent=2) + '\n')
+        args.record.write_text(json.dumps(current, indent=2) + '\n', encoding='utf-8', newline='')
     else:
-        expected = json.loads(args.compare.read_text())
+        expected = json.loads(args.compare.read_text(encoding='utf-8'))
         if expected != current:
             changed = sorted(key for key in expected.keys() | current.keys() if expected.get(key) != current.get(key))
             raise SystemExit(f'Building footprints changed: {changed}')

@@ -64,7 +64,7 @@ def _node():
     node = shutil.which('node')
     if not node:
         raise SystemExit('street-worker fixes need Node >= 22.6 on PATH')
-    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True).split('.')[:2])
+    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True, encoding='utf-8').split('.')[:2])
     if (major, minor) < (22, 6):
         raise SystemExit(f'street-worker fixes need Node >= 22.6, found {major}.{minor}')
     return node
@@ -76,7 +76,7 @@ def run(stage, tiles, baked, extra=None):
     payload = ''.join(json.dumps({'tile': name, 'origin': _origin(name), 'streets': streets, 'baked': baked,
                                   **extra.get(name, {})}, separators=(',', ':')) + '\n'
                       for name, streets in tiles.items())
-    out = subprocess.run([_node(), str(RUNNER), stage], input=payload, capture_output=True, text=True, check=False)
+    out = subprocess.run([_node(), str(RUNNER), stage], input=payload, capture_output=True, text=True, check=False, encoding='utf-8')
     if out.returncode:
         raise SystemExit(f'street_repair.mjs failed:\n{out.stderr[-2000:]}')
     results = [json.loads(line) for line in out.stdout.splitlines() if line]
@@ -194,7 +194,7 @@ TREE_STAGES = {'side-road-mouths', 'verge-pinches', 'outer-osmanthus'}
 def apply(world, fix):
     stage, guard, merge = STAGES[fix['fix']]
     world = Path(world)
-    baked = json.loads((world/'manifest.json').read_text()).get('bakedFixes', [])
+    baked = json.loads((world/'manifest.json').read_text(encoding='utf-8')).get('bakedFixes', [])
     files = sorted(world.glob('*.glc'))
     tiles, read, extra, records = {}, {}, {}, {}
     for path in files:

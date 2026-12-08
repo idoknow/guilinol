@@ -59,5 +59,5 @@ def load_osm(model=None):
         if not model.isidentifier():
             raise ValueError('Expected a model identifier')
         snapshot = os.path.join(os.path.dirname(__file__), 'data', 'landmarks', model + '.json')
-    with open(snapshot) as source:
+    with open(snapshot, encoding='utf-8') as source:
         return json.load(source)['elements']

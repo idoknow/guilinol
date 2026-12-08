@@ -88,7 +88,7 @@ class LiangjiangSnapshot(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             target=Path(tmp)
             result=write_markings(target,self.bounds,lambda east,south:165.)
-            yellow=json.loads((target/result['file']).read_text())['marking_yellow']
+            yellow=json.loads((target/result['file']).read_text(encoding='utf-8'))['marking_yellow']
         faces=shapely.polygons(np.asarray(yellow).reshape(-1,3,3)[:,:,[0,2]])
         strip=sources['runway'][0][1].buffer(22.5,cap_style='flat')
         self.assertGreater(len(faces),0)

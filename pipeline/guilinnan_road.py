@@ -375,4 +375,4 @@ def bake(world, manifest):
             if len(keep) != len(stalls):
                 write_gz(path, keep)
                 index[name] = len(keep)
-        index_path.write_text(json.dumps(index, separators=(",", ":")))
+        index_path.write_text(json.dumps(index, separators=(",", ":")), encoding='utf-8', newline='')

@@ -39,7 +39,7 @@ def tile_key(key):
 
 def fix_file(hidden):
     """pipeline/fixes/legacy-hidden.json for the `hidden` table (landmark -> "x,z" -> [index, seed])."""
-    landmarks = {entry['id']: entry for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text())}
+    landmarks = {entry['id']: entry for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text(encoding='utf-8'))}
     places = [{
         'id': landmark.replace('_', '-'),
         'issue': 'IDOK-727',
@@ -74,9 +74,9 @@ def additions_outside(known, inner):
     The part seed makes the client ignore these lists once a rebuilt world drops the parts itself.
     """
     from landmarks.world_surface import Surface
-    added = (ROOT / 'web/src/landmark-additions.ts').read_text()
+    added = (ROOT / 'web/src/landmark-additions.ts').read_text(encoding='utf-8')
     world, hidden = Surface(), {}
-    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text()):
+    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text(encoding='utf-8')):
         if entry['id'] in known or isinstance(entry['anchor'], str) or 'replace' not in entry or f"id:'{entry['id']}'" not in added:
             continue
         x, z = ll2xz(entry['anchor'][1], entry['anchor'][0])
@@ -103,7 +103,7 @@ def main():
              if Downtown.depth(origin[0] + CHUNK / 2, origin[1] + CHUNK / 2) >= CHUNK * 1.5}
     names = {(t['x'], t['z']): t['file'] for t in frozen['chunks']}
     footprints = {}
-    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text()):
+    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text(encoding='utf-8')):
         if entry['id'] in known or isinstance(entry['anchor'], str):
             continue
         x, z = ll2xz(entry['anchor'][1], entry['anchor'][0])
@@ -134,8 +134,8 @@ def main():
                     hidden.setdefault(landmark, {}).setdefault(f'{tx},{tz}', []).append([index, part[5]])
                     break
     hidden.update(additions_outside(known, inner))
-    OUTPUT.write_text(json.dumps(hidden, separators=(',', ':')) + '\n')
-    FIX.write_text(json.dumps(fix_file(hidden), ensure_ascii=False, indent=2) + '\n')
+    OUTPUT.write_text(json.dumps(hidden, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
+    FIX.write_text(json.dumps(fix_file(hidden), ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='')
     for landmark, tiles in hidden.items():
         print(landmark, {tile: len(parts) for tile, parts in tiles.items()})
 

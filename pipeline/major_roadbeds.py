@@ -120,4 +120,4 @@ if __name__ == '__main__':
     path=directory/'manifest.json'
     manifest=json.loads(path.read_bytes())
     bake(directory,manifest)
-    path.write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    path.write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')

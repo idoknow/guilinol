@@ -79,5 +79,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     graph = json.loads(gzip.decompress((args.world/'roads/graph.json.gz').read_bytes()))
     report = annotate_widths(args.world, graph, json.loads((args.world/'manifest.json').read_bytes()))
-    args.report.write_text(json.dumps(report,separators=(',',':')))
+    args.report.write_text(json.dumps(report,separators=(',',':')), encoding='utf-8', newline='')
     args.output.write_bytes(gzip.compress(json.dumps(graph,ensure_ascii=False,separators=(',',':')).encode(),mtime=0))

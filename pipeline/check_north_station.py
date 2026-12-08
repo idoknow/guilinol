@@ -48,7 +48,7 @@ def check(directory=None):
     failures = [row for row in rows if row['status']=='fail']
     assert rows and not failures, failures[:3]
     if directory:
-        manifest=json.loads((Path(directory)/'manifest.json').read_text())
+        manifest=json.loads((Path(directory)/'manifest.json').read_text(encoding='utf-8'))
         bores=[item for item in manifest['tunnels'] if item['way'] in BORES]
         assert any(entry['id']==NAME for entry in manifest['landmarks'])
         overlap_m2 = overlap(Path(directory),manifest)

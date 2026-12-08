@@ -118,7 +118,7 @@ def apply(world, fix):
     """Fix step for fixes/peak-removals.json (see pipeline/fixes.py)."""
     world = Path(world)
     manifest_path = world/'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     peaks_meta = manifest['peaks']
     peaks_path = world/peaks_meta['file']
     data = gzip.decompress(peaks_path.read_bytes())
@@ -147,9 +147,9 @@ def apply(world, fix):
         if actual != peaks_meta['bytes']:
             old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
             new_meta = f'"file":"{peaks_meta["file"]}","bytes":{actual}'
-            text = manifest_path.read_text()
+            text = manifest_path.read_text(encoding='utf-8')
             if text.count(old_meta) == 1:
-                manifest_path.write_text(text.replace(old_meta, new_meta))
+                manifest_path.write_text(text.replace(old_meta, new_meta), encoding='utf-8', newline='')
         return '; '.join(notes)
 
     all_tris = np.concatenate(list(removed.values()), axis=0)
@@ -228,7 +228,7 @@ def apply(world, fix):
         _rewrite_peak_files(world, peaks_meta, removed_sectors)
     catalog_path = world/peaks_meta.get('autoCatalog', 'auto-peaks.json')
     if catalog_path.exists():
-        rows = [r for r in json.loads(catalog_path.read_text()) if r['name'] not in removed]
-        catalog_path.write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')) + '\n')
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n')
+        rows = [r for r in json.loads(catalog_path.read_text(encoding='utf-8')) if r['name'] not in removed]
+        catalog_path.write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     return f'{"; ".join(notes)}; {lowered_cells} cells lowered, trees -{trees_removed}, {tiles_written} tiles'

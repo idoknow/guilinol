@@ -173,5 +173,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     report, deletions = audit(args.world, apply=args.apply is not None)
     if args.apply is not None:
-        args.apply.write_text(json.dumps(deletions, separators=(',', ':')))
+        args.apply.write_text(json.dumps(deletions, separators=(',', ':')), encoding='utf-8', newline='')
     print(json.dumps(report, indent=2))

@@ -206,7 +206,7 @@ def main():
              for school in json.loads((ROOT/'pipeline'/catalog).read_bytes())]
     wanted={source for spec in specs if isinstance(spec.get('replace'),list) for source in spec['replace'] if source not in osm}
     wanted.update(source for spec in specs for source in spec.get('auditBuildings',{}) if source not in osm)
-    with (Path(RAW)/'overture_buildings.csv').open() as source_file:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source_file:
         overture={row['id']:affine_transform(from_wkt(row['wkt']),[MLON,0,0,-MLAT,-LON0*MLON,LAT0*MLAT])
                   for row in csv.DictReader(source_file,delimiter='\t') if row['id'] in wanted}
     for spec in specs:
@@ -408,7 +408,7 @@ def main():
         if key=='dongxixiang' and notes=='deferred to IDOK-44':
             row['status']='deferred';continue
         if key=='zhengyang_clock':
-            survey=json.loads((ROOT/'pipeline/data/layout/zhengyang.geojson').read_text())
+            survey=json.loads((ROOT/'pipeline/data/layout/zhengyang.geojson').read_text(encoding='utf-8'))
             lon,lat=next(f['geometry']['coordinates'] for f in survey['features'] if f['id']=='clock-osm')
             reference=Point((lon-LON0)*MLON,(LAT0-lat)*MLAT)
             base=footprint(ROOT/'public'/spec['model'],entry,elevation=1)
@@ -682,7 +682,7 @@ def main():
         row['photos']={str(number):photo_hits(shape,photos[f'IMG_{number}.jpg']) for number in PHOTO_TARGETS.get(group,()) if photos is not None}
         row['status']='pass' if passed and photos_pass(row['photos'],spec.get('photoExifSuspect')) else 'fail'
     text=json.dumps(report,indent=2,ensure_ascii=False)
-    if args.out:args.out.write_text(text+'\n')
+    if args.out:args.out.write_text(text+'\n', encoding='utf-8', newline='')
     print(text)
     if args.strict:
         from audit_grounding import run

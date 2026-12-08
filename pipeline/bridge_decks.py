@@ -35,7 +35,7 @@ def _node():
     node = shutil.which('node')
     if not node:
         raise SystemExit('worker-7-bridge-decks needs Node >= 22.6 on PATH')
-    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True).split('.')[:2])
+    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True, encoding='utf-8').split('.')[:2])
     if (major, minor) < (22, 6):
         raise SystemExit(f'worker-7-bridge-decks needs Node >= 22.6, found {major}.{minor}')
     return node
@@ -48,7 +48,7 @@ def _origin(name):
 
 def apply(world, fix):
     world = Path(world)
-    baked = json.loads((world/'manifest.json').read_text()).get('bakedFixes', [])
+    baked = json.loads((world/'manifest.json').read_text(encoding='utf-8')).get('bakedFixes', [])
     payload, read = [], {}
     for path in sorted(world.glob('*.glc')):
         data, start, size, collision = tile_json.read(path)
@@ -72,7 +72,7 @@ def apply(world, fix):
         read[path.stem] = (path, data, start, size, collision)
     lines = ''.join(json.dumps(p, separators=(',', ':')) + '\n' for p in payload)
     out = subprocess.run([_node(), str(RUNNER), str(world/'manifest.json')], input=lines, capture_output=True,
-                         text=True, check=False)
+                         text=True, check=False, encoding='utf-8')
     if out.returncode:
         raise SystemExit(f'bridge_decks.mjs failed:\n{out.stderr[-2000:]}')
     tiles = triangles = 0

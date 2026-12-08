@@ -63,10 +63,10 @@ def kind_of(tags):
 
 def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexes=None):
     roads, places, longest = [], [], {}
-    schools = {item['osm']:item for item in json.loads(Path(__file__).with_name('schools-g2.json').read_text())}
+    schools = {item['osm']:item for item in json.loads(Path(__file__).with_name('schools-g2.json').read_text(encoding='utf-8'))}
     schools.update({'node/2597936160': {'name':'少年宫（地块待核）'},
                     'node/3170011400': {'name':'回民小学（地块待核）'}})
-    catalog = json.loads(Path(__file__).with_name('schools-g1.json').read_text())
+    catalog = json.loads(Path(__file__).with_name('schools-g1.json').read_text(encoding='utf-8'))
     school_names = {item['osm']:item['name'] for item in catalog}
     school_names.update({'way/253811717':'桂林市奎光学校','node/2597936167':'桂林小学（待核）','node/6342889660':'凌风高中（待核）'})
     school_centers, public_streets = {}, []

@@ -11,7 +11,7 @@ from world_surface import Surface
 
 
 def build(directory):
-    rings = json.loads(Path(__file__).with_name('lingui_expo_plan.json').read_text())
+    rings = json.loads(Path(__file__).with_name('lingui_expo_plan.json').read_text(encoding='utf-8'))
     terrain = Surface()
     anchor = (-15244, 3411)
     datum = terrain.sample(*anchor)[0]

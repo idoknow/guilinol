@@ -78,7 +78,7 @@ SILHOUETTE_STEP = 0.13
 
 
 def profiles():
-    return {p['name']: p for p in json.loads((HERE/'peak-profiles.json').read_text())}
+    return {p['name']: p for p in json.loads((HERE/'peak-profiles.json').read_text(encoding='utf-8'))}
 
 
 def curve_lut(shape):
@@ -314,7 +314,7 @@ def apply(world, fix):
     """Fix step for fixes/peak-reshape.json (see pipeline/fixes.py)."""
     world = Path(world)
     manifest_path = world/'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     meta = manifest['peaks']
     peaks_path = world/meta['file']
     data = bytearray(gzip.decompress(peaks_path.read_bytes()))
@@ -368,7 +368,7 @@ def apply(world, fix):
     packed = gzip.compress(final, compresslevel=6, mtime=0)
     old_meta = f'"file":"{meta["file"]}","bytes":{meta["bytes"]}'
     new_meta = f'"file":"{meta["file"]}","bytes":{len(packed)}'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     if text.count(old_meta) != 1:
         raise ValueError('Cannot locate the peaks entry in the manifest')
 
@@ -402,7 +402,7 @@ def apply(world, fix):
 
     streets = shapely.union_all([t.streets() for t in tiles])
     excluded = streets.buffer(0.45)
-    veg_cfg = json.loads((HERE/'vegetation.json').read_text())
+    veg_cfg = json.loads((HERE/'vegetation.json').read_text(encoding='utf-8'))
     grown = []
     for tris, name in new_tris:
         grown.extend(_hill_trees(tris, peak_seed(cfg[name]), excluded, veg_cfg))
@@ -438,7 +438,7 @@ def apply(world, fix):
 
     _sync_peak_sectors(world, manifest, [info['entry'] for _, _, info in active], final)
     peaks_path.write_bytes(packed)
-    manifest_path.write_text(text.replace(old_meta, new_meta))
+    manifest_path.write_text(text.replace(old_meta, new_meta), encoding='utf-8', newline='')
 
     parts = [f'{pid}({name}): {int(info["mask"].sum())} vertices' for pid, name, info in active]
     return f'{", ".join(parts)}; {int(np.count_nonzero(raised))} cells raised, trees -{removed}/+{added}, {tiles_written} tiles'
@@ -460,7 +460,7 @@ def check(fix):
     from fixes import FixError
 
     cfg = profiles()
-    catalog = {p['name']: p for p in json.loads((HERE/'peaks.json').read_text())}
+    catalog = {p['name']: p for p in json.loads((HERE/'peaks.json').read_text(encoding='utf-8'))}
     for place in fix.get('places', []):
         params = {**fix.get('params', {}), **place.get('params', {})}
         name = params.get('peak')

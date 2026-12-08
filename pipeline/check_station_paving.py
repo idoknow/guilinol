@@ -42,7 +42,7 @@ def compare(reference, candidate, reference_source=None, renderer_source=None):
                  if any(mask.intersects(shapely.box(t["x"], t["z"], t["x"] + size, t["z"] + size))
                         for mask in areas.values())]
         scope = Path(temp) / "station-tiles.json"
-        scope.write_text(json.dumps(tiles))
+        scope.write_text(json.dumps(tiles), encoding='utf-8', newline='')
         first = reference_source or renderer_source
         command.extend([first.resolve() if first else "", scope,
                         renderer_source.resolve() if renderer_source else ""])

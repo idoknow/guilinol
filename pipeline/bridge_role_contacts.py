@@ -64,8 +64,8 @@ def main():
     curb = CurbFaces(world_triangles(entry,'',public,node='lod0_curb_face'))
     _,model_heights = projected_faces(entry,'',public)
     roads,identifiers = road_axes(); rows = []
-    crossings = json.loads(args.report.read_text())['landmarks']['jiefang_bridge']['streetCrossings']
-    with args.frustum.open() as source:
+    crossings = json.loads(args.report.read_text(encoding='utf-8'))['landmarks']['jiefang_bridge']['streetCrossings']
+    with args.frustum.open(encoding='utf-8') as source:
         for record in csv.DictReader(source):
             if record['source']!='streetCrossings' or record['camera'] not in ('bridge-east','bridge-west'): continue
             label,kind,east,south,_,_,flag = crossings[int(record['index'])]
@@ -88,7 +88,7 @@ def main():
                         candidates.append([*np.round(endpoint.coords[0],3),round(elevation,3)])
             rows[-1]['withinTolerance'] = bool(candidates)
             rows[-1]['possibleContacts'] = sorted(set(map(tuple,candidates)))
-    args.out.write_text(json.dumps(rows,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+    args.out.write_text(json.dumps(rows,ensure_ascii=False,indent=2,allow_nan=False)+'\n', encoding='utf-8', newline='')
 
 
 if __name__=='__main__': main()

@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
 > 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-08
 
 本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
 
@@ -73,6 +73,8 @@
 npm run lint                      # 对比 origin/main，检查已提交和未提交的改动文件
 node scripts/check-style.mjs --base <ref> [文件...]   # 指定 base 或文件
 ```
+
+Windows 路径使用 `fileURLToPath` 解析，支持带空格的仓库目录。检查器通过 Node 启动 Biome 的包入口，并统一诊断路径分隔符，确保 Windows 与 CI 比较同一批文件。
 
 CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。被拆分或整体改写的旧文件，拆完顺手 `npm run format -- <文件>`。
 

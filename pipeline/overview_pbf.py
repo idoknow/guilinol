@@ -11,7 +11,7 @@ def extract(pbf, node_file):
     south, west, north, east = BBOX
     local = osmium.IdTracker()
     if node_file:
-        for line in node_file.read_text().splitlines(): local.add_node(int(line))
+        for line in node_file.read_text(encoding='utf-8').splitlines(): local.add_node(int(line))
     else:
         for node in osmium.FileProcessor(pbf, osmium.osm.NODE):
             if south <= node.location.lat <= north and west <= node.location.lon <= east: local.add_node(node.id)

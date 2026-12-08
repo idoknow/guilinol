@@ -161,7 +161,7 @@ def roof_panel(batch, panel, arch, rise, cuts, sill):
 def departure_kerb(center, footprint):
     """Where the F3 departure deck runs under the T2 roof (IDOK-1122), in model metres: the deck plus 1 m, and the
     strips of the mapped roof outline east of it. Only the roof covers them; the terminal body stops at the kerb."""
-    fix = json.loads((Path(__file__).resolve().parents[1]/'fixes/airport-frontage.json').read_text())
+    fix = json.loads((Path(__file__).resolve().parents[1]/'fixes/airport-frontage.json').read_text(encoding='utf-8'))
     place = next(p for p in fix['places'] if p['id'] == 'f3-departure-viaduct')
     deck = LineString(place['geometry']['coordinates']).buffer(place['params']['halfWidth'] + 1.0, cap_style='flat')
     deck = translate(deck, -center.x, -center.y)

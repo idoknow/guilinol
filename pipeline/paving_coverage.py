@@ -197,7 +197,7 @@ def coverage(world, apply=False):
             file.write_bytes(gzip.compress(updated, compresslevel=5, mtime=0))
             tile['bytes'] = file.stat().st_size
     if apply and changes:
-        (world/'manifest.json').write_text(json.dumps(manifest,separators=(',', ':'))+'\n')
+        (world/'manifest.json').write_text(json.dumps(manifest,separators=(',', ':'))+'\n', encoding='utf-8', newline='')
     return dict(areas=areas, gaps=len(worst), tiles=len(changes), worst=sorted(worst,reverse=True)[:20],
                 undeterminedWalk=dict(m2=round(undetermined['m2'], 1), gaps=int(undetermined['gaps']),
                                       tiles=len(undetermined_tiles))), changes

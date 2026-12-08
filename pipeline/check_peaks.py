@@ -14,14 +14,14 @@ from common import OUT, load_osm
 
 def verify():
     output = Path(OUT)
-    manifest = json.loads((output/'manifest.json').read_text())
+    manifest = json.loads((output/'manifest.json').read_text(encoding='utf-8'))
     left,top,width,depth = manifest['extent']
     south,west,north,east = manifest['bbox']
-    catalog = {peak['name']:peak for peak in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    catalog = {peak['name']:peak for peak in json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))}
     expected = {node['tags']['name'] for node in load_osm() if node.get('tags',{}).get('natural')=='peak'
                 and south<=node['lat']<=north and west<=node['lon']<=east}
     entries = manifest['peaks']['entries']
-    auto = json.loads((output/manifest['peaks']['autoCatalog']).read_text())
+    auto = json.loads((output/manifest['peaks']['autoCatalog']).read_text(encoding='utf-8'))
     names = {peak['name'] for peak in auto}
     assert names.isdisjoint(catalog) and len(names)==len(auto)
     assert all(peak['source']=='DEM 自动补峰' and peak['target']-peak['baseHeight']>=24.95 for peak in auto)

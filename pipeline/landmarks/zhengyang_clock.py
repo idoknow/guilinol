@@ -16,7 +16,7 @@ def clock(model):
     # A first build can have the terrain tiles but no instance of this new asset yet.
     terrain = Surface()
     if 'zhengyang_clock' not in terrain.entries:
-        specs = json.loads((Path(__file__).resolve().parents[1] / 'landmarks.json').read_text())
+        specs = json.loads((Path(__file__).resolve().parents[1] / 'landmarks.json').read_text(encoding='utf-8'))
         spec = next(s for s in specs if s['id'] == 'zhengyang_clock')
         lon,lat = spec['anchor']
         x,z = ll2xz(lat,lon)

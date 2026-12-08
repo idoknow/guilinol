@@ -32,7 +32,7 @@ def samples(knots, transition=2.):
 
 
 def road_design(paired_widths=None, elements=None):
-    design = json.loads(Path(__file__).with_name('station-road-profiles.json').read_text())
+    design = json.loads(Path(__file__).with_name('station-road-profiles.json').read_text(encoding='utf-8'))
     profiles = {}
     for way in elements if elements is not None else load_osm():
         if way['type'] != 'way' or str(way['id']) not in design:

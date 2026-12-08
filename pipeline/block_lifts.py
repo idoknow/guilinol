@@ -91,6 +91,9 @@ def lift_block(world, manifest, entry):
     for chunk in manifest['chunks']:
         if chunk['x'] < x1 and chunk['x']+CHUNK > x0 and chunk['z'] < z1 and chunk['z']+CHUNK > z0:
             tiles[(chunk['x'], chunk['z'])] = Tile(world, chunk)
+    if not tiles:
+        print(f'{entry["id"]}: skipped (not in pack)')
+        return None
     left, top = min(x for x, _ in tiles), min(z for _, z in tiles)
     cols = (max(x for x, _ in tiles) - left)//GRID + CELLS
     rows = (max(z for _, z in tiles) - top)//GRID + CELLS
@@ -199,7 +202,7 @@ def lift_city_upgrade(directory, blocks):
     street level relative to the base: it drops by the building's lift and rises
     with the ground in front of that wall.
     """
-    index = json.loads((directory/'index.json').read_text())
+    index = json.loads((directory/'index.json').read_text(encoding='utf-8'))
     size = index['shardSize']
     changed = dict(props=0, bays=0, shards=0)
     by_shard = {}
@@ -210,7 +213,7 @@ def lift_city_upgrade(directory, blocks):
             by_shard.setdefault(key, []).append((building, block['rise']))
     for key, buildings in by_shard.items():
         path = directory/'shards'/f'{key}.json'
-        shard = json.loads(path.read_text())
+        shard = json.loads(path.read_text(encoding='utf-8'))
         zones = [(Polygon(b['ring']).buffer(1.5), b['offset']/10) for b, _ in buildings]
         tree = STRtree([zone for zone, _ in zones])
         def lift_at(px, pz):
@@ -246,7 +249,7 @@ def lift_city_upgrade(directory, blocks):
                     level = bays[k] - building['offset'] + front
                     bays[k] = 0 if abs(level) <= LEVEL else int(math.ceil(level))
                     changed['bays'] += 1
-        path.write_text(json.dumps(shard, ensure_ascii=False, separators=(',', ':')))
+        path.write_text(json.dumps(shard, ensure_ascii=False, separators=(',', ':')), encoding='utf-8', newline='')
         changed['shards'] += 1
     return changed
 
@@ -254,28 +257,32 @@ def lift_city_upgrade(directory, blocks):
 def patch_bytes(world, manifest, before):
     """Write the changed chunk byte counts, leaving the rest of the manifest byte-identical."""
     manifest_path = world/'manifest.json'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     for chunk in manifest['chunks']:
         if chunk['bytes'] != before[chunk['file']]:
             old = f'"file":"{chunk["file"]}","bytes":{before[chunk["file"]]}'
             if text.count(old) != 1:
                 raise ValueError(f'Cannot locate {chunk["file"]} in the manifest')
             text = text.replace(old, f'"file":"{chunk["file"]}","bytes":{chunk["bytes"]}')
-    manifest_path.write_text(text)
+    manifest_path.write_text(text, encoding='utf-8', newline='')
 
 
 def apply(world, fix, city_upgrade=None):
     """Fix step for fixes/block-lifts.json (see pipeline/fixes.py)."""
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     blocks = []
     for entry in fix['places']:
-        blocks.append(lift_block(world, manifest, entry))
-        print(entry['id'], {k: v for k, v in blocks[-1].items() if k not in ('rise', 'moved')})
-    if city_upgrade:
+        block = lift_block(world, manifest, entry)
+        if block is None:
+            continue
+        blocks.append(block)
+        print(entry['id'], {k: v for k, v in block.items() if k not in ('rise', 'moved')})
+    if city_upgrade and blocks:
         print('city-upgrade', lift_city_upgrade(city_upgrade, blocks))
-    patch_bytes(world, manifest, before)
+    if blocks:
+        patch_bytes(world, manifest, before)
     return f'{len(blocks)} blocks'
 
 

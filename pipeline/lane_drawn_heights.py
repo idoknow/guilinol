@@ -28,7 +28,7 @@ def compute(world, jobs):
         for _, proc in procs:
             if proc.wait():
                 raise SystemExit('lane-drawn-heights.ts failed')
-        return [json.loads(out.read_text()) for out, _ in procs]
+        return [json.loads(out.read_text(encoding='utf-8')) for out, _ in procs]
 
 
 def merge(parts):
@@ -78,9 +78,9 @@ if __name__ == '__main__':
     parser.add_argument('--changes', nargs='*')
     parser.add_argument('--report')
     args = parser.parse_args()
-    parts = [json.loads(Path(p).read_text()) for p in args.changes] if args.changes else compute(args.world, args.jobs)
+    parts = [json.loads(Path(p).read_text(encoding='utf-8')) for p in args.changes] if args.changes else compute(args.world, args.jobs)
     changes, stats = merge(parts)
     stats['files'] = apply(args.world, changes)
     if args.report:
-        Path(args.report).write_text(json.dumps(stats, indent=1))
+        Path(args.report).write_text(json.dumps(stats, indent=1), encoding='utf-8', newline='')
     print(json.dumps(stats))
