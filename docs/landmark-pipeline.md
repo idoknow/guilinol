@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
 > 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/qixing_bridge_landings.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-07
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
@@ -138,6 +138,7 @@ npm run test:fixes                                             # check + 格式�
 | `wall-occlusion.ts`、`static-freeze.ts`、`river-bridge-paving.ts` | 按相机剔除、矩阵冻结、合并绘制 | C | 依赖相机或属于渲染优化，不是数据修补 |
 | `station-*.ts`、`platform-*.ts`、`curb-returns.ts`、`crossing-panels.ts`、`crossing-profile.ts`、`roadbed-clearance.ts` | 按管线输出的车站、站台、路口坡度数据生成几何 | C | 输入已是管线数据，不是补丁 |
 | `road-barriers.ts`、`median-rails.ts`、`road-divider-profiles.ts`、`ground-stairwells.ts` | 护栏碰撞、隔离带、楼梯井 | C | 运行时生成和碰撞；其中的单块修补随 `ground-repair` 迁移 |
+| `map/atlas.ts`（逸仙中学落点覆写） | 旧世界包 `atlas.bin` 把「桂林市逸仙中学」搜索/地图落点吸附到雉山路东南端 (-1562,1876)，距北主校门 346 m（IDOK-844） | C | 管线已改为北主校门外显式落点 `at` (-1811,1628)（`schools-g2.json` + `atlas.py`）；客户端在建索引时仅把旧坐标 (-1562,1876) 覆写到新点，不等世界包重焙即刻生效。重焙后旧坐标不再出现，覆写自动失效，可删 |
 
 每迁一项的步骤：
 
