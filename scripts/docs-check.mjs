@@ -60,8 +60,16 @@ const added = new Set()
 if (changed) {
   try {
     const mergeBase = execFileSync('git', ['merge-base', base, 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
-    for (const f of execFileSync('git', ['diff', '--name-only', '--diff-filter=A', mergeBase], {cwd: root, encoding: 'utf8'}).split('\n')) if (f) added.add(f)
-    for (const f of execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {cwd: root, encoding: 'utf8'}).split('\n')) if (f) added.add(f)
+    for (const f of execFileSync('git', ['diff', '--name-only', '--diff-filter=A', mergeBase], {
+      cwd: root,
+      encoding: 'utf8',
+    }).split('\n'))
+      if (f) added.add(f)
+    for (const f of execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {
+      cwd: root,
+      encoding: 'utf8',
+    }).split('\n'))
+      if (f) added.add(f)
   } catch {}
 }
 const entries = []
@@ -70,12 +78,19 @@ for (const file of walk(docs)) {
   if (name === 'docs/_template.md') continue
   const h = header(readFileSync(file, 'utf8'))
   const hasAny = h.status || h.scope || h.entry || h.checked
-  if (added.has(name) && !hasAny && dirname(file) === docs) errors.push(`${name}：新文档缺少头部信息块（见 docs/_template.md）`)
+  if (added.has(name) && !hasAny && dirname(file) === docs)
+    errors.push(`${name}：新文档缺少头部信息块（见 docs/_template.md）`)
   if (!hasAny) continue
-  for (const [k, v] of [['状态', h.status], ['负责范围', h.scope], ['代码入口', h.entry], ['最后核对', h.checked]]) {
+  for (const [k, v] of [
+    ['状态', h.status],
+    ['负责范围', h.scope],
+    ['代码入口', h.entry],
+    ['最后核对', h.checked],
+  ]) {
     if (!v) errors.push(`${name}：头部缺少「${k}」`)
   }
-  if (h.status && !/^(现行|草案|记录)$/.test(h.status)) errors.push(`${name}：状态只能是 现行 / 草案 / 记录，当前为「${h.status}」`)
+  if (h.status && !/^(现行|草案|记录)$/.test(h.status))
+    errors.push(`${name}：状态只能是 现行 / 草案 / 记录，当前为「${h.status}」`)
   if (h.checked && !/^\d{4}-\d{2}-\d{2}/.test(h.checked)) errors.push(`${name}：最后核对应为 YYYY-MM-DD`)
   if (h.status === '现行' && h.entry) {
     const paths = [...h.entry.matchAll(/`([^`]+)`/g)].map(m => m[1].replace(/\/$/, ''))
@@ -104,17 +119,26 @@ for (const file of [join(root, 'AGENTS.md'), ...walk(docs)].filter(existsSync)) 
     const broken = local || (path && !existsSync(resolve(dirname(file), path)))
     if (!broken) continue
     if (strict.has(name)) errors.push(`${name}：${local ? '链接到本机路径' : '链接指向不存在的文件'} ${href}`)
-    else { legacyBroken++; legacyDocs.add(name) }
+    else {
+      legacyBroken++
+      legacyDocs.add(name)
+    }
   }
 }
-if (legacyBroken) warnings.push(`历史文档中有 ${legacyBroken} 个坏链接或本机路径链接（${legacyDocs.size} 个文件），改到这些文档时顺手修`)
+if (legacyBroken)
+  warnings.push(
+    `历史文档中有 ${legacyBroken} 个坏链接或本机路径链接（${legacyDocs.size} 个文件），改到这些文档时顺手修`,
+  )
 
 // 4. 提醒：改了某现行文档代码入口下的代码，但没改这份文档。
 if (changed) {
   for (const {doc, paths} of entries) {
     if (changed.has(doc)) continue
     const hits = [...changed].filter(f => !f.startsWith('docs/') && paths.some(p => f === p || f.startsWith(p + '/')))
-    if (hits.length) warnings.push(`${doc} 可能需要更新：本次改动了 ${hits.slice(0, 3).join('、')}${hits.length > 3 ? ` 等 ${hits.length} 个文件` : ''}`)
+    if (hits.length)
+      warnings.push(
+        `${doc} 可能需要更新：本次改动了 ${hits.slice(0, 3).join('、')}${hits.length > 3 ? ` 等 ${hits.length} 个文件` : ''}`,
+      )
   }
 } else {
   warnings.push(`无法与 ${base} 比较，跳过"代码改了文档没改"检查`)
