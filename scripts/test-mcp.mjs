@@ -9,7 +9,7 @@ import {createServer} from 'node:http'
 import pg from 'pg'
 import {createMcpRoute} from '../server/mcp.mjs'
 import {npcDefaults} from '../lib/npc.ts'
-import {SCREEN_VIDEOS, screenDefaults} from '../lib/square-screen.ts'
+import {SCREEN_VIDEOS} from '../lib/square-screen.ts'
 
 const url = process.env.GLOL_TEST_DATABASE_URL
 if (!url) {
@@ -18,11 +18,15 @@ if (!url) {
 }
 if (/\/glol(\?|$)/.test(url)) throw new Error('拒绝对生产库 glol 跑写测试')
 
-const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
+const TOKEN = `test-token-${Math.random().toString(36).slice(2)}`
 process.env.MCP_TOKEN = TOKEN
 const pool = new pg.Pool({connectionString: url})
 const unixNow = () => Math.floor(Date.now() / 1000)
-const q = (strings, ...values) => pool.query(strings.reduce((text, s, i) => text + s + (i < values.length ? `$${i + 1}` : ''), ''), values)
+const q = (strings, ...values) =>
+  pool.query(
+    strings.reduce((text, s, i) => text + s + (i < values.length ? `$${i + 1}` : ''), ''),
+    values,
+  )
 let screenInvalidations = 0
 const mcp = createMcpRoute({
   pool,
@@ -43,7 +47,7 @@ const server = createServer(async (req, res) => {
   res.writeHead(response.status, Object.fromEntries(response.headers))
   res.end(Buffer.from(await response.arrayBuffer()))
 })
-await new Promise((done) => server.listen(0, '127.0.0.1', done))
+await new Promise(done => server.listen(0, '127.0.0.1', done))
 const origin = `http://127.0.0.1:${server.address().port}`
 
 let calls = 0
@@ -75,7 +79,9 @@ const callError = async (name, args) => {
 }
 
 // ---- 夹具 ------------------------------------------------------------
-await pool.query('TRUNCATE feedback, users, feedback_events, feedback_messages, feedback_photos, admin_audit, npc_settings CASCADE')
+await pool.query(
+  'TRUNCATE feedback, users, feedback_events, feedback_messages, feedback_photos, admin_audit, npc_settings CASCADE',
+)
 await q`
   INSERT INTO users(id,email,nickname,salt,digest,verified,uid,created_at) OVERRIDING SYSTEM VALUE
   VALUES('u1','a@example.test','测试员A','','',1,100001,unixepoch()-86400),
@@ -99,7 +105,7 @@ const check = (name, fn) => {
     fail.push([name, error.message])
   }
 }
-const checks = async (fn) => {
+const checks = async fn => {
   try {
     await fn()
   } catch (error) {
@@ -120,7 +126,11 @@ await checks(async () => {
   check('错误令牌被拒', () => assert.ok(wrong.body.error))
 })
 await checks(async () => {
-  const {body} = await rpc('initialize', {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 't', version: '1'}})
+  const {body} = await rpc('initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: {name: 't', version: '1'},
+  })
   check('initialize 返回协议版本', () => assert.equal(body.result.protocolVersion, '2024-11-05'))
   check('initialize 声明 tools 能力', () => assert.ok(body.result.capabilities.tools))
   check('initialize serverInfo.name=glol', () => assert.equal(body.result.serverInfo.name, 'glol'))
@@ -151,14 +161,24 @@ await checks(async () => {
 })
 await checks(async () => {
   const {body} = await rpc('tools/list')
-  const names = body.result.tools.map((tool) => tool.name)
+  const names = body.result.tools.map(tool => tool.name)
   const expected = [
-    'feedback_list', 'feedback_get', 'feedback_reply', 'feedback_set_status',
-    'feedback_stats', 'pending_messages', 'site_stats', 'users_search',
-    'settings_get', 'settings_set', 'audit_tail',
+    'feedback_list',
+    'feedback_get',
+    'feedback_reply',
+    'feedback_set_status',
+    'feedback_stats',
+    'pending_messages',
+    'site_stats',
+    'users_search',
+    'settings_get',
+    'settings_set',
+    'audit_tail',
   ]
   check('tools/list 工具齐全', () => assert.deepEqual([...names].sort(), [...expected].sort()))
-  check('每个工具都有 inputSchema', () => assert.ok(body.result.tools.every((tool) => tool.inputSchema?.type === 'object')))
+  check('每个工具都有 inputSchema', () =>
+    assert.ok(body.result.tools.every(tool => tool.inputSchema?.type === 'object')),
+  )
 })
 await checks(async () => {
   const {body} = await rpc('tools/call', {name: 'no_such_tool', arguments: {}})
@@ -185,19 +205,31 @@ await checks(async () => {
 // ---- 反馈读 ----------------------------------------------------------
 await checks(async () => {
   const data = await call('feedback_list', {limit: 10})
-  const ids = data.items.map((item) => item.id)
-  check('feedback_list 含全部夹具', () => assert.ok(['f-1', 'f-2', 'f-3'].every((id) => ids.includes(id))))
+  const ids = data.items.map(item => item.id)
+  check('feedback_list 含全部夹具', () => assert.ok(['f-1', 'f-2', 'f-3'].every(id => ids.includes(id))))
   check('feedback_list 按时间倒序', () => assert.equal(ids[0], 'f-1'))
-  check('feedback_list 状态中文', () => assert.equal(data.items.find((i) => i.id === 'f-1').status_label, '已收到，正在确认细节'))
-  check('feedback_list 带昵称', () => assert.equal(data.items.find((i) => i.id === 'f-1').nickname, '测试员A'))
-  check('feedback_list 带 uid', () => assert.equal(data.items.find((i) => i.id === 'f-1').uid, '100001'))
+  check('feedback_list 状态中文', () =>
+    assert.equal(data.items.find(i => i.id === 'f-1').status_label, '已收到，正在确认细节'),
+  )
+  check('feedback_list 带昵称', () => assert.equal(data.items.find(i => i.id === 'f-1').nickname, '测试员A'))
+  check('feedback_list 带 uid', () => assert.equal(data.items.find(i => i.id === 'f-1').uid, '100001'))
 
   const byStatus = await call('feedback_list', {status: 'submitted,reviewing'})
-  check('多状态过滤', () => assert.ok(!byStatus.items.map((i) => i.id).includes('f-3')))
+  check('多状态过滤', () => assert.ok(!byStatus.items.map(i => i.id).includes('f-3')))
   const byKind = await call('feedback_list', {kind: '游戏 bug'})
-  check('按类型过滤', () => assert.deepEqual(byKind.items.map((i) => i.id), ['f-2']))
+  check('按类型过滤', () =>
+    assert.deepEqual(
+      byKind.items.map(i => i.id),
+      ['f-2'],
+    ),
+  )
   const byWord = await call('feedback_list', {q: '象鼻山'})
-  check('关键词过滤', () => assert.deepEqual(byWord.items.map((i) => i.id), ['f-1']))
+  check('关键词过滤', () =>
+    assert.deepEqual(
+      byWord.items.map(i => i.id),
+      ['f-1'],
+    ),
+  )
   const first = await call('feedback_list', {limit: 1})
   check('limit 生效', () => assert.equal(first.items.length, 1))
   check('返回 next_cursor', () => assert.ok(first.next_cursor))
@@ -218,7 +250,7 @@ await checks(async () => {
   const data = await call('feedback_stats', {days: 7})
   check('feedback_stats 总数', () => assert.equal(data.totals.total, 3))
   check('feedback_stats 按状态', () => assert.equal(data.by_status.submitted, 1))
-  check('feedback_stats 按类型', () => assert.equal(data.by_kind['缺失建筑'], 1))
+  check('feedback_stats 按类型', () => assert.equal(data.by_kind.缺失建筑, 1))
   const site = await call('site_stats')
   check('site_stats 用户数', () => assert.equal(site.users_total, 2))
   check('site_stats 复用在线口径', () => assert.deepEqual(site.live, {online: 42, mp: 7}))
@@ -235,7 +267,7 @@ await checks(async () => {
 })
 await checks(async () => {
   const data = await call('pending_messages')
-  check('pending_messages 列出未转发', () => assert.ok(data.items.some((m) => m.feedback_id === 'f-1')))
+  check('pending_messages 列出未转发', () => assert.ok(data.items.some(m => m.feedback_id === 'f-1')))
 })
 
 // ---- 反馈写 ----------------------------------------------------------
@@ -248,7 +280,9 @@ await checks(async () => {
   check('回复正文落库', () => assert.equal(last.body, '已经修复，请回站点确认'))
   check('回复写 relayed_at', () => assert.ok(last.relayed_at))
   const audit = await call('audit_tail', {limit: 20})
-  check('审计含 feedback.reply', () => assert.ok(audit.items.some((i) => i.action === 'feedback.reply' && i.actor_id === 'mcp')))
+  check('审计含 feedback.reply', () =>
+    assert.ok(audit.items.some(i => i.action === 'feedback.reply' && i.actor_id === 'mcp')),
+  )
 })
 await checks(async () => {
   // 同秒多条：只用 created_at 当游标会互相顶掉，必须用 (created_at,id) 复合游标。
@@ -319,7 +353,7 @@ await checks(async () => {
   const npcAfter = await call('settings_get', {scope: 'npc'})
   check('settings_set npc 生效', () => assert.equal(npcAfter.value.carMax, 3))
   const audit = await call('audit_tail', {limit: 30})
-  check('npc 写入留审计', () => assert.ok(audit.items.some((i) => i.action === 'npc.settings' && i.actor_id === 'mcp')))
+  check('npc 写入留审计', () => assert.ok(audit.items.some(i => i.action === 'npc.settings' && i.actor_id === 'mcp')))
 
   const video = SCREEN_VIDEOS.at(-1).id
   const screen = await call('settings_set', {scope: 'screen', value: {power: false, video}})

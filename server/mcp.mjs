@@ -27,9 +27,9 @@ const json = (body, status = 200) =>
 const rpcError = (id, code, message, data) =>
   json({jsonrpc: '2.0', id: id ?? null, error: {code, message, ...(data ? {data} : {})}})
 /** 工具结果统一走 text 内容块；超长就截断，避免一次把会话上下文撑爆。 */
-const clip = (value) => {
+const clip = value => {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 1)
-  return text.length > MAX_TOOL_TEXT ? text.slice(0, MAX_TOOL_TEXT) + '\n…（已截断）' : text
+  return text.length > MAX_TOOL_TEXT ? `${text.slice(0, MAX_TOOL_TEXT)}\n…（已截断）` : text
 }
 
 function authorized(request, token) {
@@ -38,11 +38,12 @@ function authorized(request, token) {
   const match = /^Bearer\s+(.+)$/i.exec(header.trim())
   const supplied = match?.[1]?.trim() || request.headers.get('x-api-key')?.trim() || ''
   if (!supplied) return false
-  const a = Buffer.from(supplied), b = Buffer.from(token)
+  const a = Buffer.from(supplied),
+    b = Buffer.from(token)
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-const STATUS_LABEL = (status) => labels[status] ?? status
+const STATUS_LABEL = status => labels[status] ?? status
 
 export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
   const token = () => process.env.MCP_TOKEN || ''
@@ -56,7 +57,8 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
        WHERE created_at > unixepoch() - $1 * 86400 GROUP BY 1,2 ORDER BY 3 DESC`,
       [since],
     )
-    const byStatus = {}, byKind = {}
+    const byStatus = {},
+      byKind = {}
     for (const row of rows) {
       byStatus[row.status] = (byStatus[row.status] ?? 0) + row.n
       byKind[row.kind] = (byKind[row.kind] ?? 0) + row.n
@@ -93,9 +95,13 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
 
   async function feedbackList({status, kind, q, limit = 30, cursor} = {}) {
     const take = Math.max(1, Math.min(100, Number(limit) || 30))
-    const where = [], args = []
+    const where = [],
+      args = []
     if (status) {
-      const list = String(status).split(',').map((s) => s.trim()).filter(Boolean)
+      const list = String(status)
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
       if (list.length) {
         args.push(list)
         where.push(`f.status = ANY($${args.length})`)
@@ -112,10 +118,13 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
     if (cursor) {
       // 复合游标 "created_at:id"：只用 created_at 的话，同一秒提交的多条会互相顶掉。
       const [rawAt, rawId] = String(cursor).split(':')
-      const at = Number(rawAt), id = String(rawId ?? '')
+      const at = Number(rawAt),
+        id = String(rawId ?? '')
       if (Number.isFinite(at) && id) {
         args.push(at, id)
-        where.push(`(f.created_at < $${args.length - 1} OR (f.created_at = $${args.length - 1} AND f.id < $${args.length}))`)
+        where.push(
+          `(f.created_at < $${args.length - 1} OR (f.created_at = $${args.length - 1} AND f.id < $${args.length}))`,
+        )
       }
     }
     args.push(take + 1)
@@ -123,11 +132,11 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
       `SELECT f.id, f.kind, f.title, f.status, f.created_at, f.submitted_at, f.updated_at,
               left(coalesce(f.body,''), 400) AS body, f.multica_issue, f.pr_url, u.uid, u.nickname
        FROM feedback f LEFT JOIN users u ON u.id=f.user_id
-       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY f.created_at DESC, f.id DESC LIMIT $${args.length}`,
       args,
     )
-    const items = rows.slice(0, take).map((row) => ({
+    const items = rows.slice(0, take).map(row => ({
       id: row.id,
       title: row.title,
       kind: row.kind,
@@ -157,17 +166,12 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
     const row = rows[0]
     if (!row) throw new Error('没有这个编号的反馈')
     const [{rows: events}, {rows: messages}, {rows: photos}] = await Promise.all([
-      pool.query(
-        'SELECT id,status,message,created_at FROM feedback_events WHERE feedback_id=$1 ORDER BY id',
-        [row.id],
-      ),
+      pool.query('SELECT id,status,message,created_at FROM feedback_events WHERE feedback_id=$1 ORDER BY id', [row.id]),
       pool.query(
         'SELECT id,author_kind,author_name,body,created_at,relayed_at FROM feedback_messages WHERE feedback_id=$1 ORDER BY id',
         [row.id],
       ),
-      pool.query('SELECT n,bytes,mime,view_label FROM feedback_photos WHERE feedback_id=$1 ORDER BY n', [
-        row.id,
-      ]),
+      pool.query('SELECT n,bytes,mime,view_label FROM feedback_photos WHERE feedback_id=$1 ORDER BY n', [row.id]),
     ])
     let view = null
     try {
@@ -249,7 +253,9 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
     const table = detail.kind === APPEAL ? appealEdges : edges
     const allowed = table[detail.status] ?? []
     if (!allowed.includes(target)) {
-      throw new Error(`状态 ${detail.status}（${STATUS_LABEL(detail.status)}）不能直接变成 ${target}；可选：${allowed.join('/') || '无'}`)
+      throw new Error(
+        `状态 ${detail.status}（${STATUS_LABEL(detail.status)}）不能直接变成 ${target}；可选：${allowed.join('/') || '无'}`,
+      )
     }
     return true
   }
@@ -271,10 +277,11 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
         [target, detail.id, detail.status],
       )
       if (!rowCount) throw new Error('状态已被其他操作改动，请重新读取后再试')
-      await client.query(
-        'INSERT INTO feedback_events(feedback_id,status,message) VALUES($1,$2,$3)',
-        [detail.id, target, note],
-      )
+      await client.query('INSERT INTO feedback_events(feedback_id,status,message) VALUES($1,$2,$3)', [
+        detail.id,
+        target,
+        note,
+      ])
       await client.query(
         `INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail)
          VALUES('mcp','feedback.status','feedback',$1,$2)`,
@@ -324,8 +331,12 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
         name === 'screen'
           ? normalizeScreen(detail ? {...detail, updatedAt: Number(rows[0].created_at) * 1000} : null)
           : name === 'gfx'
-            ? validGfx(detail) ? detail : gfxDefaults
-            : detail?.catalogVersion === 2 ? detail : {...(detail ?? smokeDefaults), catalogVersion: 2}
+            ? validGfx(detail)
+              ? detail
+              : gfxDefaults
+            : detail?.catalogVersion === 2
+              ? detail
+              : {...(detail ?? smokeDefaults), catalogVersion: 2}
       return {scope: name, value, updated_at: rows[0]?.created_at ?? null}
     }
     throw new Error('scope 只支持 npc / screen / gfx / smoke')
@@ -534,7 +545,10 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}}) {
     const open = !token()
     // 未配置令牌时**失败关闭**：宁可 503 也不能让公网匿名调用能写反馈/改设置。
     if (open) {
-      return json({jsonrpc: '2.0', id: null, error: {code: -32002, message: 'server not configured: MCP_TOKEN missing'}}, 503)
+      return json(
+        {jsonrpc: '2.0', id: null, error: {code: -32002, message: 'server not configured: MCP_TOKEN missing'}},
+        503,
+      )
     }
     if (!authorized(request, token())) {
       return json({jsonrpc: '2.0', id: null, error: {code: -32001, message: 'unauthorized'}}, 401)
