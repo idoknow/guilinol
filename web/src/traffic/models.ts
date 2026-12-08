@@ -24,7 +24,7 @@ import {
 // flash = +1 red / -1 blue police lightbar, alternating on uTime. The class (VEHICLE_MAT) drives the layered
 // vehicle material: clear-coat paint, sky-reflecting glass, alloy, rubber, trim; riders / pedestrians are PLAIN.
 // Cars come from walk/car-models (all 33 Guilin street kinds, per-kind 10-colour palettes); two-wheelers from
-// walk/two-wheel-models: all 11 street bodies (~75 % e-motos + ~25 % national-standard e-bike) mixed by street weight.
+// walk/two-wheel-models: all 11 street bodies (~90 % Guangxi e-motos + ~10 % national-standard e-bike) by street weight.
 
 export type {ActiveTrafficViolation, TrafficViolation}
 export type TwoWheelSubtype = 'ebike' | 'bicycle'
@@ -482,7 +482,7 @@ const shirtPaints=[0xe9e7e1,0xeeeae0,0x728795,0xa5bfce,0xacb8a7,0x9b9d99,0x3f5a4
 // own model's 10-colour palette from walk/car-catalog / walk/two-wheel-catalog (IDOK-1042).
 const ebikePaints=[[0xeae6dc,26],[0x6e95b8,18],[0x7e8f4e,12],[0xb83b3a,12],[0x383c40,18],[0x5e7680,14]].map(([hex,w])=>({hex,w}))
 /** ~55 % of illegal-mod / no-helmet stand-ins get the wide scooter body; deterministic in the actor's (u, v). */
-const wideScooter=(u:number,v:number)=>{const h=u*7.31+v*3.17;return h-Math.floor(h)<.55}
+const wideScooter=(u:number,v:number)=>{const h=u*7.31+v*3.17;return h-Math.floor(h)<.88}
 const bicyclePaints=[0x5b8a72,0xc96f53,0xd8cfc0,0x5c6e7e].map(hex=>({hex,w:1}))
 
 /** The BatchedMesh holds its own copy; afterwards callers only read bounds and userData (IDOK-481). */
@@ -713,7 +713,7 @@ function* buildTrafficModels(cars:CarMesh[]){
       const paint=new T.Color(pick(ebikePaints,v).hex)
       return {full:{geometry:resolvedNoHelmet?ebikeOverload:ebikeOverloadHelm,paint},bare:{geometry:ebikeBare,paint}}
     }
-    // IDOK-1042 街面自然混流：确定性散列选车型（~75 % 各类电摩 + ~25 % 新国标电自），每款专属 10 色取色；
+    // IDOK-1042 街面自然混流：确定性散列选车型（~90 % 各类广西电摩 + ~10 % 新国标电自），每款专属 10 色取色；
     // 违规无头盔常规车保留原变体几何，也按同样比例从车型 10 色取色。
     const h=(u*13.37+v*5.71)%1
     const modelId=pickTwoWheelModel(h)

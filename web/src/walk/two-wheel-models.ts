@@ -1480,7 +1480,7 @@ export function buildTwoWheelGeometry(style: TwoWheelStyle, options: TwoWheelBui
 export function ebikeBodyStyleFor(paint: number, shared = false, modelId?: string): TwoWheelStyle {
   if (shared) return 'ebike'
   if (modelId) return modelId === 'lijiang_light' ? 'ebike' : 'emoto'
-  return ((paint % 4) + 4) % 4 >= 2 ? 'emoto' : 'ebike'
+  return ((paint % 4) + 4) % 4 === 0 ? 'ebike' : 'emoto'
 }
 
 /** Material class helper for ebike-mounts accessories merged into static or traffic meshes. */
