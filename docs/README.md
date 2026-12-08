@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：全部开发文档的目录和规范
 > 代码入口：`docs/`、`scripts/docs-check.mjs`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-08
 
 写文档和改文档的规则见仓库根目录 [`AGENTS.md`](../AGENTS.md)「文档规则」。新文档从 [`_template.md`](_template.md) 复制。**每个 `docs/` 下的 Markdown 文件和子目录都必须在本页登记**，`npm run docs:check` 会检查。
 
@@ -46,7 +46,9 @@
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
 | [peak-shapes.md](peak-shapes.md) | 具名峰实景参考、真实高度、平面尺度与分方位轮廓剖面 | 现行 |
 | [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
-| [audit-connectivity.md](audit-connectivity.md) | 全城地形/道路/水岸/桥头/碰撞衔接审计（六类问题、回归门） | 现行 |
+| [audit-connectivity.md](audit-connectivity.md) | 全城地形、街道、水岸、桥头、建筑与碰撞衔接审计及回归门 | 现行 |
+| [foundation-repair.md](foundation-repair.md) | 地基地形、街道、水岸、桥梁与建筑的修复方案及全城验收基线 | 草案 |
+| [foundation-repair/](foundation-repair/) | 地基问题的热点坐标与审计记录 | 记录 |
 | [map-landmarks.md](map-landmarks.md) | 地图徽标：地标点位清单、坐标口径、密度约束与验收 | 现行 |
 | [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
 | [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |
@@ -137,4 +139,4 @@
 
 ## 规划中的文档
 
-暂无。新增"地基"文档建立后直接登记到上面对应分类。
+暂无。
