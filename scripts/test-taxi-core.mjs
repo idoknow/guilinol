@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createVehicleSim, VEHICLE_RULES} from '../lib/traffic-core/vehicles.mjs'
 import {parkCoreTaxi, summonCoreTaxi} from '../web/src/taxi-ride/core-drive.ts'
-import {crossroads} from './traffic-fixtures.mjs'
+import {crossroads} from './lib/crossroads-fixture.mjs'
 
 const DT = 0.05
 function setup() {

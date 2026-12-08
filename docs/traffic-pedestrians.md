@@ -99,6 +99,10 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 - **与车辆核心互通**：`CoreCars.step` 多收一个 `peds` 参数，把 `vehicleInputs()` 的行人和骑车人并入横道让行和障碍物；核心不驱动的其他 actor（旧行人、旧电动车、rt 下发的车、玩家的车）作为车身交给行人核心，行人和骑车人不会走进去。
 - **旧行人视野内不再互穿**：两名旧行人在窄处迎面卡住 1.5 s，视野外仍可「错身穿过」（`ghostPassUntil`）；视野内改成 id 大的一方转身走反向轨道。执勤死锁链设置的 `ghostPassUntil` 同样只在视野外生效。
 
+## 执勤命令
+
+`sim.command(rider, 'pull' | 'hold' | 'slow' | null)`：拦停平稳刹停、立即停住、慢行驶离、恢复正常（IDOK-1165，映射见 [服务车辆 · 执勤车流](traffic-services.md#执勤车流)）。
+
 ## 约束
 
 - 只读 `signals.mjs` 求值的灯色（或宿主给的 `pedColor`），不自己计时。

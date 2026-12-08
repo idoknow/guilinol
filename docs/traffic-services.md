@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：公交、出租车、执勤车流在通用车辆核心上的扩展：固定线路、站点停靠与出站、公交专用道、线路匹配
-> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`、`scripts/traffic-fixtures.mjs`
+> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`
 > 最后核对：2026-12-07
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 5 节为准（IDOK-1159 / IDOK-1165）。服务车辆不再各写一套行驶逻辑：跟车、信号、让行、换道都用[通用车辆核心](traffic-vehicles.md)，这里只记录服务车辆在核心上加的部分。
@@ -62,7 +62,17 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 
 ### 执勤车流
 
-违章车都是电动车（`pullOverViolator`、`commandHalt` 只认 `kind === 'scooter'`），归非机动车核心（IDOK-1163 `lib/traffic-core/pedestrians.mjs`）。非机动车核心接入浏览器之后，再把拦停、靠边、驶离改成发给它的命令；在那之前执勤车流仍走旧驱动，车辆核心不接管有 `dutyState` 的车。
+违章车都是电动车，由非机动车核心（`lib/traffic-core/pedestrians.mjs`，IDOK-1163）驾驶。执勤模块照旧写 `dutyState`，街面非机动车接入层（`web/src/traffic/core-peds.ts`）每步把它翻译成核心命令 `sim.command(rider, cmd)`：
+
+| 执勤状态 | 核心命令 | 行为 |
+| --- | --- | --- |
+| `pulling_over`（吹哨 / 举旗拦停） | `pull` | 以舒适减速度的 0.7 倍平稳刹停，仍然看前车、行人、信号；停稳后交回旧驱动做执勤专用的靠边侧移和「已靠边」通知 |
+| `halted`，或 `trafficCommands.hold`（`holdUntil` 未到） | `hold` | 立即停住、原地等候（状态 `wait`，不算被堵） |
+| `leaving_with_ticket` | `slow` | 限速 3 m/s 驶离 |
+| `normal` | 无 | 正常骑行 |
+| `fleeing` / `evading` / `pulled_over` | — | 交回旧驱动（逃逸剧情、路边停着），恢复 `normal` 后再接管 |
+
+有移动类违章（逆行、闯红灯等）的违章车一开始就不由核心驾驶（核心不会违章），仍由旧驱动表演违章供执勤查处。
 
 ## 约束
 

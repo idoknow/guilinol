@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {createTaxiLayer} from '../lib/traffic-core/taxi.mjs'
 import {createVehicleSim, rng, VEHICLE_RULES} from '../lib/traffic-core/vehicles.mjs'
-import {crossroads} from './traffic-fixtures.mjs'
+import {crossroads} from './lib/crossroads-fixture.mjs'
 
 const DT = 0.05
 const R = VEHICLE_RULES
