@@ -19,18 +19,21 @@ import routesJson from '../bus/routes-data.json'
 import type {BakedBusDataset} from '../bus/types'
 import {shareAtmosphere} from '../look/atmosphere'
 import {mainDetail} from '../look/mirror-layer'
+import {simRandom} from '../sim/random'
 import {
-  ATLAS_SIZE, BACK_COLUMN, BACK_COLUMN_Z, BENCH_BACK, BENCH_DEPTH, BENCH_LENGTH, BENCH_SEAT, BURIED, BUS_STOPS_URL,
-  COLUMN_HALF_SPAN, DRAWN_PER_FRAME, END_PANEL_DEPTH, FACE_LIFT, FASCIA_HEIGHT, FASCIA_TEXT_HEIGHT, FASCIA_TEXT_WIDTH,
-  FRONT_COLUMN, FRONT_COLUMN_Z, ICON_RECT, LANDS_PER_FRAME, LOAD_ATTEMPTS, LOAD_RETRY, MAX_SHOWN, NAMES_PER_FRAME,
+  ATLAS_SIZE, BACK_COLUMN, BENCH_DEPTH, BENCH_SEAT, BURIED, BUS_STOPS_URL,
+  DRAWN_PER_FRAME, END_PANEL_DEPTH, FACE_LIFT, FASCIA_HEIGHT, FASCIA_TEXT_HEIGHT, FASCIA_TEXT_WIDTH,
+  FRONT_COLUMN, ICON_RECT, LANDS_PER_FRAME, LOAD_ATTEMPTS, LOAD_RETRY, MAX_SHOWN, NAMES_PER_FRAME,
   NameAtlas, PANEL_BOTTOM, PANEL_THICK, PANEL_TOP, POLE_HEIGHT, POLE_RADIUS, ROOF_OVERHANG, ROOF_PITCH, ROOF_THICK,
-  SHELTER_EAVE, SHELTER_FRONT, SHELTER_LENGTH, SHELTER_LIGHTBOX_H, SHELTER_LIGHTBOX_Y0, SHELTER_MID_LB_W, SHELTER_OFFSET,
-  SHELTER_SCENIC_RECT, SHELTER_SIDE_LB_OFF, SHELTER_SIDE_LB_W, SHELTER_SMART_RECT, SIGN_BOTTOM, SIGN_FACE_HEIGHT,
-  SIGN_FOOT, SIGN_FRAME, SIGN_HEADER, SIGN_HEIGHT, SIGN_INNER, SIGN_THICK, SIGN_WIDTH, SWATCH_BLUE,
-  StopIndex, fasciaCellRect, flagBandRect, flagCellRect, layoutFasciaName, layoutFlagName, parseBusStops, selectStops,
-  shelterBase, shelterFeet, shelterOutline, splitName, stopSolids, toWorld, uvOf, uvOfEdges, type BusStop, type LocalSolid,
-  type Rect,
+  SHELTER_BACK, SHELTER_DEPTH, SHELTER_EAVE, SHELTER_FRONT, SHELTER_LENGTH, SHELTER_LIGHTBOX_H, SHELTER_LIGHTBOX_Y0,
+  SHELTER_MID_LB_W, SHELTER_OFFSET, SHELTER_SCENIC_RECT, SHELTER_SIDE_LB_OFF, SHELTER_SIDE_LB_W, SHELTER_SMART_RECT,
+  SIGN_BOTTOM, SIGN_FACE_HEIGHT, SIGN_FOOT, SIGN_FRAME, SIGN_HEADER, SIGN_HEIGHT, SIGN_INNER, SIGN_THICK, SIGN_WIDTH,
+  SWATCH_BLUE, StopIndex, fasciaCellRect, flagBandRect, flagCellRect, layoutFasciaName, layoutFlagName, parseBusStops,
+  selectStops, shelterBase, shelterDimsOf, shelterFeet, shelterOutline, splitName, stopSolids, toWorld, uvOf,
+  uvOfEdges, type BusStop, type LocalSolid, type Rect, type ShelterDims,
 } from './bus-stop-layout'
+import {osmanthusSessionNonce, resolveOsmanthusConfig, type OsmanthusConfig} from './bus-stop-osmanthus'
+import {OSMANTHUS_ROOF_COMPACT_OVERHANG, createOsmanthusSystem} from './bus-stop-osmanthus-mesh'
 import {SolidGrid, type Solid} from './contact'
 import type {DrawnGroundAt} from './drawn-ground'
 import type {GroundAt} from './parking-bays'
@@ -273,7 +276,6 @@ class Builder {
 /** Underside of the roof at `out` along n: 2.45 m at the front edge, rising 4° towards the back. */
 const ROOF_FRONT = SHELTER_FRONT + ROOF_OVERHANG
 export const roofUnderside = (out: number) => SHELTER_EAVE + (ROOF_FRONT - out) * Math.tan(ROOF_PITCH)
-const FASCIA_OUT = ROOF_FRONT + .03, FASCIA_IN = ROOF_FRONT - .01
 const FASCIA_BOTTOM = SHELTER_EAVE - .08, FASCIA_TOP = FASCIA_BOTTOM + FASCIA_HEIGHT
 const SIGN_OUT0 = -SIGN_INNER, SIGN_OUT1 = -SIGN_INNER - SIGN_WIDTH
 
@@ -302,45 +304,54 @@ function poleTemplate() {
   return b.done()
 }
 
+const STANDARD_SHELTER_DIMS: ShelterDims = {
+  length: SHELTER_LENGTH, depth: SHELTER_DEPTH, front: SHELTER_FRONT, back: SHELTER_BACK, offset: SHELTER_OFFSET, compact: false,
+}
+
 /** The shelter for `side = +1` (it lies along +t from the pole); mirrored for −1 when written. */
-function shelterTemplate() {
+function shelterTemplate(dims: ShelterDims = STANDARD_SHELTER_DIMS) {
   const b = new Builder()
-  const centre = SHELTER_OFFSET, x0 = centre - SHELTER_LENGTH / 2, x1 = centre + SHELTER_LENGTH / 2
-  // The roof overhangs the back of the shelter (back columns sit 0.07 m inside it) by 0.25 m.
-  const roofBack = BACK_COLUMN_Z - .07 - ROOF_OVERHANG
-  const near = centre - COLUMN_HALF_SPAN, far = centre + COLUMN_HALF_SPAN
+  const centre = dims.offset, x0 = centre - dims.length / 2, x1 = centre + dims.length / 2
+  const roofOverhang = dims.compact ? OSMANTHUS_ROOF_COMPACT_OVERHANG : ROOF_OVERHANG
+  const roofFront = dims.front + roofOverhang
+  const roofAt = (out: number) => SHELTER_EAVE + (roofFront - out) * Math.tan(ROOF_PITCH)
+  const backZ = dims.back + .07, frontZ = dims.front - .06
+  // The roof overhangs the back of the shelter (back columns sit 0.07 m inside it) by `roofOverhang`.
+  const roofBack = backZ - .07 - roofOverhang
+  const span = dims.length / 2 - .1, near = centre - span, far = centre + span
+  const fasciaOut = roofFront + .03, fasciaIn = roofFront - .01
   // Brushed-stainless columns with charcoal base flanges; each foot reaches its own ground (`foot 0..3`).
   const column = (x: number, z: number, size: number, foot: number) => {
     const h = size / 2
-    b.box(x - h, x + h, -BURIED, roofUnderside(z) + .01, z - h, z + h, STAINLESS_HEX, {bottomTag: foot})
+    b.box(x - h, x + h, -BURIED, roofAt(z) + .01, z - h, z + h, STAINLESS_HEX, {bottomTag: foot})
     // Charcoal flange collar near base (follows same foot tag at bottom)
     b.box(x - h - .018, x + h + .018, -BURIED, .06, z - h - .018, z + h + .018, STEEL_HEX, {bottomTag: foot})
     // Slim top capital bracket into roof beam
-    b.box(x - h - .01, x + h + .01, roofUnderside(z) - .07, roofUnderside(z) + .01, z - h - .01, z + h + .01, STEEL_HEX)
+    b.box(x - h - .01, x + h + .01, roofAt(z) - .07, roofAt(z) + .01, z - h - .01, z + h + .01, STEEL_HEX)
   }
-  column(near, BACK_COLUMN_Z, BACK_COLUMN, 0)
-  column(far, BACK_COLUMN_Z, BACK_COLUMN, 1)
-  column(far, FRONT_COLUMN_Z, FRONT_COLUMN, 2)
-  column(near, FRONT_COLUMN_Z, FRONT_COLUMN, 3)
+  column(near, backZ, BACK_COLUMN, 0)
+  column(far, backZ, BACK_COLUMN, 1)
+  column(far, frontZ, FRONT_COLUMN, 2)
+  column(near, frontZ, FRONT_COLUMN, 3)
 
   // Slim pitched brushed-silver roof + charcoal perimeter trim + narrow skylight top strip (max y < 2.71 m < 2.75 m)
-  b.slab(x0, x1, roofBack, ROOF_FRONT, roofUnderside, ROOF_THICK, ROOF_HEX, SOFFIT_HEX)
-  b.slab(x0 + .28, x1 - .28, BACK_COLUMN_Z + .12, FRONT_COLUMN_Z - .10, z => roofUnderside(z) + ROOF_THICK, .022, SKYLIGHT_HEX, SOFFIT_HEX)
-  b.slab(x0, x1, roofBack - .03, roofBack + .01, z => roofUnderside(z) - .025, ROOF_THICK + .045, STEEL_HEX)
-  for (const x of [x0 - .015, x1 - .015]) b.slab(x, x + .03, roofBack, ROOF_FRONT, z => roofUnderside(z) - .025, ROOF_THICK + .045, STEEL_HEX)
+  b.slab(x0, x1, roofBack, roofFront, roofAt, ROOF_THICK, ROOF_HEX, SOFFIT_HEX)
+  b.slab(x0 + .28, x1 - .28, backZ + .12, frontZ - .10, z => roofAt(z) + ROOF_THICK, .022, SKYLIGHT_HEX, SOFFIT_HEX)
+  b.slab(x0, x1, roofBack - .03, roofBack + .01, z => roofAt(z) - .025, ROOF_THICK + .045, STEEL_HEX)
+  for (const x of [x0 - .015, x1 - .015]) b.slab(x, x + .03, roofBack, roofFront, z => roofAt(z) - .025, ROOF_THICK + .045, STEEL_HEX)
   // Front Guilin cobalt-blue station name fascia with brushed silver top/bottom bead trims
-  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM + .022, FASCIA_TOP - .022, FASCIA_IN, FASCIA_OUT, BLUE_HEX)
-  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM, FASCIA_BOTTOM + .022, FASCIA_IN, FASCIA_OUT + .005, STEEL_HEX)
-  b.box(x0 - .015, x1 + .015, FASCIA_TOP - .022, FASCIA_TOP, FASCIA_IN, FASCIA_OUT + .005, STAINLESS_HEX)
+  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM + .022, FASCIA_TOP - .022, fasciaIn, fasciaOut, BLUE_HEX)
+  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM, FASCIA_BOTTOM + .022, fasciaIn, fasciaOut + .005, STEEL_HEX)
+  b.box(x0 - .015, x1 + .015, FASCIA_TOP - .022, FASCIA_TOP, fasciaIn, fasciaOut + .005, STAINLESS_HEX)
 
-  // Three-bay brushed-stainless & dark tempered-glass back lightbox housing (left 1.42m, center 0.82m, right 1.42m)
+  // Three-bay brushed-stainless & dark tempered-glass back lightbox housing (scaled symmetrically for compact width)
   const px0 = near + BACK_COLUMN / 2, px1 = far - BACK_COLUMN / 2
-  const pz0 = BACK_COLUMN_Z - PANEL_THICK / 2, pz1 = BACK_COLUMN_Z + PANEL_THICK / 2
+  const pz0 = backZ - PANEL_THICK / 2, pz1 = backZ + PANEL_THICK / 2
   b.box(px0, px1, PANEL_BOTTOM, PANEL_BOTTOM + .065, pz0 - .004, pz1 + .004, STAINLESS_HEX)
   b.box(px0, px1, PANEL_TOP - .065, PANEL_TOP, pz0 - .004, pz1 + .004, STAINLESS_HEX)
   b.box(px0, px1, PANEL_BOTTOM + .065, PANEL_TOP - .065, pz0, pz1, PANEL_HEX)
-  // Framing mullions separating the 3 lightbox windows (around center ±0.43 m)
-  for (const mx of [centre - SHELTER_MID_LB_W / 2 - .022, centre + SHELTER_MID_LB_W / 2 + .022]) {
+  const midHalfSpan = (SHELTER_MID_LB_W / 2 + .022) * (dims.length / SHELTER_LENGTH)
+  for (const mx of [centre - midHalfSpan, centre + midHalfSpan]) {
     b.box(mx - .014, mx + .014, PANEL_BOTTOM + .065, PANEL_TOP - .065, pz0 - .002, pz1 + .003, MULLION_HEX)
   }
   // Clean brushed stainless horizontal glazing beads above & below the 1.16 m window
@@ -348,28 +359,32 @@ function shelterTemplate() {
   b.box(px0, px1, SHELTER_LIGHTBOX_Y0 + SHELTER_LIGHTBOX_H + .005, PANEL_TOP - .065, pz0, pz1 + .002, STEEL_HEX)
 
   // End windbreak panel at far end: charcoal + brushed-stainless frame with tinted tempered glass feel
-  const ez0 = BACK_COLUMN_Z + BACK_COLUMN / 2, ez1 = BACK_COLUMN_Z + END_PANEL_DEPTH
+  const endDepth = END_PANEL_DEPTH * dims.depth / SHELTER_DEPTH
+  const ez0 = backZ + BACK_COLUMN / 2, ez1 = backZ + endDepth
   b.box(far - .022, far + .022, PANEL_BOTTOM, PANEL_BOTTOM + .06, ez0, ez1, STEEL_HEX)
   b.box(far - .022, far + .022, PANEL_TOP - .06, PANEL_TOP, ez0, ez1, STEEL_HEX)
   b.box(far - .022, far + .022, PANEL_BOTTOM, PANEL_TOP, ez1 - .04, ez1, STAINLESS_HEX)
   b.box(far - .012, far + .012, PANEL_BOTTOM + .06, PANEL_TOP - .06, ez0, ez1 - .04, GLASS_HEX)
 
   // Modern Guilin brushed-stainless weatherproof slat bench on curved-feel tubular frames (`TAG_LOW`)
-  const bx0 = centre - BENCH_LENGTH / 2, bx1 = centre + BENCH_LENGTH / 2, front = BENCH_BACK + BENCH_DEPTH
-  const slat = (BENCH_DEPTH - .045) / 4
+  const benchLen = dims.length - 1.6
+  const benchDepth = BENCH_DEPTH * dims.depth / SHELTER_DEPTH
+  const benchBack = backZ + PANEL_THICK / 2 + .01
+  const bx0 = centre - benchLen / 2, bx1 = centre + benchLen / 2, front = benchBack + benchDepth
+  const slat = (benchDepth - .045) / 4
   for (let i = 0; i < 4; i++) {
-    const sz0 = BENCH_BACK + i * (slat + .015)
+    const sz0 = benchBack + i * (slat + .015)
     b.box(bx0, bx1, BENCH_SEAT - .032, BENCH_SEAT, sz0, sz0 + slat, SEAT_HEX)
   }
   // Charcoal end caps on the bench slats
-  b.box(bx0 - .018, bx0, BENCH_SEAT - .038, BENCH_SEAT + .004, BENCH_BACK - .004, front + .004, STEEL_HEX)
-  b.box(bx1, bx1 + .018, BENCH_SEAT - .038, BENCH_SEAT + .004, BENCH_BACK - .004, front + .004, STEEL_HEX)
+  b.box(bx0 - .018, bx0, BENCH_SEAT - .038, BENCH_SEAT + .004, benchBack - .004, front + .004, STEEL_HEX)
+  b.box(bx1, bx1 + .018, BENCH_SEAT - .038, BENCH_SEAT + .004, benchBack - .004, front + .004, STEEL_HEX)
   for (const x of [bx0 + .16, centre, bx1 - .16]) {
-    for (const z of [BENCH_BACK + .025, front - .06]) {
+    for (const z of [benchBack + .025, front - .06]) {
       b.box(x - .018, x + .018, -BURIED, BENCH_SEAT - .032, z, z + .036, STAINLESS_DARK_HEX, {bottomTag: TAG_LOW})
     }
-    b.box(x - .018, x + .018, BENCH_SEAT - .068, BENCH_SEAT - .032, BENCH_BACK + .02, front - .02, STEEL_HEX)
-    b.box(x - .014, x + .014, .16, .185, BENCH_BACK + .04, front - .04, STEEL_HEX)
+    b.box(x - .018, x + .018, BENCH_SEAT - .068, BENCH_SEAT - .032, benchBack + .02, front - .02, STEEL_HEX)
+    b.box(x - .014, x + .014, .16, .185, benchBack + .04, front - .04, STEEL_HEX)
   }
   return b.done()
 }
@@ -458,11 +473,21 @@ export type BusStopProbe = {
   }[]
 }
 
+let cachedSessionNonce: number | undefined
+const sessionNonceOf = () => {
+  if (cachedSessionNonce === undefined) cachedSessionNonce = osmanthusSessionNonce()
+  return cachedSessionNonce
+}
+
 export type BusStopOptions = {
   /** Fetches and parses the file; defaults to `fetch(BUS_STOPS_URL)`. */
   load?: () => Promise<unknown>
   /** A 2D canvas for the name atlas; defaults to a DOM canvas where there is a DOM. `null`: no names (tests). */
   canvas?: (() => HTMLCanvasElement | OffscreenCanvas | null) | null
+  /** Simulation seed getter for deterministic osmanthus spawning; defaults to `simRandom.seed`. */
+  simSeed?: number | (() => number)
+  /** Explicit osmanthus spawn config override (mainly for deterministic unit tests). */
+  osmanthus?: OsmanthusConfig
 }
 
 function defaultCanvas() {
@@ -564,6 +589,23 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     mainDetail(item)
   }
 
+  const readSimSeed = () => typeof options.simSeed === 'function' ? options.simSeed() : (options.simSeed ?? simRandom.seed)
+  let lastSimSeed = readSimSeed()
+  const osmanthusConfig: OsmanthusConfig = options.osmanthus
+    ? {...options.osmanthus}
+    : resolveOsmanthusConfig({simSeed: lastSimSeed, sessionNonce: sessionNonceOf()})
+  const osmanthus = createOsmanthusSystem(mesh, osmanthusConfig)
+  const shelterTemplates = new Map<string, Template>([
+    [`${SHELTER_LENGTH}|${SHELTER_DEPTH}|${SHELTER_FRONT}|${SHELTER_OFFSET}`, shelter],
+  ])
+  const templateOf = (stop: BusStop) => {
+    const dims = shelterDimsOf(stop)
+    const key = `${dims.length}|${dims.depth}|${dims.front}|${dims.offset}`
+    let tpl = shelterTemplates.get(key)
+    if (!tpl) { tpl = shelterTemplate(dims); shelterTemplates.set(key, tpl) }
+    return tpl
+  }
+
   // A request that hangs counts as failed after 15 s, so the retries still run.
   const load = options.load ?? (() => fetch(BUS_STOPS_URL, {signal: AbortSignal.timeout(15_000)}).then(response => { if (!response.ok) throw Error(`bus stops: ${response.status}`); return response.json() }))
   let loadState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle', attempts = 0, retryAt = 0
@@ -607,15 +649,16 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       n[o] = ax * tx + az * nx; n[o + 1] = pole.normal[i + 1]; n[o + 2] = ax * tz + az * nz
     }
     if (slot.shelter === 'up') {
+      const tpl = templateOf(stop)
       const side = stop.side, low = Math.min(slot.feet[0], slot.feet[1], slot.feet[2], slot.feet[3])
-      for (let t = 0; t < shelter.count; t += 3) for (let k = 0; k < 3; k++) {
+      for (let t = 0; t < tpl.count; t += 3) for (let k = 0; k < 3; k++) {
         // Mirrored for side −1: x flips, so each triangle is written the other way round to stay front-facing.
         const v = t + (side > 0 ? k : k === 0 ? 0 : 3 - k), i = v * 3
-        const lx = shelter.position[i] * side, lz = shelter.position[i + 2], tag = shelter.tag[v]
-        const y = tag === TAG_NONE ? slot.shelterY + shelter.position[i + 1] : (tag === TAG_LOW ? low : slot.feet[tag]) - BURIED
+        const lx = tpl.position[i] * side, lz = tpl.position[i + 2], tag = tpl.tag[v]
+        const y = tag === TAG_NONE ? slot.shelterY + tpl.position[i + 1] : (tag === TAG_LOW ? low : slot.feet[tag]) - BURIED
         p[o] = x + lx * tx + lz * nx; p[o + 1] = y; p[o + 2] = z + lx * tz + lz * nz
-        const ax = shelter.normal[i] * side, az = shelter.normal[i + 2]
-        n[o] = ax * tx + az * nx; n[o + 1] = shelter.normal[i + 1]; n[o + 2] = ax * tz + az * nz
+        const ax = tpl.normal[i] * side, az = tpl.normal[i + 2]
+        n[o] = ax * tx + az * nx; n[o + 1] = tpl.normal[i + 1]; n[o + 2] = ax * tz + az * nz
         o += 3
       }
     } else { p.fill(0, o, o + shelter.count * 3); n.fill(0, o, o + shelter.count * 3) }
@@ -657,23 +700,29 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       }
     }
     if (slot.shelter === 'up') {
-      const centre = slot.stop.side * SHELTER_OFFSET, half = FASCIA_TEXT_WIDTH / 2, y0 = slot.shelterY + FASCIA_BOTTOM + .025
+      const dims = shelterDimsOf(slot.stop)
+      const lenScale = dims.length / SHELTER_LENGTH
+      const roofOverhang = dims.compact ? OSMANTHUS_ROOF_COMPACT_OVERHANG : ROOF_OVERHANG
+      const fasciaOut = dims.front + roofOverhang + .03
+      const backZ = dims.back + .07
+      const centre = slot.stop.side * dims.offset, half = (FASCIA_TEXT_WIDTH * lenScale) / 2, y0 = slot.shelterY + FASCIA_BOTTOM + .025
       along4[0] = along4[3] = centre - half; along4[1] = along4[2] = centre + half
       up4[0] = up4[1] = y0; up4[2] = up4[3] = y0 + FASCIA_TEXT_HEIGHT
-      out4.fill(FASCIA_OUT + FACE_LIFT)
+      out4.fill(fasciaOut + FACE_LIFT)
       writeQuad(slot, 6, along4, up4, out4, 0, 1)
 
       // 3-bay back lightboxes facing carriageway (+n), 2 mm proud of the back panel housing (zero allocation)
-      const lbOut = BACK_COLUMN_Z + PANEL_THICK / 2 + FACE_LIFT
+      const lbOut = backZ + PANEL_THICK / 2 + FACE_LIFT
       const lbY0 = slot.shelterY + SHELTER_LIGHTBOX_Y0, lbY1 = lbY0 + SHELTER_LIGHTBOX_H
       up4[0] = up4[1] = lbY0; up4[2] = up4[3] = lbY1
       out4.fill(lbOut)
-      const sideHw = SHELTER_SIDE_LB_W / 2, midHw = SHELTER_MID_LB_W / 2
-      along4[0] = along4[3] = centre - SHELTER_SIDE_LB_OFF - sideHw; along4[1] = along4[2] = centre - SHELTER_SIDE_LB_OFF + sideHw
+      const sideOff = SHELTER_SIDE_LB_OFF * lenScale
+      const sideHw = (SHELTER_SIDE_LB_W * lenScale) / 2, midHw = (SHELTER_MID_LB_W * lenScale) / 2
+      along4[0] = along4[3] = centre - sideOff - sideHw; along4[1] = along4[2] = centre - sideOff + sideHw
       writeQuad(slot, 7, along4, up4, out4, 0, 1)
       along4[0] = along4[3] = centre - midHw; along4[1] = along4[2] = centre + midHw
       writeQuad(slot, 8, along4, up4, out4, 0, 1)
-      along4[0] = along4[3] = centre + SHELTER_SIDE_LB_OFF - sideHw; along4[1] = along4[2] = centre + SHELTER_SIDE_LB_OFF + sideHw
+      along4[0] = along4[3] = centre + sideOff - sideHw; along4[1] = along4[2] = centre + sideOff + sideHw
       writeQuad(slot, 9, along4, up4, out4, 0, 1)
     } else (facePositions.attribute.array as Float32Array).fill(0, (start + 6 * QUAD_VERTS) * 3, (start + QUADS * QUAD_VERTS) * 3)
     facePositions.range(start * 3, QUADS * QUAD_VERTS * 3)
@@ -1078,7 +1127,10 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     let low = Math.min(slot.poleY, support)
     Object.assign(poleSolid, {x: stop.x, z: stop.z, y: low, yaw: stop.yaw, halfWidth: local[0].halfAlong, halfLength: local[0].halfOut, height: POLE_HEIGHT + Math.abs(slot.poleY - support)})
     slot.releases[0] = solids.add(poleSolid)
-    if (slot.shelter !== 'up') return
+    if (slot.shelter !== 'up') {
+      osmanthus.syncSlot(slot.index, stop, slot.poleY, slot.shelterY, false, slot.poleY)
+      return
+    }
     low = Infinity
     for (let k = 0; k < 4; k++) low = Math.min(low, slot.feet[k], slot.support[k + 1])
     for (let i = 1; i < local.length; i++) {
@@ -1087,6 +1139,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       Object.assign(solid, {x: scratch.x, z: scratch.z, y: low, yaw: stop.yaw, halfWidth: part.halfAlong, halfLength: part.halfOut, height: slot.shelterY - low + part.height})
       slot.releases[i] = solids.add(solid)
     }
+    osmanthus.syncSlot(slot.index, stop, slot.poleY, slot.shelterY, true, slot.feet[3])
   }
 
   function lookAt(slot: Slot) {
@@ -1134,6 +1187,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     slot.painted = false
     writeSolid(slot)
     writeFaces(slot)
+    osmanthus.clearSlot(slot.index)
   }
 
   function assign(slot: Slot, stop: BusStop) {
@@ -1219,6 +1273,19 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     update(dt: number, focus: {x: number, z: number}) {
       elapsed += dt
       hidden = false
+      if (!options.osmanthus) {
+        const curSeed = readSimSeed()
+        if (curSeed !== lastSimSeed) {
+          lastSimSeed = curSeed
+          Object.assign(osmanthusConfig, resolveOsmanthusConfig({simSeed: curSeed, sessionNonce: sessionNonceOf()}))
+          for (const slot of pool) {
+            if (slot.stop && slot.state === 'drawn') {
+              writeFaces(slot)
+              osmanthus.syncSlot(slot.index, slot.stop, slot.poleY, slot.shelterY, slot.shelter === 'up', slot.feet[3])
+            }
+          }
+        }
+      }
       if (loadState !== 'ready') { startLoad(); show(); return }
       lastFocus = focus
       let paints = NAMES_PER_FRAME
@@ -1293,5 +1360,10 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
         }),
       }
     },
+    setVerifyShown(shown: boolean) {
+      osmanthus.setVerifyShown(shown)
+    },
+    osmanthusStats: () => osmanthus.stats(),
+    osmanthusConfig: () => ({...osmanthusConfig}),
   }
 }

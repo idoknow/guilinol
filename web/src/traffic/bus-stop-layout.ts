@@ -9,6 +9,7 @@
 // its front 1.0 m behind the kerb, 4.2 m long and 1.5 m deep. Stops inside a building or with no lane
 // within 8 m were dropped when the file was made.
 import {SHIZIJIE_DECOR_EXCLUSION_POLY, pointInRelPoly, toShizijieRel} from '../shizijie-zone'
+import {matchFixedOsmanthusSpec, type FixedOsmanthusSpec} from './bus-stop-osmanthus'
 
 export type BusStop = {
   /** Row index in the file: stable for one file. */
@@ -28,6 +29,14 @@ export type BusStop = {
   tz: number
   nx: number
   nz: number
+  /** Per-stop shelter dimensions (IDOK-1212 fixed stops); absent means the standard constants below. */
+  shelterLength?: number
+  shelterDepth?: number
+  shelterFront?: number
+  shelterOffset?: number
+  shelterCompact?: boolean
+  /** The matched IDOK-1212 fixed osmanthus spec, when this row is one of the five stations. */
+  osmanthusFixed?: FixedOsmanthusSpec
 }
 
 export const BUS_STOPS_URL = './street-furniture/bus-stops.json'
@@ -128,12 +137,26 @@ export function parseBusStops(data: unknown): {stops: BusStop[], excluded: strin
     const [rx, rz] = toShizijieRel(x as number, z as number)
     if (pointInRelPoly(rx, rz, SHIZIJIE_DECOR_EXCLUSION_POLY)) { excluded.push(key); continue }
     const nx = Math.sin(yaw as number), nz = Math.cos(yaw as number)
-    stops.push({
+    const stop: BusStop = {
       id, key, x: x as number, z: z as number, yaw: yaw as number,
       shelter: shelter === 1 || shelter === true, side: side === -1 ? -1 : 1,
       name: typeof name === 'string' ? name.trim() : '', en: typeof en === 'string' ? en.trim() : '',
       tx: nz, tz: -nx, nx, nz,
-    })
+    }
+    const fixed = matchFixedOsmanthusSpec(stop)
+    if (fixed) {
+      stop.osmanthusFixed = fixed
+      stop.side = fixed.side
+      if (fixed.mode === 'shelter') {
+        stop.shelter = true
+        stop.shelterLength = fixed.length
+        stop.shelterDepth = fixed.depth
+        stop.shelterFront = fixed.front
+        stop.shelterOffset = fixed.offset
+        stop.shelterCompact = fixed.depth < SHELTER_DEPTH
+      }
+    }
+    stops.push(stop)
   }
   return {stops, excluded}
 }
@@ -200,17 +223,32 @@ export function selectStops(
 
 export type Foot = {along: number, out: number}
 
+/** The shelter dimensions a stop actually uses: its own overrides, or the standard constants. */
+export type ShelterDims = {length: number, depth: number, front: number, back: number, offset: number, compact: boolean}
+export function shelterDimsOf(stop: Pick<BusStop, 'shelterLength' | 'shelterDepth' | 'shelterFront' | 'shelterOffset' | 'shelterCompact'>): ShelterDims {
+  const length = stop.shelterLength ?? SHELTER_LENGTH
+  const depth = stop.shelterDepth ?? SHELTER_DEPTH
+  const front = stop.shelterFront ?? SHELTER_FRONT
+  const offset = stop.shelterOffset ?? SHELTER_OFFSET
+  return {length, depth, front, back: front - depth, offset, compact: stop.shelterCompact ?? depth < SHELTER_DEPTH}
+}
+
+type ShelterShape = Pick<BusStop, 'side' | 'shelterLength' | 'shelterDepth' | 'shelterFront' | 'shelterOffset' | 'shelterCompact'>
+
 /** The four column feet in the stop's frame: back-near, back-far, front-far, front-near ("near" = towards the pole). */
-export function shelterFeet(stop: Pick<BusStop, 'side'>): Foot[] {
-  const centre = stop.side * SHELTER_OFFSET, near = centre - stop.side * COLUMN_HALF_SPAN, far = centre + stop.side * COLUMN_HALF_SPAN
-  return [{along: near, out: BACK_COLUMN_Z}, {along: far, out: BACK_COLUMN_Z}, {along: far, out: FRONT_COLUMN_Z}, {along: near, out: FRONT_COLUMN_Z}]
+export function shelterFeet(stop: ShelterShape): Foot[] {
+  const dims = shelterDimsOf(stop), span = dims.length / 2 - .1
+  const centre = stop.side * dims.offset, near = centre - stop.side * span, far = centre + stop.side * span
+  const backZ = dims.back + .07, frontZ = dims.front - .06
+  return [{along: near, out: backZ}, {along: far, out: backZ}, {along: far, out: frontZ}, {along: near, out: frontZ}]
 }
 
 /** The shelter's plan outline (roof without its front/back overhang) in the stop's frame, same corner order. */
-export function shelterOutline(stop: Pick<BusStop, 'side'>): Foot[] {
-  const centre = stop.side * SHELTER_OFFSET, half = SHELTER_LENGTH / 2
+export function shelterOutline(stop: ShelterShape): Foot[] {
+  const dims = shelterDimsOf(stop), half = dims.length / 2
+  const centre = stop.side * dims.offset
   const near = centre - stop.side * half, far = centre + stop.side * half
-  return [{along: near, out: SHELTER_BACK}, {along: far, out: SHELTER_BACK}, {along: far, out: SHELTER_FRONT}, {along: near, out: SHELTER_FRONT}]
+  return [{along: near, out: dims.back}, {along: far, out: dims.back}, {along: far, out: dims.front}, {along: near, out: dims.front}]
 }
 
 /** Where a shelter stands: the highest foot (nothing hangs in the air), unless the feet are too far apart in height. */
@@ -228,14 +266,18 @@ export function shelterBase(feet: ArrayLike<number>): {base: number, spread: num
  */
 export type LocalSolid = {along: number, out: number, halfAlong: number, halfOut: number, bottom: number, height: number, part: 'pole' | 'panel' | 'column' | 'bench' | 'end'}
 
-export function stopSolids(stop: Pick<BusStop, 'side' | 'shelter'>, withShelter = stop.shelter): LocalSolid[] {
+export function stopSolids(stop: ShelterShape & Pick<BusStop, 'shelter'>, withShelter = stop.shelter): LocalSolid[] {
   const solids: LocalSolid[] = [{along: 0, out: 0, halfAlong: POLE_RADIUS + .015, halfOut: POLE_RADIUS + .015, bottom: 0, height: POLE_HEIGHT, part: 'pole'}]
   if (!withShelter) return solids
-  const s = stop.side, centre = s * SHELTER_OFFSET, roof = SHELTER_EAVE
-  solids.push({along: centre, out: BACK_COLUMN_Z, halfAlong: COLUMN_HALF_SPAN + BACK_COLUMN / 2, halfOut: BACK_COLUMN / 2 + .01, bottom: 0, height: roof, part: 'panel'})
-  for (const sign of [-1, 1]) solids.push({along: centre + sign * COLUMN_HALF_SPAN, out: FRONT_COLUMN_Z, halfAlong: FRONT_COLUMN / 2 + .01, halfOut: FRONT_COLUMN / 2 + .01, bottom: 0, height: roof, part: 'column'})
-  solids.push({along: centre, out: BENCH_BACK + BENCH_DEPTH / 2, halfAlong: BENCH_LENGTH / 2, halfOut: BENCH_DEPTH / 2, bottom: 0, height: BENCH_SEAT, part: 'bench'})
-  solids.push({along: centre + s * COLUMN_HALF_SPAN, out: BACK_COLUMN_Z + END_PANEL_DEPTH / 2, halfAlong: .03, halfOut: END_PANEL_DEPTH / 2, bottom: 0, height: PANEL_TOP, part: 'end'})
+  const dims = shelterDimsOf(stop)
+  const s = stop.side, centre = s * dims.offset, roof = SHELTER_EAVE
+  const span = dims.length / 2 - .1, backZ = dims.back + .07, frontZ = dims.front - .06
+  const benchDepth = BENCH_DEPTH * dims.depth / SHELTER_DEPTH, benchBack = backZ + PANEL_THICK / 2 + .01
+  const benchLength = dims.length - 1.6, endDepth = END_PANEL_DEPTH * dims.depth / SHELTER_DEPTH
+  solids.push({along: centre, out: backZ, halfAlong: span + BACK_COLUMN / 2, halfOut: BACK_COLUMN / 2 + .01, bottom: 0, height: roof, part: 'panel'})
+  for (const sign of [-1, 1]) solids.push({along: centre + sign * span, out: frontZ, halfAlong: FRONT_COLUMN / 2 + .01, halfOut: FRONT_COLUMN / 2 + .01, bottom: 0, height: roof, part: 'column'})
+  solids.push({along: centre, out: benchBack + benchDepth / 2, halfAlong: benchLength / 2, halfOut: benchDepth / 2, bottom: 0, height: BENCH_SEAT, part: 'bench'})
+  solids.push({along: centre + s * span, out: backZ + endDepth / 2, halfAlong: .03, halfOut: endDepth / 2, bottom: 0, height: PANEL_TOP, part: 'end'})
   return solids
 }
 
