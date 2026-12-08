@@ -4,6 +4,7 @@ import type {Stream} from '../stream'
 import type {Tile} from '../world'
 import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
 import {parkHint} from './park-hint'
+import {rideSupport} from './support'
 import {headlightPolicyFor} from './vehicle-lights'
 import {
   applyKnockdownPose,
@@ -220,7 +221,7 @@ export interface EbikeDynamicTelemetry {
 }
 
 type Kind = 'ground'|'overview'|'road'|'deck'|'deckThin'|'building'|'peak'|'tree'|'rail'|'sidewalk'|'landmark'
-type SurfaceHit = {y:number; slope:number} | null
+type SurfaceHit = {y:number; slope:number; thin:boolean} | null
 
 export interface DismountContext {
   world: R.World
@@ -229,7 +230,7 @@ export interface DismountContext {
   kinds: Map<number, Kind>
   stream: Stream
   tileAt: (x:number, z:number)=>Tile|undefined
-  surface: (x:number, z:number, kind:Kind, origin?:number, reach?:number)=>SurfaceHit
+  surface: (x:number, z:number, kind:Kind|'bridgeSurface', origin?:number, reach?:number)=>SurfaceHit
   wet: (x:number, z:number)=>boolean
   insideHouse: (x:number, z:number)=>boolean
 }
@@ -380,19 +381,6 @@ function isWallBlocker(kind: Kind | undefined) {
   return kind === 'building' || kind === 'rail' || kind === 'peak' || kind === 'landmark' || kind === 'tree' || kind === 'deck' || kind === 'deckThin'
 }
 
-function localSupport(ctx: DismountContext, x: number, z: number, refY: number) {
-  const deck = ctx.surface(x, z, 'deck', refY + .35, 1.4)
-  const validDeck = deck && deck.y <= refY + .35 ? deck : null
-  const lm = ctx.surface(x, z, 'landmark', refY + .35, 1.4)
-  const validLm = lm && lm.slope <= wcfg.slope && lm.y <= refY + .35 ? lm : null
-  const bridgeDeck = validDeck && validLm ? (validLm.y > validDeck.y ? validLm : validDeck) : (validDeck ?? validLm)
-  const support = bridgeDeck ?? ctx.surface(x, z, 'sidewalk') ?? ctx.surface(x, z, 'road') ?? ctx.surface(x, z, 'ground')
-  if (!support || support.slope > wcfg.slope || (!bridgeDeck && ctx.wet(x, z))) return null
-  const peak = ctx.surface(x, z, 'peak')
-  if (peak && peak.y > support.y + .05) return null
-  return support
-}
-
 function segmentBlocked(ctx: DismountContext, x0: number, z0: number, x1: number, z1: number, baseY: number, trimEnd = 0) {
   const dx = x1 - x0, dz = z1 - z0, dist = Math.hypot(dx, dz)
   const len = dist - trimEnd
@@ -422,7 +410,7 @@ export function probeLocalDismount(ctx: DismountContext, cx: number, cz: number,
     const x = cx + dx, z = cz + dz
     const tile = ctx.tileAt(x, z)
     if (!tile || !ctx.stream.loaded.has(tile) || ctx.insideHouse(x, z)) continue
-    const support = localSupport(ctx, x, z, bikeY)
+    const support = rideSupport(ctx, x, z, bikeY)
     if (!support || Math.abs(support.y - bikeY) > .85) continue
     if (segmentBlocked(ctx, cx, cz, x, z, Math.max(bikeY, support.y))) continue
     const y = support.y + wcfg.height / 2 + .055
@@ -440,7 +428,7 @@ export function probeLocalMount(ctx: DismountContext, px: number, py: number, pz
   const tryPlace = (x: number, z: number, shifted: boolean): MountCheckResult | null => {
     const tile = ctx.tileAt(x, z)
     if (!tile || !ctx.stream.loaded.has(tile) || ctx.insideHouse(x, z)) return null
-    const support = localSupport(ctx, x, z, by)
+    const support = rideSupport(ctx, x, z, by)
     if (!support || Math.abs(support.y - by) > .85) return null
     if (shifted && (
       segmentBlocked(ctx, px, pz, x, z, Math.max(py, support.y))

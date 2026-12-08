@@ -42,6 +42,7 @@
 | 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
 | 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法与定制 24×24 SVG 图标守卫、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
+| 行走与车辆支撑（附加单测） | `web/src/walk/support.ts` 的取层竞争（人行道斜裙、立交、隧道、公交桥面、射线预算、桥头车行道高于桥模型踏步、水面按胜出层豁免），以及 `walk/ride.ts`、`walk/car.ts` 的上下车落点探针 | `web/src/walk/traffic-support.test.mjs`、`web/src/walk/mount-support.test.mjs`、`web/src/walk/collision-align.test.mjs` |
 
 门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。
 
