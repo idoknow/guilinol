@@ -12,10 +12,16 @@ if (!existsSync(file)) {
 }
 
 const peaks = JSON.parse(readFileSync(file, 'utf8'))
+if (!existsSync(new URL('../pipeline/peaks.json', import.meta.url))) {
+  console.error('缺少 pipeline/peaks.json')
+  process.exit(1)
+}
+const peakNames = new Set(JSON.parse(readFileSync(new URL('../pipeline/peaks.json', import.meta.url), 'utf8')).map((p) => p.name))
 const names = new Set()
 if (peaks.length < 26) errors.push(`座数 ${peaks.length} < 26`)
 
 for (const peak of peaks) {
+  const otherPeaks = new Set([...peakNames].filter((n) => n !== peak.name))
   const tag = peak.name || '(未命名)'
   if (!peak.name) errors.push(`${tag}：缺 name`)
   if (names.has(peak.name)) errors.push(`${tag}：重名`)
@@ -38,6 +44,25 @@ for (const peak of peaks) {
     if (!(lobe.heightFraction > 0 && lobe.heightFraction <= 1)) errors.push(`${tag}：lobe ${lobe.name} heightFraction 不在 (0,1]`)
     if (!(lobe.radiusM > 0)) errors.push(`${tag}：lobe ${lobe.name} radiusM 无效`)
     if (!lobe.basis) errors.push(`${tag}：lobe ${lobe.name} 缺 basis`)
+    if (lobe.name !== peak.name && otherPeaks.has(lobe.name)) errors.push(`${tag}：lobe ${lobe.name} 是另一座山，不能登记成子峰`)
+    if (lobe.radiusM > plan.lengthM / 2) errors.push(`${tag}：lobe ${lobe.name} radiusM ${lobe.radiusM} 超过 lengthM/2`)
+    const a = (plan.longAxisAzimuth * Math.PI) / 180
+    const u = lobe.dx * Math.sin(a) - lobe.dz * Math.cos(a)
+    const v = lobe.dx * Math.cos(a) + lobe.dz * Math.sin(a)
+    const k = Math.hypot(u / (plan.lengthM / 2), v / (plan.widthM / 2))
+    if (k > 1.05) errors.push(`${tag}：lobe ${lobe.name} 在本座平面椭圆外（${k.toFixed(2)} 倍）`)
+  }
+  if (lobes.length && Math.max(...lobes.map((l) => l.heightFraction)) !== 1) errors.push(`${tag}：最高子峰 heightFraction 不是 1`)
+  if (lobes.length && !lobes.some((l) => l.dx === 0 && l.dz === 0 && l.heightFraction === 1)) errors.push(`${tag}：缺 dx=dz=0、heightFraction=1 的主峰`)
+
+  if (peak.group) {
+    const g = peak.group
+    if (!g.name) errors.push(`${tag}：group 缺 name`)
+    if (!Array.isArray(g.members) || g.members.length < 2) errors.push(`${tag}：group.members 至少 2 项`)
+    else {
+      if (!g.members.includes(peak.name)) errors.push(`${tag}：group.members 不含本座`)
+      for (const m of g.members) if (!peakNames.has(m)) errors.push(`${tag}：group.members 里的 ${m} 不是 peaks.json 的山`)
+    }
   }
 
   const refs = peak.refs || []

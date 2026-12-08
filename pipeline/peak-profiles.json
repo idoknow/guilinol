@@ -10,7 +10,7 @@
     "reliefM": 63.6,
     "plan": {"widthM": 74, "lengthM": 118, "aspect": 1.59, "longAxisAzimuth": 20, "basis": "osm 轮廓 + 照片（临江一侧被江水切断）", "note": "临漓江西岸，东面是临江陡崖；还珠洞在东麓水面"},
     "lobes": [
-      {"name": "伏波山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 48, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 21, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -77,7 +77,7 @@
     "reliefM": 133,
     "plan": {"widthM": 308, "lengthM": 424, "aspect": 1.38, "longAxisAzimuth": 158, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": 9, "dz": 18, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 77, "basis": "dem 局部极大（±9 m），半径量到鞍部"}
     ],
     "profiles": [
       {
@@ -128,10 +128,10 @@
     "reliefM": 75.9,
     "plan": {"widthM": 419, "lengthM": 498, "aspect": 1.19, "longAxisAzimuth": 76, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "五峰相连，西峰山腰有南北贯通的月岩"},
     "lobes": [
-      {"name": "子峰1", "dx": 72, "dz": -45, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 144, "dz": -72, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": 252, "dz": -63, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰4", "dx": 63, "dz": -234, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "子峰1", "dx": 72, "dz": -45, "heightFraction": 1, "radiusM": 38, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "子峰2", "dx": 144, "dz": -72, "heightFraction": 1, "radiusM": 38, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "子峰3", "dx": 252, "dz": -63, "heightFraction": 1, "radiusM": 54, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 129, "basis": "峰心主峰"}
     ],
     "profiles": [
       {
@@ -199,9 +199,7 @@
     "reliefM": 74.8,
     "plan": {"widthM": 231, "lengthM": 340, "aspect": 1.47, "longAxisAzimuth": 80, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "叠彩山北峰，峰顶有拿云亭，南与仙鹤峰、四望山连成一组"},
     "lobes": [
-      {"name": "仙鹤峰", "dx": -325, "dz": -45, "heightFraction": 0.78, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "四望山", "dx": -323, "dz": 71, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "于越山", "dx": -93, "dz": 119, "heightFraction": 0.55, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 65, "basis": "峰心主峰（组内只保留本座，组关系见 group）"}
     ],
     "profiles": [
       {
@@ -249,7 +247,11 @@
       {"title": "广西.桂林.伏波山 - panoramio (2).jpg", "url": "https://commons.wikimedia.org/wiki/File:%E5%B9%BF%E8%A5%BF.%E6%A1%82%E6%9E%97.%E4%BC%8F%E6%B3%A2%E5%B1%B1_-_panoramio_(2).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 112, "source": "commons-geosearch"},
       {"title": "OSM node/4780961462", "url": "https://www.openstreetmap.org/node/4780961462", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
     ],
-    "shapeClass": "ridge"
+    "shapeClass": "ridge",
+    "group": {
+      "name": "叠彩山",
+      "members": ["明月峰", "仙鹤峰", "四望山", "于越山"]
+    }
   },
   {
     "name": "仙鹤峰",
@@ -262,9 +264,7 @@
     "reliefM": 60,
     "plan": {"widthM": 120, "lengthM": 150, "aspect": 1.25, "longAxisAzimuth": 60, "basis": "人工（与明月峰、四望山连体，DEM 分不开）", "note": "叠彩山组中峰"},
     "lobes": [
-      {"name": "明月峰", "dx": 325, "dz": 45, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "四望山", "dx": 2, "dz": 116, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "于越山", "dx": 232, "dz": 164, "heightFraction": 0.53, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 34, "basis": "峰心主峰（组内只保留本座，组关系见 group）"}
     ],
     "profiles": [
       {
@@ -302,7 +302,11 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (8).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(8).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 226, "source": "commons-geosearch"},
       {"title": "OSM node/4780961463", "url": "https://www.openstreetmap.org/node/4780961463", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
     ],
-    "shapeClass": "dome"
+    "shapeClass": "dome",
+    "group": {
+      "name": "叠彩山",
+      "members": ["明月峰", "仙鹤峰", "四望山", "于越山"]
+    }
   },
   {
     "name": "四望山",
@@ -315,9 +319,7 @@
     "reliefM": 77.2,
     "plan": {"widthM": 249, "lengthM": 383, "aspect": 1.54, "longAxisAzimuth": 68, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "叠彩山南峰，与明月峰、仙鹤峰、于越山同属一个山体"},
     "lobes": [
-      {"name": "明月峰", "dx": 323, "dz": -71, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "仙鹤峰", "dx": -2, "dz": -116, "heightFraction": 0.77, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "于越山", "dx": 230, "dz": 48, "heightFraction": 0.52, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 70, "basis": "峰心主峰（组内只保留本座，组关系见 group）"}
     ],
     "profiles": [
       {
@@ -353,7 +355,11 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (6).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(6).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": null, "source": "commons-near-明月峰"},
       {"title": "OSM node/4780961464", "url": "https://www.openstreetmap.org/node/4780961464", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
     ],
-    "shapeClass": "dome"
+    "shapeClass": "dome",
+    "group": {
+      "name": "叠彩山",
+      "members": ["明月峰", "仙鹤峰", "四望山", "于越山"]
+    }
   },
   {
     "name": "于越山",
@@ -366,9 +372,7 @@
     "reliefM": 46.5,
     "plan": {"widthM": 220, "lengthM": 320, "aspect": 1.45, "longAxisAzimuth": 70, "basis": "人工（与明月峰连体，DEM footprint 混入鞍部）", "note": "叠彩山组西侧低峰，北面与明月峰隔鞍部"},
     "lobes": [
-      {"name": "明月峰", "dx": 93, "dz": -119, "heightFraction": 0.9, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "仙鹤峰", "dx": -232, "dz": -164, "heightFraction": 0.78, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"},
-      {"name": "四望山", "dx": -230, "dz": -48, "heightFraction": 1, "radiusM": 80, "basis": "叠彩山同组姊妹峰（坐标实测，高度按组内最高峰归一）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 62, "basis": "峰心主峰（组内只保留本座，组关系见 group）"}
     ],
     "profiles": [
       {
@@ -406,7 +410,11 @@
       {"title": "Diecai, Guilin, Guangxi, China - panoramio (11).jpg", "url": "https://commons.wikimedia.org/wiki/File:Diecai%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(11).jpg", "license": "Wikimedia Commons（许可见文件页）", "author": "", "azimuth": null, "distanceM": 91, "source": "commons-geosearch"},
       {"title": "OSM node/4780961465", "url": "https://www.openstreetmap.org/node/4780961465", "license": "ODbL", "author": "OpenStreetMap contributors", "azimuth": null, "distanceM": 0, "source": "osm"}
     ],
-    "shapeClass": "dome"
+    "shapeClass": "dome",
+    "group": {
+      "name": "叠彩山",
+      "members": ["明月峰", "仙鹤峰", "四望山", "于越山"]
+    }
   },
   {
     "name": "独秀峰",
@@ -419,7 +427,7 @@
     "reliefM": 65.6,
     "plan": {"widthM": 54, "lengthM": 62, "aspect": 1.15, "longAxisAzimuth": 20, "basis": "文献/照片（9 m DEM 量到的是王城城台，已剔除）", "note": "“南天一柱”，近乎直立的孤柱，顶面狭小"},
     "lobes": [
-      {"name": "独秀峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 27, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 15, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -487,9 +495,9 @@
     "reliefM": 28,
     "plan": {"widthM": 90, "lengthM": 196, "aspect": 2.18, "longAxisAzimuth": 90, "basis": "osm 轮廓 + 照片（山体仅约 200 m，9 m DEM 量不出）", "note": "东西向驼峰，东端驼首低、西端驼身隆起"},
     "lobes": [
-      {"name": "驼身", "dx": -70, "dz": 0, "heightFraction": 1, "radiusM": 52, "basis": "照片"},
-      {"name": "驼首", "dx": 70, "dz": 0, "heightFraction": 0.62, "radiusM": 34, "basis": "照片"},
-      {"name": "鞍部", "dx": 0, "dz": 0, "heightFraction": 0.55, "radiusM": 30, "basis": "照片"}
+      {"name": "驼身", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 58, "basis": "照片（峰心为主峰）"},
+      {"name": "驼首", "dx": 95, "dz": 0, "heightFraction": 0.62, "radiusM": 23, "basis": "照片，按最近峰心一半收边"},
+      {"name": "鞍部", "dx": 50, "dz": 0, "heightFraction": 0.55, "radiusM": 23, "basis": "照片，按最近峰心一半收边"}
     ],
     "profiles": [
       {
@@ -549,11 +557,9 @@
     "reliefM": 112.7,
     "plan": {"widthM": 382, "lengthM": 510, "aspect": 1.34, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "七星公园主体，山腹有七星岩"},
     "lobes": [
-      {"name": "子峰1", "dx": 153, "dz": -63, "heightFraction": 0.9, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 9, "dz": 0, "heightFraction": 0.84, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": 261, "dz": -36, "heightFraction": 0.82, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰4", "dx": 153, "dz": -234, "heightFraction": 0.75, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰5", "dx": 207, "dz": -198, "heightFraction": 0.68, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "子峰1", "dx": 153, "dz": -63, "heightFraction": 1, "radiusM": 56, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 86, "basis": "dem 局部极大（±9 m），半径量到鞍部"},
+      {"name": "子峰3", "dx": 261, "dz": -36, "heightFraction": 0.91, "radiusM": 56, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"}
     ],
     "profiles": [
       {
@@ -613,7 +619,7 @@
     "reliefM": 52.8,
     "plan": {"widthM": 120, "lengthM": 160, "aspect": 1.33, "longAxisAzimuth": 45, "basis": "osm 轮廓（山体小，DEM 混入西侧城区）", "note": ""},
     "lobes": [
-      {"name": "宝积山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 59, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 34, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -673,9 +679,8 @@
     "reliefM": 134.5,
     "plan": {"widthM": 410, "lengthM": 480, "aspect": 1.17, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "近方形山体、东西略长，南望轮廓似老人侧脸"},
     "lobes": [
-      {"name": "子峰1", "dx": -234, "dz": 18, "heightFraction": 0.83, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 36, "dz": -9, "heightFraction": 0.71, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": -81, "dz": 207, "heightFraction": 0.47, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "子峰1", "dx": -234, "dz": 18, "heightFraction": 1, "radiusM": 117, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 101, "basis": "峰心主峰"}
     ],
     "profiles": [
       {
@@ -735,8 +740,7 @@
     "reliefM": 73.9,
     "plan": {"widthM": 220, "lengthM": 300, "aspect": 1.36, "longAxisAzimuth": 60, "basis": "人工（DEM 把东侧街区算进山脚）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": 9, "dz": 0, "heightFraction": 0.93, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 252, "dz": 63, "heightFraction": 0.77, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 81, "basis": "dem 局部极大（±9 m），半径量到鞍部"}
     ],
     "profiles": [
       {
@@ -787,7 +791,7 @@
     "reliefM": 50.7,
     "plan": {"widthM": 110, "lengthM": 150, "aspect": 1.36, "longAxisAzimuth": 65, "basis": "dem 主轴 + 人工（东侧被铁路路堤切断）", "note": "东侧被铁路路堤切断，锥状孤峰"},
     "lobes": [
-      {"name": "雉山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 52, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 31, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -838,7 +842,7 @@
     "reliefM": 46.2,
     "plan": {"widthM": 96, "lengthM": 108, "aspect": 1.13, "longAxisAzimuth": 0, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "山顶有普贤塔，山下小东江与漓江汇流"},
     "lobes": [
-      {"name": "子峰1", "dx": 144, "dz": 153, "heightFraction": 0.5, "radiusM": 71, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 27, "basis": "峰心主峰"}
     ],
     "profiles": [
       {
@@ -898,7 +902,7 @@
     "reliefM": 96.1,
     "plan": {"widthM": 282, "lengthM": 404, "aspect": 1.43, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": ""},
     "lobes": [
-      {"name": "铁封山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 141, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 79, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -949,7 +953,7 @@
     "reliefM": 112.6,
     "plan": {"widthM": 130, "lengthM": 230, "aspect": 1.77, "longAxisAzimuth": 90, "basis": "osm 轮廓（DEM footprint 不足）", "note": ""},
     "lobes": [
-      {"name": "鹦鹉山", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 63, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 36, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -1000,10 +1004,7 @@
     "reliefM": 28.6,
     "plan": {"widthM": 150, "lengthM": 370, "aspect": 2.47, "longAxisAzimuth": 122, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": 18, "dz": 18, "heightFraction": 0.77, "radiusM": 71, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 225, "dz": 153, "heightFraction": 0.74, "radiusM": 104, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": -54, "dz": 9, "heightFraction": 0.66, "radiusM": 69, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰4", "dx": 144, "dz": 135, "heightFraction": 0.65, "radiusM": 75, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 60, "basis": "dem 局部极大（±9 m），半径量到鞍部"}
     ],
     "profiles": [
       {
@@ -1050,8 +1051,8 @@
     "reliefM": 68,
     "plan": {"widthM": 175, "lengthM": 311, "aspect": 1.78, "longAxisAzimuth": 112, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": -9, "dz": 9, "heightFraction": 0.79, "radiusM": 108, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": -90, "dz": -54, "heightFraction": 0.72, "radiusM": 108, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 69, "basis": "dem 局部极大（±9 m），半径量到鞍部"},
+      {"name": "子峰2", "dx": -90, "dz": -54, "heightFraction": 0.91, "radiusM": 52, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"}
     ],
     "profiles": [
       {
@@ -1099,8 +1100,8 @@
     "reliefM": 91.4,
     "plan": {"widthM": 200, "lengthM": 280, "aspect": 1.4, "longAxisAzimuth": 20, "basis": "人工（DEM 把北侧山脚并进邻峰）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": -63, "dz": 45, "heightFraction": 0.81, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 0, "dz": 9, "heightFraction": 0.75, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "子峰1", "dx": -63, "dz": 45, "heightFraction": 1, "radiusM": 39, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 65, "basis": "dem 局部极大（±9 m），半径量到鞍部"}
     ],
     "profiles": [
       {
@@ -1149,9 +1150,8 @@
     "reliefM": 166.6,
     "plan": {"widthM": 404, "lengthM": 462, "aspect": 1.14, "longAxisAzimuth": 0, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": -18, "dz": 0, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": -297, "dz": -63, "heightFraction": 0.6, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": -162, "dz": -45, "heightFraction": 0.57, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 92, "basis": "dem 局部极大（±9 m），半径量到鞍部"},
+      {"name": "子峰3", "dx": -162, "dz": -45, "heightFraction": 0.72, "radiusM": 84, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"}
     ],
     "profiles": [
       {
@@ -1202,9 +1202,8 @@
     "reliefM": 103.1,
     "plan": {"widthM": 282, "lengthM": 401, "aspect": 1.42, "longAxisAzimuth": 93, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": "山西麓龙隐洞、龙隐岩临小东江"},
     "lobes": [
-      {"name": "子峰1", "dx": 45, "dz": 9, "heightFraction": 0.79, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": 99, "dz": -90, "heightFraction": 0.76, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": 270, "dz": 90, "heightFraction": 0.47, "radiusM": 99, "basis": "dem 局部极大（±9 m）"}
+      {"name": "子峰2", "dx": 99, "dz": -90, "heightFraction": 0.96, "radiusM": 67, "basis": "dem 局部极大（±9 m），半径量到鞍部，按最近峰心一半收边"},
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 84, "basis": "峰心主峰"}
     ],
     "profiles": [
       {
@@ -1264,9 +1263,7 @@
     "reliefM": 66.4,
     "plan": {"widthM": 180, "lengthM": 230, "aspect": 1.28, "longAxisAzimuth": 150, "basis": "人工（DEM 混入西侧街区）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": -216, "dz": -90, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": -162, "dz": -198, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰3", "dx": 9, "dz": -9, "heightFraction": 0.66, "radiusM": 102, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 50, "basis": "dem 局部极大（±9 m），半径量到鞍部"}
     ],
     "profiles": [
       {
@@ -1317,8 +1314,7 @@
     "reliefM": 23,
     "plan": {"widthM": 121, "lengthM": 259, "aspect": 2.14, "longAxisAzimuth": 120, "basis": "dem-pca（z14 9 m footprint，限峰心 270 m 内）", "note": ""},
     "lobes": [
-      {"name": "子峰1", "dx": -108, "dz": 243, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"},
-      {"name": "子峰2", "dx": -198, "dz": 180, "heightFraction": 1, "radiusM": 110, "basis": "dem 局部极大（±9 m）"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 34, "basis": "峰心主峰"}
     ],
     "profiles": [
       {
@@ -1369,7 +1365,7 @@
     "reliefM": 20.2,
     "plan": {"widthM": 110, "lengthM": 200, "aspect": 1.82, "longAxisAzimuth": 100, "basis": "人工（DEM 混入南侧平地）", "note": ""},
     "lobes": [
-      {"name": "毅峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 45, "basis": "单峰"}
+      {"name": "主峰", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 20, "basis": "单峰"}
     ],
     "profiles": [
       {
@@ -1420,8 +1416,8 @@
     "reliefM": 138.9,
     "plan": {"widthM": 218, "lengthM": 344, "aspect": 1.58, "longAxisAzimuth": 90, "basis": "dem-radius（四方位山脚半宽插值，人工校正）", "note": "南北两峰相连（北峰白龙洞），山体东西向展开，南溪临西南麓"},
     "lobes": [
-      {"name": "北峰（白龙洞）", "dx": -10, "dz": -70, "heightFraction": 1, "radiusM": 95, "basis": "文献估计"},
-      {"name": "南峰", "dx": 15, "dz": 75, "heightFraction": 0.92, "radiusM": 90, "basis": "文献估计"}
+      {"name": "北峰（白龙洞）", "dx": 0, "dz": 0, "heightFraction": 1, "radiusM": 95, "basis": "文献（峰心为北峰）"},
+      {"name": "南峰", "dx": 20, "dz": 100, "heightFraction": 0.92, "radiusM": 51, "basis": "文献估计，按最近峰心一半收边"}
     ],
     "profiles": [
       {
