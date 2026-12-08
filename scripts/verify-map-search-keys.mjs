@@ -57,6 +57,8 @@ try {
     null,
     {timeout: 300000, polling: 500},
   )
+  // veil 消失不等于 mapView 懒加载挂载完成：快机/Metal 上 KeyM 可能早于 keydown 注册，先等 .atlas 挂载。
+  await page.waitForFunction(() => !!document.querySelector('.atlas'), null, {timeout: 120000, polling: 100})
 
   const capture = async name => {
     if (!process.env.MAP_SEARCH_CAPTURES) return
