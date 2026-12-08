@@ -14,6 +14,7 @@ import {bikeConfig, walkConfig as cfg} from './config'
 import {probeCarDismount, probeCarMount} from './car'
 import {trafficPushGuard} from './traffic-push'
 import {probeLocalDismount, probeLocalMount} from './ride'
+import {pickSpawnSupport} from './buried-paved'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
 import {fault} from '../telemetry'
@@ -1001,7 +1002,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
       const unavailable=!withinBounds(x,z)?'outside-bounds':!tile||!stream.loaded.has(tile)?'missing-tile':dryOnly&&wet(x,z)?'wet':insideHouse(x,z)?'inside-house':(!override&&isUnsafeStairwellSpot(x,z))?'stairwell-hazard':null
       if(unavailable){reject?.(unavailable,x,z);continue}
-      const deck=surface(x,z,'deck'),paved=deck??surface(x,z,'sidewalk')??surface(x,z,'road'),support=paved??surface(x,z,'ground')
+      const {deck,support}=pickSpawnSupport(kind=>surface(x,z,kind),manifest,x,z)
       if(!support){reject?.(tile&&regions.has(tile)?'ray-miss':'missing-collision',x,z);continue}
       if(support.slope>cfg.slope||(!deck&&wet(x,z))){reject?.(support.slope>cfg.slope?'steep':'wet',x,z,support.y,support.slope);continue}
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05){reject?.('below-peak',x,z,support.y);continue}
@@ -1044,7 +1045,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
       if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||opts?.exclude?.(x,z)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
-      const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
+      const {deck,walk,paved,support}=pickSpawnSupport(kind=>surface(x,z,kind),manifest,x,z)
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
       const tread=surface(x,z,'landmark',support.y+cfg.step+.02,cfg.step+.04)
