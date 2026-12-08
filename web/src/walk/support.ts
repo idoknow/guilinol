@@ -63,8 +63,10 @@ export function playerSupport(sim:{surface:SupportSurface}){
     return hit??sim.surface(x,z,'road')??sim.surface(x,z,'ground')??sim.surface(x,z,'sidewalk')
   }
   /**
-   * IDOK-883: support under a moving traffic car (its centre and wheels). The lane is found as below, then the highest
-   * of it and a deck or landmark tread within the ray is taken (IDOK-1110). Where no road lies within the ray:
+   * IDOK-883: support under a moving traffic car (its centre and wheels). On a deck or landmark tread within the ray
+   * only the carriageway inside that same ray competes by height (IDOK-1110), so an elevated road above the ray cannot
+   * lift the car off the deck it drives on. Without a bridge layer the lane is found as below.
+   * Where no road lies within the ray:
    * - a road within `TRAFFIC_ROAD_REACH` above or below is taken first (a lane baked under its own road); with roads
    *   both above and below in that band the layer cannot be told, and the highest is taken, as `carSupportAt` did;
    * - then terrain within the ray, and only then the highest road anywhere (which can be a tunnel floor far below).
@@ -77,7 +79,14 @@ export function playerSupport(sim:{surface:SupportSurface}){
     let bridgeHit=deck&&deck.y<=refY+.55?deck:null
     const lm=sim.surface(x,z,'landmark',refY+.55,1.8)
     if(lm&&lm.y<=refY+.55&&lm.slope<=cfg.slope&&(!bridgeHit||lm.y>bridgeHit.y))bridgeHit=lm
-    const top=refY+.55,bottom=refY-1.25,road=sim.surface(x,z,'road')
+    const top=refY+.55,bottom=refY-1.25
+    // IDOK-1110: on a bridge layer only the carriageway inside the same ray competes by height; the out-of-ray
+    // close/unbounded fallbacks would lift the car onto an elevated road above the deck it drives on.
+    if(bridgeHit){
+      const inRay=sim.surface(x,z,'road',top,1.8)
+      return inRay&&inRay.y>bridgeHit.y?inRay:bridgeHit
+    }
+    const road=sim.surface(x,z,'road')
     let lane:SurfaceHit|null=null
     if(road){
       if(road.y<=top&&road.y>=bottom)lane=road
@@ -98,8 +107,7 @@ export function playerSupport(sim:{surface:SupportSurface}){
       }
       if(!lane)lane=road??ground??sim.surface(x,z,'sidewalk')
     }
-    // IDOK-1110: a bridge layer below the carriageway must not drag the car down into the road.
-    return bridgeHit&&(!lane||bridgeHit.y>=lane.y)?bridgeHit:lane
+    return lane
   }
   /**
    * IDOK-984: support under a city bus's wheels. Route heights are baked from the lane beneath a bridge approach, up to
