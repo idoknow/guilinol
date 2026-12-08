@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：街面小汽车由联机服务（rt）统一运算并下发：托管范围、生成回收、兴趣管理、二进制帧、客户端插值、离线回退、运营面板数据、性能预算
-> 代码入口：`lib/traffic-core/city.mjs`、`lib/traffic-core/wire.mjs`、`web/src/traffic/rt-feed.ts`、`web/src/traffic/rt-cars.ts`、`web/src/admin-traffic-flow.ts`、`scripts/bench-city-traffic.mjs`、`scripts/verify-rt-cars.mjs`
+> 代码入口：`lib/traffic-core/city.mjs`、`lib/traffic-core/wire.mjs`、`web/src/traffic/rt-feed.ts`、`web/src/traffic/rt-cars.ts`、`web/src/admin-traffic-flow.ts`、`web/src/admin-traffic-view.ts`、`scripts/bench-city-traffic.mjs`、`scripts/verify-rt-cars.mjs`
 > 最后核对：2026-12-07
 
 联机时，所有玩家看到的是同一批车：rt 跑一份全城车辆核心（[通用车辆核心](traffic-vehicles.md)，与浏览器离线时同一份代码），按玩家位置下发附近的车。没连上 rt（单机、rt 重启、断线）时，浏览器照旧自己跑车辆核心。灯色本来就由世界时间算出（[红绿灯](traffic-signals.md)），所以联机和离线的灯色一致。
@@ -71,7 +71,7 @@ rt 每 100 ms 给每名声明了 `traffic1` 的玩家发一帧二进制（小端
 
 - rt：`GET /admin/traffic`（`X-Admin-Token`），`?id=<车辆 id>` 返回单车状态机快照（所在车道/连接线、s、速度、加速度、意图、等待原因与秒数、转向灯、刹车、换道、路线、临停）。
 - API：`GET /api/admin/traffic/live` 转发（`server/mp-admin.mjs`）。
-- 后台「交通 · 车流」（`web/src/admin-traffic-flow.ts`）：在线玩家、车辆数与上限、密度系数、tick p50/p95、编码耗时、每名玩家下行平均/最高、丢帧、超时 tick；生成/回收/死锁移除计数；闯红灯、越停止线、横道未让行；按 512 m 格的车辆数（行驶/停着/行人）；信号路口排队；最近 30 条死锁事件；按 id 查单车。每 2 秒刷新。
+- 后台「交通 · 车流」（`web/src/admin-traffic-flow.ts`）：在线玩家、车辆数与上限、密度系数、tick p50/p95、编码耗时、每名玩家下行平均/最高、丢帧、超时 tick；生成/回收/死锁移除计数；闯红灯、越停止线、横道未让行；按 512 m 格的车辆数（行驶/停着/行人）；信号路口排队；最近 30 条死锁事件；按 id 查单车。每 2 秒刷新。IDOK-1160 版式：上方指标卡（tick p95 超 15 ms、单人下行超 12 KB/s、违规大于 0 标红），车流地图（512 m 格热力、路口排队圈按排队数放大、死锁叉、违规点，北在上；点死锁叉直接查那辆车），下面是单车状态卡（字段按名-值排开，嵌套字段折叠），以及路口排队（前 15）、死锁、各区域（前 20）和运行明细表。部件在 `web/src/admin-traffic-view.ts`。
 
 ## 性能预算
 
