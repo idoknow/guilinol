@@ -11,7 +11,7 @@ export function usablePaved<T extends {y: number}>(
   ground: {y: number} | null,
   inBore: boolean,
 ): T | null {
-  if (paved && ground && !inBore && ground.y - paved.y > BURIED_PAVED_DROP) return null
+  if (paved && ground && !inBore && ground.y - paved.y > BURIED_PAVED_DROP + 1e-6) return null
   return paved
 }
 
@@ -24,6 +24,7 @@ export function inBoreAt(manifest: Manifest, x: number, z: number, foot: number)
 }
 
 // spawn / unstuck 共用的落点支撑选择：桥面优先，其次人行道 / 车行道，但被可见地表埋没的废铺装让位给 ground。
+// 人行道被埋没时还要继续查车行道，不能短路跳过下方可见路面。
 export function pickSpawnSupport(
   at: (kind: 'deck' | 'sidewalk' | 'road' | 'ground') => Hit | null,
   manifest: Manifest,
@@ -31,11 +32,23 @@ export function pickSpawnSupport(
   z: number,
 ) {
   const deck = at('deck')
-  const walkRaw = deck ?? at('sidewalk')
-  const pavedRaw = walkRaw ?? at('road')
-  const groundTop = pavedRaw && !deck ? at('ground') : null
-  const bore = pavedRaw && !deck ? inBoreAt(manifest, x, z, pavedRaw.y) : false
-  const walk = usablePaved(walkRaw, groundTop, bore)
-  const paved = walk ?? usablePaved(pavedRaw, groundTop, bore)
+  let walk: Hit | null = deck
+  let paved: Hit | null = deck
+  let groundTop: Hit | null = null
+  if (!deck) {
+    const swRaw = at('sidewalk')
+    if (swRaw) {
+      groundTop = at('ground')
+      walk = usablePaved(swRaw, groundTop, inBoreAt(manifest, x, z, swRaw.y))
+      paved = walk
+    }
+    if (!walk) {
+      const rdRaw = at('road')
+      if (rdRaw) {
+        groundTop ??= at('ground')
+        paved = usablePaved(rdRaw, groundTop, inBoreAt(manifest, x, z, rdRaw.y))
+      }
+    }
+  }
   return {deck, walk, paved, support: paved ?? groundTop ?? at('ground')}
 }
