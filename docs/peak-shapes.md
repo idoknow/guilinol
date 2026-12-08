@@ -2,10 +2,10 @@
 
 > 状态：现行
 > 负责范围：`pipeline/peaks.json` 中 26 座程序化具名峰（象鼻山用 `landmarks/elephant_hill.glb`，不在本表）的实景参考、真实高度、平面尺度、子峰（lobes）与分方位轮廓剖面；供 `pipeline/peak-profiles.json` 与山体造型使用。
-> 代码入口：`pipeline/peaks.json`、`pipeline/peak-profiles.json`、`pipeline/karst.py`、`pipeline/peak_sites.py`
+> 代码入口：`pipeline/peaks.json`、`pipeline/peak-profiles.json`、`pipeline/karst.py`、`pipeline/peak_sites.py`、`pipeline/peak_reshape.py`、`pipeline/fixes/peak-reshape.json`
 > 最后核对：2026-12-08
 
-程序山体目前是按 `peaks.json` 里的 `shoulder`/`taper` 生成旋转体，每座山的竖剖面都是同一条余弦曲线，所以独秀峰不像孤柱、骆驼山不像骆驼、叠彩山没有层叠。本页把每座山的**实景参考链接**、**真实高度**、**平面尺度**、**子峰位置**和**分方位侧视剖面**整理成可机器读取的数据，写进 `pipeline/peak-profiles.json`；B 段按 lobes 合成多峰外形、按剖面收分，替换 `karst.py` 的圆顶。
+程序山体目前是按 `peaks.json` 里的 `shoulder`/`taper` 生成旋转体，每座山的竖剖面都是同一条余弦曲线，所以独秀峰不像孤柱、骆驼山不像骆驼、叠彩山没有层叠。本页把每座山的**实景参考链接**、**真实高度**、**平面尺度**、**子峰位置**和**分方位侧视剖面**整理成可机器读取的数据，写进 `pipeline/peak-profiles.json`；这些数据由世界数据修补 `peak-reshape` 烘焙进山体（见下文「山体重塑修补」）。
 
 ## 数据格式
 
@@ -1036,6 +1036,22 @@
 - [Xiangshan, Guilin, Guangxi, China - panoramio (10).jpg](https://commons.wikimedia.org/wiki/File:Xiangshan%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(10).jpg) — Wikimedia Commons（许可见文件页） · 距峰心 267 m
 - [Xiangshan, Guilin, Guangxi, China - panoramio (15).jpg](https://commons.wikimedia.org/wiki/File:Xiangshan%2C_Guilin%2C_Guangxi%2C_China_-_panoramio_(15).jpg) — Wikimedia Commons（许可见文件页） · 距峰心 267 m
 - [OSM node/9228917275](https://www.openstreetmap.org/node/9228917275) — ODbL · OpenStreetMap contributors
+
+## 山体重塑修补（`peak-reshape`）
+
+市区山体来自冻结的发布包，`karst.generate` 改不到，所以外形由修补 `pipeline/fixes/peak-reshape.json` + `pipeline/peak_reshape.py` 直接改写世界包（IDOK-1217）。按文件名顺序在 `peak-removals` 之后、`peak-setbacks` 和 `peak-tunnels` 之前执行。
+
+- 范围：清单里 24 座（每个 place 的 `params.peak` 为山名）；伏波山、明月峰用专用索引模板，不重塑；象鼻山是 GLB。
+- 网格：LOD0 128 列 × 12 环 + 峰顶点、LOD1 32 × 6 的拓扑和索引段不变，只改 position、normal、aRock、aHeight，客户端 `peak-refine.ts` 照常细分。第 0、1 环（占地和贴地裙边）原样保留，第 2 环以上每列半径不超过本列第 1 环。
+- 外形：第 k 环按本方位剖面 `r(h)/r(0)` 放置（4 个方位周期插值），高度取连续高度场；子峰按「本方向第 1 环半径 ÷ plan 椭圆半径」缩进现有占地，离边缘不足一个 `radiusM` 的按余隙压低。占地本身不扩，所以骆驼山、穿山这类包内占地远小于实景的山，形状变化有限。
+- 连带更新：受影响块的段 3 地形重新 imprint、坡面树木重种、`overview.i16`/`opening.bin`、`peaks-far.bin` 与扇区文件、清单字节数。重复执行不改任何文件。
+
+```sh
+uv run --locked python pipeline/fixes.py apply WORLD_DIR --only peak-reshape
+GLOL_WORLD=WORLD_DIR uv run --locked --with pytest python -m pytest -q pipeline/test_peak_reshape.py
+```
+
+测试检查：拓扑与顶点数不变、第 0/1 环不动、每列半径 ≤ 第 1 环、峰顶等于 `heightM`、同一环相邻列高差 ≤ 0.15 × 相对高、每列从第 2 环向外高度单调不增（子峰半径内除外）、重复执行移动 0 个顶点。
 
 ## 验收
 
