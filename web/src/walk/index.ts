@@ -5,9 +5,6 @@ import {createPhysicsFrame, type WalkPhase} from './physics-frame'
 import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
 import {showRefreshPill} from '../ui/update-check'
-import {saveMpSpot} from '../mp-spot'
-import {pushSpot,SOLO_SPOT_KEY} from '../spot-sync'
-import {safeStore} from '../lib/compat'
 import {initRapierWithMemoryProbe,tryRapierLockAutoReload} from './rapier-guard'
 import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
 import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
@@ -31,7 +28,6 @@ import {SmokeSession} from '../smoke/session'
 import type {smokeVisual} from '../smoke/visual'
 import {mpEnabled} from '../ui/mp-pref'
 import * as THREE from 'three'
-import {shouldPersistSpot} from '../safe-spot'
 import R from '@dimforge/rapier3d-compat'
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js'
 import type {PeaksGroup} from '../peaks'
@@ -71,7 +67,6 @@ import type {SwimSystemHandle} from '../swim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from './input-guard'
 import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopOverlayHandle} from '../ui/shop-overlay'
-import {getPlayMode} from '../game/play-mode'
 import {ownedEbikePresets} from '../game/catalog'
 import {namedChild} from '../scene-named'
 import {
@@ -852,10 +847,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     external=null
     rides?.stop()
     // Persist last verified safe pose (never trap-frame pose) before optional reload.
-    if(getPlayMode()==='solo'&&safe.lengthSq()>0&&Number.isFinite(safe.x)&&Number.isFinite(safe.z)&&shouldPersistSpot({x:safe.x,z:safe.z,isIndoor:false})){
-      saveMpSpot({x:safe.x,z:safe.z,yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-      pushSpot('solo',true)
-    }
     const canReload=tryRapierLockAutoReload(typeof sessionStorage!=='undefined'?sessionStorage:null)
     const lockPayload:Record<string,unknown>={reloaded:canReload,...sim.getDiagStats()}
     if(lockPayload.wasmBytes===null||(typeof lockPayload.wasmBytes==='number'&&lockPayload.wasmBytes<0))delete lockPayload.wasmBytes
@@ -949,7 +940,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function resetPoseSpeed(){return multiplayer.resetPoseSpeed(ctx)}
   function poseSpeed(){return multiplayer.poseSpeed(ctx)}
   function attachMp(){return multiplayer.attachMp(ctx)}
-  addEventListener('glol:mp-pref',()=>{if(mpEnabled())attachMp();else disconnect()})
   addEventListener('glol:mp-reconnect',()=>{if(!net)attachMp()})
   function joinStatus(joining:boolean,halted=false){return multiplayer.joinStatus(ctx,joining,halted)}
   function disconnect(){return multiplayer.disconnect(ctx)}

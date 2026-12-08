@@ -1,7 +1,8 @@
 /**
  * IDOK-853：公交车队的「权威状态」从哪来。
  *  - 联机且收到服务端的车队广播（t:'bus'，0.5 s 一次）：用服务端的；
- *  - 单人离线、服务端没推、线路数据对不上（客户端旧版本）：本机跑同一份 lib/bus-fleet.mjs。
+ *  - 服务端没推（还没连上、断线）或线路数据对不上（客户端旧版本）：不画车。公交由服务端权威，浏览器不自己跑。
+ *  - 只有本机验收（ui/mp-pref.ts 的 localSimAllowed，不连联机服）本机跑同一份 lib/bus-fleet.mjs。
  *    第一次需要本机车队时懒加载公交小路网 roads/bus-net.json.gz（IDOK-1165），之后本机车队跑在车辆核心上，
  *    本机街面车作为障碍物交给它（街面核心也把公交当障碍物）；文件没有或加载失败就一直用折线车队。
  * 客户端画车时以这里为准（见 follow.ts），只插值，不再自己给本机车流让路或穿过去。
@@ -10,13 +11,14 @@ import {fetchWorld} from '../world-url.ts'
 import {createBusFleet, decodeBus, type BusFleet, type BusFleetBus, type BusFleetContext, type DecodedBus} from '../../../lib/bus-fleet.mjs'
 import signalSpecs from '../../../lib/signal-plans.json' with {type: 'json'}
 import type {BakedBusDataset} from './types.ts'
+import {localSimAllowed} from '../ui/mp-pref.ts'
 
 export interface AuthorityBus extends DecodedBus {
   /** 状态对应的时刻（全服 epoch ms）；本机车队就是当前时刻。 */
   at: number
 }
 
-/** 服务端广播超过这么久没来就退回本机车队。 */
+/** 服务端广播超过这么久没来就算断了（不画车；本机验收退回本机车队）。 */
 const FEED_STALE_MS = 2500
 /** 本机车队固定 10 Hz 推进（168 辆车不跟着帧率跑），两步之间靠 follow.ts 外推。 */
 const LOCAL_STEP_SEC = 0.1
@@ -28,7 +30,7 @@ export interface BusAuthority {
   readonly online: boolean
   /** 线路数据和服务端不一致（客户端是旧版本），只能用本机车队。 */
   readonly mismatch: boolean
-  /** 第 i 辆车的状态；联机时离玩家太远（服务端没推近况）返回 null。 */
+  /** 第 i 辆车的状态；离玩家太远（服务端没推近况）或没有服务端车队时返回 null。 */
   get(index: number): AuthorityBus | null
   /** 第 i 辆车的大致位置（站台倒计时、远处的车用）。 */
   sAt(index: number, nowMs: number): number
@@ -157,6 +159,7 @@ export function createBusAuthority(dataset: BakedBusDataset, epochSec: number): 
         const r = near[index]
         return r && performance.now() - nearRecv[index] < FEED_STALE_MS ? r : null
       }
+      if (!localSimAllowed()) return null
       const bus = local.buses[index]
       const out = scratch[index]
       out.index = index
@@ -189,7 +192,7 @@ export function createBusAuthority(dataset: BakedBusDataset, epochSec: number): 
       const online = isOnline()
       if (wasOnline && !online) adoptRemote()
       wasOnline = online
-      if (online) { localDebt = 0; return }
+      if (online || !localSimAllowed()) { localDebt = 0; return }
       if (!coreLoad) startCore(epochSec)
       localDebt = Math.min(LOCAL_CATCHUP_SEC, localDebt + dt)
       while (localDebt >= LOCAL_STEP_SEC) {

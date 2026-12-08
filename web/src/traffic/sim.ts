@@ -4,6 +4,7 @@ import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
 import {CORE_PEDS_ENABLED,CorePeds} from './core-peds.ts'
 import {RtCars} from './rt-cars.ts'
 import {rtTraffic} from './rt-feed.ts'
+import {localSimAllowed} from '../ui/mp-pref.ts'
 import type {CornerPose} from './corner-path.ts'
 import {type Solid,getActiveBusSolids} from './contact.ts'
 import type {Blocker,Frame,Span} from './overtake.ts'
@@ -841,8 +842,9 @@ export class Traffic {
                 pref.attempt=attempt
                 const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
                 if(!scooter){
-                  // IDOK-1164: online, street cars come from rt (rt-cars.ts); scooters and people stay local.
-                  if(!rtTraffic.active&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
+                  // Street cars are server-authoritative: they only come from rt (rt-cars.ts). The browser spawns its own
+                  // only on the offline local test harness (ui/mp-pref.ts). Scooters and people are still local for now.
+                  if(!rtTraffic.active&&localSimAllowed()&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
                   continue
                 }
                 if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){

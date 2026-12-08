@@ -1,11 +1,11 @@
 # 服务端城市车流
 
 > 状态：现行
-> 负责范围：街面小汽车由联机服务（rt）统一运算并下发：托管范围、生成回收、兴趣管理、二进制帧、客户端插值、离线回退、运营面板数据、性能预算
+> 负责范围：街面小汽车由联机服务（rt）统一运算并下发：托管范围、生成回收、兴趣管理、二进制帧、客户端插值、运营面板数据、性能预算
 > 代码入口：`lib/traffic-core/city.mjs`、`lib/traffic-core/wire.mjs`、`web/src/traffic/rt-feed.ts`、`web/src/traffic/rt-cars.ts`、`web/src/admin-traffic-flow.ts`、`web/src/admin-traffic-view.ts`、`web/src/admin-traffic-map.ts`、`scripts/bench-city-traffic.mjs`、`scripts/verify-rt-cars.mjs`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-09
 
-联机时，所有玩家看到的是同一批车：rt 跑一份全城车辆核心（[通用车辆核心](traffic-vehicles.md)，与浏览器离线时同一份代码），按玩家位置下发附近的车。没连上 rt（单机、rt 重启、断线）时，浏览器照旧自己跑车辆核心。灯色本来就由世界时间算出（[红绿灯](traffic-signals.md)），所以联机和离线的灯色一致。
+街面小汽车由服务端权威：所有玩家看到的是同一批车，rt 跑一份全城车辆核心（[通用车辆核心](traffic-vehicles.md)），按玩家位置下发附近的车。没有单人模式，浏览器不自己生成街面车：没连上 rt（还在连、rt 重启、断线）时街上没有车，连上后由 rt 补齐。只有本机验收（`web/src/ui/mp-pref.ts` 的 `localSimAllowed()`：127.0.0.1 上的深链、不连联机服）浏览器跑同一份核心。灯色由世界时间算出（[红绿灯](traffic-signals.md)），不依赖 rt。
 
 范围：街面小汽车。行人、电动车仍在客户端：离线和联机时浏览器都跑[行人与非机动车核心](traffic-pedestrians.md)（`web/src/traffic/core-peds.ts`），迁到 rt 时由 `city.mjs` 运行同一份 `pedestrians.mjs`；公交见 `lib/bus-fleet.mjs`，出租车与执勤车流的迁移在 IDOK-1165。
 
@@ -24,7 +24,7 @@ city.admin() // 运营面板数据
 city.entity(42) // 单车状态机快照
 ```
 
-浏览器端不用直接调用：`net.ts` 在 `join` 里声明 `traffic1`，收到首字节 `0x54` 的二进制帧交给 `rtTraffic.receive`；街面 `Traffic` 每步调用 `RtCars.step`。`?traffic=local` 不声明 `traffic1`，联机也只看本机车流（调试和对照用）。
+浏览器端不用直接调用：`net.ts` 在 `join` 里声明 `traffic1`，收到首字节 `0x54` 的二进制帧交给 `rtTraffic.receive`；街面 `Traffic` 每步调用 `RtCars.step`。
 
 | 命令 | 作用 |
 | --- | --- |
