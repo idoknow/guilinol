@@ -1,5 +1,3 @@
-import { isModalOrOverlayOpen } from '../walk/input-guard'
-
 /**
  * Touch input shared by the street walker's thumb stick and the indoor scenes (小香港, 十字街 B1).
  *
@@ -7,6 +5,8 @@ import { isModalOrOverlayOpen } from '../walk/input-guard'
  * view drags in the capture phase. Before IDOK-610 they only read the keyboard and swallowed every pointerdown, the
  * stick's included: a phone player who walked down the stairs could neither move nor leave.
  */
+
+import {isPointerLockBlocked} from '../walk/input-guard'
 
 /** Thumb stick deflection: x right, y down, mag 0..1. Written by ui/walk, read by the indoor scenes. */
 export const thumbStick = { x: 0, y: 0, mag: 0 }
@@ -37,8 +37,8 @@ export interface IndoorLook {
 function lockCursor(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || typeof document === 'undefined' || document.pointerLockElement) return
   if (document.body?.dataset.photo === 'on') return
-  // IDOK-1176 返修：大地图 / 暂停菜单 / 领卡弹窗开着时点画布不抢锁（室内场景自己的 inside() 未必查弹层）
-  if (isModalOrOverlayOpen(document, { ignoreIndoor: true })) return
+  // IDOK-1134: indoors shares the street's pointer-lock guard, so an open menu / map / dialog keeps the cursor free.
+  if (isPointerLockBlocked(document)) return
   const canvas = e.target as {tagName?: unknown; requestPointerLock?: () => unknown} | null
   if (canvas?.tagName !== 'CANVAS' || typeof canvas.requestPointerLock !== 'function') return
   ;(canvas.requestPointerLock() as Promise<void> | undefined)?.catch?.(() => {})

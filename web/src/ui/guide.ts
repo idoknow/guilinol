@@ -359,6 +359,8 @@ export async function startTour(force = false) {
     <div class="coach-card" role="document"><span class="coach-count"></span><h3></h3><p></p>
       <div class="coach-actions"><button type="button" class="ui-btn ui-btn--ghost coach-skip">跳过</button><button type="button" class="ui-btn ui-btn--seal coach-next"></button></div></div>`
   document.body.append(root)
+  // IDOK-1134: the tour is a modal that highlights HUD buttons; release the mouse lock so they can be clicked.
+  document.exitPointerLock?.()
   const hole = root.querySelector<HTMLElement>('.coach-hole')!, box = root.querySelector<HTMLElement>('.coach-card')!
   const next = root.querySelector<HTMLButtonElement>('.coach-next')!
   let index = 0

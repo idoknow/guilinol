@@ -23,6 +23,7 @@ import { XXG_CROWD_MAX, XXG_CROWD_MAX_TOUCH, createXxgCrowd, type XxgCrowd } fro
 import { createXxgCrowdFigures, type XxgCrowdFigures } from './crowd-figures.ts'
 import { createXxgRuntimeStateMachine } from './state-machine.ts'
 import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../../lib/indoor-touch.ts'
+import { isModalOrOverlayOpen } from '../../walk/input-guard.ts'
 import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   XXG_WELL_DOOR,
@@ -78,7 +79,8 @@ function isOverlayBlockingHud(): boolean {
   return (
     document.body.hasAttribute('data-home') ||
     document.body.dataset?.photo === 'on' ||
-    document.body.hasAttribute('data-photo')
+    document.body.hasAttribute('data-photo') ||
+    isModalOrOverlayOpen(document, {ignoreIndoor: true})
   )
 }
 
