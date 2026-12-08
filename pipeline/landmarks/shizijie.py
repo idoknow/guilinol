@@ -1018,29 +1018,30 @@ def _guardrail_polyline(m: ShizijieBuilder, pts, safe_zone=None, **kwargs):
             _guardrail_run(m, a, b, **kwargs)
 
 
-def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False):
+def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False, base_lift: float = 0.0):
     """Camphor street tree inside a grounded granite tree pit + dark iron grate.
 
     The tree itself is the shared multi-LOD camphor from `pipeline/trees.py` (`emit_landmark_tree`), the same model the
     runtime forest draws, so 十字街 no longer shows icosphere "blob" crowns next to detailed street trees. `height` /
     `spread` only pick the size: `scale` follows the old crown width, `y_scale` stays >= 1 so the first branch is at
-    >= 2.6 m (walkers pass under it, IDOK-227).
+    >= 2.6 m (walkers pass under it, IDOK-227). `base_lift` raises the collar/grate/trunk above roadbed asphalt while
+    keeping the granite footing anchored at -0.06 m below terrain (0 float in audit_grounding).
     """
     m.pose = (x, 0.0, z, 0.0)
-    m.box(0.0, -0.06, 0.0, 1.46, 0.20, 1.46, 'granite_curb', collide=True)
-    m.box(0.0, 0.08, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
+    m.box(0.0, -0.06, 0.0, 1.46, 0.20 + base_lift, 1.46, 'granite_curb', collide=True)
+    m.box(0.0, 0.08 + base_lift, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
     scale = min(1.05, max(0.72, spread / 4.3))
     y_scale = max(1.0, height / 10.6)
     if whitewash:
         # Lime-washed trunk foot (white band to 1.15 m) hugging the camphor trunk (r = 0.37 m x scale at the base)
-        m.cylinder_y(0.0, -0.02, 1.17, 0.0, 0.37 * scale + 0.035, 'bark_lime', sections=8 if m.detail else 5)
+        m.cylinder_y(0.0, -0.02 + base_lift, 1.17, 0.0, 0.37 * scale + 0.035, 'bark_lime', sections=8 if m.detail else 5)
     m.pose = (0.0, 0.0, 0.0, 0.0)
     seed = int(abs(x * 7.3 + z * 3.1))
     emit_landmark_tree(
         m,
         'camphor',
         x,
-        0.0,
+        base_lift,
         z,
         scale=scale,
         y_scale=y_scale,
@@ -1321,22 +1322,22 @@ def build_shizijie(m: ShizijieBuilder):
 
     # Sidewalk & island camphor street trees with tree grates + magnolia cluster lamps (follow_grade=True)
     m.follow_grade = True
-    for tx, tz, th, tsp, lime in (
-        (-91.29, -33.17, 10.5, 4.4, True),
-        (-79.21, -30.99, 11.4, 4.5, True),
-        (-75.07, -29.78, 11.6, 4.5, True),
-        (-66.5, -31.8, 10.2, 4.2, True),
-        (-59.5, -32.8, 9.8, 4.0, True),
-        (-48.5, -30.8, 8.8, 3.6, False),
-        (50.5, -18.0, 8.2, 3.3, False),
-        (88.0, 6.5, 8.2, 3.3, True),
-        (108.0, 11.2, 8.2, 3.3, True),
-        (24.0, 56.5, 8.2, 3.3, False),
-        (4.5, 74.0, 8.2, 3.3, False),
-        (11.8, 26.2, 7.6, 3.1, False),
-        (20.2, -10.5, 7.4, 3.0, False),
+    for tx, tz, th, tsp, lime, lift in (
+        (-91.29, -33.17, 10.5, 4.4, True, 0.0),
+        (-79.21, -30.99, 11.4, 4.5, True, 0.16),
+        (-75.07, -29.78, 11.6, 4.5, True, 0.14),
+        (-66.5, -31.8, 10.2, 4.2, True, 0.0),
+        (-59.5, -32.8, 9.8, 4.0, True, 0.0),
+        (-48.5, -30.8, 8.8, 3.6, False, 0.0),
+        (50.5, -18.0, 8.2, 3.3, False, 0.0),
+        (88.0, 6.5, 8.2, 3.3, True, 0.0),
+        (108.0, 11.2, 8.2, 3.3, True, 0.0),
+        (24.0, 56.5, 8.2, 3.3, False, 0.0),
+        (4.5, 74.0, 8.2, 3.3, False, 0.0),
+        (11.8, 26.2, 7.6, 3.1, False, 0.0),
+        (20.2, -10.5, 7.4, 3.0, False, 0.0),
     ):
-        _planted_street_tree(m, tx, tz, height=th, spread=tsp, whitewash=lime)
+        _planted_street_tree(m, tx, tz, height=th, spread=tsp, whitewash=lime, base_lift=lift)
     if m.detail:
         for lx, lz in ((-38.0, -29.0), (45.0, -32.0), (68.0, 2.5), (19.5, 53.0)):
             m.cluster_lamp(lx, 0.0, lz, height=7.0, globes=5, collide=True)
