@@ -11,9 +11,9 @@
 // threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1] (tile-local
 // metres, the sample's slice of its polygon edge last). pipeline/edge_structures.py builds structures on them.
 // With --ends it only writes every bridge deck end sample category E measures, per tile:
-// [ax, ay, az, bx, by, bz, f, nx, nz, water, landings] (end edge in tile-local cm, the sample at fraction f along it,
-// outward normal, water level beyond or null, every walkable height 0.3 m beyond in m). pipeline/deck_end_refit.py
-// lands the ends on them.
+// [ax, ay, az, bx, by, bz, f, nx, nz, water, landings, side] (end edge in tile-local cm, the sample at fraction f along
+// it, outward normal, water level beyond or null, every walkable height 0.3 m beyond in m, the ground last; side = 1 for
+// a side edge category E skips). pipeline/deck_end_refit.py lands the ends, and sides lying just above a street, on them.
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'

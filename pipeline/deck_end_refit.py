@@ -57,7 +57,11 @@ DEFAULTS = {
     'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
     'bankReach': 8.0,    # m
     'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
+    'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
+    'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
     **STAIRS,
+    'risers': True,
+    'riserMax': 0.4,     # m; taller faces between treads on one plan edge are not a stair's risers
     'passes': 3,         # re-measure and refit; skewed ends and shared ramps converge in two or three
 }
 
@@ -192,10 +196,11 @@ def find_ends(decks, rows, p):
             continue
         _, v = np.linalg.eigh(np.cov((pts - pts.mean(axis=0)).T))
         span[c] = np.ptp(pts @ v[:, 1])
-    samples = defaultdict(list)   # comp -> [(x, z, y, nx, nz, step or None, a, b, f, row key)]
+    samples = defaultdict(list)   # (comp, side) -> [(x, z, y, nx, nz, step or None, a, b, f, row key)]
     for name, tile_rows in rows.items():
         ox, oz = (v*100 for v in _origin(name))
-        for ax_, ay, az, bx, by, bz, f, nx, nz, water, lands in tile_rows:
+        for ax_, ay, az, bx, by, bz, f, nx, nz, water, lands, *rest in tile_rows:
+            side = bool(rest and rest[0])
             a, b = index.get((ax_ + ox, ay, az + oz)), index.get((bx + ox, by, bz + oz))
             key = (name, (ax_, ay, az), (bx, by, bz))
             if a is None or b is None or decks.comp[a] not in span:
@@ -205,12 +210,20 @@ def find_ends(decks, rows, p):
             y = vert[a, 1]*(1 - f) + vert[b, 1]*f
             step = None
             if lands:
-                land = min(lands, key=lambda h: abs(h - y))
-                if water is None or water <= land - 0.05:
+                # the ground is listed last; a street, sidewalk or deck near the deck wins over a nearer ground (the
+                # street's welded skirt would otherwise lie over an end lowered onto the ground beside it)
+                street = [h for h in lands[:-1] if abs(h - y) <= p['streetReach']]
+                land = min(street or lands, key=lambda h: abs(h - y))
+                # a side only comes down onto a street it hovers over: raising one tilts the deck and lifts its ends
+                if side and (not street or not 0 < y - land - p['endsAbove'] <= p['sideStep']):
+                    land = None
+                if land is not None and (water is None or water <= land - 0.05):
                     step = land + p['endsAbove'] - y
-            samples[c].append((x, z, y, nx, nz, step, a, b, f, key))
+            if side and step is None:
+                continue
+            samples[(c, side)].append((x, z, y, nx, nz, step, a, b, f, key))
     ends = []
-    for c, pts in samples.items():
+    for (c, side), pts in samples.items():
         arr = np.array([q[:5] for q in pts])
         # group the samples of one component into ends: same facing, within 1.5 m of each other
         n = len(arr)
@@ -238,7 +251,7 @@ def find_ends(decks, rows, p):
                              at=arr[valid][order][:, [0, 1]], normals=arr[valid][order][:, 3:5],
                              edges=[pts[i][6:9] for i in np.asarray(valid)[order]],
                              keys={pts[i][9] for i in idx},
-                             y=float(arr[idx, 2].mean()), span=span[c]))
+                             y=float(arr[idx, 2].mean()), span=span[c], side=side))
     return ends
 
 
@@ -253,6 +266,8 @@ def split_ends(tiles, rows, ends, p):
     pieces. Returns the number of edges split."""
     want = set()
     for end in ends:
+        if end['side']:
+            continue   # new vertices on a side edge make new edges, some of them ends
         keep = np.abs(end['steps']) <= p['maxStep']
         if keep.sum() >= max(2, (len(keep) + 1)//2) and np.max(np.abs(end['steps'][keep])) >= p['minStep']:
             want.update(end['keys'])
@@ -377,14 +392,63 @@ def build_stairs(world, p):
     return report
 
 
+def add_risers(world, p):
+    """Close stair flights packed as treads without risers (IDOK-1204: 103_16, 95_46, 96_46 in the base pack): where
+    two open section-10 edges lie on the same plan segment 0.05 to `riserMax` m apart, the vertical face between them
+    becomes two deck triangles facing the lower tread (thin when the upper tread is). Returns the risers added;
+    idempotent, an edge with its riser is no longer open."""
+    tiles, _ = load_tiles(world)
+    added = 0
+    for tile in tiles:
+        tri = tile.deck.tolist()
+        count, owner = defaultdict(int), {}
+        for i, t in enumerate(tri):
+            for k in range(3):
+                a, b = tuple(t[k]), tuple(t[(k + 1) % 3])
+                key = (min(a, b), max(a, b))
+                count[key] += 1
+                owner[key] = (i, t[(k + 2) % 3])
+        plan = defaultdict(list)
+        for (a, b), n in count.items():
+            if n == 1:
+                plan[(min((a[0], a[2]), (b[0], b[2])), max((a[0], a[2]), (b[0], b[2])))].append((a, b))
+        new, thin = [], tile.members[0][0]
+        for edges in plan.values():
+            if len(edges) < 2:
+                continue
+            edges.sort(key=lambda e: e[0][1] + e[1][1])
+            for (la, lb), (ua, ub) in zip(edges, edges[1:]):
+                if not 5 <= (ua[1] + ub[1] - la[1] - lb[1])/2 <= p['riserMax']*100:
+                    continue
+                if (la[0], la[2]) != (ua[0], ua[2]):
+                    ua, ub = ub, ua
+                lower = owner[(min(la, lb), max(la, lb))][1]   # the lower tread lies on the riser's front
+                mid = (np.array(la) + np.array(lb))/2
+                front = np.array([lower[0] - mid[0], 0.0, lower[2] - mid[2]])
+                upper_thin = owner[(min(ua, ub), max(ua, ub))][0] in thin
+                for t in ((la, lb, ub), (la, ub, ua)):
+                    q = np.array(t, np.float64)
+                    if np.dot(np.cross(q[1] - q[0], q[2] - q[0]), front) < 0:
+                        t = (t[0], t[2], t[1])
+                    new.append((t, upper_thin))
+        if not new:
+            continue
+        first = len(tile.deck)
+        thin.update(first + k for k, (_, th) in enumerate(new) if th)
+        write_tile(tile, np.concatenate([tile.deck, np.array([t for t, _ in new], np.int64)]), tile.repair)
+        added += len(new)//2
+    return added
+
+
 def refit(world, p):
     world = Path(world)
+    risers = add_risers(world, p) if p['risers'] else 0
     stairs = build_stairs(world, p) if p['stairs'] else []
     # ground lookups for landings and water need every tile, not just deck tiles
     tiles, tiles_at = load_tiles(world)
     decks = Decks(tiles)
     rows = end_samples(world, tiles, p)
-    report = dict(passes=[], large=[], skipped=0, stairs=stairs)
+    report = dict(passes=[], large=[], skipped=0, stairs=stairs, risers=risers)
     report['split'] = split_ends(tiles, rows, find_ends(decks, rows, p), p)
     if report['split']:
         decks = Decks(tiles)
@@ -512,7 +576,7 @@ def apply(world, fix):
     for item in report['large'][:40]:
         print('  left (grade separation):', item)
     first = report['passes'][0]
-    return (f'{len(report["stairs"])} flights of stairs; {first["fixed"]} of {first["ends"]} deck ends refitted in '
+    return (f'{report["risers"]} risers, {len(report["stairs"])} flights of stairs; {first["fixed"]} of {first["ends"]} deck ends refitted in '
             f'{len(changed)} tiles, {len(report["large"])} steps over {p["maxStep"]} m left')
 
 

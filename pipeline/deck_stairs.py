@@ -130,6 +130,8 @@ def add_stairs(tiles, decks, ends, tiles_at, p, tile_of):
         tile = at(x, z)
         return tile.ground(x, z)[0] if tile is not None else np.inf
     for end in ends:
+        if end.get('side'):
+            continue
         keep = np.abs(end['steps']) <= p['maxStep']
         if keep.sum() >= max(2, (len(keep) + 1)//2):
             continue   # the refit lands it
