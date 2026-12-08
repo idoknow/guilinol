@@ -109,7 +109,8 @@ export function play(host:Host) {
   refreshCount()
 
   async function travel(go:()=>Promise<unknown>) {
-    if(getPlayMode()==='tour')await go()
+    if(getPlayMode()==='tour'){await go();return}
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'闯荡不能直接传送，叫龟龟打车过去吧',ms:2600}}))
   }
   async function goTo(spot:Spot) {
     closeAll()
