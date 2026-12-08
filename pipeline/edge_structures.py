@@ -103,22 +103,27 @@ def runs(s, p):
     return {k: v[keep] for k, v in s.items()}
 
 
-def high_edges(world, p):
-    """Run the audit's edge sampler (client street geometry) over the pack: {tile: rows}."""
+def run_audit(world, mode, p):
+    """Run scripts/audit-connectivity.mjs in a sampling mode (`--edges` or `--ends`) over the pack: {tile: rows}."""
     root = Path(__file__).resolve().parent.parent
     if not (root/'node_modules'/'three').exists():
         subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=root, check=True,
                        stdout=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp)/'edges.json'
-        cmd = ['node', str(root/'scripts'/'audit-connectivity.mjs'), str(Path(world).resolve()), '--edges', str(out),
-               '--edges-min', str(p['extend']), '--landmarks', str(root/'public'/'landmarks')]
+        out = Path(tmp)/'samples.json'
+        cmd = ['node', str(root/'scripts'/'audit-connectivity.mjs'), str(Path(world).resolve()), mode, str(out),
+               *p.get('args', []), '--landmarks', str(root/'public'/'landmarks')]
         if p.get('jobs'):
             cmd += ['--jobs', str(p['jobs'])]
         if p.get('tiles'):
             cmd += ['--tiles', ','.join(p['tiles'])]
         subprocess.run(cmd, cwd=root, check=True)
         return json.loads(out.read_text())
+
+
+def high_edges(world, p):
+    """Run the audit's edge sampler (client street geometry) over the pack: {tile: rows}."""
+    return run_audit(world, '--edges', {**p, 'args': ['--edges-min', str(p['extend'])]})
 
 
 def _quad(out, a, b, c, d):
@@ -158,19 +163,27 @@ def _simplify(u, ys, tol):
     return keep
 
 
-def build(tile, s, p):
-    """Structure triangles (local m) for the high edge samples of one tile, and stats."""
+def build(tile, s, p, placed=None, others=None):
+    """Structure triangles (local m) for the high edge samples of one tile, and stats. `placed` collects the pier
+    centres (world m) of the tiles built before, so piers keep their spacing across tile borders."""
     n = len(s['x'])
     x, z, nx, nz, top = s['x'], s['z'], s['nx'], s['nz'], s['top']
     # viaduct: an opposite-facing high edge straight across the street within pairReach, near the same level
+    # (IDOK-1204: the partners include the neighbouring tiles' samples, `others` in this tile's metres; an oblique
+    # viaduct's opposite edge lies across the tile border near it, and pairing within the tile made that stretch a
+    # wall from the ground up, with a gap in the soffit beside it)
     width = np.full(n, np.nan)
-    if n > 1:
-        dx = x[None, :] - x[:, None]
-        dz = z[None, :] - z[:, None]
+    qx, qz, qnx, qnz, qtop = x, z, nx, nz, top
+    if others is not None and len(others['x']):
+        qx, qz = np.r_[x, others['x']], np.r_[z, others['z']]
+        qnx, qnz, qtop = np.r_[nx, others['nx']], np.r_[nz, others['nz']], np.r_[top, others['top']]
+    if len(qx) > 1:
+        dx = qx[None, :] - x[:, None]
+        dz = qz[None, :] - z[:, None]
         across = -(dx*nx[:, None] + dz*nz[:, None])          # distance inward
         lateral = np.abs(dx*nz[:, None] - dz*nx[:, None])
-        facing = nx[:, None]*nx[None, :] + nz[:, None]*nz[None, :]
-        level = np.abs(top[:, None] - top[None, :])
+        facing = nx[:, None]*qnx[None, :] + nz[:, None]*qnz[None, :]
+        level = np.abs(top[:, None] - qtop[None, :])
         cand = (across > 1.0) & (across < p['pairReach']) & (lateral < 1.5) & (facing < -0.7) & (level < 1.5)
         best = np.where(cand, across, np.inf).min(1)
         width[np.isfinite(best)] = best[np.isfinite(best)]
@@ -217,6 +230,18 @@ def build(tile, s, p):
         keep = _simplify(u, [ytop, yfoot] + ([half] if viaduct[run[0]] else []), [0.03, 0.12, 0.3]) \
             if k > 1 else [0, 1]
         ox, oz = nx[run[0]]*t, nz[run[0]]*t
+        # soffit inner corners: square in from the edge, except at a run end on the tile border, where the corner slides
+        # along the edge onto the border (an oblique viaduct otherwise leaves a triangle open under the deck, IDOK-1204)
+        n0x, n0z = nx[run[0]], nz[run[0]]
+        ix, iz = px - n0x*half, pz - n0z*half
+        tx, tz = -n0z, n0x
+        for e in (0, len(px) - 1):
+            for coord, pc, ic, tc in ((0, px[e], ix[e], tx), (1, pz[e], iz[e], tz)):
+                for border in (0.0, 256.0):
+                    if abs(pc - border) < 0.05 and abs(tc) > 0.2:
+                        shift = (border - ic)/tc
+                        if abs(shift) < 3*half[e]:
+                            ix[e], iz[e] = ix[e] + tx*shift, iz[e] + tz*shift
         for a_, b_ in zip(keep[:-1], keep[1:]):
             ax, az, bx, bz = px[a_], pz[a_], px[b_], pz[b_]
             a0, b0 = (ax, ytop[a_], az), (bx, ytop[b_], bz)
@@ -230,27 +255,28 @@ def build(tile, s, p):
             if viaduct[run[0]]:
                 # beam underside and the soffit under the street to its middle
                 _quad(tris, af1, bf1, bf, af)
-                sa, sb = half[a_], half[b_]
-                _quad(tris, af, bf, (bx - nx[run[0]]*sb, yfoot[b_], bz - nz[run[0]]*sb),
-                      (ax - nx[run[0]]*sa, yfoot[a_], az - nz[run[0]]*sa))
+                _quad(tris, af, bf, (ix[b_], yfoot[b_], iz[b_]), (ix[a_], yfoot[a_], iz[a_]))
         # end caps
         for e, sgn in ((0, 1), (len(px) - 1, -1)):
             ex, ez, yt, yf = px[e], pz[e], ytop[e], yfoot[e]
             _quad(tris, (ex + ox, yf, ez + oz), (ex, yf, ez), (ex, yt, ez), (ex + ox, yt, ez + oz))
-    # piers about every pierSpacing m along the ring, from one side of the pair only
-    piers, placed = set(), []
-    for i in np.nonzero(viaduct)[0]:
-        slot = (int(s['ring'][i]), int((s['along'][i] + p['pierSpacing']/2)//p['pierSpacing']))
-        if (nx[i], nz[i]) < (-nx[i], -nz[i]) or slot in piers:
-            continue
-        if (s['along'][i] + p['pierSpacing']/2) % p['pierSpacing'] < p['pierSpacing']/2:
-            continue
-        piers.add(slot)
+    # piers every pierSpacing m (IDOK-1204): the carriageway and its sidewalks are separate rings, each pairing its own
+    # edges, so per-ring slots gave two uneven rows. One greedy pass per tile instead: candidates are the pair centres
+    # of one side of every viaduct sample, the longest ring first and in order along it; a candidate becomes a pier when
+    # no pier stands within pierSpacing (other rings: 0.8 pierSpacing, they only fill what the main ring leaves)
+    placed = [] if placed is None else placed
+    cand = [i for i in np.nonzero(viaduct)[0] if (nx[i], nz[i]) >= (-nx[i], -nz[i])]
+    length = {}
+    for i in cand:
+        length[int(s['ring'][i])] = length.get(int(s['ring'][i]), 0) + 1
+    cand.sort(key=lambda i: (-length[int(s['ring'][i])], int(s['ring'][i]), s['along'][i]))
+    main = cand and int(s['ring'][cand[0]])
+    near = [q for q in placed if abs(q[0] - tile.x - 128) < 160 and abs(q[1] - tile.z - 128) < 160]
+    for i in cand:
         cx, cz = x[i] - nx[i]*width[i]/2, z[i] - nz[i]*width[i]/2
-        # the carriageway and its sidewalks are separate rings: one pier per spot
-        if any(np.hypot(cx - qx, cz - qz) < p['pierSpacing']*0.4 for qx, qz in placed):
+        reach = p['pierSpacing']*(1.0 if int(s['ring'][i]) == main else 0.8)
+        if any(np.hypot(cx + tile.x - qx, cz + tile.z - qz) < reach for qx, qz in near):
             continue
-        placed.append((cx, cz))
         half_w = max(0.7, min(width[i]*0.3, 4.0))
         ex, ez = -nz[i], nx[i]
         hl = p['pier']/2
@@ -262,6 +288,8 @@ def build(tile, s, p):
         gy = float(tile.ground(cs[:, 0], cs[:, 1]).min()) - bury
         if gy > foot[i] - 0.5:
             continue
+        placed.append((cx + tile.x, cz + tile.z))
+        near.append(placed[-1])
         for k in range(4):
             (qx0, qz0), (qx1, qz1) = corners[k], corners[(k + 1) % 4]
             _quad(tris, (qx0, gy, qz0), (qx1, gy, qz1), (qx1, foot[i], qz1), (qx0, foot[i], qz0))
@@ -274,7 +302,27 @@ def run(world, p, names=None):
     manifest = json.loads((world/'manifest.json').read_text())
     totals = dict(tiles=0, wall=0.0, viaduct=0.0, piers=0, triangles=0)
     edges = high_edges(world, {**p, 'tiles': sorted(names) if names else None})
-    changed = []
+    changed, placed = [], []
+    loaded = {}
+
+    def samples_of(name):
+        if name not in loaded:
+            rows = edges.get(name)
+            loaded[name] = runs(load_samples(rows), p) if rows else None
+        return loaded[name]
+
+    def neighbours(name):
+        i, j = map(int, name.split('_'))
+        parts = []
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                q = samples_of(f'{i + di}_{j + dj}') if (di or dj) else None
+                if q is not None and len(q['x']):
+                    near = (q['x'] + di*256 > -50) & (q['x'] + di*256 < 306) & (q['z'] + dj*256 > -50) & \
+                        (q['z'] + dj*256 < 306)
+                    parts.append(dict(x=q['x'][near] + di*256, z=q['z'][near] + dj*256, nx=q['nx'][near],
+                                      nz=q['nz'][near], top=q['top'][near]))
+        return {k: np.concatenate([q[k] for q in parts]) if parts else np.zeros(0) for k in ('x', 'z', 'nx', 'nz', 'top')}
     for entry in manifest['chunks']:
         path = world/entry['file']
         name = path.stem
@@ -286,8 +334,8 @@ def run(world, p, names=None):
         new = None
         if rows:
             tile = Tile(path, entry)
-            samples = runs(load_samples(rows), p)
-            tri, stats = build(tile, samples, p) if len(samples['x']) else (np.zeros((0, 3, 3)), {})
+            samples = samples_of(name)
+            tri, stats = build(tile, samples, p, placed, neighbours(name)) if len(samples['x']) else (np.zeros((0, 3, 3)), {})
             if len(tri):
                 for k, v in stats.items():
                     totals[k] += v

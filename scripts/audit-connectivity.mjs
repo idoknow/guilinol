@@ -3,13 +3,17 @@
 //
 //   npm run audit:connectivity -- <world dir> [--out dir] [--baseline report.json] [--tiles 105_27,101_42]
 //                                 [--box x0,z0,x1,z1] [--jobs N] [--build <40-hex sha>] [--landmarks public/landmarks]
-//                                 [--edges file.json [--edges-min 2.5]]
+//                                 [--edges file.json [--edges-min 2.5]] [--ends file.json]
 //
 // Writes <out>/report.json (every finding, deterministic: same pack → same bytes) and <out>/report.md.
 // With --baseline it exits 1 when any category or cause has more findings than the baseline report.
 // With --edges it only writes the street edge samples that drop at least --edges-min m (default the `elevated`
 // threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1] (tile-local
 // metres, the sample's slice of its polygon edge last). pipeline/edge_structures.py builds structures on them.
+// With --ends it only writes every bridge deck end sample category E measures, per tile:
+// [ax, ay, az, bx, by, bz, f, nx, nz, water, landings, side] (end edge in tile-local cm, the sample at fraction f along
+// it, outward normal, water level beyond or null, every walkable height 0.3 m beyond in m, the ground last; side = 1 for
+// a side edge category E skips). pipeline/deck_end_refit.py lands the ends, and sides lying just above a street, on them.
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
@@ -27,7 +31,8 @@ const outDir = opt('--out', 'audit-connectivity')
 const jobs = Number(opt('--jobs', Math.max(1, Math.min(8, availableParallelism() - 2))))
 const landmarkDir = opt('--landmarks', 'public/landmarks')
 const edgesFile = opt('--edges'),
-  edgesMin = opt('--edges-min') === undefined ? undefined : Number(opt('--edges-min'))
+  edgesMin = opt('--edges-min') === undefined ? undefined : Number(opt('--edges-min')),
+  endsFile = opt('--ends')
 let build = opt('--build')
 if (!build)
   try {
@@ -138,6 +143,7 @@ await new Promise((resolve, reject) => {
         probe: probeAt,
         edgesOnly: !!edgesFile,
         edgesMin,
+        endsOnly: !!endsFile,
       },
       resourceLimits: {maxOldGenerationSizeMb: 640},
     })
@@ -162,6 +168,18 @@ await new Promise((resolve, reject) => {
   if (!chunks.length) resolve(0)
 })
 
+if (endsFile) {
+  const out = {}
+  let failed = 0
+  for (const c of chunks) {
+    const r = results.get(c.file)
+    if (r?.error) failed++
+    if (r?.deckEnds?.length) out[c.file.replace('.glc', '')] = r.deckEnds
+  }
+  writeFileSync(endsFile, JSON.stringify(out))
+  console.error(`[audit] deck ends of ${Object.keys(out).length} tiles → ${endsFile}, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
 if (edgesFile) {
   const out = {}
   let failed = 0

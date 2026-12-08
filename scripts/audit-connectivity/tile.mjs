@@ -968,6 +968,26 @@ export function analyzeTile(tile, buffer, ctx) {
           if (a !== b) parent[b] = a
         } else vmap.set(key, t)
       }
+    // stair flights (pipeline/deck_stairs.py) are packed as treads without their vertical risers: weld vertices on the
+    // same plan point one riser apart, so a flight is one piece whose sides are sides, not every tread's ends
+    const planKey = new Map(),
+      stairTri = new Set()
+    for (let t = 0; t < tris; t++)
+      for (let k = 0; k < 3; k++) {
+        const o = t * 9 + k * 3,
+          key = `${Math.round(all[o] * 20)},${Math.round(all[o + 2] * 20)}`
+        if (!planKey.has(key)) planKey.set(key, [])
+        planKey.get(key).push(t, all[o + 1])
+      }
+    for (const list of planKey.values())
+      for (let i = 2; i < list.length; i += 2)
+        for (let j = 0; j < i; j += 2) {
+          if (Math.abs(list[i + 1] - list[j + 1]) > 0.35) continue
+          if (Math.abs(list[i + 1] - list[j + 1]) > 0.05) stairTri.add(list[i]).add(list[j])
+          const ra = find(list[i]),
+            rb = find(list[j])
+          if (ra !== rb) parent[rb] = ra
+        }
     for (let t = 0; t < tris; t++)
       for (let k = 0; k < 3; k++) {
         const o = t * 9,
@@ -1009,6 +1029,7 @@ export function analyzeTile(tile, buffer, ctx) {
     }
     // the bridge's direction near an edge: principal axis of its deck within AXIS_REACH m (a curved viaduct turns)
     const AXIS_REACH = 25,
+      SIDE_DEPTH = 6,
       members = new Map()
     for (let t = 0; t < tris; t++) {
       const r = find(t)
@@ -1043,7 +1064,43 @@ export function analyzeTile(tile, buffer, ctx) {
         ang = 0.5 * Math.atan2(2 * (sxz / n - mx * mz), sxx / n - mx * mx - (szz / n - mz * mz))
       return [Math.cos(ang), Math.sin(ang)]
     }
-    const ends = []
+    // how far the same deck runs from (x, z) in plan along (dx, dz), up to `max` m: an end edge has the bridge's
+    // length behind it, a side edge only its width
+    const PLAN = 2,
+      plan = new Map()
+    for (let t = 0; t < tris; t++) {
+      const o = t * 9,
+        x0 = Math.floor(Math.min(all[o], all[o + 3], all[o + 6]) / PLAN),
+        x1 = Math.floor(Math.max(all[o], all[o + 3], all[o + 6]) / PLAN),
+        z0 = Math.floor(Math.min(all[o + 2], all[o + 5], all[o + 8]) / PLAN),
+        z1 = Math.floor(Math.max(all[o + 2], all[o + 5], all[o + 8]) / PLAN)
+      for (let i = x0; i <= x1; i++)
+        for (let j = z0; j <= z1; j++) {
+          const k = `${i},${j}`
+          if (!plan.has(k)) plan.set(k, [])
+          plan.get(k).push(t)
+        }
+    }
+    const onDeck = (root, x, z) => {
+      for (const t of plan.get(`${Math.floor(x / PLAN)},${Math.floor(z / PLAN)}`) ?? []) {
+        if (find(t) !== root) continue
+        const o = t * 9,
+          det =
+            (all[o + 5] - all[o + 8]) * (all[o] - all[o + 6]) + (all[o + 6] - all[o + 3]) * (all[o + 2] - all[o + 8])
+        if (Math.abs(det) < 1e-9) continue
+        const l1 = ((all[o + 5] - all[o + 8]) * (x - all[o + 6]) + (all[o + 6] - all[o + 3]) * (z - all[o + 8])) / det,
+          l2 = ((all[o + 8] - all[o + 2]) * (x - all[o + 6]) + (all[o] - all[o + 6]) * (z - all[o + 8])) / det
+        if (l1 >= -1e-4 && l2 >= -1e-4 && 1 - l1 - l2 >= -1e-4) return true
+      }
+      return false
+    }
+    const reach = (root, x, z, dx, dz, max) => {
+      let d = 0
+      while (d < max && onDeck(root, x + dx * (d + 0.25), z + dz * (d + 0.25))) d += 0.25
+      return d
+    }
+    const ends = [],
+      endSamples = []
     for (const e of edges.values()) {
       if (!e) continue
       const {a, b, c, t} = e
@@ -1067,7 +1124,22 @@ export function analyzeTile(tile, buffer, ctx) {
         nz = -nz
       }
       const axis = localAxis(find(t), mx, mz)
-      if (Math.abs(nx * axis[0] + nz * axis[1]) < 0.7) continue // a side edge, not an end
+      // deck_end_refit also gets the sides (flagged), so a deck lying a little above the street beside it can sit on it
+      // (IDOK-1204); stair treads are never landed
+      let side = Math.abs(nx * axis[0] + nz * axis[1]) < 0.7 // a side edge, not an end
+      if (side && (!ctx.endsOnly || stairTri.has(t))) continue
+      const root = find(t),
+        depth = side ? 0 : reach(root, mx - nx * 0.05, mz - nz * 0.05, -nx, -nz, 40),
+        span = side
+          ? 0
+          : reach(root, mx - nx * 0.3, mz - nz * 0.3, nz, -nx, 40) +
+            reach(root, mx - nx * 0.3, mz - nz * 0.3, -nz, nx, 40)
+      // the side of a narrow strip the local axis got wrong (a spur, a bend, a T onto a wider deck, two footways
+      // crossing): no more than SIDE_DEPTH m of deck behind the edge and at least twice that along it
+      if (!side && depth <= SIDE_DEPTH && span >= 2 * depth) {
+        if (!ctx.endsOnly || stairTri.has(t)) continue
+        side = true
+      }
       const n = Math.max(1, Math.round(len / 0.5))
       for (let s = 0; s < n; s++) {
         const f = (s + 0.5) / n,
@@ -1096,6 +1168,31 @@ export function analyzeTile(tile, buffer, ctx) {
           for (const v of cand) if (best === null || Math.abs(v - y) < Math.abs(best - y)) best = v
           return best !== null && Math.abs(best - y) <= tol ? best : best
         }
+        if (ctx.endsOnly) {
+          // deck_end_refit: every walkable height beyond the end (the audit lands on the one nearest the deck)
+          const ox = x + nx * 0.3,
+            oz = z + nz * 0.3,
+            cm = v => Math.round(v * 100),
+            r3 = v => Math.round(v * 1000) / 1000
+          const lands = [
+            ...top
+              .at(ox, oz, [])
+              .filter(h => WALK_KINDS.has(h.tag))
+              .map(h => h.y),
+            ...deckIdx.at(ox, oz, []).map(h => h.y),
+            ground(ox, oz),
+          ]
+          endSamples.push([
+            ...[ax, ay, az, bx, by, bz].map(cm),
+            r3(f),
+            r3(nx),
+            r3(nz),
+            waterAt(ox, oz) === null ? null : r3(waterAt(ox, oz)),
+            lands.map(r3),
+            side ? 1 : 0,
+          ])
+          continue
+        }
         const next = beyond(0.3, 9)
         const step = next - y
         let gap = 0
@@ -1121,9 +1218,22 @@ export function analyzeTile(tile, buffer, ctx) {
         if (water !== null && water > next - 0.05) continue // an end over water: a pier or a side (not a landing)
         const issue = Math.abs(step) > T.eStep || gap > T.eGap || (hang > T.eHang && Math.abs(step) > T.eStep)
         if (issue)
-          ends.push({x, z, y, step, gap, hang, drop: Math.abs(step) + (Number.isFinite(gap) ? gap : 3), nx, nz})
+          ends.push({
+            x,
+            z,
+            y,
+            step,
+            gap,
+            hang,
+            drop: Math.abs(step) + (Number.isFinite(gap) ? gap : 3),
+            nx,
+            nz,
+            depth,
+            span,
+          })
       }
     }
+    if (ctx.endsOnly) return {deckEnds: endSamples}
     for (const run of cluster(ends, 1.2)) {
       const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
       if (run.length < 2) continue
@@ -1140,10 +1250,14 @@ export function analyzeTile(tile, buffer, ctx) {
         hang: r2(w.hang),
         length: r1(run.length * 0.5),
         dir: [r2(w.nx), r2(w.nz)],
+        depth: w.depth,
+        span: w.span,
         cause: ctx.frozen ? 'deck-not-refit-frozen' : 'deck-vs-approach-grading',
       })
     }
   }
+
+  if (ctx.endsOnly) return {deckEnds: []}
 
   // ---- F: collision support vs drawn surface (2 m grid over every walkable layer) ------------------------------
   const phys = buildPhysics(g, streets, deck, thin)
