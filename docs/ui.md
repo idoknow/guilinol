@@ -273,6 +273,17 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 - 余额放到小地图 dock 下方（见「右上余额」）。
 - 验收：手机尺寸进城后在控制台逐对比较可见 HUD 控件的 `getBoundingClientRect()`，除调试横幅外不应有相交。
 
+### 触屏 HUD 精简（IDOK-1226）
+
+只作用于 `(pointer:coarse) and (not (any-pointer:fine))`（与拇指键同一信号，桌面 / 触屏笔记本不受影响）：
+
+- **物品栏竖排**：入口 `.hotbar-touch-pill` 只露竖排「物品」两字，挂在右上 dock 列与余额正下方（`--hb-top` 按断点给）；点按后 `.hotbar` 在它下面 `flex-direction:column` 竖向展开，不再占底部 / 摇杆上方。
+- **气血 / 体力贴底**：`.cb-vitals` 竖屏与横屏都 `bottom:2px` 居中（上车后由 `vehicle-controls.css` 夹在 `--vc-l/--vc-r` 之间仍贴底）。
+- **汽车右手精简**：左手摇杆已全自动前进 / 刹车，右手只留「手刹」（`.btn-wheelie` 移 A 黄金位、露中文小字）+「视野」（`.btn-view` 移 B 位）；油门 / 刹车踏板与表情键收起。汽车功能栏 `.ride-hud` 上移到原气血位（竖屏 `stick-top+12`、横屏 76px）。
+- **颠倒起身**：`data-ride-crash` 时 A 槽 `.btn-wheelie` 放大 1.28× 并换朱砂红字「爬起」。
+- **朱印提醒靠右手**：`.vehicle-action`（上车 / 下车 / 上岸）基准位改右手拇指键列内侧，再由 `primary-action-place.ts` 避让微调不压键。
+- **未骑乘电驴碰撞**：`web/src/walk/parked-solid.ts` 给停稳（未倒下 / 未滚动 / 未损坏）的电驴注册 `pickups` 固体，行人不能穿过；骑上时沿用原有移除机制。
+
 ### 右上余额
 
 `web/src/ui/money-hud.ts`（`mountMoneyHud`，由 `web/src/game/solo-layer.ts` 挂载，游览模式没有）在区 2 常驻显示钱包余额：不垫底牌，一行 26px 粗体白字 `¥1,234` 直接压在画面上，`¥` 和数字同一个字体（`--ui-num`）、同一个颜色，1.5px 黑描边 + 软投影保证亮天空下可读。

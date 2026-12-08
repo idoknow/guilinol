@@ -257,10 +257,12 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
   :root body{--stick-top:calc(env(safe-area-inset-bottom) + (var(--j-y) + var(--j-d))*var(--k))}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
-  :root body .hotbar{left:calc(env(safe-area-inset-left) + var(--edge,0px) + var(--j-x)*var(--k) - 6px);right:auto;transform:none;bottom:calc(var(--stick-top) + 12px)}
-  :root body[data-thumb-hand=left] .hotbar{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + var(--j-x)*var(--k) - 6px)}
-  /* 上车 / 上船提示站在道具栏 + 气血条上方，不再互相挤压。 */
-  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{bottom:calc(var(--stick-top) + 96px)}
+  /* IDOK-1226：物品栏竖排挂在右上「物品」签正下方（--hb-top 由 hud-zones.css 按 dock 列高度给），不再占摇杆上方。 */
+  :root body .hotbar{left:auto;right:calc(12px + env(safe-area-inset-right));transform:none;bottom:auto;top:calc(var(--hb-top,239px) + 60px + env(safe-area-inset-top));flex-direction:column}
+  :root body[data-thumb-hand=left] .hotbar{left:auto;right:calc(12px + env(safe-area-inset-right))}
+  /* IDOK-1226：上车 / 下车等朱印提醒改站右手常用位（右侧拇指键列内侧），避让算法再微调不压键。 */
+  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + 16px);transform:none;bottom:calc(var(--stick-top) + 96px)}
+  :root body[data-thumb-hand=left] .vehicle-action,:root body[data-thumb-hand=left][data-hotbar=on] .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + 16px)}
   .hotbar{gap:4px;padding:4px}
   .hotbar-slot{width:38px;height:36px}
 }
@@ -270,7 +272,9 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
   .hotbar-slot{width:34px;height:34px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  :root body[data-hotbar=on] .vehicle-action{bottom:calc(82px + env(safe-area-inset-bottom))}
+  /* IDOK-1226：横屏朱印提醒也站右手常用位（右侧拇指键列内侧），上车后由 vehicle-controls.css 接管。 */
+  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + 16px);transform:none;bottom:calc(82px + env(safe-area-inset-bottom))}
+  :root body[data-thumb-hand=left] .vehicle-action,:root body[data-thumb-hand=left][data-hotbar=on] .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + 16px)}
   /* 载入街区的小角标挪到顶部中段下方（88..116px），严守 .sky-ui(≤82) 与 .td-entry(122) 之间净空。 */
   :root .ld-corner{left:50%;right:auto;bottom:auto;top:calc(88px + env(safe-area-inset-top));transform:translateX(-50%)}
 }

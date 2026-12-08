@@ -241,32 +241,26 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row-reverse; }
   .cb-st { --st-cell-w: 10px; --st-cell-h: 7px; height: auto; padding: 0 5px; gap: 2px; }
 }
-/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组），体力匣接在它右侧。
-   360 屏预算：左 10 → 气血匣 ≈170（血槽 88）+ 3 + 体力匣 46 → 右缘 ≈229，让开远近键左缘 236 / 表情键 296；高仍 22，顶 +83 离「上车」+96 留 13px */
+/* IDOK-1226 竖屏：气血/体力条移到屏幕最下方贴底居中（物品栏已挪去右上，摇杆上方让给载具匾）。
+   底边 2px：摇杆最低点在 --j-y(24px)、右手拇指键最低 --c-y(26px)，贴底一条正好落在它们下方的净空带。 */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
   .cb-vitals {
-    left: calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
-    right: auto; transform: none;
-    bottom: calc(var(--stick-top, 130px) + 12px);
+    left: 50%; right: auto; transform: translateX(-50%);
+    bottom: calc(2px + env(safe-area-inset-bottom));
   }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(var(--stick-top, 130px) + 61px); }
-  body[data-thumb-hand=left] .cb-vitals {
-    left: auto;
-    right: calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
-  }
+  body[data-hotbar=on] .cb-vitals { bottom: calc(2px + env(safe-area-inset-bottom)); }
+  body[data-thumb-hand=left] .cb-vitals { left: 50%; right: auto; }
   .cb-hp-track { width: 88px; }
 }
-/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠）。
-   体力匣朝摇杆一侧外挂：定位盒的外侧边钉在「屏幕中线 ± 气血匣半宽 92px」，气血匣仍居中、宽度变化只往摇杆侧长，
-   640 / 667 窄横屏也让得开右下叫车键（中线 + 92 之外），体力匣左缘离摇杆右缘还有 40px+ */
+/* IDOK-1226 横屏：气血/体力条同样贴底（底 2px）。物品栏挪去右上后底部中线净空，气血匣仍居中、体力匣朝摇杆一侧外挂。 */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
   .cb-vitals {
     flex-direction: row-reverse;
     left: auto; right: calc(50% - 92px); transform: none;
-    bottom: calc(8px + env(safe-area-inset-bottom));
+    bottom: calc(2px + env(safe-area-inset-bottom));
   }
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row; right: auto; left: calc(50% - 92px); }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(53px + env(safe-area-inset-bottom)); }
+  body[data-hotbar=on] .cb-vitals { bottom: calc(2px + env(safe-area-inset-bottom)); }
   .cb-hp { height: 21px; padding: 0 7px 0 6px; gap: 6px; }
   .cb-hp-track { width: 102px; height: 6.5px; }
   .cb-st { --st-cell-w: 12px; --st-cell-h: 6.5px; }
