@@ -111,10 +111,9 @@ process.on('SIGTERM', shutdown)
  */
 async function devServer() {
   const distWorld = resolve('dist/world')
-  const useDist = existsSync(join(distWorld, 'manifest.json'))
-  if (!useDist)
+  if (!existsSync(join(distWorld, 'manifest.json')))
     console.warn(
-      '[local-preview] 没有 dist/world，/world 直接用 public/world（水坝、manifest 拆分等构建后处理不生效）；先 npm run build:fast 一次可与构建版一致',
+      '[local-preview] 还没有 dist/world，/world 暂时退回 public/world（水坝、manifest 拆分等构建后处理不生效）；另开终端跑一次 npm run build:fast，构建完刷新页面即可，不用重启',
     )
   let sha = ''
   try {
@@ -129,8 +128,8 @@ async function devServer() {
       {
         name: 'local-preview-hmr',
         configureServer(dev) {
-          // 排在 Vite 自己的 public 目录中间件前面
-          if (useDist) dev.middlewares.use('/world', serveFiles(distWorld))
+          // 排在 Vite 自己的 public 目录中间件前面；dist 里没有的文件交给 Vite 从 public/world 出
+          dev.middlewares.use('/world', serveFiles(distWorld))
           if (sha)
             dev.middlewares.use(`/polyfills/${sha}.js`, (_req, res) => {
               res.setHeader('Content-Type', 'text/javascript')
@@ -160,6 +159,13 @@ function serveFiles(dir) {
     res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream')
     res.setHeader('Content-Length', stat.size)
     res.setHeader('Cache-Control', 'no-cache')
-    createReadStream(file).pipe(res)
+    // 构建清空 dist 时文件可能在 stat 之后被删：只结束这个响应，不让进程崩
+    const stream = createReadStream(file)
+    stream.on('error', () => {
+      if (res.headersSent) return res.destroy()
+      for (const h of ['Content-Type', 'Content-Length', 'Cache-Control']) res.removeHeader(h)
+      next()
+    })
+    stream.pipe(res)
   }
 }
