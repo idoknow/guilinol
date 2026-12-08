@@ -7,6 +7,7 @@
 // web/src/walk/support.ts. Three small pieces of world.ts that are not exported are repeated here and marked as such:
 // the ground grid (`detail`), the pond triangles (`chunkWater`) and the physics height field (`fineField`).
 import {readFileSync} from 'node:fs'
+import {TriIndex} from './tri-index.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -50,6 +51,7 @@ export function decodeTile(buffer) {
     walkFloors = [],
     deckRepair,
     yangqiaoBake,
+    structures = null,
   ] = sections
   const end = offset + imageBytes,
     tail = end + triangles * 18
@@ -70,96 +72,7 @@ export function decodeTile(buffer) {
     deck,
     deckRepair,
     yangqiaoBake,
-  }
-}
-
-// ---------------------------------------------------------------------------------------------- triangle index
-class TriIndex {
-  constructor(cell = 4) {
-    this.cell = cell
-    this.dim = Math.ceil(256 / cell) + 2
-    this.buckets = new Map()
-    this.tris = []
-    this.tags = []
-  }
-  add(ax, ay, az, bx, by, bz, cx, cy, cz, tag) {
-    const id = this.tags.length
-    this.tris.push(ax, ay, az, bx, by, bz, cx, cy, cz)
-    this.tags.push(tag)
-    const c = this.cell,
-      d = this.dim
-    const x0 = Math.max(-1, Math.floor(Math.min(ax, bx, cx) / c)),
-      x1 = Math.min(d - 2, Math.floor(Math.max(ax, bx, cx) / c))
-    const z0 = Math.max(-1, Math.floor(Math.min(az, bz, cz) / c)),
-      z1 = Math.min(d - 2, Math.floor(Math.max(az, bz, cz) / c))
-    for (let z = z0; z <= z1; z++)
-      for (let x = x0; x <= x1; x++) {
-        const k = (z + 1) * d + x + 1
-        let list = this.buckets.get(k)
-        if (!list) {
-          list = []
-          this.buckets.set(k, list)
-        }
-        list.push(id)
-      }
-  }
-  /** Every triangle covering (x, z): [{y, tag, id}], highest first. */
-  at(x, z, out = []) {
-    out.length = 0
-    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
-    if (!list) return out
-    const t = this.tris
-    for (const id of list) {
-      const o = id * 9
-      const ax = t[o],
-        az = t[o + 2],
-        bx = t[o + 3],
-        bz = t[o + 5],
-        cx = t[o + 6],
-        cz = t[o + 8]
-      const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-      if (Math.abs(det) < 1e-9) continue
-      const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det,
-        l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det,
-        l3 = 1 - l1 - l2
-      if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
-      out.push({y: l1 * t[o + 1] + l2 * t[o + 4] + l3 * t[o + 7], tag: this.tags[id], id})
-    }
-    return out.sort((a, b) => b.y - a.y)
-  }
-  /** Whether a triangle (with `tag`) passes within r of (x, z) in plan and spans heights lo..hi (a vertical face). */
-  nearEdge(x, z, r, lo, hi, tag) {
-    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
-    if (!list) return false
-    const t = this.tris
-    for (const id of list) {
-      const o = id * 9
-      // the face must reach from the surface (≥ hi) down to the ground (≤ lo)
-      if (
-        (tag !== undefined && this.tags[id] !== tag) ||
-        Math.max(t[o + 1], t[o + 4], t[o + 7]) < hi ||
-        Math.min(t[o + 1], t[o + 4], t[o + 7]) > lo
-      )
-        continue
-      for (let k = 0; k < 3; k++) {
-        const ax = t[o + k * 3],
-          az = t[o + k * 3 + 2],
-          bx = t[o + ((k + 1) % 3) * 3],
-          bz = t[o + ((k + 1) % 3) * 3 + 2]
-        const dx = bx - ax,
-          dz = bz - az,
-          l2 = dx * dx + dz * dz
-        const u = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0
-        if ((x - ax - u * dx) ** 2 + (z - az - u * dz) ** 2 <= r * r) return true
-      }
-    }
-    return false
-  }
-  /** Highest surface within [lo, hi] at (x, z), or null. */
-  within(x, z, lo, hi) {
-    if (!this.scratch) this.scratch = []
-    for (const hit of this.at(x, z, this.scratch)) if (hit.y <= hi && hit.y >= lo) return hit
-    return null
+    structures,
   }
 }
 
@@ -587,7 +500,23 @@ export function analyzeTile(tile, buffer, ctx) {
     walls = new TriIndex(4),
     deckIdx = new TriIndex(4),
     lm = new TriIndex(4),
-    pond = new TriIndex(4)
+    pond = new TriIndex(4),
+    structIdx = new TriIndex(4)
+  // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers, cm
+  const S = data.structures ?? []
+  for (let i = 0; i + 8 < S.length; i += 9)
+    structIdx.add(
+      S[i] / 100,
+      S[i + 1] / 100,
+      S[i + 2] / 100,
+      S[i + 3] / 100,
+      S[i + 4] / 100,
+      S[i + 5] / 100,
+      S[i + 6] / 100,
+      S[i + 7] / 100,
+      S[i + 8] / 100,
+      0,
+    )
   const P = streets.positions,
     K = streets.kinds
   for (let i = 0; i < P.length; i += 9) {
@@ -723,6 +652,7 @@ export function analyzeTile(tile, buffer, ctx) {
     if (inBuilding(x, z)) return 'building'
     return null
   }
+  let ringId = 0
   for (const {
     p: [kind, ...rings],
     i,
@@ -731,6 +661,8 @@ export function analyzeTile(tile, buffer, ctx) {
     for (const ring of rings) {
       const pts = ring.map(([x, z]) => [x / 100, z / 100])
       if (pts.length < 3) continue
+      ringId++
+      let along = 0
       let area = 0
       for (let k = 0; k < pts.length; k++) {
         const [ax, az] = pts[k],
@@ -745,6 +677,8 @@ export function analyzeTile(tile, buffer, ctx) {
         if ((ax === bx && (ax === 0 || ax === 256)) || (az === bz && (az === 0 || az === 256))) continue
         const len = Math.hypot(bx - ax, bz - az)
         if (len < 0.2) continue
+        const start = along
+        along += len
         let nx = ((bz - az) / len) * sign,
           nz = (-(bx - ax) / len) * sign
         // a hole ring keeps the shell orientation in the pack; probe both sides and use the one that is not this path
@@ -795,13 +729,45 @@ export function analyzeTile(tile, buffer, ctx) {
           if (wOut !== null && wOut > gOut) continue // over water: D handles banks
           const drop = sy - gOut
           const skirt = walls.nearEdge(x, z, 0.12, gOut + 0.15, sy - 0.1, SKIRT)
-          const sample = {x, z, y: sy, drop, kind, roadbed, skirt, nx, nz}
-          if (!roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt) {
-            if (drop > T.cGap) edgeSamples.C.push(sample)
-          } else if (drop > T.bDrop) edgeSamples.B.push(sample)
+          const sample = {x, z, y: sy, drop, kind, roadbed, skirt, nx, nz, gOut}
+          if (ctx.edgesOnly) {
+            const t0 = s / n,
+              t1 = (s + 1) / n
+            sample.seg = [ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1]
+            sample.ring = ringId
+            sample.along = start + len * t
+          }
+          // closed: lit vertical street faces (skirt, kerb face, rail-cut side) stand from the ground to the edge, so
+          // the drop reads as a retaining face, not a hole. Elevated ways stay defects (they need a deck and piers).
+          const cat = !roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt ? 'C' : 'B'
+          if (drop <= (cat === 'C' ? T.cGap : T.bDrop)) continue
+          // a structure (retaining wall or viaduct edge beam, zz-edge-structures) closes any drop: its face covers the
+          // edge from the ground, or from at least a metre below the street when it is a viaduct's beam
+          sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
+          sample.closed = (drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
+          edgeSamples[cat].push(sample)
         }
       }
     }
+  }
+  if (ctx.edgesOnly) {
+    // zz-edge-structures: the high edges (drop ≥ T.elevated) of this tile, tile-local metres
+    const r3 = v => Math.round(v * 1000) / 1000
+    const edges = [...edgeSamples.B, ...edgeSamples.C]
+      .filter(s => s.drop >= (ctx.edgesMin ?? T.elevated))
+      .map(s => [
+        s.ring,
+        r3(s.along),
+        r3(s.x),
+        r3(s.z),
+        r3(s.nx),
+        r3(s.nz),
+        r3(s.y),
+        r3(s.gOut),
+        s.kind,
+        ...s.seg.map(r3),
+      ])
+    return {highEdges: edges}
   }
   // C (centre) and reverse: terrain under / through the street on a 1 m grid
   for (let z = 0.5; z < 256; z += 1)
@@ -816,34 +782,33 @@ export function analyzeTile(tile, buffer, ctx) {
           reverse.push({x, z, y: hit.y, drop: gy - hit.y, kind: hit.tag})
       }
     }
-  const pushRuns = (cat, samples, link, metric, extra = () => ({})) => {
-    for (const run of cluster(samples, link)) {
-      const worst = run.reduce((a, b) => (b[metric] > a[metric] ? b : a))
-      const length = r1(run.length * T.edgeStep)
+  // closed samples are clustered together with the open ones, so closing part of a run never splits it into more
+  // findings; a run counts as closed only when every sample along it is closed, else its open part is reported.
+  for (const cat of ['B', 'C'])
+    for (const run of cluster(edgeSamples[cat], 1.6)) {
+      const open = run.filter(s => !s.closed),
+        list = open.length ? open : run
+      const w = list.reduce((a, b) => (b.drop > a.drop ? b : a))
       findings.push({
         cat,
         tile: tile.file.replace('.glc', ''),
-        x: world(worst.x, worst.z)[0],
-        z: world(worst.x, worst.z)[1],
-        y: r2(worst.y),
-        max: r2(worst[metric]),
-        length,
-        dir: worst.nx === undefined ? undefined : [r2(worst.nx), r2(worst.nz)],
-        ...extra(worst),
+        x: world(w.x, w.z)[0],
+        z: world(w.x, w.z)[1],
+        y: r2(w.y),
+        max: r2(w.drop),
+        length: r1(list.length * T.edgeStep),
+        dir: [r2(w.nx), r2(w.nz)],
+        sub: !open.length ? 'cliff-closed' : cat === 'C' ? 'edge-gap' : w.skirt ? 'cliff-skirt' : 'cliff-open',
+        kind: w.kind,
+        ...(cat === 'B' ? {roadbed: w.roadbed} : {}),
+        cause: open.length
+          ? attributeLift(w.x, w.z, w.y, w.drop)
+          : run.some(s => s.structure)
+            ? 'closed-by-structure'
+            : 'closed-by-face',
+        ...(open.length ? {} : {closed: true}),
       })
     }
-  }
-  pushRuns('B', edgeSamples.B, 1.6, 'drop', w => ({
-    sub: w.skirt ? 'cliff-skirt' : 'cliff-open',
-    kind: w.kind,
-    roadbed: w.roadbed,
-    cause: attributeLift(w.x, w.z, w.y, w.drop),
-  }))
-  pushRuns('C', edgeSamples.C, 1.6, 'drop', w => ({
-    sub: 'edge-gap',
-    kind: w.kind,
-    cause: attributeLift(w.x, w.z, w.y, w.drop),
-  }))
   for (const run of cluster(reverse, 1.5)) {
     const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
     if (run.length < T.reverseMinCells) continue
@@ -909,7 +874,8 @@ export function analyzeTile(tile, buffer, ctx) {
         if (px < 0 || pz < 0 || px > 256 || pz > 256) break
         const hit = top.at(px, pz, [])[0]
         if (hit && WALK_KINDS.has(hit.tag)) {
-          street = {y: hit.y, d, kind: hit.tag}
+          // the visible top: ground poking through the street is what stands above the water there
+          street = {y: Math.max(hit.y, ground(px, pz)), d, kind: hit.tag}
           break
         }
       }
@@ -972,7 +938,14 @@ export function analyzeTile(tile, buffer, ctx) {
 
   // ---- E: bridge deck ends -----------------------------------------------------------------------------------
   if (deck.length) {
-    const tris = deck.length / 9,
+    // this tile's deck first, then the neighbours' (ctx.neighbourDecks): components and axes are the whole bridge's,
+    // ends are only looked for on this tile's triangles
+    const own = deck.length / 9,
+      others = ctx.neighbourDecks?.() ?? new Float32Array(0),
+      all = new Float32Array(deck.length + others.length)
+    all.set(deck)
+    all.set(others, deck.length)
+    const tris = all.length / 9,
       parent = Int32Array.from({length: tris}, (_, i) => i)
     const find = a => {
       while (parent[a] !== a) {
@@ -987,7 +960,7 @@ export function analyzeTile(tile, buffer, ctx) {
     for (let t = 0; t < tris; t++)
       for (let k = 0; k < 3; k++) {
         const o = t * 9 + k * 3,
-          key = vkey(deck[o], deck[o + 1], deck[o + 2])
+          key = vkey(all[o], all[o + 1], all[o + 2])
         const prev = vmap.get(key)
         if (prev !== undefined) {
           const a = find(t),
@@ -995,13 +968,33 @@ export function analyzeTile(tile, buffer, ctx) {
           if (a !== b) parent[b] = a
         } else vmap.set(key, t)
       }
+    // stair flights (pipeline/deck_stairs.py) are packed as treads without their vertical risers: weld vertices on the
+    // same plan point one riser apart, so a flight is one piece whose sides are sides, not every tread's ends
+    const planKey = new Map(),
+      stairTri = new Set()
+    for (let t = 0; t < tris; t++)
+      for (let k = 0; k < 3; k++) {
+        const o = t * 9 + k * 3,
+          key = `${Math.round(all[o] * 20)},${Math.round(all[o + 2] * 20)}`
+        if (!planKey.has(key)) planKey.set(key, [])
+        planKey.get(key).push(t, all[o + 1])
+      }
+    for (const list of planKey.values())
+      for (let i = 2; i < list.length; i += 2)
+        for (let j = 0; j < i; j += 2) {
+          if (Math.abs(list[i + 1] - list[j + 1]) > 0.35) continue
+          if (Math.abs(list[i + 1] - list[j + 1]) > 0.05) stairTri.add(list[i]).add(list[j])
+          const ra = find(list[i]),
+            rb = find(list[j])
+          if (ra !== rb) parent[rb] = ra
+        }
     for (let t = 0; t < tris; t++)
       for (let k = 0; k < 3; k++) {
         const o = t * 9,
           a = o + k * 3,
           b = o + ((k + 1) % 3) * 3
-        const ka = vkey(deck[a], deck[a + 1], deck[a + 2]),
-          kb = vkey(deck[b], deck[b + 1], deck[b + 2]),
+        const ka = vkey(all[a], all[a + 1], all[a + 2]),
+          kb = vkey(all[b], all[b + 1], all[b + 2]),
           key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
         const c = o + ((k + 2) % 3) * 3
         edges.set(key, edges.has(key) ? null : {a, b, c, t})
@@ -1013,8 +1006,8 @@ export function analyzeTile(tile, buffer, ctx) {
         o = t * 9
       if (!comps.has(r)) comps.set(r, {n: 0, sx: 0, sz: 0, sxx: 0, szz: 0, sxz: 0})
       const c = comps.get(r),
-        cx = (deck[o] + deck[o + 3] + deck[o + 6]) / 3,
-        cz = (deck[o + 2] + deck[o + 5] + deck[o + 8]) / 3
+        cx = (all[o] + all[o + 3] + all[o + 6]) / 3,
+        cz = (all[o + 2] + all[o + 5] + all[o + 8]) / 3
       c.n++
       c.sx += cx
       c.sz += cz
@@ -1034,10 +1027,84 @@ export function analyzeTile(tile, buffer, ctx) {
       c.mx = mx
       c.mz = mz
     }
-    const ends = []
+    // the bridge's direction near an edge: principal axis of its deck within AXIS_REACH m (a curved viaduct turns)
+    const AXIS_REACH = 25,
+      SIDE_DEPTH = 6,
+      members = new Map()
+    for (let t = 0; t < tris; t++) {
+      const r = find(t)
+      if (!members.has(r)) members.set(r, [])
+      members.get(r).push(t)
+    }
+    const localAxis = (root, x, z) => {
+      let n = 0,
+        sx = 0,
+        sz = 0,
+        sxx = 0,
+        szz = 0,
+        sxz = 0
+      for (const t of members.get(root)) {
+        const o = t * 9,
+          cx = (all[o] + all[o + 3] + all[o + 6]) / 3,
+          cz = (all[o + 2] + all[o + 5] + all[o + 8]) / 3
+        if ((cx - x) ** 2 + (cz - z) ** 2 > AXIS_REACH * AXIS_REACH) continue
+        n++
+        sx += cx
+        sz += cz
+        sxx += cx * cx
+        szz += cz * cz
+        sxz += cx * cz
+      }
+      if (n < 2) {
+        const c = comps.get(root)
+        return [c.ax, c.az]
+      }
+      const mx = sx / n,
+        mz = sz / n,
+        ang = 0.5 * Math.atan2(2 * (sxz / n - mx * mz), sxx / n - mx * mx - (szz / n - mz * mz))
+      return [Math.cos(ang), Math.sin(ang)]
+    }
+    // how far the same deck runs from (x, z) in plan along (dx, dz), up to `max` m: an end edge has the bridge's
+    // length behind it, a side edge only its width
+    const PLAN = 2,
+      plan = new Map()
+    for (let t = 0; t < tris; t++) {
+      const o = t * 9,
+        x0 = Math.floor(Math.min(all[o], all[o + 3], all[o + 6]) / PLAN),
+        x1 = Math.floor(Math.max(all[o], all[o + 3], all[o + 6]) / PLAN),
+        z0 = Math.floor(Math.min(all[o + 2], all[o + 5], all[o + 8]) / PLAN),
+        z1 = Math.floor(Math.max(all[o + 2], all[o + 5], all[o + 8]) / PLAN)
+      for (let i = x0; i <= x1; i++)
+        for (let j = z0; j <= z1; j++) {
+          const k = `${i},${j}`
+          if (!plan.has(k)) plan.set(k, [])
+          plan.get(k).push(t)
+        }
+    }
+    const onDeck = (root, x, z) => {
+      for (const t of plan.get(`${Math.floor(x / PLAN)},${Math.floor(z / PLAN)}`) ?? []) {
+        if (find(t) !== root) continue
+        const o = t * 9,
+          det =
+            (all[o + 5] - all[o + 8]) * (all[o] - all[o + 6]) + (all[o + 6] - all[o + 3]) * (all[o + 2] - all[o + 8])
+        if (Math.abs(det) < 1e-9) continue
+        const l1 = ((all[o + 5] - all[o + 8]) * (x - all[o + 6]) + (all[o + 6] - all[o + 3]) * (z - all[o + 8])) / det,
+          l2 = ((all[o + 8] - all[o + 2]) * (x - all[o + 6]) + (all[o] - all[o + 6]) * (z - all[o + 8])) / det
+        if (l1 >= -1e-4 && l2 >= -1e-4 && 1 - l1 - l2 >= -1e-4) return true
+      }
+      return false
+    }
+    const reach = (root, x, z, dx, dz, max) => {
+      let d = 0
+      while (d < max && onDeck(root, x + dx * (d + 0.25), z + dz * (d + 0.25))) d += 0.25
+      return d
+    }
+    const ends = [],
+      endSamples = []
     for (const e of edges.values()) {
       if (!e) continue
       const {a, b, c, t} = e
+      if (t >= own) continue // a neighbour's edge: that tile reports it
       const ax = deck[a],
         ay = deck[a + 1],
         az = deck[a + 2],
@@ -1056,8 +1123,23 @@ export function analyzeTile(tile, buffer, ctx) {
         nx = -nx
         nz = -nz
       }
-      const comp = comps.get(find(t))
-      if (Math.abs(nx * comp.ax + nz * comp.az) < 0.7) continue // a side edge, not an end
+      const axis = localAxis(find(t), mx, mz)
+      // deck_end_refit also gets the sides (flagged), so a deck lying a little above the street beside it can sit on it
+      // (IDOK-1204); stair treads are never landed
+      let side = Math.abs(nx * axis[0] + nz * axis[1]) < 0.7 // a side edge, not an end
+      if (side && (!ctx.endsOnly || stairTri.has(t))) continue
+      const root = find(t),
+        depth = side ? 0 : reach(root, mx - nx * 0.05, mz - nz * 0.05, -nx, -nz, 40),
+        span = side
+          ? 0
+          : reach(root, mx - nx * 0.3, mz - nz * 0.3, nz, -nx, 40) +
+            reach(root, mx - nx * 0.3, mz - nz * 0.3, -nz, nx, 40)
+      // the side of a narrow strip the local axis got wrong (a spur, a bend, a T onto a wider deck, two footways
+      // crossing): no more than SIDE_DEPTH m of deck behind the edge and at least twice that along it
+      if (!side && depth <= SIDE_DEPTH && span >= 2 * depth) {
+        if (!ctx.endsOnly || stairTri.has(t)) continue
+        side = true
+      }
       const n = Math.max(1, Math.round(len / 0.5))
       for (let s = 0; s < n; s++) {
         const f = (s + 0.5) / n,
@@ -1086,6 +1168,31 @@ export function analyzeTile(tile, buffer, ctx) {
           for (const v of cand) if (best === null || Math.abs(v - y) < Math.abs(best - y)) best = v
           return best !== null && Math.abs(best - y) <= tol ? best : best
         }
+        if (ctx.endsOnly) {
+          // deck_end_refit: every walkable height beyond the end (the audit lands on the one nearest the deck)
+          const ox = x + nx * 0.3,
+            oz = z + nz * 0.3,
+            cm = v => Math.round(v * 100),
+            r3 = v => Math.round(v * 1000) / 1000
+          const lands = [
+            ...top
+              .at(ox, oz, [])
+              .filter(h => WALK_KINDS.has(h.tag))
+              .map(h => h.y),
+            ...deckIdx.at(ox, oz, []).map(h => h.y),
+            ground(ox, oz),
+          ]
+          endSamples.push([
+            ...[ax, ay, az, bx, by, bz].map(cm),
+            r3(f),
+            r3(nx),
+            r3(nz),
+            waterAt(ox, oz) === null ? null : r3(waterAt(ox, oz)),
+            lands.map(r3),
+            side ? 1 : 0,
+          ])
+          continue
+        }
         const next = beyond(0.3, 9)
         const step = next - y
         let gap = 0
@@ -1111,9 +1218,22 @@ export function analyzeTile(tile, buffer, ctx) {
         if (water !== null && water > next - 0.05) continue // an end over water: a pier or a side (not a landing)
         const issue = Math.abs(step) > T.eStep || gap > T.eGap || (hang > T.eHang && Math.abs(step) > T.eStep)
         if (issue)
-          ends.push({x, z, y, step, gap, hang, drop: Math.abs(step) + (Number.isFinite(gap) ? gap : 3), nx, nz})
+          ends.push({
+            x,
+            z,
+            y,
+            step,
+            gap,
+            hang,
+            drop: Math.abs(step) + (Number.isFinite(gap) ? gap : 3),
+            nx,
+            nz,
+            depth,
+            span,
+          })
       }
     }
+    if (ctx.endsOnly) return {deckEnds: endSamples}
     for (const run of cluster(ends, 1.2)) {
       const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
       if (run.length < 2) continue
@@ -1130,10 +1250,14 @@ export function analyzeTile(tile, buffer, ctx) {
         hang: r2(w.hang),
         length: r1(run.length * 0.5),
         dir: [r2(w.nx), r2(w.nz)],
+        depth: w.depth,
+        span: w.span,
         cause: ctx.frozen ? 'deck-not-refit-frozen' : 'deck-vs-approach-grading',
       })
     }
   }
+
+  if (ctx.endsOnly) return {deckEnds: []}
 
   // ---- F: collision support vs drawn surface (2 m grid over every walkable layer) ------------------------------
   const phys = buildPhysics(g, streets, deck, thin)

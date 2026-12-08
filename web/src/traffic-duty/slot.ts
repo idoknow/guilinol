@@ -11,7 +11,7 @@ export function createDutyConnection(send: (msg: object) => void, online: () => 
     reply?.(reason)
   }
   function leave() {
-    if (online() && (pending || onLost)) send({t:'duty', op:'leave'})
+    if (online() && (pending || onLost)) send({t: 'duty', op: 'leave'})
     onLost = undefined
     finish('上岗申请已取消')
   }
@@ -23,17 +23,17 @@ export function createDutyConnection(send: (msg: object) => void, online: () => 
       return new Promise(resolve => {
         pending = resolve
         timer = setTimeout(leave, 8000)
-        send({t:'duty', op:'claim', seq:++sequence})
+        send({t: 'duty', op: 'claim', seq: ++sequence})
       })
     },
-    receive(msg: {now:number; until:number; result:string; held:boolean; seq?:number}) {
+    receive(msg: {now: number; until: number; result: string; held: boolean; seq?: number}) {
       deadline = performance.now() + Math.max(0, msg.until - msg.now)
       if (msg.result === 'status') {
         if (!pending && !msg.held && onLost) {
           const lost = onLost
           onLost = undefined
           lost()
-        } else if (!pending && msg.held && !onLost) send({t:'duty', op:'leave'})
+        } else if (!pending && msg.held && !onLost) send({t: 'duty', op: 'leave'})
         return
       }
       if (!pending || msg.seq !== sequence) return

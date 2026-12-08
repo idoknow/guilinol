@@ -48,7 +48,7 @@
     "name": "桂林市逸仙中学",
     "osm": "way/647471576",
     "facade": "photo-informed",
-    "street": "雉山路"
+    "at": [-1811, 1628]
   },
   {
     "id": "minzu_middle",

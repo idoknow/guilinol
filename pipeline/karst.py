@@ -197,6 +197,11 @@ def generate(original, terrain, left, top, bbox, output, wet, mountain_trees=Non
         if south <= peak['lat'] <= north and west <= peak['lon'] <= east:
             plan(peak,sample)
     auto,ground = detect(original,wet,left,top,centers.values())
+    # A terminal roof / apron DEM bump reads as a mountain; keep auto peaks out of the airfield (IDOK-978).
+    from airport import boundary_area
+    boundary = boundary_area()
+    if boundary is not None:
+        auto = [p for p in auto if not boundary.covers(Point(*ll2xz(p['lat'],p['lon'])))]
     residual_sample = sampler(original.copy())
     centers.update({peak['name']:ll2xz(peak['lat'],peak['lon']) for peak in auto})
     for peak in auto:

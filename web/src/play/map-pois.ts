@@ -1,62 +1,29 @@
 import fishShores from '../fishing/shores.json'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {SITE as DRINKS_SITE} from '../drinks/site'
 import {helipad} from '../helicopter/site'
-import {TIANYUAN_SITE} from '../mifen/site'
 import {spots, waterDocks, type Spot, type WaterDock} from './spots'
+import {venuePois, type VenuePoi} from './venue-pois'
 
-export interface MapVenue {
-  readonly id: string
-  readonly label: string
-  readonly badge: string
-  readonly sub: string
-  readonly glyph: string
-  readonly fill: string
-  readonly ink: string
-  readonly keywords: string
-  readonly x: number
-  readonly z: number
+export type MapVenue = VenuePoi
+
+/** 中心广场观光直升机：设施类 Venue，商铺 Venue 的单点源在 venue-pois.ts。 */
+const HELICOPTER_VENUE: MapVenue = {
+  id: 'helicopter',
+  label: '观光直升机',
+  badge: '直升机',
+  sub: '中心广场停机坪 · 榕城路',
+  glyph: '机',
+  fill: '#5aa9e6',
+  ink: '#101418',
+  keywords: '观光直升机直升机停机坪中心广场榕城路空中观光',
+  x: helipad.x,
+  z: helipad.z,
 }
 
 /** 不走 game/shops 通用进店流程的常驻店铺与设施：米粉店、奶茶店、中心广场观光直升机。 */
-export const MAP_VENUES: readonly MapVenue[] = [
-  {
-    id: 'mifen',
-    label: '田源米粉',
-    badge: '米粉',
-    sub: '米粉店 · 三多路',
-    glyph: '粉',
-    fill: '#f08a3c',
-    ink: '#101418',
-    keywords: '米粉店田源米粉三多路吃粉送外卖',
-    x: TIANYUAN_SITE.triggerPos[0],
-    z: TIANYUAN_SITE.triggerPos[2],
-  },
-  {
-    id: 'drinks',
-    label: '奶茶店',
-    badge: '奶茶',
-    sub: '饮品店 · 王城商厦',
-    glyph: '茶',
-    fill: '#f2a7c3',
-    ink: '#101418',
-    keywords: '奶茶店饮品店王城商厦喝奶茶做茶',
-    x: DRINKS_SITE.worldX,
-    z: DRINKS_SITE.worldZ,
-  },
-  {
-    id: 'helicopter',
-    label: '观光直升机',
-    badge: '直升机',
-    sub: '中心广场停机坪 · 榕城路',
-    glyph: '机',
-    fill: '#5aa9e6',
-    ink: '#101418',
-    keywords: '观光直升机直升机停机坪中心广场榕城路空中观光',
-    x: helipad.x,
-    z: helipad.z,
-  },
-] as const
+export function mapVenues(search = ''): MapVenue[] {
+  return [...venuePois(search), HELICOPTER_VENUE]
+}
 
 export type MapPoiGroup = 'venue' | 'dock' | 'fish' | 'spot'
 
@@ -95,9 +62,11 @@ export function collectMapPois(opts: {
   unlocked(x: number, z: number): boolean
   stamps: ReadonlySet<string>
   shops?: readonly ShopTriggerDef[]
+  venues?: readonly MapVenue[]
 }): MapPoiItem[] {
   const {contains, unlocked, stamps} = opts
   const shops = opts.shops ?? listShops()
+  const venues = opts.venues ?? mapVenues()
   const out: MapPoiItem[] = []
 
   for (const shop of shops) {
@@ -120,7 +89,7 @@ export function collectMapPois(opts: {
     })
   }
 
-  for (const v of MAP_VENUES) {
+  for (const v of venues) {
     if (!contains(v.x, v.z)) continue
     out.push({
       id: `venue:${v.id}`,

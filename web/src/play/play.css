@@ -207,6 +207,9 @@ html[data-input-mode="touch"] .atlas-docks button{flex:none}
   background:var(--poi-bg);color:var(--poi-fg);border:1.25px solid #101418;border-radius:4px}
 .atlas-poi-badge.is-circle{border-radius:50%;border-color:#0f3b36}
 .atlas-poi-badge.is-seal{border-radius:3px;border-color:var(--ui-seal);transform:rotate(-4deg)}
+/* IDOK-1106：兴趣点徽与地图画布同一套定制矢量徽章（含底托护边），替代单字汉字印章 */
+.atlas-poi-badge.is-svg{background:none;border:0}
+.atlas-poi-badge.is-svg svg{display:block;overflow:visible}
 .atlas-poi-name{min-width:0;font-weight:500;font-size:12.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .atlas-poi-item.is-active .atlas-poi-name{font-weight:600}
 .atlas-poi-dist{font-size:10.5px;color:var(--ui-ink-soft);font-variant-numeric:tabular-nums;white-space:nowrap}

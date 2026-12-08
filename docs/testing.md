@@ -41,6 +41,7 @@
 | 任务 | `web/src/game/missions.ts`（`MissionRunnerEngine`：接单、计时、洒汤、超时、完成、失败、放弃） | `scripts/test-mission-runner.mjs`、`scripts/test-missions-economy.ts` |
 | 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
+| 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法与定制 24×24 SVG 图标守卫、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
 
 门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。
 
@@ -79,4 +80,4 @@ CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。
 npm run test:unit
 ```
 
-通过标准：退出码 0，三块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-06：经济 88 %、任务 98 %、违章判定 94 %，约 3 s）。
+通过标准：退出码 0，四块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-07：经济 88 %、任务 98 %、违章判定 94 %、地图玩法 99.6 %，约 10 s）。

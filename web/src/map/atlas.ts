@@ -15,6 +15,14 @@ export interface Atlas extends AtlasData {
 }
 
 function indexed(data:AtlasData):Atlas {
+  // IDOK-844: stale atlas.bin snapped 桂林市逸仙中学 to the far end of 雉山路, 346 m from the north
+  // gate. The pipeline now pins it outside the gate; rewrite old bundles until the next world rebuild.
+  for(const place of data.places) {
+    if(place.k==='school' && place.n==='桂林市逸仙中学' && place.x===-1562 && place.z===1876) {
+      place.x=-1811
+      place.z=1628
+    }
+  }
   const [left,top,width,depth] = data.extent
   const cell = 64, cols = Math.floor(width/cell)+1, rows = Math.floor(depth/cell)+1
   const column = (x:number)=>Math.floor((x-left)/cell)

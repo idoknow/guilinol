@@ -329,6 +329,8 @@ export type Actor = {
   ticketReceiveAnimElapsed?: number
   postTicketSlowUntil?: number
   ghostPassUntil?: number
+  /** Core crossing walker on a crosswalk or mid-block crossing (on the carriageway by right), IDOK-1163. */
+  onCrossing?: boolean
   headOnPass?: {other: Actor; dir: 1 | -1}
   /** IDOK-676: lane side a fleeing rider keeps to; whether it stands for the officer; whether `dodge` carries `encroachOffset` (pulled over). */
   fleeSide?: -1 | 1

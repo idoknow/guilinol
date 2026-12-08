@@ -123,10 +123,17 @@ class PeakSetbacksTest(unittest.TestCase):
         fixes.validate(good, 'peak-setbacks')
         peak_setbacks.check(good)
 
+        for auto_name in ['auto-1727', 'auto-ext-1727']:
+            auto = json.loads(json.dumps(good))
+            auto['places'][0]['params'] = {'peak': auto_name, 'clearance': 8.0}
+            peak_setbacks.check(auto)
+
         for bad_params in [
             {'peak': ''},
             {'peak': '不存在的山'},         # typo / unknown peak
             {'peak': '象鼻山'},             # model peak, not procedural PK02
+            {'peak': 'auto-ext-'},          # malformed DEM auto peak name
+            {'peak': 'auto-abc'},
             {'peak': '辅星山', 'clearance': 0},
             {'peak': '辅星山', 'feather': -1},
             {'peak': '辅星山', 'crown': 12},
@@ -135,6 +142,43 @@ class PeakSetbacksTest(unittest.TestCase):
             bad['places'][0]['params'] = bad_params
             with self.assertRaises(fixes.FixError):
                 peak_setbacks.check(bad)
+
+    def test_apply_auto_peak_uses_world_auto_catalog_seed(self):
+        fix = {
+            'fix': 'peak-setbacks',
+            'class': 'B',
+            'step': 'peak_setbacks',
+            'summary': '测试自动峰退让',
+            'crs': 'world',
+            'places': [{
+                'id': 'corridor-x200',
+                'issue': 'IDOK-1092',
+                'note': '清出 x=200 通道',
+                'geometry': {'type': 'LineString', 'coordinates': [[200, 40], [200, 220]]},
+                'params': {'peak': 'auto-ext-901', 'clearance': 10.0, 'feather': 3},
+            }],
+        }
+        corridor = LineString([(200, 40), [200, 220]]).buffer(10.0)
+        packed = []
+        for with_catalog in (True, False):
+            folder = _synthetic_world()
+            manifest = json.loads((folder/'manifest.json').read_text())
+            manifest['peaks']['entries'][0]['name'] = 'auto-ext-901'
+            manifest['peaks']['autoCatalog'] = 'auto-peaks.json'
+            (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')) + '\n')
+            if with_catalog:
+                (folder/'auto-peaks.json').write_text(json.dumps([{'name': 'auto-ext-901', 'seed': 42}]) + '\n')
+            summary = peak_setbacks.apply(folder, fix)
+            self.assertIn('corridor-x200(auto-ext-901)', summary)
+            entry = manifest['peaks']['entries'][0]
+            pdata = gzip.decompress((folder/'peaks.bin').read_bytes())
+            pts = peak_setbacks.lod_positions(entry, entry['lods'][0], pdata)
+            faces = peak_setbacks.lod_faces(entry['lods'][0], pdata)
+            for tri in pts[faces]:
+                self.assertFalse(Polygon(tri[:, [0, 2]]).intersects(corridor.buffer(-0.05)))
+            packed.append((folder/'peaks.bin').read_bytes())
+        # The auto catalog seed (42, matching generation) must drive re-shading; without it the seed falls back to 0.
+        self.assertNotEqual(packed[0], packed[1])
 
     def test_keepout_shape_multipolygon_with_holes(self):
         # MultiPolygon with 2 holes in first polygon and 1 hole in second polygon.
