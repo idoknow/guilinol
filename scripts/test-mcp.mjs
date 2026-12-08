@@ -230,6 +230,11 @@ await checks(async () => {
       ['f-1'],
     ),
   )
+  // `%` / `_` 是 ILIKE 通配符：不转义的话搜 `%` 会把全部反馈都列出来。
+  const wildcard = await call('feedback_list', {q: '%'})
+  check('关键词 % 不当通配符', () => assert.equal(wildcard.items.length, 0))
+  const underscore = await call('feedback_list', {q: '_'})
+  check('关键词 _ 不当通配符', () => assert.equal(underscore.items.length, 0))
   const first = await call('feedback_list', {limit: 1})
   check('limit 生效', () => assert.equal(first.items.length, 1))
   check('返回 next_cursor', () => assert.ok(first.next_cursor))
@@ -266,8 +271,68 @@ await checks(async () => {
   check('空查询被拒', () => assert.match(text, /缺少查询内容/))
 })
 await checks(async () => {
+  const data = await call('users_search', {q: '%'})
+  check('用户搜索 % 不当通配符', () => assert.equal(data.items.length, 0))
+  const ok = await call('users_search', {q: '测试员A'})
+  check('用户搜索正常命中', () => assert.equal(ok.items[0]?.uid, '100001'))
+})
+await checks(async () => {
+  const data = await call('users_search', {q: '%'})
+  check('用户搜索 % 不当通配符', () => assert.equal(data.items.length, 0))
+})
+await checks(async () => {
   const data = await call('pending_messages')
   check('pending_messages 列出未转发', () => assert.ok(data.items.some(m => m.feedback_id === 'f-1')))
+})
+
+// ---- 通知与限额 ------------------------------------------------------
+await checks(async () => {
+  // 通知（无 id）按 spec 既不执行也不回包：写操作绝不能靠通知触发。
+  calls++
+  const res = await fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json', authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {name: 'feedback_reply', arguments: {id: 'f-1', body: '通知不该落库'}},
+    }),
+  })
+  const text = await res.text()
+  check('通知返回 202', () => assert.equal(res.status, 202))
+  check('通知无正文', () => assert.equal(text, ''))
+  const after = await call('feedback_get', {id: 'f-1'})
+  check('通知未写入消息', () => assert.ok(!after.messages.some(m => m.body === '通知不该落库')))
+})
+await checks(async () => {
+  calls++
+  const big = JSON.stringify({jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(600 * 1024)})
+  const res = await fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json', authorization: `Bearer ${TOKEN}`},
+    body: big,
+  })
+  check('超大请求 413', () => assert.equal(res.status, 413))
+})
+await checks(async () => {
+  calls++
+  const many = Array.from({length: 21}, (_, i) => ({jsonrpc: '2.0', id: i + 1, method: 'ping'}))
+  const res = await fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json', authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify(many),
+  })
+  check('超批量 413', () => assert.equal(res.status, 413))
+})
+await checks(async () => {
+  // 解封不能只改状态：必须走 admin/appeal-resolve，否则玩家还在封禁里。
+  await q`INSERT INTO feedback(id,user_id,kind,title,body,status,lat,lon,created_at,updated_at)
+          VALUES('a-1','u1','封禁申诉','我被封了','求解封','submitted',25.28,110.3,unixepoch()-600,unixepoch()-600)`
+  const text = await callError('feedback_set_status', {id: 'a-1', status: 'unbanned'})
+  check('申诉解封被拒', () => assert.match(text, /一键解封|appeal-resolve/))
+  const after = await call('feedback_get', {id: 'a-1'})
+  check('申诉状态未被改', () => assert.equal(after.status, 'submitted'))
+  await q`DELETE FROM feedback WHERE id='a-1'`
 })
 
 // ---- 反馈写 ----------------------------------------------------------
@@ -309,6 +374,15 @@ await checks(async () => {
   check('回复+非法状态报错', () => assert.match(text, /不能直接变成/))
   const after = (await call('feedback_get', {id: 'f-2'})).messages.length
   check('非法状态时回复未落库', () => assert.equal(after, before))
+})
+await checks(async () => {
+  // 网络超时重发同一条回复：request_id 相同就不该多出一条。
+  const before = (await call('feedback_get', {id: 'f-2'})).messages.length
+  const first = await call('feedback_reply', {id: 'f-2', body: '重试幂等测试', request_id: 'retry-1'})
+  const second = await call('feedback_reply', {id: 'f-2', body: '重试幂等测试', request_id: 'retry-1'})
+  const after = await call('feedback_get', {id: 'f-2'})
+  check('幂等键复用成功', () => assert.equal(first.ok && second.ok, true))
+  check('幂等键只写一条', () => assert.equal(after.messages.length, before + 1))
 })
 await checks(async () => {
   const text = await callError('feedback_reply', {id: 'f-3', body: '终态不该能回'})

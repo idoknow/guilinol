@@ -216,6 +216,8 @@ const mcpRoute = createMcpRoute({
   invalidateScreen: () => {
     screenCache = {at: 0, value: null}
   },
+  // 状态变更要按站点同一套 Webhook 配置推给 LangBot，别让 MCP 改的状态插件收不到。
+  webhookEnv: () => env,
 })
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
