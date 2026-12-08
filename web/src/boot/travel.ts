@@ -25,7 +25,7 @@ import type {Stream} from '../stream'
 import {operation} from '../telemetry'
 import {isOnJiefangBridgeDeck, jiefangDeckWorldY, resolveDutyTeleportDeckY, resolveDutyZone} from '../traffic-duty'
 import {touchUi} from '../ui/input-mode'
-import {veil, type Veil} from '../ui/loading'
+import {SHADER_NOTE, veil, type Veil} from '../ui/loading'
 import {mpEnabled} from '../ui/mp-pref'
 import {recoverFromChunkError} from '../ui/update-check'
 import {walkConfig} from '../walk/config'
@@ -220,7 +220,19 @@ export function createTravel(ctx: {
         stream.updateLandmarks?.(player.position)
       }
       if (completed && shouldWarmLanding(reason, touchUi(), renderer.extensions.has('KHR_parallel_shader_compile'))) {
-        const budget = landingWarmBudget(start)
+        const landingBudget = landingWarmBudget(start)
+        // IDOK-1198: the first visit compiles a few hundred shader programs (seconds each on older Windows GPUs).
+        // Show a running count on the veil so a long wait reads as progress, not a hang.
+        let warmed = 0
+        const budget = {
+          signal: landingBudget.signal,
+          dispose: landingBudget.dispose,
+          progress() {
+            landingBudget.progress()
+            warmed++
+            cover.progress(0.3 + 0.65 * (warmed / (warmed + 60)), `${SHADER_NOTE} · ${warmed}（首次较慢，之后更快）`)
+          },
+        }
         traceMark('landWarm')
         const skipped = new Promise<void>(resolve =>
           budget.signal.aborted ? resolve() : budget.signal.addEventListener('abort', () => resolve(), {once: true}),
