@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：公交、出租车、执勤车流在通用车辆核心上的扩展：固定线路、站点停靠与出站、公交专用道、线路匹配
 > 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-09
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 5 节为准（IDOK-1159 / IDOK-1165）。服务车辆不再各写一套行驶逻辑：跟车、信号、让行、换道都用[通用车辆核心](traffic-vehicles.md)，这里只记录服务车辆在核心上加的部分。
 
@@ -19,7 +19,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 - 传 `{sim}`：公交加入宿主的核心模拟（rt 城市车流、浏览器街面车流），和社会车辆互相可见。宿主负责 `sim.step`。
 - 传 `{network}`：车队自己建一个核心模拟，只有公交（玩家通过 `ctx.players` 作为障碍物）。
 - 浏览器离线：`web/src/bus/authority.ts` 先用折线车队，第一次需要本机车队时懒加载 `roads/bus-net.json.gz`（世界步骤 `pipeline/world-steps/0004-bus-network.json` → `pipeline/bus_network.py` → `scripts/build-bus-network.mjs` 生成，本地 `npm run build:bus-net -- <世界目录>`：线路路段 + 线路外 3 跳以内还能接着走的路段，去掉行人数据，约 0.44 MB；全城 `graph.json.gz` 约 5 MB），成功后换成核心车队（从折线车队当前状态接着跑）。焦点 200 m 内的街面车作为 `ctx.obstacles` 交给公交核心，街面核心也把公交当障碍物，两边互相停让。文件不存在就一直用折线车队。
-- 客户端画车（`web/src/bus/follow.ts`）只插值权威状态，转向灯、刹车灯来自核心（`agent.turnSignal` / `agent.brakeLight`）；不再有「被本机车流挡住就落后、挡太久就穿过去」的兜底。
+- 客户端画车（`web/src/bus/follow.ts`）只插值权威状态：服务端 0.5 s 推一次，两次之间按相邻两份实测的加减速度外推（`FollowState.acc`），进站减速时不会追上外推点停住再走；转向灯、刹车灯来自核心（`agent.turnSignal` / `agent.brakeLight`）；不再有「被本机车流挡住就落后、挡太久就穿过去」的兜底。
 - 核心车队看门狗：前面没有路（小路网的断头、数据缺口）停了 45 s 以上、车上没人、附近没人看着时回到时刻表位置（`stats.watchdog`）。
 - 都不传：旧的折线车队（只看时刻表、信号、前方公交、玩家）。只为 rt 还没加载路网时保留，rt 接入核心后删除（IDOK-1164 / IDOK-1165）。
 
@@ -32,7 +32,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 | 接口                                       | 作用                                                                                                                                                                                                                  |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `spawn({…, loop})`                         | `loop` 是一圈路段（每段都接得上下一段，末段接首段）。车只按这圈走，跑完一圈接下一圈；错过路口时走最近的路回到线路上（从最近的 12 个线路路段里找能到的）                                                                  |
-| `dock(v, {lane, s, curb})`                 | 站点停靠：距站 160 m 内换到站点所在车道，进站全程打右灯，最后 20 m 向右靠边 `curb` 米，停在 `s`（误差 < 0.6 m），一直停到 `depart`                                                                                     |
+| `dock(v, {lane, s, curb})`                 | 站点停靠：距站 160 m 内换到站点所在车道，进站全程打右灯，最后 20 m 向右靠边 `curb` 米，停在 `s`（误差 < 0.6 m），一直停到 `depart`。前面被挡住（玩家站在站台前的路上、前一辆公交还在站里、短排队）时，在站点前 18 m 内停稳 1.5 s 也算进站（`SERVICE_DOCK_M` / `SERVICE_DOCK_WAIT`），原地开门，从停下的位置出站；龟龟打车接人同样用 `dock`                                                                                     |
 | `depart(v)`                                | 出站：先打左灯 ≥ 1.5 s；后方同车道（含汇入的连接）有车速 > 2 m/s、来不及按舒适减速度停住的车时继续等（让后车）；之后回到车道中心（15 m 内），这段继续打左灯                                                              |
 | 让出空间                                   | 前车正在出站（打左灯或回正中）且间距 < 30 m：停着的车原地不动，行驶的车停在它后面 4 m，2 s 内不换道超车                                                                                                                |
 | 绕开停站的车                               | 公交停稳在站里、出租车靠边接客时，后车等 4 s 后换道或借道绕过（[绕行](traffic-vehicles.md)）；公交被停着不走的车、挡路的玩家挡住时同样绕开。要进同一个站的后车照样排队 |
