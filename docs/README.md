@@ -44,6 +44,7 @@
 |---|---|---|
 | [world-pack.md](world-pack.md) | 世界包怎么构建、步骤登记、版本号、改动对比与回退 | 现行 |
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
+| [peak-shapes.md](peak-shapes.md) | 具名峰实景参考、真实高度、平面尺度与分方位轮廓剖面 | 现行 |
 | [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
 | [audit-connectivity.md](audit-connectivity.md) | 全城地形/道路/水岸/桥头/碰撞衔接审计（六类问题、回归门） | 现行 |
 | [map-landmarks.md](map-landmarks.md) | 地图徽标：地标点位清单、坐标口径、密度约束与验收 | 现行 |

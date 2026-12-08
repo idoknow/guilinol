@@ -187,6 +187,7 @@
     "verify:replay": "node scripts/verify-replay.mjs",
     "test:replay": "node --import tsx --test web/src/sim/replay.test.mjs",
     "docs:check": "node scripts/docs-check.mjs",
+    "check:peaks": "node scripts/check-peak-profiles.mjs",
     "lint": "node scripts/check-style.mjs",
     "format": "biome format --write"
   },
