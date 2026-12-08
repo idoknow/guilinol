@@ -1,0 +1,20 @@
+/* 管理后台「世界 › 时间与天气」（admin-world.ts）。地图外框、比例尺沿用 .adm-tr-map / .adm-tr-scale。 */
+.adm-wx-map svg{aspect-ratio:auto}
+.adm-wx-region{cursor:pointer;outline:none}
+.adm-wx-region polygon{stroke:var(--ui-paper-hi);stroke-width:60;stroke-linejoin:round;transition:fill-opacity var(--ui-fast)}
+.adm-wx-region:hover polygon,.adm-wx-region:focus-visible polygon{fill-opacity:.95}
+.adm-wx-region.is-selected polygon{stroke:var(--ui-ink);stroke-width:90}
+.adm-wx-region.is-stale polygon{stroke-dasharray:220 140}
+.adm-wx--clear polygon{fill:#e8c46a;fill-opacity:.72}
+.adm-wx--mist polygon{fill:#a9b3b8;fill-opacity:.78}
+.adm-wx--rain polygon{fill:#5b8fc7;fill-opacity:.78}
+.adm-wx--none polygon{fill:var(--ui-paper-3);fill-opacity:.8}
+.adm-wx-name,.adm-wx-value{text-anchor:middle;fill:var(--ui-ink);paint-order:stroke;stroke:rgba(255,255,255,.75);stroke-width:90;pointer-events:none}
+.adm-wx-name{font-weight:600}
+.adm-wx-value{font-family:var(--num)}
+.adm-wx-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.adm-wx-chip{display:inline-block;padding:1px 9px;border-radius:var(--ui-r-pill);font-size:12px;line-height:20px}
+.adm-wx-chip.adm-wx--clear{background:rgba(232,196,106,.28);color:#7d5b0d}
+.adm-wx-chip.adm-wx--mist{background:rgba(169,179,184,.3);color:#4a5459}
+.adm-wx-chip.adm-wx--rain{background:rgba(91,143,199,.2);color:#2c5d8f}
+.adm-wx-map .adm-tr-scale{stroke-width:140}

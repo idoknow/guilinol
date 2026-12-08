@@ -12,6 +12,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 export const UNIT_TESTS = [
   'scripts/test-economy.mjs',
   'scripts/test-economy-authority.mjs',
+  'scripts/test-world-weather.mjs',
   'scripts/test-wallet.mjs',
   'scripts/test-missions-economy.ts',
   'scripts/test-mission-runner.mjs',
