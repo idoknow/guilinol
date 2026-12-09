@@ -338,7 +338,7 @@ const FEATURES = (): Feature[] => [
   {
     seal: '骑',
     title: '骑车、开车、划船',
-    pc: `走到车或船旁按 <kbd>${k('interact')}</kbd> 上下；附近没车按 <kbd>L</kbd> 打开互动菜单 →「查看电动车位置」；买了个人电动车，在同一菜单里选「召唤」就能叫到身边。`,
+    pc: `走到车或船旁按 <kbd>${k('interact')}</kbd> 上下；买了个人电动车，按 <kbd>L</kbd> 打开互动菜单选「召唤」就能叫到身边。`,
     phone: '走到车旁点「上车」；附近没车，点右下电驴图标的寻车键，查看电动车位置和路线。',
   },
   {
@@ -387,15 +387,15 @@ const FEATURES = (): Feature[] => [
   {
     seal: '物',
     title: '手中物品',
-    pc: `数字键 <kbd>1</kbd>–<kbd>5</kbd> 或滚轮切手中物品（空手、相机、香烟……），物品栏会在屏幕底部浮出；<kbd>${k('useItem')}</kbd> 使用。`,
-    phone: '点底部「物品」切手中物品（空手、相机、香烟……），跟着按钮用；再点一次收起。',
+    pc: `数字键 <kbd>1</kbd>–<kbd>6</kbd> 或滚轮切手中物品（空手、相机、香烟、角色卡……），物品栏会在屏幕底部浮出；<kbd>${k('useItem')}</kbd> 使用。`,
+    phone: '点底部「物品」切手中物品（空手、相机、香烟、角色卡……），点格子即可使用；再点一次收起。',
   },
   {
     seal: '时',
     title: '时辰与天气',
     only: 'free',
-    pc: '按 <kbd>L</kbd> →「拍照与环境」切晨午昏夜、晴雾雨，也能开关时间流转。',
-    phone: '点左上「互动」→「拍照与环境」切晨午昏夜、晴雾雨。',
+    pc: '按 <kbd>L</kbd> →「时辰与天气」切晨午昏夜、晴雾雨，也能开关时间流转。',
+    phone: '点左上「互动」→「时辰与天气」切晨午昏夜、晴雾雨。',
   },
   dutyFeature(),
   {
@@ -416,7 +416,7 @@ const KEY_GROUPS = (): {id: string; title: string; rows: Row[]}[] => [
       .filter(row => !NOT_IN_WALK.has(row.label))
       .concat([
         {keys: ['C'], label: '视距'},
-        {keys: ['3', '4', '5'], label: '香烟 / 鱼竿 / 无人机'},
+        {keys: ['3', '4', '5', '6'], label: '香烟 / 角色卡 / 鱼竿 / 无人机'},
         {keys: [k('useItem')], label: '使用手中物品'},
         {keys: [k('taxi')], label: '叫龟龟打车'},
         {keys: [k('unstuck')], label: '复位（卡住 / 落水）'},

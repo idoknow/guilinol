@@ -54,21 +54,37 @@
 .gp-mark span{font-size:.8em;letter-spacing:.32em;opacity:.8}
 
 .gp-hint{margin:0;color:var(--ui-text-3,rgba(244,239,226,.6));font-size:12.5px;letter-spacing:.2em;opacity:0;transition:opacity .3s .8s}
+.gp-claim--view .gp-hint{transition-delay:.12s}
 .gp-claim.in .gp-hint{opacity:1}
+.gp-actions{display:grid;justify-items:center;gap:10px}
 .gp-ok{height:var(--ui-h-lg,48px);min-width:180px;padding:0 26px;border:0;border-radius:var(--ui-r-sm,4px);cursor:pointer;
   background:var(--ui-seal,#a9503c);color:var(--ui-paper,#f4efe2);font:600 16px/1 var(--ui-serif);letter-spacing:.3em;
   box-shadow:0 6px 18px rgba(8,13,12,.35);opacity:0;transform:translateY(6px);
   transition:opacity .3s .7s var(--ui-ease,ease),transform .3s .7s var(--ui-ease,ease),background .2s;-webkit-tap-highlight-color:transparent}
+.gp-claim--view .gp-ok{transition-delay:.08s}
 .gp-claim.in .gp-ok{opacity:1;transform:none}
 .gp-ok:hover{background:var(--ui-seal-hi,#bd5e48)}
 .gp-ok:active{transform:scale(var(--ui-press,.97))}
 .gp-ok:focus-visible{outline:var(--ui-focus-w,2px) solid var(--ui-focus,#8fc1b5);outline-offset:3px}
+.gp-tools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;opacity:0;transition:opacity .25s .14s var(--ui-ease,ease)}
+.gp-tools[hidden]{display:none}
+.gp-claim.in .gp-tools{opacity:1}
+.gp-sub{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 14px;border:1px solid var(--ui-line-strong,rgba(255,255,255,.22));
+  border-radius:var(--ui-r-ctl,4px);background:var(--ui-surface-float,rgba(18,20,24,.6));color:var(--ui-text,#fff);
+  font:500 13px/1 var(--ui-serif);letter-spacing:.08em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
+.gp-sub:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35)}
+.gp-sub:disabled{opacity:.55;cursor:wait}
+.gp-note{min-height:1.2em;color:var(--ui-text-2,rgba(255,255,255,.74));font-size:12px;letter-spacing:.06em}
+.gp-note:empty{display:none}
+.gp-claim--view .gp-seal{animation:none;opacity:.88;transform:rotate(-8deg)}
 
-/* 收起：转回正面，缩小飞向右上角背包，遮罩淡出 */
+/* 收起：转回正面，缩小飞向物品栏，遮罩淡出 */
 .gp-claim.stow{opacity:0;transition:opacity .55s .15s var(--ui-ease,ease)}
+.gp-claim--view.stow{transition:opacity .32s .08s var(--ui-ease,ease)}
 .gp-claim.stow .gp-hand{transform:translate(var(--to-x,40vw),var(--to-y,-40vh)) scale(.1) rotate(-6deg);opacity:.2;
   transition:transform .6s .1s cubic-bezier(.5,0,.3,1),opacity .6s .1s ease-in}
-.gp-claim.stow .gp-hint,.gp-claim.stow .gp-ok{opacity:0;transition:opacity .2s}
+.gp-claim--view.stow .gp-hand{transition:transform .38s .04s cubic-bezier(.5,0,.3,1),opacity .38s .04s ease-in}
+.gp-claim.stow .gp-hint,.gp-claim.stow .gp-actions{opacity:0;transition:opacity .2s}
 
 /* 手机横屏等矮窗口：卡在左，提示和确认在右 */
 @media (max-height:480px) and (min-width:560px){
@@ -76,7 +92,8 @@
     column-gap:28px;row-gap:12px;align-items:center}
   .gp-hand{grid-column:1;grid-row:1/5}
   .gp-hint{grid-column:2;grid-row:2;align-self:end}
-  .gp-ok{grid-column:2;grid-row:3;min-width:150px}
+  .gp-actions{grid-column:2;grid-row:3}
+  .gp-ok{min-width:150px}
 }
 @media (prefers-reduced-motion:reduce){
   .gp-hand,.gp-claim.in .gp-hand,.gp-claim.stow .gp-hand,.gp-turn{transition:opacity .2s}
