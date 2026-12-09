@@ -131,7 +131,7 @@
 
 - `npm run verify:signal-heads`：单测，约 1 秒。合成路口上的进口筛选、路缘与转角、朝向、悬臂、地块未加载、隔离带不算路缘；短进口沿上游折线找、分叉/急弯/上游信号/高架处停；分帧续扫与退避；网格里亮灯镜片的实际位置；一整个周期里颜色缓冲与真源逐帧一致；灯色不变时不上传缓冲。
 - `npm run verify:signal-heads:city`：无头真浏览器（先 `npm run build`）。5 个机位上核对：只多 2 个 draw call、灯杆不在机动车路面上、十字街没有重复灯头、灯色与真源一致。`-- --shots <目录>` 另存每个灯头的司机视角截图和 `cameras.json`；`-- --shots <目录> --cameras <cameras.json>` 用同一批机位给另一份构建拍对照图（不做断言）。
-- 浏览器探针（`?verify`）：`viewer.trafficProbe.signalHeads()` → `{total, pending, none, unplaced, visible, drawCalls, placeholders, pedOnPole, pedSkipped, extras, heads: [{key, node, group, lane, x, y, z, yaw, arm, back, kerb, shown, truth}]}`。`placeholders` 是箭头灯、倒计时屏和行人灯的个数，`pedOnPole` / `pedSkipped` 是挂在灯杆上的行人灯个数和附近没有灯杆、没放的行人灯个数；`extras` 逐个列出它们每片灯面当前的图集格子（`cell`：0–9 数字，10 左、11 直、12 右箭头，13 站立、14/15 行走）和是否点亮（`lit`），从实例缓冲读回。`shown` 是从颜色缓冲读回来的亮灯，`truth` 是真源此刻的读数；`drawCalls` 是灯头组里渲染器会画的网格数（有灯头时 2，否则 0）；`unplaced` 列出还没立起来的进口和原因（`pending` / `none`）。
+- 浏览器探针（`?verify`）：`viewer.trafficProbe.signalHeads()` → `{total, pending, none, unplaced, visible, drawCalls, placeholders, pedOnPole, pedSkipped, extras, heads: [{key, node, group, lane, x, y, z, yaw, arm, back, kerb, shown, truth}]}`。`placeholders` 是箭头灯、倒计时屏和行人灯的个数，`pedOnPole` / `pedSkipped` 是挂在灯杆上的行人灯个数，和路口已有灯杆、但 30 m 内没有灯杆而没放的行人灯个数（一根灯杆都还没立起来的路口不计）；`extras` 逐个列出它们每片灯面当前的图集格子（`cell`：0–9 数字，10 左、11 直、12 右箭头，13 站立、14/15 行走）和是否点亮（`lit`），从实例缓冲读回。`shown` 是从颜色缓冲读回来的亮灯，`truth` 是真源此刻的读数；`drawCalls` 是灯头组里渲染器会画的网格数（有灯头时 2，否则 0）；`unplaced` 列出还没立起来的进口和原因（`pending` / `none`）。
 
 # 路边泊位线
 

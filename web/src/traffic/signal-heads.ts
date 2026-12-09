@@ -166,7 +166,8 @@ export type SignalHeadProbe = {
   heads: {key: string, node: number, group: number, lane: number, x: number, y: number, z: number, yaw: number, arm: number, back: number, kerb: number, shown: string, truth: string | null}[]
   /** Arrow, countdown and pedestrian heads drawn (IDOK-1160; 0 = the two extra meshes are hidden). */
   placeholders: number
-  /** Pedestrian heads hung on a signal pole, and those left out (no pole in reach yet). */
+  /** Pedestrian heads hung on a signal pole, and those left out at a junction with a pole standing but none in
+   * reach (a junction with no pole yet is not counted: its heads come with its first pole). */
   pedOnPole: number
   pedSkipped: number
   /** Per extra head: the glyph cell each lens shows and whether it is lit (read back from the instance buffers). */
