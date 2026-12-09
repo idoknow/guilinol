@@ -492,6 +492,8 @@ export interface GameplayPin {
   missionId?: string
   fishId?: string
   busId?: number
+  /** 这个点位在大地图街区层级顶替的区域地标（map-landmarks.ts 的 id）：同一处地方只画玩法徽章。 */
+  landmarkId?: string
 }
 
 export interface GameplayAnywhereEntry {
@@ -543,6 +545,8 @@ const SWIM_ENTRIES: readonly {id: string; name: string; short: string; sub: stri
   {id: 'taohuajiang', name: '桃花江亲水岸', short: '桃花江', sub: '桃花江缓水 · 走进水里游泳', x: -1172, z: 1052},
   {id: 'ronghu', name: '榕湖亲水岸', short: '榕湖亲水', sub: '两江四湖 · 走进水里游泳', x: -1352, z: 280},
 ]
+/** 七星公园游园点顶替的区域地标：「七星公园·花桥」徽标就落在华夏之光广场上（相距约 2 m）。 */
+const QIXING_LANDMARK: Readonly<Record<string, string>> = {'huaxia-plaza': 'qixing-park'}
 const MISSION_CATEGORY: Record<MissionLine, GameplayCategoryId> = {
   noodle: 'mission_noodle',
   errand: 'mission_errand',
@@ -614,6 +618,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       sub: '门诊大厅 · 步入室内',
       x: hospDoor.world.x,
       z: hospDoor.world.z,
+      landmarkId: 'renmin-hospital',
     }),
   )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
@@ -711,6 +716,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         x: s.x,
         z: s.z,
         keywords: s.name,
+        landmarkId: QIXING_LANDMARK[s.id],
       }),
     )
   for (const s of spots)
@@ -745,6 +751,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       sub: `${door.id} 号门 · 出发大厅`,
       x: round(door.world.x),
       z: round(door.world.z),
+      landmarkId: 'liangjiang-t2',
     }),
   )
   out.push(
@@ -835,6 +842,13 @@ export function mapPoiPins(
         a.i - b.i,
     )
     .map(o => o.p)
+}
+
+/** 玩法徽章顶替的区域地标 id → 顶替它的点位（大地图街区层级不再画这些地标，搜索也指向点位）。 */
+export function landmarksReplacedByPins(pins: readonly GameplayPin[]): Map<string, GameplayPin> {
+  const out = new Map<string, GameplayPin>()
+  for (const p of pins) if (p.landmarkId && mapLayerOf(p) === 'badge') out.set(p.landmarkId, p)
+  return out
 }
 
 /** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，26 类一个不漏）。 */

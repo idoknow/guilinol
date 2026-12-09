@@ -14,6 +14,7 @@ import {
   buildGameplayFixedPins,
   clusterGameplayPins,
   formatDistance,
+  landmarksReplacedByPins,
   mapLayerOf,
   mapPoiPins,
   searchAnywhere,
@@ -37,6 +38,7 @@ import {TIANYUAN_SITE} from '../mifen/site.ts'
 import {DRINKS_SITE_CANDIDATES} from '../drinks/site.ts'
 import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand.ts'
 import {helipad} from '../helicopter/site.ts'
+import {mapLandmarks} from './map-landmarks.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -421,4 +423,17 @@ test('茶饮店随 ?drinksSite / ?drinks=0 联动，品牌词与玩家常搜词�
     ['drinks'],
     '搜「奶茶」只出茶饮店一条',
   )
+})
+
+test('玩法徽章顶替的区域地标：id 真实存在、离点位不超过 150 m、一处地标只被顶替一次', () => {
+  const replaced = landmarksReplacedByPins(GAMEPLAY_FIXED_PINS)
+  assert.deepEqual([...replaced.keys()].sort(), ['liangjiang-t2', 'qixing-park', 'renmin-hospital'])
+  const byId = new Map(mapLandmarks.map(m => [m.id, m]))
+  for (const [id, p] of replaced) {
+    const m = byId.get(id)
+    assert.ok(m, `顶替的地标 ${id} 不存在于 map-landmarks.ts`)
+    const d = Math.hypot(m.x - p.x, m.z - p.z)
+    assert.ok(d <= 150, `${p.id} 与顶替的地标 ${id} 相距 ${d.toFixed(0)} m，不是同一处`)
+  }
+  assert.equal(GAMEPLAY_FIXED_PINS.filter(p => p.landmarkId).length, replaced.size, '一处地标只能被一个点位顶替')
 })
