@@ -236,3 +236,14 @@ body[data-fish-menu="1"] :is(.minimap,.road-name,.sky-ui,.dock){visibility:hidde
   .fx-act{bottom:calc(70px + env(safe-area-inset-bottom))}
 }
 @media (max-height:500px){.fx-fight{top:calc(48px + env(safe-area-inset-top));padding:7px 10px 6px}.fishing-ui[data-stage=fight] :is(.fx-bar,.fx-where){display:none}}
+/* 渔利按钮：背包件数角标 + 电脑键帽（触屏下 .hud-key 由 hud-zones.css 隐藏） */
+.fx-menu{position:relative}
+.fx-menu .hud-key{margin-left:2px}
+.fx-count{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--ui-seal);color:#fff;font:700 11px/18px var(--ui-sans,system-ui);text-align:center;letter-spacing:0;pointer-events:none}
+/* 上鱼卡：提醒去渔利卖，右侧「检视 / 卖鱼」 */
+.fx-catch .fc-sell{margin-top:4px;color:rgba(246,244,239,.82)}
+.fx-catch .fc-sell kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:4px;border:1px solid rgba(246,244,239,.45);font:600 11px/1 var(--ui-sans,system-ui);color:#f6f4ef}
+.fx-catch .fc-acts{margin-left:auto;display:flex;flex-direction:column;gap:6px;flex:none}
+.fx-catch .fc-acts button{margin-left:0}
+.fx-catch .fc-go{border-color:var(--ui-seal);background:var(--ui-seal)}
+html[data-input-mode="touch"] .fx-catch .fc-acts button{min-height:var(--ui-hit,42px)}
