@@ -16,7 +16,7 @@ import {ll2xz} from '../../../lib/projection'
 import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {buildGameplayFixedPins, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, mapLabelOf, mapLayerOf, mapPoiPins, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
+import {buildGameplayFixedPins, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
 import {drawBadge, renderIconSvg, gameplayBadgeStyle, landmarkBadgeStyle, ownedEbikeStyle, scenicBadgeStyle, type MapPaletteName} from './gameplay-map-icons'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 /** 玩家昵称等外部字符串写进 innerHTML 前必须转义。 */
@@ -168,6 +168,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const placeLabels = atlas.places.filter(p=>p.k!=='road'&&p.k!=='peak'&&p.k!=='water')
   const built=builtBoundary(host.manifest), style=getComputedStyle(document.documentElement)
   const activeLandmarks=mapLandmarks.filter(m=>built.contains(m.x,m.z))
+  // 玩法徽章顶替的地标（人民医院、两江机场 T2、七星公园·花桥）：街区层级只画徽章，城区总览仍画地标和名字。
+  const replacedLandmarks = landmarksReplacedByPins(badgePins)
+  const streetLandmarks = activeLandmarks.filter(m=>!replacedLandmarks.has(m.id))
   // Pan limit = regional sheet ∪ playable bbox (+~600 m), so an expanded world (IDOK-170 花江, 110.424E)
   // is never clipped by the fixed regional-map frame.
   const [bS,bW,bN,bE]=host.manifest.bbox, pad=.006, bNW=ll2xz(bN+pad,bW-pad), bSE=ll2xz(bS-pad,bE+pad)
@@ -314,7 +317,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const seals = scenicPins.filter(p=>unlocked(p.x,p.z)).map(p=>({p,x:sx(p.x),y:sz(p.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
     const sealSize = mini?13:20
     for(const o of seals) taken.push([o.x-sealSize/2,o.y-sealSize/2,o.x+sealSize/2,o.y+sealSize/2])
-    const visibleLandmarks = activeLandmarks.filter(m=>unlocked(m.x,m.z))
+    const visibleLandmarks = streetLandmarks.filter(m=>unlocked(m.x,m.z))
       .map(m=>({m,x:sx(m.x),y:sz(m.z),s:mini?(m.tier===1?11:9.5):(m.tier===1?19:16)}))
       .filter(o=>o.x>-24&&o.y>-24&&o.x<w+24&&o.y<h+24)
     for(const o of visibleLandmarks) taken.push([o.x-o.s/2-1,o.y-o.s/2-1,o.x+o.s/2+1,o.y+o.s/2+1])
@@ -877,7 +880,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const hits:{name:string,sub:string,x:number,z:number,poiId?:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
       ...busRoutes.filter(b=>/^[a-z]?\d+路?$/i.test(q)&&(b.id===q||b.code===q)).map(b=>{const at = busMapStops.find(stop=>stop.id===b.stops[0].stopId)!; return {name:b.code,sub:`公交 · ${b.name}`,x:at.x,z:at.z,bus:at,line:b.id}}),
       ...searchGameplay(q,[...badgePins,...scenicPins]).map(p=>{const label = GAMEPLAY_CATEGORY_BY_ID[p.category].label; return {...pinOf(p),sub:p.name.includes(label)?p.sub:`${label} · ${p.sub}`}}),
-      ...activeLandmarks.filter(m=>m.name.includes(q)||m.short?.includes(q)||m.sub.includes(q)||m.region.includes(q)||m.keywords?.includes(q)).map(m=>({name:m.name,sub:`${LANDMARK_KIND_LABEL[m.kind]} · ${m.region} · ${m.sub}`,x:m.x,z:m.z,landmark:m})),
+      ...activeLandmarks.filter(m=>m.name.includes(q)||m.short?.includes(q)||m.sub.includes(q)||m.region.includes(q)||m.keywords?.includes(q)).map(m=>{const by = replacedLandmarks.get(m.id); return by?{...pinOf(by),sub:`${GAMEPLAY_CATEGORY_BY_ID[by.category].label} · ${by.sub}`}:{name:m.name,sub:`${LANDMARK_KIND_LABEL[m.kind]} · ${m.region} · ${m.sub}`,x:m.x,z:m.z,landmark:m}}),
       ...busMapStops.filter(b=>b.name.includes(q)||q==='公交').map(b=>({name:`${b.name}公交站`,sub:b.routes.map(route=>route.code).join(' '),x:b.x,z:b.z,bus:b})),
       ...atlas.search(q,8).map((p:Place)=>({name:p.n,sub:{peak:'山',scenic:'景点',gate:'城门',bridge:'桥',water:'水面',park:'公园',museum:'博物馆',memorial:'纪念地',road:'道路',school:'学校'}[p.k],x:p.x,z:p.z}))]:[]
     const seen = new Set<string>()
@@ -917,7 +920,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const tapX = e.clientX-r.left, tapY = e.clientY-r.top
       const nearBadge = built.contains(x,z)&&layoutBadges(view.x,view.z,view.scale,r.width,r.height,false).map(o=>({o,d:Math.hypot(o.x-tapX,o.y-tapY)})).filter(o=>o.d<o.o.s*.5+8).sort((a,b)=>a.d-b.d)[0]?.o.pin
       const near = !nearBadge&&built.contains(x,z)&&scenicPins.filter(p=>built.contains(p.x,p.z)&&unlocked(p.x,p.z)&&r2(p)<16).sort((a,b)=>r2(a)-r2(b))[0]
-      const nearLandmark = !nearBadge&&!near&&built.contains(x,z)&&activeLandmarks.filter(m=>unlocked(m.x,m.z)&&(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
+      const nearLandmark = !nearBadge&&!near&&built.contains(x,z)&&(view.scale>=.09?streetLandmarks:activeLandmarks).filter(m=>unlocked(m.x,m.z)&&(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
       const nearBus = built.contains(x,z)&&view.scale>=.09&&busMapStops.filter(b=>r2(b)<14).sort((a,b)=>r2(a)-r2(b))[0]
       const nearPeer = roster().players.filter(p=>r2(p)<14).sort((a,b)=>r2(a)-r2(b))[0]
       const nearWreck = ui.droneWrecks?.().find(w=>Math.hypot(w.x-x,w.z-z)*view.scale<18)
