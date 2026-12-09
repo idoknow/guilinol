@@ -14,6 +14,8 @@ import {
   buildGameplayFixedPins,
   clusterGameplayPins,
   formatDistance,
+  mapLayerOf,
+  mapPoiPins,
   searchAnywhere,
   searchGameplay,
   separateCoincidentPins,
@@ -31,6 +33,10 @@ import {
   spriteScale,
 } from './gameplay-map-icons/index.ts'
 import {inRegion} from '../../../lib/play-region.ts'
+import {TIANYUAN_SITE} from '../mifen/site.ts'
+import {DRINKS_SITE_CANDIDATES} from '../drinks/site.ts'
+import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand.ts'
+import {helipad} from '../helicopter/site.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -221,13 +227,17 @@ test('每个固定玩法类别至少有 1 个有效点位、随地玩法完整�
   }
 })
 
-test('Three.js 耦合源文件的同步坐标零漂移（米粉店 / 交通劝导站 / 10 处水岸码头）', () => {
-  // 1) 米粉店坐标与 web/src/mifen/entry.ts 严格一致
-  const mifenSrc = readFileSync(join(ROOT, 'web/src/mifen/entry.ts'), 'utf8')
-  const mx = Number(mifenSrc.match(/SHOP_CENTER_X\s*=\s*(-?[\d.]+)/)?.[1])
-  const mz = Number(mifenSrc.match(/SHOP_CENTER_Z\s*=\s*(-?[\d.]+)/)?.[1])
+test('同步坐标零漂移（米粉店门口 / 茶饮店 / 直升机 / 交通劝导站 / 10 处水岸码头）', () => {
+  // 1) 米粉店、茶饮店、直升机直接读玩法自己的落位
   const mifenPin = GAMEPLAY_PIN_BY_ID.get('mifen')
-  assert.ok(mifenPin && Math.hypot(mifenPin.x - mx, mifenPin.z - mz) < 0.01, `米粉店坐标与 mifen/entry.ts 漂移`)
+  assert.equal(mifenPin.x, TIANYUAN_SITE.triggerPos[0])
+  assert.equal(mifenPin.z, TIANYUAN_SITE.triggerPos[2])
+  const drinksPin = GAMEPLAY_PIN_BY_ID.get('drinks')
+  assert.equal(drinksPin.x, DRINKS_SITE_CANDIDATES.wangcheng_mall.worldX)
+  assert.equal(drinksPin.z, DRINKS_SITE_CANDIDATES.wangcheng_mall.worldZ)
+  const heli = GAMEPLAY_PIN_BY_ID.get('helicopter')
+  assert.equal(heli.x, helipad.x)
+  assert.equal(heli.z, helipad.z)
 
   // 2) 解放桥劝导站与 web/src/traffic-duty/npc-officer.ts 严格一致
   const officerSrc = readFileSync(join(ROOT, 'web/src/traffic-duty/npc-officer.ts'), 'utf8')
@@ -316,10 +326,12 @@ test('屏幕空间聚合、距离格式化与搜索逻辑确定且无副作用',
   }
 
   // 距离格式化与搜索
-  assert.equal(formatDistance(4), '1m')
-  assert.equal(formatDistance(324), '320m')
-  assert.equal(formatDistance(1460), '1.5km')
-  assert.equal(formatDistance(15200), '15km')
+  assert.equal(formatDistance(4), '10 m')
+  assert.equal(formatDistance(124), '120 m')
+  assert.equal(formatDistance(995), '1000 m')
+  assert.equal(formatDistance(1460), '1.5 km')
+  assert.equal(formatDistance(15200), '15 km')
+  assert.equal(formatDistance(Number.NaN), '')
   assert.deepEqual(searchGameplay(''), [])
   assert.ok(searchGameplay('米粉').some(p => p.id === 'mifen'))
   assert.ok(searchGameplay('劝导').some(p => p.id === 'traffic_duty'))
@@ -329,4 +341,84 @@ test('屏幕空间聚合、距离格式化与搜索逻辑确定且无副作用',
   assert.ok(searchAnywhere('麻将').some(e => e.id === 'cards'))
   assert.ok(searchAnywhere('无人机').some(e => e.id === 'drone'))
   assert.ok(searchAnywhere('打车').some(e => e.id === 'taxi_ride'))
+})
+
+test('大地图只读登记表：除任务（接单大厅）外，每个固定玩法都上图', () => {
+  const layers = new Map(GAMEPLAY_CATEGORIES.map(c => [c.id, c.mapLayer]))
+  for (const c of GAMEPLAY_CATEGORIES) {
+    if (c.placement === 'anywhere') assert.equal(c.mapLayer, 'anywhere', `${c.id} 随地玩法不该有地图图层`)
+    else assert.notEqual(c.mapLayer, 'anywhere', `${c.id} 固定玩法必须上图`)
+  }
+  // 不上图（menu）只留给从 L 菜单「接取任务」进的四类任务；别的玩法想不上图，先在这里写明理由
+  assert.deepEqual(
+    GAMEPLAY_CATEGORIES.filter(c => c.mapLayer === 'menu').map(c => c.id),
+    ['mission_noodle', 'mission_errand', 'mission_race', 'mission_taxi'],
+  )
+  assert.equal(layers.get('bus_stop'), 'bus')
+  assert.equal(layers.get('scenic_photo'), 'scenic')
+
+  const everywhere = {contains: () => true, unlocked: () => true}
+  const onMap = mapPoiPins(GAMEPLAY_FIXED_PINS, everywhere)
+  const drawn = new Set(onMap.map(p => p.category))
+  for (const c of GAMEPLAY_CATEGORIES)
+    if (c.mapLayer === 'badge' || c.mapLayer === 'scenic')
+      assert.ok(drawn.has(c.id), `${c.id}（${c.label}）登记了却没进大地图兴趣点`)
+  assert.equal(onMap.length, GAMEPLAY_FIXED_PINS.filter(p => ['badge', 'scenic'].includes(mapLayerOf(p))).length)
+  // 兴趣点按家族、类别登记顺序排
+  const famIdx = new Map(GAMEPLAY_FAMILIES.map((f, i) => [f.id, i]))
+  for (let i = 1; i < onMap.length; i++)
+    assert.ok(famIdx.get(onMap[i - 1].family) <= famIdx.get(onMap[i].family), '兴趣点未按家族排序')
+
+  // 景册打卡印没点亮不出，玩法徽章不受迷雾影响；可玩区外都不出
+  const fogged = mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => true, unlocked: () => false})
+  assert.equal(fogged.filter(p => p.category === 'scenic_photo').length, 0)
+  assert.ok(fogged.some(p => p.category === 'hospital'))
+  assert.ok(fogged.some(p => p.category === 'swim'))
+  assert.equal(mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => false, unlocked: () => true}).length, 0)
+
+  // map.ts 不再另起点位来源
+  const mapSrc = readFileSync(join(ROOT, 'web/src/play/map.ts'), 'utf8')
+  for (const old of ['map-pois', 'venue-pois', 'fishing/shores.json'])
+    assert.ok(!mapSrc.includes(old), `map.ts 不该再直接读 ${old}，点位统一从 gameplay-map-pins 登记表来`)
+})
+
+test('茶饮店随 ?drinksSite / ?drinks=0 联动，品牌词与玩家常搜词都能搜到', () => {
+  const zy = buildGameplayFixedPins('?drinksSite=zhengyang_208').find(p => p.id === 'drinks')
+  const site = DRINKS_SITE_CANDIDATES.zhengyang_208
+  assert.equal(zy.x, site.worldX)
+  assert.equal(zy.z, site.worldZ)
+  assert.ok(zy.keywords.includes('正阳路') && zy.sub.includes(site.label))
+  assert.ok(!zy.keywords.includes('王城商厦') && !zy.sub.includes('王城商厦'))
+  const off = buildGameplayFixedPins('?drinks=0')
+  assert.ok(!off.some(p => p.id === 'drinks'))
+  assert.ok(off.some(p => p.id === 'mifen'))
+
+  const drinks = GAMEPLAY_PIN_BY_ID.get('drinks')
+  assert.equal(drinks.name, DRINKS_SHOP_BRAND.displayName)
+  for (const w of [DRINKS_SHOP_BRAND.nameEn, DRINKS_SHOP_BRAND.mascot.nameZh]) assert.ok(drinks.keywords.includes(w))
+  const badges = GAMEPLAY_FIXED_PINS.filter(p => mapLayerOf(p) === 'badge')
+  for (const q of [
+    '蜜雪林城',
+    '蜜雪',
+    '奶茶',
+    '米粉店',
+    '雪宝',
+    '冰淇淋',
+    '柠檬水',
+    'LINCHENG',
+    'lincheng',
+    '医院',
+    '升旗',
+    '小香港',
+    '地下街',
+    '游泳',
+    '劝导',
+    '机场',
+  ])
+    assert.ok(searchGameplay(q, badges).length > 0, `「${q}」应至少命中一个地图玩法`)
+  assert.deepEqual(
+    searchGameplay('奶茶', badges).map(p => p.id),
+    ['drinks'],
+    '搜「奶茶」只出茶饮店一条',
+  )
 })
