@@ -17,6 +17,7 @@ const waterIndices = [
 const likeWater:Record<string,string> = {
   yanhu:'mulonghu', taohuajiang_lujia:'taohuajiang', xihu:'guihu', lijiang_yushan:'lijiang_diecai',
   lijiang_zizhou:'lijiang_xiangbi', xiaodongjiang_chuanshan:'xiaodongjiang', nanxihe:'taohuajiang',
+  xinghu:'mulonghu', lingui_wanping:'taohuajiang', lingui_huanhu:'guihu', lingui_shatang:'taohuajiang',
 }
 export const waters = shoreData.map(shore => {
   const base = likeWater[shore.id] ?? shore.id, index = shoreData.findIndex(row=>row.id===base)

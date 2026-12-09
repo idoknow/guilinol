@@ -17,7 +17,7 @@ import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
 import {hasClaimedSpotBounty} from '../game/commerce'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {buildGameplayFixedPins, carouselLabelOf, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, moneyOf, poiListRows, type GameplayMoney, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
+import {buildGameplayFixedPins, carouselGroupOf, carouselLabelOf, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, moneyOf, poiListRows, type GameplayMoney, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
 import {createPoiList, type PoiEntry, type PoiRow, type PoiSection} from './map-poi-list'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import {drawBadge, renderIconSvg, gameplayBadgeStyle, landmarkBadgeStyle, ownedEbikeStyle, scenicBadgeStyle, type MapPaletteName} from './gameplay-map-icons'
@@ -157,6 +157,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     else ui.goPoint(t.x,t.z,t.name)
   }
   /** 徽章屏幕落位（绘制与点选共用）：大地图街区层级把同点徽章拆开到 22 px 以上；小地图和城区总览（scale < 0.09）不拆、画小。 */
+  // 连锁 / 同类多处（分店、钓点）：选中其中一处时，同类全部描边、其它玩法徽章淡下去，屏外的在地图边上给方向签（点了跳过去）。
+  let edgeHits:{x:number,y:number,pin:GameplayPin}[] = []
   const layoutBadges = (cx:number,cz:number,scale:number,w:number,h:number,mini:boolean)=>{
     const overview = !mini&&scale<.09
     const scr = badgePins.map(p=>({pin:p,x:w/2+(p.x-cx)*scale,y:h/2+(p.z-cz)*scale,worldX:p.x,worldZ:p.z})).filter(o=>o.x>-24&&o.y>-24&&o.x<w+24&&o.y<h+24)
@@ -281,9 +283,17 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const player = here(), hx = sx(player.x), hy = sz(player.z)
     // 玩法徽章：登记表 badge 层全部点位，压在雾上，没走到也显示；同点（如杉湖码头 / 杉湖亲水岸）在屏幕空间拆开。
     const placedBadges = layoutBadges(cx,cz,scale,w,h,mini)
+    const group = mini?[]:carouselGroupOf(pin?.poiId,badgePins), groupCat = group[0]?.category
+    // 选中那处：粗朱红框；同类其它几处：细框 + 淡底；不相干的徽章压到 40 %。
+    const ring = (x:number,y:number,s:number,strong:boolean)=>{g.save(); g.strokeStyle = C.seal; g.beginPath(); g.roundRect(x-s/2-3.5,y-s/2-3.5,s+7,s+7,s*.3)
+      if(strong) g.lineWidth = 2.6; else {g.globalAlpha = .18; g.fillStyle = C.seal; g.fill(); g.globalAlpha = .9; g.lineWidth = 1.6}
+      g.stroke(); g.restore()}
     const drawBadgePins = ()=>{for(const o of placedBadges) {
-      if(!mini&&pin&&(pin.poiId===o.pin.id||Math.hypot(pin.x-o.worldX,pin.z-o.worldZ)<1.5)){g.save(); g.strokeStyle = C.seal; g.lineWidth = 2.6; g.beginPath(); g.roundRect(o.x-o.s/2-3.5,o.y-o.s/2-3.5,o.s+7,o.s+7,o.s*.3); g.stroke(); g.restore()}
+      const selected = !mini&&!!pin&&(pin.poiId===o.pin.id||Math.hypot(pin.x-o.worldX,pin.z-o.worldZ)<1.5), kin = o.pin.category===groupCat
+      if(selected||kin) ring(o.x,o.y,o.s,selected)
+      if(groupCat&&!kin&&!selected) g.globalAlpha = .4
       drawBadge(g,o.x,o.y,o.pin.category,o.s,gameplayStyle(o.pin.category),dpr)
+      g.globalAlpha = 1
     }}
     if(!far){
     g.save();g.clip(built.path,'evenodd')
@@ -336,13 +346,13 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const busPins = busMapStops.map(b=>({b,x:sx(b.x),y:sz(b.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
     if(scale>=.2) for(const o of busPins) taken.push([o.x-busSize/2,o.y-busSize/2,o.x+busSize/2,o.y+busSize/2])
     // Tier 1 徽章各级缩放都写名；Tier 2/3（钓点、码头、亲水岸、游园点等）拉近到滨水层级（scale >= 0.24）再写。
-    for(const o of placedBadges) if(o.pin.tier===1||scale>=.24) taken.push([o.x-o.s/2-2,o.y-o.s/2-2,o.x+o.s/2+2,o.y+o.s/2+2])
+    for(const o of placedBadges) if(o.pin.tier===1||scale>=.24||o.pin.category===groupCat) taken.push([o.x-o.s/2-2,o.y-o.s/2-2,o.x+o.s/2+2,o.y+o.s/2+2])
     if(!mini) {
       for(const o of placedBadges) if(o.pin.tier===1) text(mapLabelOf(o.pin),o.x,o.y+o.s*.5+10,12.5,GAMEPLAY_FAMILY_BY_ID[o.pin.family].palette[PALETTE].fill,'700')
       for(const o of seals) text(o.p.name,o.x,o.y+sealSize*.5+10,13,C.seal,'600')
       for(const o of visibleLandmarks) if(o.m.tier===1) text(scale<.13?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+10,12.5,landmarkColor(o.m.kind),'600')
       for(const o of visibleLandmarks) if(o.m.tier===2) text(scale<.16?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+9,11.5,landmarkColor(o.m.kind),'600')
-      if(scale>=.24) for(const o of placedBadges) if(o.pin.tier!==1) text(mapLabelOf(o.pin),o.x,o.y+o.s*.5+10,12,GAMEPLAY_FAMILY_BY_ID[o.pin.family].palette[PALETTE].fill,'600')
+      for(const o of placedBadges) if(o.pin.tier!==1&&(scale>=.24||o.pin.category===groupCat)) text(mapLabelOf(o.pin),o.x,o.y+o.s*.5+10,12,GAMEPLAY_FAMILY_BY_ID[o.pin.family].palette[PALETTE].fill,'600')
       if(scale>=.45) for(const o of busPins) text(o.b.name,o.x,o.y+busSize*.5+9,11.5,C.busText,'600')
       for(const p of peaks) if(p.name&&scale>.14&&unlocked(p.x,p.z)) text(p.name,sx(p.x),sz(p.z)+12,12,C.peakDark)
       if(scale>.24) for(const p of placeLabels) {const x = sx(p.x), y = sz(p.z); if(x>0&&y>0&&x<w&&y<h&&unlocked(p.x,p.z)) text(p.n,x,y,11.5,C.inkSoft)}
@@ -432,9 +442,11 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       for(const o of farSeals) drawBadge(g,o.x,o.y,'scenic_photo',farBadgeSize,scenicBadgeStyle(ui.stamps.has(o.s.id),PALETTE),dpr)
       drawBadgePins()
     }
+    const bikeGroup = !mini&&!!pin?.poiId?.startsWith('my-ebike-')
     if(getPlayMode()==='solo') for(const vehicle of Object.values(getState().garage.vehicles)) {
       const pose=parkingOf(vehicle)
       if(!pose)continue
+      if(bikeGroup) ring(sx(pose.x),sz(pose.z),22,pin?.poiId===`my-ebike-${vehicle.id}`)
       drawBadge(g,sx(pose.x),sz(pose.z),'owned_ebike',mini?16:22,ownedEbikeStyle(PALETTE),dpr)
     }
     const routeTarget = ui.navTarget ? ui.navTarget() : navTarget
@@ -528,6 +540,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.restore()
     }
     paintWreckMarks(g,w,h,cx,cz,scale,mini)
+    if(!mini) edgeHits = paintGroupEdges(g,w,h,dpr,group,sx,sz)
     // IDOK-852：大地图上画最近走过的一串朱砂足迹，越早越淡，一眼看出自己正往哪儿走。
     if(!mini&&trail.length>1) {
       g.save(); g.fillStyle = C.seal
@@ -549,6 +562,35 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   }
 
   /** IDOK-613: 损坏的无人机 —— 橙色四旋翼标记；小地图上超出视野时压到盘边指方向。 */
+  /** 同类里跑到屏外的几处：贴着可视区边缘（让开搜索框和右侧兴趣点列表）画小徽章 + 朝外的三角 + 离我多远；落点相距 < 34 px 的并成一枚，右上角写总数，点它去其中离我最近的一处。 */
+  function paintGroupEdges(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, group:readonly GameplayPin[], sx:(x:number)=>number, sz:(z:number)=>number) {
+    const hits:{x:number,y:number,pin:GameplayPin}[] = []
+    if(!group.length) return hits
+    const L = 26, T = 84, R = w-poiSidebarReserve()-26, B = h-48, ox = (L+R)/2, oy = (T+B)/2, me = here()
+    if(R-L<80||B-T<80) return hits
+    const marks:{x:number,y:number,ux:number,uy:number,pin:GameplayPin,d:number,n:number}[] = []
+    for(const p of [...group].sort((a,b)=>Math.hypot(a.x-me.x,a.z-me.z)-Math.hypot(b.x-me.x,b.z-me.z))) {
+      const px = sx(p.x), py = sz(p.z)
+      if(px>=L&&px<=R&&py>=T&&py<=B) continue
+      const dx = px-ox, dy = py-oy, k = Math.min(dx?((dx>0?R:L)-ox)/dx:Infinity, dy?((dy>0?B:T)-oy)/dy:Infinity), len = Math.hypot(dx,dy)
+      const x = ox+dx*k, y = oy+dy*k, near = marks.find(o=>Math.hypot(o.x-x,o.y-y)<34)
+      if(near) near.n++
+      else marks.push({x,y,ux:dx/len,uy:dy/len,pin:p,d:Math.hypot(p.x-me.x,p.z-me.z),n:1})
+    }
+    g.save(); g.textAlign = 'center'; g.textBaseline = 'middle'
+    for(const {x,y,ux,uy,pin:p,d,n} of marks) {
+      const tip = 19
+      g.fillStyle = C.seal; g.beginPath(); g.moveTo(x+ux*tip,y+uy*tip); g.lineTo(x+ux*12-uy*5,y+uy*12+ux*5); g.lineTo(x+ux*12+uy*5,y+uy*12-ux*5); g.closePath(); g.fill()
+      g.beginPath(); g.arc(x,y,13,0,Math.PI*2); g.fillStyle = C.halo; g.fill(); g.lineWidth = 1.6; g.strokeStyle = C.seal; g.stroke()
+      drawBadge(g,x,y,p.category,18,gameplayStyle(p.category),dpr)
+      if(n>1){g.beginPath(); g.arc(x+11,y-11,7.5,0,Math.PI*2); g.fillStyle = C.seal; g.fill(); g.font = `700 10px ${SERIF}`; g.fillStyle = '#fff'; g.fillText(String(n),x+11,y-10.5)}
+      const label = formatDistance(d), ly = uy>.3?y-22:y+22
+      g.font = `600 10.5px ${SERIF}`; g.lineWidth = 3; g.strokeStyle = C.halo; g.strokeText(label,x,ly); g.fillStyle = C.seal; g.fillText(label,x,ly)
+      hits.push({x,y,pin:p})
+    }
+    g.restore()
+    return hits
+  }
   function paintWreckMarks(g:CanvasRenderingContext2D, w:number, h:number, cx:number, cz:number, scale:number, mini:boolean) {
     const sx = (x:number)=>w/2+(x-cx)*scale, sz = (z:number)=>h/2+(z-cz)*scale
     const wreckMarks = ui.droneWrecks?.() ?? []
@@ -680,8 +722,10 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const poiSidebarReserve = ()=>!taxi&&(poiPanel?.offsetWidth??0)>0?(poiPanel?.offsetWidth??0)+14:0
   // 列表一行（docs/gameplay-map-pins.md「兴趣点列表」）：连锁分店、钓点、我的电动车合成一行左右切换，见 map-poi-list.ts。
   const poiList = poiListEl?createPoiList({list:poiListEl,count:poiCountEl,here,select:selectPoi}):null
+  // 点选的聚焦比例（越小看到的范围越大）：拉到街区层级，能看清这一处和周边几个路口。
+  const FOCUS_SCALE = .45
   function selectPoi(entry:PoiEntry) {
-    const nextScale = Math.max(view.scale,.9)
+    const nextScale = Math.max(view.scale,FOCUS_SCALE)
     const reserve = poiSidebarReserve()
     focus(entry.x+(reserve/2)/nextScale,entry.z,nextScale)
     const item = poiPins.get(entry.id)
@@ -825,7 +869,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
         drawLandmarkBadge(g,x,y,15,pin.landmark,true,dpr)
       }else if(!pin.spot&&!pin.landmark&&!pin.shop&&!pin.dock&&!pin.poiId&&!pin.peer&&!pin.wreck&&!pin.bus){g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle = C.ink; g.beginPath(); g.arc(x,y-14,7,0,Math.PI*2); g.moveTo(x-5.5,y-10); g.lineTo(x,y); g.lineTo(x+5.5,y-10); g.fill()
         g.fillStyle = C.paper; g.beginPath(); g.arc(x,y-14,2.6,0,Math.PI*2); g.fill()}
-      pop.style.transform = `translate(${Math.round(x)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop||pin.dock||pin.poiId||pin.wreck||pin.bus?20:26))}px) translate(-50%,-100%)`
+      // 浮卡不出可视区：横向夹在左边缘和右侧兴趣点列表之间；窄屏放不下时退一步，只夹在画布内（盖住一点列表）。
+      const half = pop.offsetWidth/2, free = w-poiSidebarReserve()-8, right = free-8>half*2?free:w-8, px = Math.min(Math.max(x,8+half),right-half)
+      pop.style.transform = `translate(${Math.round(px)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop||pin.dock||pin.poiId||pin.wreck||pin.bus?20:26))}px) translate(-50%,-100%)`
     }
   }
   function clampView(){view.scale = Math.min(3,Math.max(Math.min(sheet.clientWidth/(southeast.x-northwest.x),sheet.clientHeight/(southeast.z-northwest.z))*.9,view.scale))
@@ -896,7 +942,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       }
       seen.add(hit.name)
       const li = document.createElement('li'); li.innerHTML = `<b>${esc(hit.name)}</b><span>${esc(hit.sub)}</span>`
-      li.onclick = ()=>{const nextScale = Math.max(view.scale,1.1); const reserve = poiSidebarReserve(); focus(hit.x+(reserve/2)/nextScale,hit.z,nextScale); setPin({x:hit.x,z:hit.z,name:hit.name,sub:hit.sub,poiId:hit.poiId,spot:hit.spot,landmark:hit.landmark,dock:hit.dock,shop:hit.shop,bus:hit.bus}); if(hit.line){busLine = hit.line; setPin(pin); focus(hit.x,hit.z,.12); redraw()} results.innerHTML = ''; input.blur()}
+      li.onclick = ()=>{const nextScale = Math.max(view.scale,FOCUS_SCALE); const reserve = poiSidebarReserve(); focus(hit.x+(reserve/2)/nextScale,hit.z,nextScale); setPin({x:hit.x,z:hit.z,name:hit.name,sub:hit.sub,poiId:hit.poiId,spot:hit.spot,landmark:hit.landmark,dock:hit.dock,shop:hit.shop,bus:hit.bus}); if(hit.line){busLine = hit.line; setPin(pin); focus(hit.x,hit.z,.12); redraw()} results.innerHTML = ''; input.blur()}
       results.append(li)}
     if(q&&!seen.size) results.innerHTML = '<li class="none">没有找到</li>'
   }
@@ -916,6 +962,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     if(moved<6&&pointers.size===0) {
       const r = canvas.getBoundingClientRect(), x = view.x+(e.clientX-r.left-r.width/2)/view.scale, z = view.z+(e.clientY-r.top-r.height/2)/view.scale
       const r2 = (o:{x:number,z:number})=>Math.hypot(o.x-x,o.z-z)*view.scale
+      const edge = edgeHits.find(o=>Math.hypot(o.x-(e.clientX-r.left),o.y-(e.clientY-r.top))<17)
+      if(edge){focus(edge.pin.x+(poiSidebarReserve()/2)/view.scale,edge.pin.z,view.scale); setPin(pinOf(edge.pin)); return}
       const ownedBike=getPlayMode()==='solo'&&Object.values(getState().garage.vehicles).map(parkingOf).find(pose=>pose&&r2(pose)<14)
       if(ownedBike){setPin({x:ownedBike.x,z:ownedBike.z,name:'我的电动车'});return}
       // 点选玩法徽章按画出来的位置算（同点拆开后各点各的）；景册印只在点亮后可点。

@@ -6,11 +6,11 @@ import {isPointInQuietZone} from './quiet-zones.ts'
 import {BRANCH_SITES, alongOf} from './shop-branches.ts'
 import {findNearbyShopTrigger, listShops} from './shops.ts'
 
-test('三个品牌各 5 家分店，id 不重复，全部登记进商铺表', () => {
+test('三个品牌各 7 家分店，id 不重复，全部登记进商铺表', () => {
   const ids = new Set(BRANCH_SITES.map(s => s.id))
-  assert.equal(ids.size, 15)
+  assert.equal(ids.size, 21)
   for (const kind of ['clothing', 'ebike', 'smoke'])
-    assert.equal(BRANCH_SITES.filter(s => s.kind === kind).length, 5, kind)
+    assert.equal(BRANCH_SITES.filter(s => s.kind === kind).length, 7, kind)
   const shops = new Map(listShops().map(s => [s.shopId, s]))
   for (const s of BRANCH_SITES) {
     const shop = shops.get(s.id)
@@ -18,7 +18,13 @@ test('三个品牌各 5 家分店，id 不重复，全部登记进商铺表', ()
     assert.equal(shop.kind, s.kind)
     assert.match(shop.displayName, new RegExp(`· ${s.street}店$`))
   }
-  assert.equal(listShops().length, 18)
+  assert.equal(listShops().length, 24)
+})
+
+test('临桂、城北三个品牌都有', () => {
+  for (const district of ['临桂', '城北'])
+    for (const kind of ['clothing', 'ebike', 'smoke'])
+      assert.ok(BRANCH_SITES.filter(s => s.district === district && s.kind === kind).length >= 1, `${district} ${kind}`)
 })
 
 test('均匀分布：同类店相距 ≥ 2 km，离十字街总店 ≥ 600 m，不在学校安静区', () => {
