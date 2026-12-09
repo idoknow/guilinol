@@ -26,7 +26,18 @@ test('默认索引含田源米粉与奶茶店，且无重复条目', () => {
 
 test('玩家反馈词与品牌词都能命中（含大小写不敏感）', () => {
   const pois = venuePois()
-  for (const q of ['蜜雪冰城', '奶茶', '米粉店', '雪王', '冰淇淋', '柠檬水', 'MIXUE', 'mixue', 'Mixue']) {
+  for (const q of [
+    '蜜雪林城',
+    '蜜雪',
+    '奶茶',
+    '米粉店',
+    '雪宝',
+    '冰淇淋',
+    '柠檬水',
+    'LINCHENG',
+    'lincheng',
+    'Lincheng',
+  ]) {
     assert.ok(
       pois.some(p => matches(p, q)),
       `「${q}」应至少命中一个商铺 POI`,

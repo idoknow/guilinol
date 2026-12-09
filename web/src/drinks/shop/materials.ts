@@ -37,12 +37,12 @@ export const DRINKS_PALETTE_SWATCH_IDS = [
   'kickShadow',
   'cream',
   'white',
-  // 3D 玻璃钢吉祥物（纯色宝蓝眼 / 笑弧，零眼白 / 描边 / 瞳孔 / 腮红；纯白冠零金色）
+  // 3D 玻璃钢吉祥物（墨色圆豆眼 / 笑弧，零眼白 / 描边 / 瞳孔；粉腮红；桂花金冠）
   'mascotBody',
   'mascotEye',
   'mascotSmile',
   'mascotNose',
-  'mascotTongue',
+  'mascotCheek',
   'mascotCrown',
   'mascotCrownGem',
   'mascotCape',
@@ -139,12 +139,12 @@ export function createDrinksPaletteSwatches(brand: DrinksShopBrand): Readonly<Re
     kickShadow: s('#353a41', 0.7, 0, 0.2),
     cream: s(c.cream, 0.5),
     white: s(c.white, 0.4),
-    // 雕塑漆面：主体 #F9FBFE 粗糙 0.2（+ 材质清漆 0.85）；夜间眼 / 笑弧低亮、披风深红饱满、冠与主体暖白主光
+    // 雕塑漆面：主体 #F9FBFE 粗糙 0.2（+ 材质清漆 0.85）；夜间眼 / 笑弧低亮、披风青绿饱满、金冠与主体暖白主光
     mascotBody: s(m.body, 0.2, 0, 0.95),
     mascotEye: s(m.eye, 0.16, 0, 0.3),
     mascotSmile: s(m.eye, 0.2, 0, 0.3),
     mascotNose: s(m.nose, 0.24, 0, 0.9),
-    mascotTongue: s(m.tongue, 0.26, 0, 0.6),
+    mascotCheek: s(m.cheek, 0.4, 0, 0.75),
     mascotCrown: s(m.crown, 0.18, 0, 1),
     mascotCrownGem: s(m.crownGem, 0.14, 0, 1),
     mascotCape: s(m.cape, 0.22, 0, 0.6),
@@ -842,8 +842,8 @@ function drawSnowflake(ctx: CanvasRenderingContext2D, cx: number, cy: number, r:
 
 /**
  * 吉祥物 2D 徽标（实心彩色 / 线描 / 夜间发光遮罩），与 3D 雕塑同一造型基准：
- * 宽包子白头（W:H ≈ 1.16）+ 纯白 U 谷波浪冠（正视 3 齿 + 后 2 珠错落）+ 宝蓝竖椭圆吃豆眼（右上缺口，零眼白 / 描边）
- * + 右弯上翘圆钝胡萝卜鼻 + 宝蓝笑弧与观者左嘴角上挑红水滴舌 + 倒 V 红披风领。
+ * 宽包子白头（W:H ≈ 1.16）+ 桂花金 U 谷波浪冠（正视 3 齿 + 后 2 珠错落，橙桂花珠）+ 墨色圆豆眼（零眼白 / 描边）
+ * + 右弯上翘圆钝胡萝卜鼻 + 墨色笑弧 + 两颊粉腮红 + 倒 V 青绿披风领。
  * 纵向包络 -1.42r … +1.04r、横向 ±r（与旧徽标同框，不越门头白框 / 刀旗 / 海报留白）。
  */
 function drawMascotHead(
@@ -858,11 +858,11 @@ function drawMascotHead(
   const m = brand.mascot.colors
   const line = mode === 'line'
   const lw = Math.max(1.5, r * 0.07)
-  // fill：日间彩色（浅底上极淡冷灰轮廓）；glow：夜间自发光遮罩（外轮廓 / 冠纯白强发光，蓝眼 / 笑弧 / 披风低亮保持可读）
+  // fill：日间彩色（浅底上极淡冷灰轮廓）；glow：夜间自发光遮罩（外轮廓 / 金冠强发光，墨眼 / 笑弧 / 披风低亮保持可读）
   const P =
     mode === 'glow'
-      ? { body: '#9a9a9a', contour: '#ffffff', eye: '#0f2a6e', nose: '#b4560e', tongue: '#5c0810', crown: '#ffffff', cape: '#3d0309', capeEdge: '#d8d8d8' }
-      : { body: m.body, contour: m.outline, eye: m.eye, nose: m.nose, tongue: m.tongue, crown: m.crown, cape: m.cape, capeEdge: '#ffffff' }
+      ? { body: '#9a9a9a', contour: '#ffffff', eye: '#15181d', nose: '#b4560e', cheek: '#6e2a36', crown: '#ffe08a', crownGem: '#c96a10', cape: '#073a30', capeEdge: '#d8d8d8' }
+      : { body: m.body, contour: m.outline, eye: m.eye, nose: m.nose, cheek: m.cheek, crown: m.crown, crownGem: m.crownGem, cape: m.cape, capeEdge: '#ffffff' }
   const shape = (fill: string, stroke: string | null, width: number) => {
     if (line) {
       ctx.strokeStyle = lineColor
@@ -887,7 +887,7 @@ function drawMascotHead(
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
 
-  // 倒 V 红披风领（头后）+ 白胸口
+  // 倒 V 青绿披风领（头后）+ 白胸口
   ctx.beginPath()
   ctx.moveTo(-r * 0.7, r * 0.52)
   ctx.quadraticCurveTo(-r * 0.98, r * 0.82, -r * 0.9, r * 1.04)
@@ -912,11 +912,11 @@ function drawMascotHead(
   ctx.closePath()
   shape(P.body, P.contour, mode === 'glow' ? lw * 1.6 : lw)
 
-  // 纯白波浪冠：后两齿低珠从 U 谷间错落露出 → 冠体（侧齿尖 / 中齿尖之间为圆 U 谷）→ 前三珠
+  // 桂花金波浪冠：后两齿桂花珠从 U 谷间错落露出 → 冠体（侧齿尖 / 中齿尖之间为圆 U 谷）→ 前三珠
   for (const sx of [-1, 1]) {
     ctx.beginPath()
     ctx.arc(sx * r * 0.225, -r * 1.0, r * 0.065, 0, Math.PI * 2)
-    shape(P.crown, P.contour, lw * 0.6)
+    shape(P.crownGem, P.contour, lw * 0.6)
   }
   const tipY = -r * 1.1
   const topY = -r * 1.27
@@ -939,47 +939,23 @@ function drawMascotHead(
   ] as const) {
     ctx.beginPath()
     ctx.arc(bx, by, r * br, 0, Math.PI * 2)
-    shape(P.crown, P.contour, lw * 0.6)
+    shape(P.crownGem, P.contour, lw * 0.6)
   }
 
-  // 宝蓝竖椭圆吃豆眼：缺口统一朝右上（画布 y 向下：-38° … +5°），零眼白 / 描边 / 瞳孔
-  const notch0 = -0.66
-  const notch1 = 0.08
-  const notchMid = (notch0 + notch1) / 2
+  // 墨色圆豆眼（零眼白 / 描边 / 瞳孔）
   for (const sx of [-1, 1]) {
-    const ex = sx * r * 0.36
-    const ey = -r * 0.08
-    const erx = r * 0.115
-    const ery = r * 0.165
     ctx.beginPath()
-    ctx.moveTo(ex + Math.cos(notchMid) * erx * 0.12, ey + Math.sin(notchMid) * ery * 0.12)
-    ctx.ellipse(ex, ey, erx, ery, 0, notch1, notch0 + Math.PI * 2, false)
-    ctx.closePath()
+    ctx.ellipse(sx * r * 0.34, -r * 0.08, r * 0.1, r * 0.125, 0, 0, Math.PI * 2)
     solid(P.eye)
   }
 
-  // 观者左嘴角红水滴舌（上挑外翻，压在笑弧端点之下）
-  {
-    const bx = -r * 0.3
-    const by = r * 0.4
-    const dx = -0.8
-    const dy = -0.6
-    const px = -dy
-    const py = dx
-    const len = r * 0.12
-    const tr = r * 0.052
-    const qx = bx + dx * len
-    const qy = by + dy * len
-    const ang = Math.atan2(py, px)
+  // 两颊粉色圆腮红
+  for (const sx of [-1, 1]) {
     ctx.beginPath()
-    ctx.moveTo(bx + px * r * 0.022, by + py * r * 0.022)
-    ctx.quadraticCurveTo(bx + dx * len * 0.45 + px * tr * 1.05, by + dy * len * 0.45 + py * tr * 1.05, qx + px * tr, qy + py * tr)
-    ctx.arc(qx, qy, tr, ang, ang - Math.PI, true)
-    ctx.quadraticCurveTo(bx + dx * len * 0.45 - px * tr * 1.05, by + dy * len * 0.45 - py * tr * 1.05, bx - px * r * 0.022, by - py * r * 0.022)
-    ctx.closePath()
-    solid(P.tongue)
+    ctx.ellipse(sx * r * 0.56, r * 0.26, r * 0.12, r * 0.075, 0, 0, Math.PI * 2)
+    solid(P.cheek)
   }
-  // 宝蓝圆头笑弧
+  // 墨色圆头笑弧
   ctx.beginPath()
   ctx.moveTo(-r * 0.3, r * 0.38)
   ctx.quadraticCurveTo(0, r * 0.76, r * 0.3, r * 0.38)

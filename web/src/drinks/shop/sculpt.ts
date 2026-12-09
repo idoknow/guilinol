@@ -1,13 +1,13 @@
 /**
  * 玻璃钢吉祥物 3D 雕塑几何（IDOK-732 返工）：转角半身大头招牌与室内站姿立像共用同一头部构建器。
  *
- * 造型基准：
+ * 造型基准（原创「桂冠雪宝」，不复刻任何真实品牌吉祥物）：
  * - 宽包子头：W:H ≈ 1.15、最宽处在头心下方（下腮饱满）、D:H ≈ 0.87（前凸后收）；
- * - 纯白 5 齿 U 谷波浪冠：前中齿最高、左右次之、后两齿低且错落，齿顶大白圆珠，冠座下沉加宽埋入头面无缝贴合（零金色）；
- * - 宝蓝竖椭圆"吃豆"眼：观众视角右上（≈2 点钟）浅楔缺口（切深止于边缘往内 35%），无眼白 / 描边 / 瞳孔，斜倒角浮雕；
+ * - 桂花金 7 齿 U 谷波浪冠：前中齿最高、两侧逐级降低，齿顶橙色桂花圆珠，冠座下沉加宽埋入头面无缝贴合；
+ * - 墨色圆豆眼：完整竖椭圆，无眼白 / 描边 / 瞳孔，斜倒角浮雕；
  * - 圆钝头短胡萝卜鼻：向观众右上（+X）微弯微翘，无描边；
- * - 宝蓝圆头笑弧 + 观众左嘴角（−X）上翘外甩饱满红水滴舌，脸颊纯白（无腮红）；
- * - 倒 V 前襟红披风（宽厚外翻翻领包肩、露白胸，两侧与背后垂坠、下摆微褶）+ 粗短圆锥雪翅手臂（一体半球收口）
+ * - 墨色圆头笑弧 + 两颊粉色圆腮红；
+ * - 倒 V 前襟漓江青披风（宽厚外翻翻领包肩、露白胸，两侧与背后垂坠、下摆微褶）+ 粗短圆锥雪翅手臂（一体半球收口）
  *   + 落地金杆菱格华夫甜筒权杖（三层旋顶，杆底金圆座坐实台面）。
  *
  * 局部坐标：+Y 向上、+Z 为雕塑正面、+X 为观众右侧（雕塑自身左手）。全部部件输出为 {@link SculptPart}
@@ -331,33 +331,19 @@ const CROWN_VK = 0.79
 export const SCULPT_CROWN_TOP_PER_HEIGHT = HEAD_TOP * CROWN_DY_BASE + CROWN_HB + CROWN_HT + 1.45 * CROWN_BALL_R
 
 /**
- * 吃豆眼缺口（眼参数角，+X 起逆时针，+Y 向上）：张角 0.53rad，中线参数角 0.40 —— 竖椭圆上的视角 ≈ 32°，
- * 即观众视角右上 ≈ 2 点钟（落在 1:30–2:30 之间）。
+ * 贴头面的平顶圆片（墨色圆豆眼 / 粉腮红）：轮廓为完整椭圆，顶面随头面抬升 lift（0.93 缩放顶沿），
+ * 斜倒角侧壁落至头面下 0.6%H（硬边，零缝）。
  */
-const EYE_NOTCH_FROM = 0.135
-const EYE_NOTCH_TO = 0.665
-/** 缺口楔尖位于眼心沿缺口中线 0.65 倍半径处（切深 = 自边缘往内 35%，不切到眼心）。 */
-const EYE_NOTCH_APEX = 0.65
-
-/**
- * 宝蓝竖椭圆吃豆眼：轮廓 = 楔形缺口顶点（自眼心向缺口方向 0.65 倍半径）+ 椭圆主弧；
- * 顶面随头面抬升 1.2%H（0.93 缩放），斜倒角侧壁落至头面下 0.6%H（硬边，零缝）。
- */
-function pacEyeGeometry(head: BunHead, ex: number, ey: number, rx: number, ry: number, arcN: number): THREE.BufferGeometry {
+function faceDiscGeometry(head: BunHead, ex: number, ey: number, rx: number, ry: number, arcN: number, liftPerH = 0.012): THREE.BufferGeometry {
   const H = head.H
-  const mid = (EYE_NOTCH_FROM + EYE_NOTCH_TO) / 2
-  const cm = Math.cos(mid)
-  const sm = Math.sin(mid)
-  const outline: Array<[number, number]> = [[ex + EYE_NOTCH_APEX * rx * cm, ey + EYE_NOTCH_APEX * ry * sm]]
-  const sweep = EYE_NOTCH_FROM + TAU - EYE_NOTCH_TO
+  const outline: Array<[number, number]> = []
   for (let k = 0; k < arcN; k++) {
-    const a = EYE_NOTCH_TO + (sweep * k) / (arcN - 1)
+    const a = (TAU * k) / arcN
     outline.push([ex + rx * Math.cos(a), ey + ry * Math.sin(a)])
   }
-  // 扇心取缺口反侧（轮廓对其星形可见），内圈 / 顶沿按扇心缩放
-  const fx = ex - 0.25 * rx * cm
-  const fy = ey - 0.25 * ry * sm
-  const lift = 0.012 * H
+  const fx = ex
+  const fy = ey
+  const lift = liftPerH * H
   const sink = 0.006 * H
   const m = outline.length
   const mb = new MeshBuilder()
@@ -432,7 +418,7 @@ function carrotNoseGeometry(head: BunHead, radial: number, rings: number): THREE
   return sculptTube(path, t => rTip + (r0 - rTip) * Math.pow(1 - t, 0.65), { radial, capEnd: true, capRings: 3 })
 }
 
-/** 宝蓝笑弧：贴头面的舒展抛物线圆管（半宽 0.20H、弧深 0.072H、管径 0.021H，两端圆头），65% 露出头面。 */
+/** 墨色笑弧：贴头面的舒展抛物线圆管（半宽 0.20H、弧深 0.072H、管径 0.021H，两端圆头），65% 露出头面。 */
 function smileGeometry(head: BunHead, pathN: number, radial: number): THREE.BufferGeometry {
   const H = head.H
   const r = 0.021 * H
@@ -448,36 +434,8 @@ function smileGeometry(head: BunHead, pathN: number, radial: number): THREE.Buff
   return sculptTube(pts, () => r, { radial, capStart: true, capEnd: true, capRings: 2 })
 }
 
-/** 观众左嘴角（−X）饱满红水滴舌：根部压住笑弧端点（−0.20H, −0.253H）、向左上外甩，贴头面包覆（根窄尖圆）。 */
-function tongueGeometry(head: BunHead, nu: number, nv: number): THREE.BufferGeometry {
-  const H = head.H
-  const cx = -0.262 * H
-  const cy = -0.205 * H
-  const al = Math.hypot(0.82, 0.57)
-  const ax = -0.82 / al
-  const ay = 0.57 / al
-  const halfLen = 0.088 * H
-  const halfWid = 0.056 * H
-  const thick = 0.022 * H
-  const lift = 0.004 * H
-  const sp = new THREE.Vector3()
-  const sn = new THREE.Vector3()
-  return gridGeometry(nu, nv, (i, j, p, ref) => {
-    const phi = (Math.PI * j) / nv // 0 = 根部（嘴角），π = 舌尖
-    const th = (TAU * i) / nu
-    const du = -Math.cos(phi)
-    const taper = 0.45 + 0.55 * Math.pow((du + 1) / 2, 0.7)
-    const u = halfLen * du
-    const v = halfWid * Math.sin(phi) * Math.cos(th) * taper
-    const w = thick * Math.sin(phi) * Math.sin(th) * taper
-    head.front(cx + u * ax - v * ay, cy + u * ay + v * ax, sp, sn)
-    p.copy(sp).addScaledVector(sn, lift + w)
-    ref.copy(sp).addScaledVector(sn, lift)
-  })
-}
-
 /**
- * 纯白 5 齿 U 谷波浪冠：冠底沿头面纬线（dy=0.845，下沉加宽）埋入头内，冠壁随高度外扩；
+ * 桂花金 U 谷波浪冠：冠底沿头面纬线（dy=0.845，下沉加宽）埋入头内，冠壁随高度外扩；
  * 齿顶高 = 谷底 hb + ht·齿高系数（前 1 / 左右 0.88 / 后 0.76）× 平缓圆弧 U 谷剖面；齿顶大白圆珠盖住尖点。
  */
 function crownParts(head: BunHead, crownPoints: number, perTooth: number, ballW: number, ballH: number): SculptPart[] {
@@ -558,7 +516,7 @@ interface HeadDetail {
   readonly eyeArc: number
   readonly nose: readonly [number, number]
   readonly smile: readonly [number, number]
-  readonly tongue: readonly [number, number]
+  readonly cheekArc: number
   readonly crownPerTooth: number
   readonly ball: readonly [number, number]
 }
@@ -568,7 +526,7 @@ const HERO_HEAD_DETAIL: HeadDetail = Object.freeze({
   eyeArc: 34,
   nose: [12, 10] as const,
   smile: [15, 7] as const,
-  tongue: [10, 7] as const,
+  cheekArc: 24,
   crownPerTooth: 10,
   ball: [9, 6] as const,
 })
@@ -578,21 +536,21 @@ const STATUE_HEAD_DETAIL: HeadDetail = Object.freeze({
   eyeArc: 24,
   nose: [9, 8] as const,
   smile: [12, 6] as const,
-  tongue: [8, 6] as const,
+  cheekArc: 16,
   crownPerTooth: 7,
   ball: [6, 4] as const,
 })
 
-/** 头部总成：白头 + 双吃豆眼（眼心 ±0.20H、上提 0.05H，眼高 21%H）+ 胡萝卜鼻 + 笑弧 + 水滴舌 + 波浪冠。 */
+/** 头部总成：白头 + 双圆豆眼（眼心 ±0.19H、上提 0.05H，眼高 16%H）+ 胡萝卜鼻 + 笑弧 + 双腮红 + 波浪冠。 */
 function headParts(head: BunHead, crownPoints: number, d: HeadDetail): SculptPart[] {
   const H = head.H
   const parts: SculptPart[] = [{ sw: 'mascotBody', geo: head.geometry(d.seg[0], d.seg[1]) }]
   for (const side of [-1, 1]) {
-    parts.push({ sw: 'mascotEye', geo: pacEyeGeometry(head, side * 0.2 * H, 0.05 * H, 0.072 * H, 0.105 * H, d.eyeArc) })
+    parts.push({ sw: 'mascotEye', geo: faceDiscGeometry(head, side * 0.19 * H, 0.05 * H, 0.066 * H, 0.08 * H, d.eyeArc) })
+    parts.push({ sw: 'mascotCheek', geo: faceDiscGeometry(head, side * 0.31 * H, -0.13 * H, 0.07 * H, 0.045 * H, d.cheekArc, 0.006) })
   }
   parts.push({ sw: 'mascotNose', geo: carrotNoseGeometry(head, d.nose[0], d.nose[1]) })
   parts.push({ sw: 'mascotSmile', geo: smileGeometry(head, d.smile[0], d.smile[1]) })
-  parts.push({ sw: 'mascotTongue', geo: tongueGeometry(head, d.tongue[0], d.tongue[1]) })
   parts.push(...crownParts(head, crownPoints, d.crownPerTooth, d.ball[0], d.ball[1]))
   return parts
 }

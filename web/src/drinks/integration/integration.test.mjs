@@ -23,7 +23,8 @@ import {
   DRINKS_VOLUME_ID,
   mountDrinksShop,
 } from '../index.ts'
-import { mapSimEventToSound, resolveHeldDrinkPause } from './runtime.ts'
+import { createDrinksLodController, mapSimEventToSound, resolveHeldDrinkPause } from './runtime.ts'
+import { drinksShopFootprintDistanceM } from '../index.ts'
 import {
   getCrowdThinningZones,
   selectCrowdWalkers,
@@ -632,7 +633,7 @@ test('drinks [F]仲裁接口、#294 物理碰撞同步与 PR #317 烟饮右手�
     dom.win.dispatchEvent({ type: 'keydown', code: 'KeyE', key: 'e', preventDefault() {} })
     assert.equal(handle.orderPanel.isOpen(), false)
     const cand = handle.getInteractCandidate()
-    assert.ok(cand && cand.brandName === '蜜雪冰城' && !cand.hasReadyOrder, `[F] 提示须与门头字标一致，实际：${cand?.brandName}`)
+    assert.ok(cand && cand.brandName === '蜜雪林城' && !cand.hasReadyOrder, `[F] 提示须与门头字标一致，实际：${cand?.brandName}`)
     assert.equal(handle.interact(), true)
     assert.equal(handle.orderPanel.isOpen(), true)
 
@@ -827,7 +828,7 @@ test('Stage 1 单一父节点锚点契约、进店自动第一人称/出门恢�
     const standeeW = shopLocalToWorld(SITE, wz.recruitStandee.x + 0.1, wz.recruitStandee.z + 1.0)
     playerPos.set(standeeW.x, contract.floorY, standeeW.z)
     handle.step(0.05)
-    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪冰城')
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪林城')
     assert.equal(handle.interact(), true)
     assert.equal(handle.getProbe().getState().staff.onDuty, true)
     assert.equal(handle.getProbe().getState().pickupHudVisible, false)
@@ -932,7 +933,7 @@ test('IDOK-732 端到端闭环：未应聘被员工门拦截 → 应聘开门无
     const standeeW = shopLocalToWorld(SITE, workZones.recruitStandee.x, workZones.recruitStandee.z + 0.8)
     playerPos.set(standeeW.x, contract.floorY, standeeW.z)
     handle.step(0.05)
-    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪冰城')
+    assert.equal(handle.getInteractCandidate()?.actionLabel, '应聘 · 蜜雪林城')
     assert.equal(handle.interact(), true)
     assert.equal(handle.getProbe().getState().staff.onDuty, true)
     assert.equal(syncedVolumes.get(DRINKS_VOLUME_ID).boxes.some(b => b.label === 'counter:staff-gate'), false)
@@ -996,4 +997,16 @@ test('IDOK-732 端到端闭环：未应聘被员工门拦截 → 应聘开门无
   } finally {
     dom.cleanup()
   }
+})
+
+test('[F] 点单只在门口 / 店内触发：按外墙距离 2.5 m，不再按门店中心 16 m 大圆', () => {
+  assert.equal(drinksShopFootprintDistanceM(0, 0), 0, '店内为 0')
+  assert.ok(Math.abs(drinksShopFootprintDistanceM(0.2, 4.8) - 2.0) < 1e-9, '门外台阶 2 m')
+  const lod = createDrinksLodController()
+  // 门前 2 m（外摆区）可点单
+  assert.equal(lod.update(4.8, false, true, drinksShopFootprintDistanceM(0.2, 4.8)).nearInteract, true)
+  // 截图里站在门前广场约 8 m：门店中心 10.8 m，以前 16 m 圈内会误触，现在不触发
+  assert.equal(lod.update(10.8, false, true, drinksShopFootprintDistanceM(0.2, 10.8)).nearInteract, false)
+  // 不给外墙距离时回落到中心距离（兼容旧调用）
+  assert.equal(lod.update(2, false, true).nearInteract, true)
 })

@@ -276,7 +276,7 @@
     {
       "id": "wangcheng-drinks-patio",
       "issue": "IDOK-931",
-      "note": "王城商厦蜜雪冰城临街店面和外摆区（原 forest.ts 写死的范围）。",
+      "note": "王城商厦蜜雪林城临街店面和外摆区（原 forest.ts 写死的范围）。",
       "geometry": {
         "type": "Polygon",
         "coordinates": [

@@ -120,7 +120,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
       ||inSideRoadMouth(x,z,.8)||inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z)||isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7))))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(slopeTree&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
-    // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
+    // Clear Wangcheng Mall Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
     if(slopeTree&&x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
     if(y<minY)minY=y
     if(y>maxY)maxY=y
