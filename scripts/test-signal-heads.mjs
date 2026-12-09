@@ -402,10 +402,10 @@ test('IDOK-1160 arrow, countdown and pedestrian heads: lit lens follows the prog
     seen.add(`arrow:${state.arrowColor}`).add(`ped:${state.ped}`)
   }
   for (const want of ['arrow:green', 'arrow:red', 'ped:green', 'ped:red']) assert.ok(seen.has(want), `saw ${want} over a cycle (${[...seen]})`)
-  // Pedestrian heads hang on the junction's signal poles (no posts of their own when a pole is in reach),
+  // Pedestrian heads hang on the junction's signal poles (never on a post of their own),
   // facing the far end of the crosswalk, at walking-eye height.
   const probe = heads.probe()
-  assert.equal(probe.pedOnPost, 0, 'no free-standing pedestrian posts next to signal poles')
+  assert.equal(probe.pedSkipped, 0, 'every pedestrian head found a signal pole')
   assert.equal(probe.pedOnPole, 2)
   const poles = probe.heads.map(head => [head.x, head.z])
   for (const ped of heads.list().filter(head => head.type === 'ped')) {
