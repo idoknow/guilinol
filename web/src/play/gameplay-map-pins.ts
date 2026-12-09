@@ -62,6 +62,12 @@ export type GameplayPlacement = 'fixed' | 'anywhere'
  * - `menu`：不上图，从 `L` 互动菜单进（任务的接单点只用于静态审计）；
  * - `anywhere`：随地可玩，没有点位。
  */
+/**
+ * 和玩家钱包的关系（只算进出服务端钱包的钱，见 lib/economy.ts）：
+ * `earn` 能赚钱（有 REWARD_RULES / 任务表登记的入账来源），`spend` 能消费（purchase / service 扣费）。
+ * 米粉店经营用的是店里自己的资金（mifen/state.ts `funds`），不进钱包，所以不标。
+ */
+export type GameplayMoney = 'earn' | 'spend'
 export type GameplayMapLayer = 'badge' | 'scenic' | 'bus' | 'menu' | 'anywhere'
 
 export interface FamilyColors {
@@ -139,6 +145,8 @@ export interface GameplayCategory {
   tier: GameplayTier
   placement: GameplayPlacement
   mapLayer: GameplayMapLayer
+  /** 能赚钱 / 能消费，兴趣点列表上标小图标；不标 = 与钱包无关 */
+  money?: readonly GameplayMoney[]
   /** 玩法代码所在目录或文件（相对仓库根） */ modulePath: string
   /** 浮卡元数据里的一句状态，2–4 字 */ actionHint: string
   /** 搜索关键字 */ keywords: string
@@ -169,6 +177,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '茶饮',
     tier: 1,
     placement: 'fixed',
+    money: ['earn', 'spend'], // 当店员入账 mission_errand:mixue_staff_shift；点单买饮品 drinks/hold/payment
     modulePath: 'web/src/drinks',
     actionHint: '茶饮打工',
     keywords: '蜜雪 林城 茶饮 奶茶 饮品 打工 点单',
@@ -181,6 +190,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '电驴',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 购车 executePurchase
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买车试驾',
     keywords: '电驴 电动车 车行 买车 试驾 充电',
@@ -193,6 +203,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '服饰',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 买衣服 executePurchase
     modulePath: 'web/src/game/shops.ts',
     actionHint: '换装',
     keywords: '服饰 服装 买衣服 换装 衣橱',
@@ -205,6 +216,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '烟酒',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 买烟 executePurchase
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买烟',
     keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街',
@@ -277,6 +289,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '牌局',
     tier: 1,
     placement: 'anywhere',
+    money: ['earn', 'spend'], // 牌局输赢 cardsTransaction
     modulePath: 'web/src/cards',
     actionHint: '随地开局',
     keywords: '牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳',
@@ -301,6 +314,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '钓鱼',
     tier: 2,
     placement: 'fixed',
+    money: ['earn', 'spend'], // 卖鱼 fishing:sale；买鱼饵 fishing/inventory buy
     modulePath: 'web/src/fishing',
     actionHint: '钓鱼',
     keywords: '钓鱼 钓点 渔 鱼竿 垂钓',
@@ -314,6 +328,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     mapLayer: 'scenic',
+    money: ['earn'], // 首次找到发观景点赏金 spot_bounty
     modulePath: 'web/src/play/spots.ts',
     actionHint: '拍照盖印',
     keywords: '观景点 景册 打卡 拍照 盖印',
@@ -350,6 +365,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '直升机',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // 观光票 helicopter_tour（server/helicopter.mjs）
     modulePath: 'web/src/helicopter',
     actionHint: '低空观光',
     keywords: '直升机 停机坪 观光 低空 飞行',
@@ -375,6 +391,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 3,
     placement: 'fixed',
     mapLayer: 'bus',
+    money: ['spend'], // 乘车扣费 bus/payment（service）
     modulePath: 'web/src/bus',
     actionHint: '坐公交',
     keywords: '公交 公交站 巴士 车站',
@@ -399,6 +416,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '打车',
     tier: 1,
     placement: 'anywhere',
+    money: ['spend'], // 车费 taxi:ride（service）
     modulePath: 'web/src/taxi-ride',
     actionHint: '随地叫车',
     keywords: '打车 龟龟 出租车 叫车 的士',
@@ -411,6 +429,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '劝导',
     tier: 1,
     placement: 'fixed',
+    money: ['earn'], // 执勤报酬 mission_errand:traffic_duty_jiefang
     modulePath: 'web/src/traffic-duty',
     actionHint: '交通劝导',
     keywords: '交警 劝导 执勤 文明交通 指挥交通 解放桥 哨子',
@@ -424,6 +443,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '送外卖',
     keywords: '外卖 送粉 送餐 米粉外卖 任务',
@@ -437,6 +457,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '跑腿',
     keywords: '跑腿 快递 送货 取件 任务',
@@ -450,6 +471,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '竞速',
     keywords: '竞速 赛车 比赛 计时 任务',
@@ -463,6 +485,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '专车接单',
     keywords: '专车 出租 接单 载客 网约车 任务',
@@ -813,6 +836,9 @@ export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
 
 /** 画布上写的名字：全名不超过 6 字写全名，否则写短名。 */
 export const mapLabelOf = (p: {name: string; shortName: string}) => (p.name.length <= 6 ? p.name : p.shortName)
+
+export const moneyOf = (p: {category: GameplayCategoryId}): readonly GameplayMoney[] =>
+  GAMEPLAY_CATEGORY_BY_ID[p.category].money ?? []
 
 export const mapLayerOf = (p: {category: GameplayCategoryId}): GameplayMapLayer =>
   GAMEPLAY_CATEGORY_BY_ID[p.category].mapLayer

@@ -197,10 +197,15 @@ html[data-input-mode="touch"] .atlas-docks button{flex:none}
 .atlas-pois-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px 6px;border-bottom:1px solid var(--ui-paper-line)}
 .atlas-pois-head h3{margin:0;font:600 12.5px/1 var(--ui-serif);letter-spacing:.14em;color:var(--ui-ink)}
 .atlas-pois-count{font-size:11px;color:var(--ui-ink-soft);font-variant-numeric:tabular-nums}
+.atlas-pois-legend{flex:none;display:flex;align-items:center;gap:3px;margin:0;padding:5px 10px;border-bottom:1px solid var(--ui-paper-line);font-size:10.5px;line-height:1;color:var(--ui-ink-soft);white-space:nowrap}
+.atlas-pois-legend svg:nth-of-type(2){margin-left:8px}
+.atlas-pois-legend svg,.atlas-poi-money svg{flex:none;display:block}
+.atlas-money-earn{color:#2a9d55}.atlas-money-spend{color:#c9742a}
+.atlas-poi-money{display:flex;gap:2px;align-items:center}
 .atlas-pois-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 0 6px}
 .atlas-pois-group h4{margin:6px 0 2px;padding:0 10px;font:600 10.5px/1.2 var(--ui-serif);letter-spacing:.1em;color:var(--ui-ink-soft)}
 .atlas-pois-group:first-child h4{margin-top:3px}
-.atlas-poi-item{width:100%;box-sizing:border-box;display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:7px;padding:4px 10px;border:0;
+.atlas-poi-item{width:100%;box-sizing:border-box;display:grid;grid-template-columns:18px minmax(0,1fr) auto auto;align-items:center;gap:7px;padding:4px 10px;border:0;
   background:none;color:var(--ui-ink);text-align:left;font-family:var(--ui-serif);cursor:pointer;-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast)}
 .atlas-poi-item:hover{background:var(--ui-paper-fill)}
