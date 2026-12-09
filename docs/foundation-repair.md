@@ -394,6 +394,15 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 - 验收：`npm run perf` 与 main 对比附在 PR；`npm run verify:walk`、`verify:flight` 通过；F 类不增加。
 
 **P2-3 竖墙换成坡或有设计的挡墙**
+- **已做（阈值部分）**：`pipeline/edge_structures.py` 的 `elevated` 从 2.5 m 降到 0.6 m，新增 `viaduct` 2.5 m，落差低于它的成对路缘也只立挡土墙，不做边梁和桥墩。
+  - 开发包结果：B 573 → 43（`face-wall` 406 → 0，`cliff-open` 140 → 35），C 52 → 38（`edge-gap` 25 → 11），其余类不变；`closed` 803 → 1,279。
+  - 结构三角形 8,334 → 27,442，单块最多 3,536；有结构的块 52 → 114。
+  - 由世界步骤 `0005-edge-structures` 在发布时重算。单测：`pipeline/test_edge_structures.py`。
+  - **仍需执行者完成**：
+    - 石砌材质（现在沿用桥面材质）；
+    - 在真机上跑 `npm run perf`：新增结构的块，若原本没有桥面，会多一次绘制；
+    - `verify:walk` / `verify:ride` 确认新挡墙的碰撞不挡住原本能走的台阶、坡道口；
+    - 截图核对低挡墙沿人行道的观感。
 - P2-1 之后仍落差 > 0.6 m 的路缘（P0-3 的 `face-wall`）：外侧 `d` 范围内有空地就由 P2-1 的坡接上；放不下坡（离建筑、水、别的路太近）的交给 `edge_structures`：把挡墙阈值从 2.5 m 降到 0.6 m（`pipeline/fixes/zz-edge-structures.json` 的参数），墙顶比人行道高 0.35 m 做护栏，材质用石砌（`look/` 加一种），不再靠竖裙。
 - 验收：`face-wall` ≤ 50 条（逐条看截图）；`closed-by-structure` 增加属于预期。
 
