@@ -84,8 +84,8 @@ await pool.query(
 )
 await q`
   INSERT INTO users(id,email,nickname,salt,digest,verified,uid,created_at) OVERRIDING SYSTEM VALUE
-  VALUES('u1','a@example.test','测试员A','','',1,100001,unixepoch()-86400),
-        ('u2','b@example.test','测试员B','','',0,100002,unixepoch()-86400)`
+  VALUES('u1','a@example.test','测试员A','salt-u1','digest-u1',1,100001,unixepoch()-86400),
+        ('u2','b@example.test','测试员B','salt-u2','digest-u2',0,100002,unixepoch()-86400)`
 await q`
   INSERT INTO feedback(id,user_id,kind,title,body,status,lat,lon,created_at,updated_at)
   VALUES('f-1','u1','缺失建筑','象鼻山入口','入口朝向不对','submitted',25.28,110.3,unixepoch()-3600,unixepoch()-3600),
@@ -174,6 +174,15 @@ await checks(async () => {
     'settings_get',
     'settings_set',
     'audit_tail',
+    // 全量只读：目录 / 结构 / 查询 / 运维 / 运营 / 存储
+    'db_tables',
+    'db_schema',
+    'db_query',
+    'db_stats',
+    'ops_status',
+    'business_stats',
+    'storage_stats',
+    'live_status',
   ]
   check('tools/list 工具齐全', () => assert.deepEqual([...names].sort(), [...expected].sort()))
   check('每个工具都有 inputSchema', () =>
@@ -440,6 +449,76 @@ await checks(async () => {
   check('settings_get screen 归一化带 updatedAt', () => assert.ok(Number.isFinite(screenAfter.value.updatedAt)))
   const bad = await callError('settings_set', {scope: 'screen', value: {power: true, video: 'nope'}})
   check('screen 未知视频被拒', () => assert.match(bad, /校验失败/))
+})
+
+// ---- 全量数据（只读） --------------------------------------------------
+await checks(async () => {
+  const tables = await call('db_tables')
+  const listed = tables.tables.map(t => t.table)
+  check('db_tables 列出 users / feedback', () => {
+    assert.ok(listed.includes('users'))
+    assert.ok(listed.includes('feedback'))
+  })
+  check('db_tables 每张表都有列数', () => assert.ok(tables.tables.every(t => t.columns > 0)))
+
+  const filtered = await call('db_tables', {q: 'feedback'})
+  check('db_tables 按名字过滤', () => assert.ok(filtered.tables.every(t => t.table.includes('feedback'))))
+
+  const schema = await call('db_schema', {table: 'users'})
+  check('db_schema 出列定义', () => assert.ok(schema.columns.some(c => c.column_name === 'digest')))
+  check('db_schema 出索引', () => assert.ok(schema.indexes.length > 0))
+  const missing = await callError('db_schema', {table: 'nope_nope'})
+  check('db_schema 未知表报错', () => assert.match(missing, /没有这张表/))
+
+  const one = await call('db_query', {sql: 'select id, email from users order by id', max_rows: 1})
+  check('db_query 按 max_rows 截断', () => {
+    assert.equal(one.rows.length, 1)
+    assert.equal(one.truncated, true)
+  })
+  const small = await call('db_query', {sql: 'select count(*)::int as n from users'})
+  check('db_query 小结果不截断', () => assert.equal(small.truncated, false))
+
+  const write = await callError('db_query', {sql: "update users set role='admin'"})
+  check('db_query 拒绝写语句', () => assert.match(write, /只读/))
+  const multi = await callError('db_query', {sql: 'select 1; select 2'})
+  check('db_query 拒绝多语句', () => assert.match(multi, /一条语句/))
+  const unsafe = await callError('db_query', {sql: 'select pg_sleep(30)'})
+  check('db_query 拒绝副作用函数', () => assert.match(unsafe, /不允许的函数/))
+
+  const masked = await call('db_query', {sql: 'select salt, digest, email from users order by id limit 1'})
+  check('db_query 打码 salt / digest', () => {
+    assert.equal(masked.rows[0].salt, '***')
+    assert.equal(masked.rows[0].digest, '***')
+  })
+  check('db_query 普通列不打码', () => assert.match(masked.rows[0].email, /@example\.test$/))
+
+  const stats = await call('db_stats')
+  check('db_stats 出库大小', () => assert.ok(String(stats.database.size).length > 0))
+  check('db_stats 出连接分布', () => assert.ok(Array.isArray(stats.connections) && stats.connections.length > 0))
+
+  const ops = await call('ops_status', {storage: false})
+  check('ops_status 出进程指标', () => {
+    assert.ok(ops.runtime.uptime_s >= 0)
+    assert.ok(ops.runtime.rss_mb > 0)
+  })
+  check('ops_status 出队列数字', () => assert.ok(Number.isInteger(ops.queues.feedback_inbox)))
+
+  const biz = await call('business_stats', {days: 7})
+  check('business_stats 出用户数', () => assert.ok(biz.users_total >= 2))
+  check('business_stats 出反馈数', () => assert.ok(biz.feedback_new >= 2))
+
+  if (!process.env.RT_ADMIN_TOKEN) {
+    const live = await callError('live_status', {})
+    check('live_status 未配置时明确报错', () => assert.match(live, /RT_ADMIN_TOKEN/))
+  }
+
+  if (process.env.S3_ENDPOINT) {
+    const storage = await call('storage_stats')
+    check('storage_stats 出对象数', () => assert.ok(Number.isInteger(storage.objects)))
+  } else {
+    const storage = await callError('storage_stats', {})
+    check('storage_stats 未配置时明确报错', () => assert.match(storage, /S3_ENDPOINT/))
+  }
 })
 
 // ---- 汇总 ------------------------------------------------------------
