@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：地形、街道、水岸、桥面、建筑、碰撞面之间衔接问题的全城量化与回归门
 > 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`、`pipeline/test_audit_buildings.py`、`scripts/foundation-shots.mjs`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-09
 
 把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致、地标铺装边缘接不上世界路面、驾驶相机钻到地面/桥面下面。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
 
@@ -23,7 +23,7 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 
 输出：
 
-- `report.json` 包含全部条目，同包、同模型、同 build 参数重复运行字节一致。条目有 `id`、`cat`（A–F、T）、`sub`、`tile`、`x`/`z`/`y`（世界米）、`max`（最大高差或缝宽，m）、`length`（m）、`frozen`、`cause`、`severity` 和 `view`。报告记录 `auditVersion=2`，新增 `shoreline` 的总长、台阶段长和比例，T 条目附 `cells` 和 `area`。
+- `report.json` 包含全部条目，同包、同模型、同 build 参数重复运行字节一致。条目有 `id`、`cat`（A–F、H、L、T）、`sub`、`tile`、`x`/`z`/`y`（世界米）、`max`（最大高差或缝宽，m）、`length`（m）、`frozen`、`cause`、`severity` 和 `view`。报告记录 `auditVersion=3`，新增 `shoreline` 的总长、台阶段长和比例，T 条目附 `cells` 和 `area`。
 - `report.md`：每类总数和长度、子类、按归因汇总的修法表、每类最严重 20 条、按块的热力表。
 - 退出码：0 正常；1 比基线多；2 有块分析失败（`errors`）。
 
@@ -50,7 +50,7 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 | D 水岸 | 岸线向陆 12 m 内最近路面比水面高；向陆 8 m 内可见表面 0.5 m 内突升（竖墙），已登记堤岸（街道 section 2）除外 | 3 m；竖墙 1 m |
 | E 桥头 | 本块桥面连同周围 8 块的桥面焊成整桥，取边附近 25 m 内桥面的主轴判断是桥端还是侧边（跨块桥不再按每块碎片各算主轴）；同一平面点上高差 ≤ 0.35 m 的顶点也焊在一起（只有踏面没有踢面的楼梯算一整段，不再把每级踏面的两侧当桥端）；主轴判成桥端的边，再从边中点向桥内量桥面有多深、沿边方向有多长，深 ≤ 6 m 且长 ≥ 深的 2 倍的仍算侧边（窄桥的支线、拐弯内侧、T 形接到宽桥面、两条步道交叉时主轴会判错；真正的桥端身后是桥长，侧边身后只有桥宽）；只在本块的开口边上找桥端，端头外 0.3 m 的路面/桥面/地面与桥面高差、到下一处同高表面的平面缝、端头下方悬空；水上的端头不算 | 0.1 m / 0.2 m / 0.3 m |
 | F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）：先看行走胶囊站的面——从路面上方 0.35 m 往下第一个可走碰撞体（`walk-sinks` / `walk-floats` / `walk-no-collider`）；对得上再看落点探针 `supportAt(x, z, 路面高)`（`support-below/above`，只影响起身、对齐、撞后偏移、商店站位这类落点）。上方 1.7 m（一人高）内还有别的画出来的路面/桥面的层站不上去，不计（报告头部记为「被上层压住」） | ±0.25 m |
-| G 地标边缘 | B/C/F 都跳过地标覆盖区（IDOK-1214 起补上）：1 m 网格上，离同点世界表面（路面顶、桥面、地面取最高）0.6 m（`gGround`）以内的地标面算「铺装」；它 1 m 外的邻格没有同层地标面（下 0.5 m 到上 2.5 m 内都没有）就是地标边缘，量边缘外世界表面与铺装的高差；地标自己的竖直面（台基、裙边）或路面竖直侧面 0.6 m 内盖满整段高差的算收口，不报；边缘外是水的交给 D。`landmark-edge-above` 地标比世界高，`landmark-edge-below` 地标比世界低 | 0.3 m（`gSeam`），连续 ≥ 2 m |
+| L 地标边缘 | B/C/F 都跳过地标覆盖区（IDOK-1214 起补上）：1 m 网格上，离同点世界表面（路面顶、桥面、地面取最高）0.6 m（`lGround`）以内的地标面算「铺装」；它 1 m 外的邻格没有同层地标面（下 0.5 m 到上 2.5 m 内都没有）就是地标边缘，量边缘外世界表面与铺装的高差；地标自己的竖直面（台基、裙边）或路面竖直侧面 0.6 m 内盖满整段高差的算收口，不报；边缘外是水的交给 D。`landmark-edge-above` 地标比世界高，`landmark-edge-below` 地标比世界低 | 0.3 m（`lSeam`），连续 ≥ 2 m |
 | H 驾驶相机入地 | 每 2 m 桥面采样、8 个朝向，按 `walk/camera.ts` 的追尾相机放相机（焦点脚下 +1.4 m，臂长 11 m，俯仰 0.3，沿臂 10 个点用 `walk/camera-roof.ts` 的 `deckRoof` 求桥面「顶棚」并压低相机）；相机 x, z 处在相机和焦点之间还有画出来的桥面/路面/地标面/地面，就是相机钻到玩家脚下那层面下面。`AUDIT_ROOF_HEADROOM=-100` 复现修复前的规则（上坡的同一座桥面被当成头顶的桥） | 0.05 m（`hFloor`） |
 | T 抬地平台 | `.grade` 格点抬高达到阈值，距当前块及八邻块全部可走路径轮廓超过阈值，按 4 m 相邻格点聚类 | 抬高 ≥ 0.3 m，距路面 > 6 m |
 
@@ -70,7 +70,7 @@ D 新增 `bank-staircase`。从裁剪后水面三角形提取唯一外边，去�
 
 `--ends <文件>` 只跑 E 类桥端采样，把每个桥端采样点按块写成 JSON（`[ax, ay, az, bx, by, bz, f, nx, nz, 水面, 落点高程列表]`：所在开口边的两端点，块局部厘米；采样点在边上的比例；向外法向；端头外 0.3 m 的水面高或 null；同一点所有可走表面——路面、人行道、站台、别的桥面、地面——的高程，米，地面排最后；E 类按侧边跳过的边记 1，否则 0），不出报告；`pipeline/deck_end_refit.py` 用它给桥端找落点（IDOK-1202），侧边只用来把略高于路面的桥面放下（IDOK-1204）。楼梯踏面（同一平面点、高差 0.05–0.35 m 焊在一起的三角形）的侧边不输出。
 
-`--baseline` 比较每类、每个子类、每个归因以及岸线台阶段长度和占比，任一增加退出 1。有瓦片分析失败仍退出 2。基线的 `auditVersion` 或阈值不一致时退出 2，先用当前审计代码重跑原基线包。
+`--baseline` 比较每类、每个子类、每个归因以及岸线台阶段长度，任一增加退出 1（台阶段长度容差 0.005 m）。台阶占比随岸线总长变化，只打印不拦：修岸缩短分母时占比会上升，台阶段本身并没有增加。有瓦片分析失败仍退出 2。基线的 `auditVersion` 或阈值不一致时退出 2，先用当前审计代码重跑原基线包。
 
 全城验收还须核对两份 manifest 的块集合、磁盘上的 `.glc` 集合及报告覆盖块数。当前 `--baseline` 只比较指标，调用方负责确认两份报告覆盖同一区域。
 
@@ -98,7 +98,7 @@ npm run audit:buildings -- ../world-p0 --out out/foundation/replay-buildings --j
 uv run --locked python -m unittest discover -s pipeline -p test_audit_buildings.py
 ```
 
-输出 `buildings.jsonl`（每栋测量数据）、`report.json`（五个子类与 findings）、`report.md`。每条 finding 包含 `view` 和 `frozen`，跨块部件中任一在冻结区时标记为冻结。可用 `--tiles`、`--landmarks`、`--build`。当前报告版本为 2，基线版本和阈值必须相同，逐子类任一增加退出 1。固定输入路径、模型和 build 参数时重复审计字节一致。
+输出 `buildings.jsonl`（每栋测量数据）、`report.json`（五个子类与 findings）、`report.md`。每条 finding 包含 `view` 和 `frozen`，跨块部件中任一在冻结区时标记为冻结。可用 `--tiles`、`--landmarks`、`--build`。当前报告版本为 3，基线版本和阈值必须相同。逐子类数量任一增加退出 1；按块名和部件序号逐栋配对，任一建筑新进入某个子类也退出 1（即使同类另有建筑解除，总数不变），新增、解除、保持的栋数写入输出目录的 `gate.json`，新增条目附视角链接。固定输入路径、模型和 build 参数时重复审计字节一致。
 
 ## 热点截图
 

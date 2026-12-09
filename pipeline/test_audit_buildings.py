@@ -34,6 +34,17 @@ class BuildingAuditTest(unittest.TestCase):
         self.assertEqual(view['mode'], 'fly')
         self.assertEqual(view['yaw'], 29.7)
 
+    def test_gate_catches_a_new_member_hidden_by_a_resolved_one(self):
+        def finding(sub, tile, part):
+            return dict(id=f'G-{sub}-{part}', sub=sub, tile=tile, parts=[[tile, part]], x=0, z=0, view='v')
+        before = [finding('sunk', '1_1', 0), finding('sunk', '1_1', 1), finding('floating', '2_2', 3)]
+        after = [finding('sunk', '1_1', 1), finding('sunk', '1_2', 4), finding('floating', '2_2', 3)]
+        gate = audit.membership(before, after)
+        self.assertEqual([f['parts'] for f in gate['sunk']['new']], [[['1_2', 4]]])
+        self.assertEqual((gate['sunk']['resolved'], gate['sunk']['persistent']), (1, 1))
+        self.assertEqual((gate['floating']['new'], gate['floating']['persistent']), ([], 1))
+        self.assertEqual(gate['on-road'], dict(new=[], resolved=0, persistent=0))
+
 
 if __name__ == '__main__':
     unittest.main()

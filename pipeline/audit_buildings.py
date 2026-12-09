@@ -9,7 +9,9 @@ on a carriageway / sidewalk.
 
 Writes DIR (default `audit-buildings`): `buildings.jsonl` (one line per building, sorted), `report.json` (counts per
 sub-category, thresholds, findings sorted by severity) and `report.md`. With `--baseline` the exit code is 1 when any
-sub-category has more findings than the baseline report. Same pack, same bytes.
+sub-category has more findings than the baseline report, or when any building (matched by its tile and part indices)
+enters a sub-category it was not in before, so a fix elsewhere cannot hide a new defect; `gate.json` lists the new,
+resolved and persistent members per sub-category. Same pack, same bytes.
 
 What is measured, per building (parts of one building split across tiles are merged: same seed, base, roof, kind and
 floors in neighbouring tiles):
@@ -250,7 +252,7 @@ def _measure(args):
         mask = raster(rings)
         area = int(mask.sum())
         inner = s.ground[mask] - b if area else np.zeros(0)
-        # frontage ring 0.5-3 m outside, on the padded street top
+        # frontage ring 1-3 m outside (frontNear..frontFar pixels), on the padded street top
         pm = np.zeros_like(big, dtype=bool)
         pm[PAD:PAD + SIZE, PAD:PAD + SIZE] = mask
         if area:
@@ -387,7 +389,7 @@ def main():
                            frozen=any(frozen[tile] for tile, _ in r['parts']))
             finding['view'] = view_link(finding, build)
             findings.append(finding)
-    report = dict(auditVersion=2, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
+    report = dict(auditVersion=3, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -417,7 +419,30 @@ def main():
         worse = {s: (old.get(s, 0), report['counts'][s]) for s in SUBS if report['counts'][s] > old.get(s, 0)}
         for s, (before, after) in worse.items():
             print(f'regression {s}: {before} -> {after}')
-        sys.exit(1 if worse else 0)
+        gate = membership(baseline['findings'], findings)
+        (a.out / 'gate.json').write_text(json.dumps(gate, ensure_ascii=False, indent=1) + '\n', encoding='utf-8',
+                                         newline='')
+        for s in SUBS:
+            g = gate[s]
+            print(f'{s}: new {len(g["new"])}, resolved {g["resolved"]}, persistent {g["persistent"]}')
+            for f in g['new'][:20]:
+                print(f'  new {s}: {f["id"]} {f["tile"]} ({f["x"]}, {f["z"]}) {f["view"]}')
+        entered = any(gate[s]['new'] for s in SUBS)
+        sys.exit(1 if worse or entered else 0)
+
+
+def membership(before, after):
+    """Per sub-category: findings of buildings not in it before, and how many left it or stayed."""
+    def members(findings, sub):
+        return {tuple(tuple(part) for part in f['parts']): f for f in findings if f['sub'] == sub}
+    gate = {}
+    for s in SUBS:
+        old, new = members(before, s), members(after, s)
+        gate[s] = dict(new=[dict(id=f['id'], tile=f['tile'], parts=f['parts'], x=f['x'], z=f['z'], view=f['view'])
+                            for key, f in new.items() if key not in old],
+                       resolved=sum(1 for key in old if key not in new),
+                       persistent=sum(1 for key in old if key in new))
+    return gate
 
 
 if __name__ == '__main__':

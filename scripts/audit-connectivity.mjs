@@ -62,8 +62,8 @@ export const THRESHOLDS = {
   aSeam: 0.05, // A: ground crack across a tile border
   aStreetSeam: 0.1, // A: street step across a tile border
   groundFloor: 50, // A: ground below this height (m) is a no-data cell drawn as a pit
-  gSeam: 0.3, // G: landmark paving edge vs the world surface next to it
-  gGround: 0.6, // G: a landmark surface within this height of the world surface under it is paving laid over the world
+  lSeam: 0.3, // L: landmark paving edge vs the world surface next to it
+  lGround: 0.6, // L: a landmark surface within this height of the world surface under it is paving laid over the world
   hFloor: 0.05, // H: chase camera this far below the drawn surface over it
   platformLift: 0.3, // T: grade rise in metres
   platformDistance: 6, // T: distance to any walkable path polygon, including neighbouring tiles
@@ -366,7 +366,7 @@ for (const f of findings) {
   f.severity = Math.round(score * 100) / 100
   f.view = viewLink(f)
 }
-const CATS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'T']
+const CATS = ['A', 'B', 'C', 'D', 'E', 'F', 'H', 'L', 'T']
 // closed edges (a lit vertical face stands from the ground to the street edge) are listed apart and not counted
 const closed = []
 for (let i = findings.length - 1; i >= 0; i--) if (findings[i].closed) closed.push(...findings.splice(i, 1))
@@ -399,7 +399,7 @@ shoreline.ratio = shoreline.length ? shoreline.staircaseLength / shoreline.lengt
 shoreline.length = Math.round(shoreline.length * 100) / 100
 shoreline.staircaseLength = Math.round(shoreline.staircaseLength * 100) / 100
 const report = {
-  auditVersion: 2,
+  auditVersion: 3,
   world: worldDir.split('/').slice(-2).join('/'),
   bakedFixes: manifest.bakedFixes ?? [],
   tiles: chunks.length,
@@ -459,13 +459,14 @@ if (baselinePath) {
       console.error(`[baseline] sub ${sub}: ${oldSubs[sub] ?? 0} → ${count}  ✗ more than baseline`)
       exit = Math.max(exit, 1)
     }
-  for (const metric of ['staircaseLength', 'ratio'])
-    if (shoreline[metric] > baseline.shoreline[metric] + 1e-9) {
-      console.error(
-        `[baseline] shoreline ${metric}: ${baseline.shoreline[metric]} → ${shoreline[metric]}  ✗ more than baseline`,
-      )
-      exit = Math.max(exit, 1)
-    }
+  // the gate is the staircase length itself; the ratio moves whenever the shoreline denominator does (a bank fix that
+  // shortens the shoreline by a few metres raises it without adding any staircase), so it is printed, not gated
+  const stairs = shoreline.staircaseLength > baseline.shoreline.staircaseLength + 0.005
+  console.error(
+    `[baseline] shoreline staircase: ${baseline.shoreline.staircaseLength} m → ${shoreline.staircaseLength} m` +
+      ` (ratio ${baseline.shoreline.ratio} → ${shoreline.ratio})${stairs ? '  ✗ more than baseline' : ''}`,
+  )
+  if (stairs) exit = Math.max(exit, 1)
   console.error(`[baseline] closed: ${baseline.closedCount ?? 0} → ${closed.length}`)
 }
 process.exit(exit)
