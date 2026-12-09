@@ -116,7 +116,7 @@ export function showHotbar(on: boolean) {
 
 // IDOK-542: every slot's picture is a 刻线小像 drawn in CSS (hotbar.css .hotbar-slot::before, ico-*.svg masks picked by
 // data-slot / data-act): 空手 ico-hand、相机 ico-camera、香烟 ico-smoke、鱼竿 ico-rod、遥控器 ico-remote.
-// 香烟不在物品栏买：只在十字街南方大厦楼下的烟铺（game/shops.ts shop_shizijie_smoke）走进去买，见 docs/smoking.md。
+// 香烟不在物品栏买：只在桂香烟酒（十字街总店 + 全城分店，game/shops.ts kind 'smoke'）走进去买，见 docs/smoking.md。
 // No inline SVG here; the <span> name stays for the selected slot and for 「丢弃」.
 export function mountHotbar() {
   if (bar) return

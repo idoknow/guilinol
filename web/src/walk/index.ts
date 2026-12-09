@@ -20,6 +20,7 @@ import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
+import {createBranchSigns} from '../play/branch-signs'
 import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
@@ -312,7 +313,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get FISH_NEAR(){return FISH_NEAR};
     get fishMarks(){return fishMarks};
     get steles(){return steles};
-    get spotSigns(){return spotSigns};
+    get spotSigns(){return spotSigns};get branchSigns(){return branchSigns};
     get smokeStorefront(){return smokeStorefront};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
@@ -732,6 +733,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const fishMarks=fishingOn?fishingMarks(scene):undefined
   const steles=fishingOn?createSteles(scene,sim.syncObstacleVolume):undefined
   const spotSigns=createSpotSigns(scene,sim.syncObstacleVolume)
+  // 全城分店门口的立式灯箱（game/shop-branches.ts）；supportAt 在后面才建好，只在 tick 里调用。
+  const branchSigns=createBranchSigns(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y)
   // 十字街「桂香烟酒」：香烟只在这里买（docs/smoking.md）。
   const smokeStorefront=smokeEnabled()?createSmokeStorefront(scene,sim.syncObstacleVolume):undefined
   fishingHooks.installFishingSlot(ctx)

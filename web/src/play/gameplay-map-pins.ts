@@ -147,6 +147,8 @@ export interface GameplayCategory {
   mapLayer: GameplayMapLayer
   /** 能赚钱 / 能消费，兴趣点列表上标小图标；不标 = 与钱包无关 */
   money?: readonly GameplayMoney[]
+  /** 连锁 / 同类多处（分店、钓点）：兴趣点列表合成一行、左右切换，这里是那一行的标题 */
+  carousel?: string
   /** 玩法代码所在目录或文件（相对仓库根） */ modulePath: string
   /** 浮卡元数据里的一句状态，2–4 字 */ actionHint: string
   /** 搜索关键字 */ keywords: string
@@ -191,9 +193,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 1,
     placement: 'fixed',
     money: ['spend'], // game/shops 购车 executePurchase
+    carousel: '漓行电驴行',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买车试驾',
-    keywords: '电驴 电动车 车行 买车 试驾 充电',
+    keywords: '电驴 电动车 车行 买车 试驾 充电 分店',
   }),
   cat({
     id: 'clothing_shop',
@@ -204,9 +207,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 1,
     placement: 'fixed',
     money: ['spend'], // game/shops 买衣服 executePurchase
+    carousel: '漓尚服饰',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '换装',
-    keywords: '服饰 服装 买衣服 换装 衣橱',
+    keywords: '服饰 服装 买衣服 换装 衣橱 分店',
   }),
   cat({
     id: 'smoke_shop',
@@ -217,9 +221,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 1,
     placement: 'fixed',
     money: ['spend'], // game/shops 买烟 executePurchase
+    carousel: '桂香烟酒',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买烟',
-    keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街',
+    keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街 分店',
   }),
   cat({
     id: 'hospital',
@@ -315,6 +320,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     tier: 2,
     placement: 'fixed',
     money: ['earn', 'spend'], // 卖鱼 fishing:sale；买鱼饵 fishing/inventory buy
+    carousel: '钓点',
     modulePath: 'web/src/fishing',
     actionHint: '钓鱼',
     keywords: '钓鱼 钓点 渔 鱼竿 垂钓',
@@ -624,7 +630,8 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         id: shop.shopId,
         name: shop.mapMarker.label,
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
-        sub: shop.displayName,
+        // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
+        sub: shop.landmarkId.startsWith('branch:') ? `${shop.landmarkId.slice(7)} · 分店` : shop.displayName,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
         shopId: shop.shopId,
@@ -839,6 +846,41 @@ export const mapLabelOf = (p: {name: string; shortName: string}) => (p.name.leng
 
 export const moneyOf = (p: {category: GameplayCategoryId}): readonly GameplayMoney[] =>
   GAMEPLAY_CATEGORY_BY_ID[p.category].money ?? []
+
+/** 合成一行时，当前这一处在行里显示的名字：分店写「凤北路店」，钓点写水域名。 */
+export function carouselLabelOf(p: Pick<GameplayPin, 'name' | 'sub' | 'shopId' | 'fishId'>): string {
+  if (p.shopId) return p.name.split('·')[1] ?? p.sub.split(' · ')[1] ?? p.name
+  if (p.fishId) return p.name.replace(/ 钓点$/, '')
+  return p.name
+}
+
+/**
+ * 兴趣点列表的行：同一 `carousel` 类别的点位合成一行（按离玩家由近到远排，默认显示最近的一处），其余一处一行。
+ * 只有一处的连锁类别也是普通行。
+ */
+export function poiListRows<P extends {category: GameplayCategoryId; x: number; z: number}>(
+  items: readonly P[],
+  here: {x: number; z: number},
+): {category: GameplayCategoryId; items: P[]}[] {
+  const rows: {category: GameplayCategoryId; items: P[]}[] = []
+  const byCat = new Map<GameplayCategoryId, {category: GameplayCategoryId; items: P[]}>()
+  for (const item of items) {
+    if (!GAMEPLAY_CATEGORY_BY_ID[item.category].carousel) {
+      rows.push({category: item.category, items: [item]})
+      continue
+    }
+    let row = byCat.get(item.category)
+    if (!row) {
+      row = {category: item.category, items: []}
+      byCat.set(item.category, row)
+      rows.push(row)
+    }
+    row.items.push(item)
+  }
+  const d = (p: P) => Math.hypot(p.x - here.x, p.z - here.z)
+  for (const row of byCat.values()) row.items.sort((a, b) => d(a) - d(b))
+  return rows
+}
 
 export const mapLayerOf = (p: {category: GameplayCategoryId}): GameplayMapLayer =>
   GAMEPLAY_CATEGORY_BY_ID[p.category].mapLayer

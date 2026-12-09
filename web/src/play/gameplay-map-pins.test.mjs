@@ -12,12 +12,14 @@ import {
   GAMEPLAY_PIN_BY_ID,
   REGISTERED_GAMEPLAY_MODULES,
   buildGameplayFixedPins,
+  carouselLabelOf,
   clusterGameplayPins,
   formatDistance,
   landmarksReplacedByPins,
   mapLayerOf,
   mapPoiPins,
   moneyOf,
+  poiListRows,
   searchAnywhere,
   searchGameplay,
   separateCoincidentPins,
@@ -474,4 +476,32 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   }
   assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('mifen')), [])
   assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('hospital')), [])
+})
+
+test('兴趣点列表：分店和钓点合成一行（近的在前），其余一处一行', () => {
+  const carousels = GAMEPLAY_CATEGORIES.filter(c => c.carousel).map(c => c.id)
+  assert.deepEqual(carousels, ['ebike_shop', 'clothing_shop', 'smoke_shop', 'fishing'])
+  const here = {x: -880, z: -170}
+  const pins = mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => true, unlocked: () => true})
+  const rows = poiListRows(pins, here)
+  for (const id of carousels) {
+    const matching = rows.filter(r => r.category === id)
+    assert.equal(matching.length, 1, id)
+    const items = matching[0].items
+    assert.equal(items.length, pins.filter(p => p.category === id).length, id)
+    const d = items.map(p => Math.hypot(p.x - here.x, p.z - here.z))
+    assert.deepEqual(
+      d,
+      [...d].sort((a, b) => a - b),
+      id,
+    )
+  }
+  for (const id of ['ebike_shop', 'clothing_shop', 'smoke_shop'])
+    assert.equal(pins.filter(p => p.category === id).length, 6, id)
+  assert.ok(pins.filter(p => p.category === 'fishing').length >= 17)
+  for (const r of rows) if (!GAMEPLAY_CATEGORY_BY_ID[r.category].carousel) assert.equal(r.items.length, 1)
+  // 行内名字：分店写「街道店」，钓点写水域名
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('shop_fengbei_apparel')), '凤北路店')
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('shop_shizijie_smoke')), '十字街店')
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('fish-yanhu')), '燕湖')
 })

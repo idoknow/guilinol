@@ -4,13 +4,15 @@
  * Declarative registry for Guilin commercial venues (IDOK-121 / IDOK-122 / IDOK-126 / IDOK-127):
  *  - `shop_nikoniko_apparel`: 漓尚服饰 · 微笑堂店 (Weixiaotang Plaza east/NE apron, clear of canopies & camphor trees)
  *  - `shop_shizijie_ebike`: 漓行电驴行 · 十字街总店 (Shizijie NE_ANNEX Jiefang East apron, clear of camphor trees at (88,6.5)/(108,11.2))
- *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner, the only place to buy cigarettes; docs/smoking.md)
+ *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner; docs/smoking.md)
+ *  - 15 city branches (5 per brand) from `shop-branches.ts`, registered after the three flagships.
  *
  * Enforces `quietCheck: true` on both registration and runtime proximity queries.
  * Stage 2B/2C can fine-tune coordinates via `updateShopTrigger()` without touching interaction or transaction logic.
  */
 
 import {isPointInQuietZone} from './quiet-zones'
+import {BRANCH_SHOPS} from './shop-branches'
 
 export type ShopKind = 'clothing' | 'ebike' | 'smoke'
 
@@ -235,7 +237,7 @@ export function registerShop(def: ShopTriggerDef): ShopTriggerDef {
   return frozen
 }
 
-for (const shop of DEFAULT_SHOPS) registerShop(shop)
+for (const shop of [...DEFAULT_SHOPS, ...BRANCH_SHOPS]) registerShop(shop)
 
 export function getShop(shopId: string): ShopTriggerDef | undefined {
   return registry.get(shopId)
@@ -245,7 +247,7 @@ export function listShops(): readonly ShopTriggerDef[] {
   return [...registry.values()]
 }
 
-/** The one cigarette shop (香烟只在这里买，docs/smoking.md). */
+/** The flagship cigarette shop at 十字街 (its storefront is dressed at runtime; 分店 only get a sign, docs/smoking.md). */
 export const SMOKE_SHOP_ID = 'shop_shizijie_smoke'
 
 /** Shops whose door works in every play mode (tour included), not only on the solo / multiplayer layer. */
