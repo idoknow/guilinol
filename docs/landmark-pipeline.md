@@ -55,11 +55,12 @@ npm run test:fixes                                             # check + 格式�
 
 `zzz-ground-nodata`（IDOK-1214）回填冻结归档残留的 DEM 无数据格点，当前判定低于 50 m，以周围有效样点做调和插值。此步骤已烘入 `world-1b571597c4e0`，从锚点重放时也需执行。
 
-地基修复（[地基修复方案](foundation-repair.md) P2、P4）在这些步骤上另有四处：
+地基修复（[地基修复方案](foundation-repair.md) P2、P3、P4）在这些步骤上另有五处：
 - `yy-street-seams`（`pipeline/street_seams.py`）排在 `z-road-terrain-grade` 之前，给旧归档里有路却没有道路控制网格（街道第 5 段）的块补一张，块边上与邻块同高同坡，消除块缝路面台阶；
 - `z-road-terrain-grade` 把有道路控制网格、没有铁路路堑的干地块改成 4 m 地面网格（manifest 块条目 `mesh: 4`，见[分块格式](chunk-format.md)），抬地只到路边约 5 m；随后把下沉路段（街道第 11 段）下面盖住路面的地面压到路面下 5 cm；
 - `zzz-regrade`（`pipeline/regrade.py`）给已按旧 8 m 规则抬过地的包（发布用的锚点包含 `z-road-terrain-grade`、`z-water-banks`）补上新规则：找出有 `grade`、没有 `mesh` 的干地路块，按 `.grade` 记录的抬高量减回原地面，再按当前规则重新抬地、压地和重抬岸坡；从头重放的包没有这类块，本步骤不改任何东西；
-- `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端。
+- `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端；
+- `zzz-water-quays`（`pipeline/water_quays.py`）在临街高岸（岸顶比水面高 ≥ 1.5 m、距路面 15 m 内）立石砌护岸，写碰撞 JSON 第 11 项，墙前河床加深（格式见[分块格式](chunk-format.md)）。它排在所有改地面、改街道、改桥面的步骤之后、建筑落座之前；`zz-edge-structures` 重算第 10 项时保留第 11 项。
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；

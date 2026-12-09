@@ -328,6 +328,7 @@ class Grade:
                 self.tiles[(entry['x'], entry['z'])] = Tile(self.world, entry)
         self.raw = {key: tile.drawn.astype(np.int32) for key, tile in self.tiles.items()}
         self.restored = {}
+        self.restoring = restore
         if restore:
             for key, tile in self.tiles.items():
                 self.restore(key, tile)
@@ -769,7 +770,14 @@ class Grade:
             stats['trees'] += self._move_trees(tile, gidx, gw)
             stats['grass'] += self._move_grass(tile, gidx, gw)
             if (lift > 0).any() or key in self.restored:
-                graded[tile.entry['file']] = self._write_grade(tile, np.clip(lift, 0, 255))
+                record = np.clip(lift, 0, 255)
+                if self.restoring and key not in self.restored and tile.entry.get('grade'):
+                    # re-grading a pack graded before (regrade.py): this tile kept its old lift, add the new one to it
+                    path = self.world / tile.entry['grade']
+                    if path.exists():
+                        old_lift = np.frombuffer(gzip.decompress(path.read_bytes()), np.uint8).reshape(CELLS, CELLS)
+                        record = np.clip(old_lift.astype(np.int32) + record, 0, 255)
+                graded[tile.entry['file']] = self._write_grade(tile, record)
         self._write_overview()
         self._patch_manifest(before, graded)
         stats['refined'] = len(self.refined)

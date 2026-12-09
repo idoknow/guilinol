@@ -349,7 +349,9 @@ def run(world, p, names=None):
         if new == old:
             continue
         collision = list(collision)
-        if new is None:
+        if new is None and len(collision) > STRUCTURES + 1:
+            collision[STRUCTURES] = None  # zzz-water-quays' element 11 follows: keep it
+        elif new is None:
             del collision[STRUCTURES:]
             while len(collision) > 8 and collision[-1] is None:
                 collision.pop()

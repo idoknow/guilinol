@@ -2,7 +2,7 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/water_quays.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/look/bridge.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/banks.mjs`
 > 最后核对：2026-12-09
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
@@ -442,6 +442,25 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P3 水系（解决"水比路矮很多、截面丑"）
 
+**现状（已做 P3-3 的城市堤岸部分）**：
+- 开发包剖面实测：漓江（水位约 144 m）岸边路面高出水面中位数 6.9 m，与真实堤岸相当；城中湖面（147–151 m）高出 5–6 m，偏大但没有可靠的水位数据，P3-1 未做。
+- "截面丑"的主因是岸本身：路面到河床之间只有一两块 4 m 地面三角形的碎石陡坡，岸线沿网格锯齿，没有岸墙和护栏；窄河道（1–2 个格点宽）是 7 m 深的 V 形沟。
+- `zzz-water-quays`（`pipeline/water_quays.py`，碰撞第 11 项）在临街高岸立石砌护岸：
+  - 范围：岸顶比水面高 ≥ 1.5 m、距画出的路面 15 m 内。
+  - 墙体：厚 0.6 m，从水面下 1.5 m 到岸顶以上 0.9 m。
+  - 走线：沿网格对角线的锯齿岸取外角拉直，凹口铺平台；路面画到岸外时，墙外移到路边。
+  - 桥下：墙顶压到桥面下 0.3 m，放不下的不建。
+  - 河床：墙前加深，使岸顶三角形露出水面的部分 ≤ 0.5 m。
+  - 开发包：约 19.9 km 墙、17,660 个三角形、111 块。
+- 审计同步：D 的竖墙只算水面以上部分，有结构竖面覆盖的岸段记 `closed-by-structure`；T 不再把湿格点（`z-water-banks` 垫缓的坡脚）算作平台。
+- **仍需执行者**：
+  - 浏览器截图核对护岸观感和石材颜色（本分支无法运行游戏）；
+  - 下水台阶（P3-3 第 1 型的"每 150–250 m 一处台阶"）；
+  - 公园自然岸与低岸（第 2、3 型）；
+  - 窄河道 V 形沟；
+  - P3-1 水位、P3-2 河床；
+  - 剩余 D 见第 1 节进度。
+
 **P3-1 水位核对**
 - 新数据 `pipeline/data/water-levels.json`：按水体（漓江、桃花江、小东江、榕湖、杉湖、桂湖、木龙湖等，按 OSM id）给出常水位与依据（实拍、DEM、OSM `ele`）。只在 DEM 中位数明显不合理的水体上改（例：城中湖泊岸顶到水面超过 2.5 m）。
 - 改水位要同时改段 4 并重算岸线；不在开发包范围的水体在全城包上核。
@@ -484,7 +503,7 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-settle-deck-ends` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
@@ -515,7 +534,7 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 | 9 | 竖墙换坡/挡墙 | P2-3 | 4 | `pipeline/edge_structures.py`、`fixes/zz-edge-structures.json`、`web/src/look/` | 否 |
 | 10 | 小路贴地 | P2-4 | 4 | `pipeline/`（新段 29）、`web/src/street-worker.ts`、`road_terrain_grade.py` | +1 |
 | 11 | 水位与河床 | P3-1/P3-2 | 3 | `pipeline/water_banks.py`、`pipeline/data/water-levels.json` | 否 |
-| 12 | 护岸分型与几何 | P3-3 | 11 | `pipeline/water_banks.py`、`web/src/world.ts`、`web/src/look/` | +1 |
+| 12 | 护岸分型与几何 | P3-3 | 11 | `pipeline/water_quays.py`、`fixes/zzz-water-quays.json`、`web/src/world.ts`、`web/src/look/bridge.ts`（城市堤岸**已实现**，随 11 发） | +1 |
 | 13 | 桥头与引道 | P4 | 4、9 | `pipeline/deck_end_refit.py`、`edge_structures.py`（二次落地 `zzz-settle-deck-ends` **已实现**） | 否 |
 | 14 | 碰撞对齐与步行路线 | P5 | 7–13 | `web/src/walk/`、`scripts/verify-street-crossing.mjs` | 否 |
 | 15 | 门禁与文档收尾 | P6 | 全部 | `package.json`、`docs/` | 否 |

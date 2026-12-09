@@ -1,0 +1,424 @@
+"""Stone quay walls along high urban banks (docs/foundation-repair.md P3-3).
+
+Fix step for pipeline/fixes/zzz-water-quays.json, run after every step that moves the ground, the streets or the
+bridge decks, and before the building steps (zzzz-*):
+
+    uv run --locked python pipeline/fixes.py apply WORLD_DIR --only zzz-water-quays
+
+Why: the bank between a street and a river or lake is drawn by the 4 m ground mesh. Where the street stands 2-10 m
+above the water (D `high-bank`, 740 findings on the dev pack, half of them registered embankments) the bank is one
+or two 4 m triangles of rock dropping from the street to the river bed: a ragged scree slope with no edge, nothing
+between the pavement and the drop, the water's edge zig-zagging over the grid. A city embankment is a vertical stone
+quay with a parapet.
+
+Rule:
+
+- A crest sample is a dry sample of a wet tile that stands at least `minHeight` m above the water of a wet sample
+  next to it, within `streetReach` m of a street drawn at grade (road_terrain_grade's plateau, any tile) and not
+  within `deckReach` m of a bridge deck (bridge landings are zz-deck-end-refit's).
+- Every triangle of the tile's mesh with two crest samples and one wet sample gives a wall edge between the two
+  crest samples, facing the wet one. Wall edges chain into polylines through shared samples; runs shorter than
+  `minRun` m are dropped.
+- The wall stands on the crest line: a `thickness` m thick stone wall from `foot` m under the water up to `parapet`
+  m above the crest, with a top cap and the inner face down to `bury` m under the crest. Its outer corners are
+  mitred so a bent run stays closed.
+- The ground between the crest and the wet sample is one triangle: whatever of it stands above the water in front
+  of the wall would read as a rock ramp leaning on the quay. The wet samples next to a wall sample are lowered
+  until that part is no wider than `sliver` m (under the wall's own thickness), at most `maxDepth` m under the
+  water: deep water at the quay foot. Only wet samples move, only down; the water grid is unchanged.
+- The triangles go into collision element 11 (chunk-local cm, 9 integers per triangle, y absolute cm), separate
+  from zz-edge-structures' element 10, which world step 0005 recomputes. The client draws them in stone and gives
+  them the same collider as element 10 (web/src/world.ts, web/src/look/bridge.ts, web/src/walk/physics.ts).
+
+Idempotent: the crest test only reads dry samples and the water grid; lowered wet samples never rise again, and the
+same walls come out of the same ground (a second run changes no byte).
+"""
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from scipy.ndimage import distance_transform_edt, minimum_filter
+
+import tile_json
+from road_terrain_grade import CELLS, DRY, GRID, SIZE
+from water_banks import Banks
+
+QUAYS = 11  # collision element with the quay triangles (cm)
+DEFAULTS = {
+    'fineMesh': False,    # never re-mesh a dry tile here (z-road-terrain-grade did)
+    'minHeight': 1.5,     # m crest above the water that gets a quay
+    'streetReach': 15.0,  # m from a street at grade
+    'deckClearance': 0.3, # m the wall top stays under a bridge deck within 2 m
+    'minRun': 8.0,        # m shortest wall run kept
+    'parapet': 0.9,       # m the wall stands above the crest
+    'thickness': 0.6,     # m wall thickness, outward of the crest line
+    'foot': 1.5,          # m the outer face reaches under the water
+    'bury': 0.4,          # m the inner face reaches under the crest
+    'sliver': 0.5,        # m of ground left above the water in front of the crest line
+    'maxShift': 2.5,      # m the wall may stand out of the crest line, under a street drawn over the bank
+    'maxSpan': 40.0,      # m longest straight wall between two crest samples
+    'maxNotch': 3.0,      # m deepest notch of the crest staircase behind a straight wall
+    'maxDepth': 20.0,     # m deepest bed at the quay foot
+}
+
+# the tile mesh at the 4 m step (world.ts detail): per cell a=(r,c) b=(r,c+1) c=(r+1,c) d=(r+1,c+1), (a,b,c) (d,c,b)
+_TRIANGLES = (((0, 0), (0, 1), (1, 0)), ((1, 1), (1, 0), (0, 1)))
+
+
+class Quays(Banks):
+    def __init__(self, world, params=None, only=None):
+        super().__init__(world, {**DEFAULTS, **(params or {})}, only)
+        self.ceiling = {}  # global sample -> highest wall top under a bridge deck (m)
+
+    def _crest_tests(self, tile):
+        """Per sample of a wet tile: within streetReach of a drawn street, with room for the wall under any bridge
+        deck within 2 m (the lowest deck less `deckClearance` caps the wall top, self.ceiling)."""
+        pad = math.ceil(self.p['streetReach']) + 2
+        big, _ = self.neighbourhood_mask(tile, 'mask', pad=pad)
+        rows, cols = np.mgrid[0:CELLS, 0:CELLS]
+        sr = np.clip(rows * GRID + pad, 0, big.shape[0] - 1)
+        sc = np.clip(cols * GRID + pad, 0, big.shape[1] - 1)
+        near = (distance_transform_edt(~big)[sr, sc] <= self.p['streetReach']) if big.any() else np.zeros((CELLS, CELLS), bool)
+        decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=2, fill=1e9)
+        clear = np.ones((CELLS, CELLS), bool)
+        if (decks < 1e8).any():
+            floor = minimum_filter(decks, size=5)[2:SIZE + 3:GRID, 2:SIZE + 3:GRID] - self.p['deckClearance']
+            crest = self.g[self.window(tile)] / 10
+            clear = floor >= crest + 0.3
+            for idx, cap in zip(self.flat(tile)[(floor < 1e8).reshape(-1)], floor[floor < 1e8]):
+                self.ceiling[int(idx)] = min(self.ceiling.get(int(idx), 1e9), float(cap))
+        return near & clear
+
+    def find(self):
+        """Wall edges {(u, v): (w, level dm, shift m)} keyed by global sample ids, u < v; w is the wet sample faced
+        and shift how far out of the crest line the wall stands to clear a street drawn out over the bank."""
+        self.mark_plateau()
+        minimum = round(self.p['minHeight'] * 10)
+        edges = {}
+        for tile in self.tiles.values():
+            if not tile.wet.any():
+                continue
+            ok = self._crest_tests(tile)
+            if not ok.any():
+                continue
+            flat = self.flat(tile).reshape(CELLS, CELLS)
+            g = self.g.reshape(-1)
+            for r in range(CELLS - 1):
+                for c in range(CELLS - 1):
+                    for tri in _TRIANGLES:
+                        pts = [(r + a, c + b) for a, b in tri]
+                        wet = [tile.wet[p] for p in pts]
+                        if sum(wet) != 1:
+                            continue
+                        w = pts[wet.index(True)]
+                        u, v = (p for p in pts if p != w)
+                        level = int(tile.water[w])
+                        if not (ok[u] and ok[v]):
+                            continue
+                        if g[flat[u]] - level < minimum or g[flat[v]] - level < minimum:
+                            continue
+                        a, b = sorted((int(flat[u]), int(flat[v])))
+                        shift = self._shift(a, b, int(flat[w]))
+                        if shift is None:
+                            continue
+                        edges[(a, b)] = (int(flat[w]), level, shift)
+        return edges
+
+    def _street(self, x, z):
+        """Any street path drawn over the world point (1 m rasters of every tile)."""
+        tile = self.tiles.get((math.floor(x / SIZE) * SIZE, math.floor(z / SIZE) * SIZE))
+        if tile is None:
+            return False
+        col, row = min(int(x - tile.x), SIZE - 1), min(int(z - tile.z), SIZE - 1)
+        return any(m is not None and m[row, col] for m in (tile.mask, tile.fixed))
+
+    def _shift(self, a, b, w):
+        """How far out of the crest line (m, toward w) the wall between samples a and b must stand to clear the
+        streets: a street drawn out over the bank keeps its edge and the quay stands under it, with a slab between
+        (`maxShift`); None where even that would stand on a street, or leave too little of the bank triangle."""
+        pa, pb, pw = self.xz(a), self.xz(b), self.xz(w)
+        d = pb - pa
+        n = np.array([d[1], -d[0]]) / np.hypot(*d)
+        if np.dot(pw - pa, n) < 0:
+            n = -n
+        room = float(np.dot(pw - pa, n)) - self.p['thickness'] - 0.5
+        ts = np.linspace(0, 1, max(2, round(np.hypot(*d) / 0.5) + 1))
+        for shift in np.arange(0, min(self.p['maxShift'], room) + 1e-9, 0.25):
+            offsets = (shift + 0.2, shift + 0.5 * self.p['thickness'] + 0.1, shift + self.p['thickness'] + 0.2)
+            if not any(self._street(*(pa + d * t + n * o)) for t in ts for o in offsets):
+                return float(shift)
+        return None
+
+    def chains(self, edges):
+        """Polylines of global sample ids through the wall edges (open runs and closed loops)."""
+        links = defaultdict(list)
+        for a, b in edges:
+            links[a].append(b)
+            links[b].append(a)
+        seen, runs = set(), []
+
+        def walk(start, nxt):
+            run = [start, nxt]
+            seen.add(tuple(sorted((start, nxt))))
+            while True:
+                here = run[-1]
+                options = [n for n in links[here] if tuple(sorted((here, n))) not in seen]
+                if len(links[here]) != 2 or not options:
+                    return run
+                seen.add(tuple(sorted((here, options[0]))))
+                run.append(options[0])
+
+        # open runs start at a sample that is not a plain chain link, loops anywhere
+        for node in sorted(links):
+            if len(links[node]) != 2:
+                for n in sorted(links[node]):
+                    if tuple(sorted((node, n))) not in seen:
+                        runs.append(walk(node, n))
+        for node in sorted(links):
+            for n in sorted(links[node]):
+                if tuple(sorted((node, n))) not in seen:
+                    runs.append(walk(node, n))
+        return runs
+
+    def xz(self, idx):
+        r, c = divmod(int(idx), self.cols)
+        return np.array([c * GRID + self.left, r * GRID + self.top], np.float64)
+
+    def _straighten(self, pts, normals):
+        """Indices of the run samples the wall runs straight between: from each kept sample the farthest one such that
+        every sample skipped lies on the land side of the line (at most `maxNotch` m behind it) and the line turns no
+        more than ~45 degrees from the skipped edges. A shore running across the mesh diagonal is a 4 m staircase of
+        crest samples; the wall takes its outer corners and the notches behind it get a slab."""
+        p = self.p
+        keep, i, last = [0], 0, len(pts) - 1
+        while i < last:
+            best = i + 1
+            for j in range(i + 2, last + 1):
+                d = pts[j] - pts[i]
+                if np.hypot(*d) > p['maxSpan']:
+                    break
+                n = np.array([d[1], -d[0]]) / np.hypot(*d)
+                mean = sum(normals[i:j])
+                if np.dot(n, mean) < 0:
+                    n = -n
+                if np.dot(n, mean / (np.hypot(*mean) or 1)) < 0.7:
+                    break
+                behind = [float(np.dot(pts[k] - pts[i], n)) for k in range(i + 1, j)]
+                if max(behind) > 0.05 or min(behind) < -p['maxNotch']:
+                    break
+                best = j
+            keep.append(best)
+            i = best
+        return keep
+
+    def walls(self, edges, runs):
+        """World-space wall triangles (n, 3, 3) and the trench targets {wet sample: bed dm}."""
+        p = self.p
+        g = self.g.reshape(-1)
+        tris, trench, kept, heights, reach = [], {}, 0, {}, {}
+
+        def quad(a, b, c, d):
+            tris.extend([(a, b, c), (a, c, d)])
+
+        def v(q, y):
+            return (q[0], y, q[1])
+
+        for run in runs:
+            pts = [self.xz(i) for i in run]
+            closed = run[0] == run[-1]
+            length = sum(np.hypot(*(pts[i + 1] - pts[i])) for i in range(len(pts) - 1))
+            if length < p['minRun']:
+                continue
+            kept += length
+            # outward (water side) unit normal, water level and street shift of each crest edge
+            normals, levels, shifts = [], [], []
+            for a, b in zip(run, run[1:]):
+                w, level, shift = edges[tuple(sorted((a, b)))]
+                d = self.xz(b) - self.xz(a)
+                n = np.array([d[1], -d[0]]) / np.hypot(*d)
+                if np.dot(self.xz(w) - self.xz(a), n) < 0:
+                    n = -n
+                normals.append(n)
+                levels.append(level / 10)
+                shifts.append(shift)
+            crest = [g[i] / 10 for i in run]
+            keep = self._straighten(pts, normals)
+            spans = list(zip(keep, keep[1:]))
+            # each span: the straight line's outward normal, its water, shift, and the top it must clear
+            span_n, span_water, span_shift, span_top = [], [], [], []
+            for i, j in spans:
+                d = pts[j] - pts[i]
+                n = np.array([d[1], -d[0]]) / np.hypot(*d)
+                if np.dot(n, sum(normals[i:j])) < 0:
+                    n = -n
+                span_n.append(n)
+                span_water.append(min(levels[i:j]))
+                span_shift.append(max(shifts[i:j]))
+                span_top.append(max(crest[i:j + 1]) + p['parapet'])
+            m = len(keep)
+            adjacent = lambda values, k, pick: pick(values[s] for s in (k - 1, k) if 0 <= s < len(values))
+            loop = closed and m > 2
+            mitres, water, shift, top, low = [], [], [], [], []
+            for k in range(m):
+                adj = [span_n[s] for s in (k - 1, k) if 0 <= s < len(spans)]
+                around = [s for s in (k - 1, k) if 0 <= s < len(spans)]
+                if loop and k in (0, m - 1):
+                    adj, around = [span_n[-1], span_n[0]], [len(spans) - 1, 0]
+                mean = sum(adj)
+                mean = mean / (np.hypot(*mean) or 1)
+                mitres.append(mean / max(min(float(np.dot(mean, n)) for n in adj), 0.35))
+                water.append(min(span_water[s] for s in around))
+                shift.append(max(span_shift[s] for s in around))
+                cap = self.ceiling.get(run[keep[k]], 1e9)
+                top.append(min(max(span_top[s] for s in around), cap))
+                low.append(water[-1] - p['foot'])
+            inside = [pts[keep[k]] + mitres[k] * shift[k] for k in range(m)]
+            outside = [pts[keep[k]] + mitres[k] * (shift[k] + p['thickness']) for k in range(m)]
+            for s_, (i, j) in enumerate(spans):
+                a, b = s_, s_ + 1
+                # slab from the crest samples out to the wall's inner face, wherever they lie apart
+                foot = []
+                for k in range(i, j + 1):
+                    t = (k - i) / (j - i)
+                    line = inside[a] + (inside[b] - inside[a]) * t
+                    gap = float(np.dot(line - pts[k], span_n[s_]))
+                    foot.append((line, gap))
+                    reach[run[k]] = max(reach.get(run[k], 0.0), gap)
+                    heights[run[k]] = max(heights.get(run[k], 0.0), crest[k] - span_water[s_])
+                free = any(gap > 0.05 for _, gap in foot)
+                for k in range(i, j):
+                    if foot[k - i][1] > 0.05 or foot[k + 1 - i][1] > 0.05:
+                        y0, y1 = crest[k] - 0.05, crest[k + 1] - 0.05
+                        quad(v(pts[k], y0), v(foot[k - i][0], y0), v(foot[k + 1 - i][0], y1), v(pts[k + 1], y1))
+                inner = [low[a], low[b]] if free else [crest[i] - p['bury'], crest[j] - p['bury']]
+                I0, I1, O0, O1 = inside[a], inside[b], outside[a], outside[b]
+                quad(v(O0, low[a]), v(O1, low[b]), v(O1, top[b]), v(O0, top[a]))        # outer face
+                quad(v(I0, top[a]), v(O0, top[a]), v(O1, top[b]), v(I1, top[b]))        # coping
+                quad(v(I1, inner[1]), v(I0, inner[0]), v(I0, top[a]), v(I1, top[b]))    # inner face
+            if not loop:
+                for k in (0, m - 1):
+                    quad(v(inside[k], low[k]), v(outside[k], low[k]), v(outside[k], top[k]), v(inside[k], top[k]))
+        # the bed in front: no more than `sliver` m of a crest triangle above the water in front of the wall. Only
+        # wet samples whose dry neighbours all carry a wall sink, so a bank without a quay keeps its slope
+        walled = set(heights)
+        for a in sorted(walled):
+            for w, distance in self._wet_neighbours(a):
+                if not all(n in walled for n in self._dry_neighbours(w)):
+                    continue
+                level = self.water_level[w] / 10
+                depth = min(max(heights[a] * (distance / (reach[a] + p['sliver']) - 1), p['foot']), p['maxDepth'])
+                target = math.floor((level - depth) * 10)
+                trench[w] = min(trench.get(w, target), target)
+        return np.asarray(tris, np.float64).reshape(-1, 3, 3), trench, kept
+
+    def _dry_neighbours(self, idx):
+        r, c = divmod(int(idx), self.cols)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                rr, cc = r + dr, c + dc
+                if (dr or dc) and 0 <= rr < self.rows and 0 <= cc < self.cols and self.water_level[rr * self.cols + cc] == DRY:
+                    yield rr * self.cols + cc
+
+    def _wet_neighbours(self, idx):
+        r, c = divmod(int(idx), self.cols)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                rr, cc = r + dr, c + dc
+                if (dr or dc) and 0 <= rr < self.rows and 0 <= cc < self.cols and self.water_level[rr * self.cols + cc] != DRY:
+                    yield rr * self.cols + cc, GRID * math.hypot(dr, dc)
+
+    def run(self):
+        self.water_level = self._globals().reshape(-1)
+        edges = self.find()
+        runs = self.chains(edges)
+        tris, trench, length = self.walls(edges, runs)
+        g = self.g.reshape(-1)
+        lowered = 0
+        for w, target in sorted(trench.items()):
+            if target < g[w]:
+                g[w] = target
+                lowered += 1
+        return tris, lowered, length
+
+
+def _by_tile(tris, manifest):
+    """Triangles per tile file (by centroid), as chunk-local cm integers."""
+    size = manifest.get('chunkSize', SIZE)
+    by_xz = {(c['x'], c['z']): c['file'] for c in manifest['chunks']}
+    out = defaultdict(list)
+    for tri in tris:
+        cx, cz = tri[:, 0].mean(), tri[:, 2].mean()
+        key = (math.floor(cx / size) * size, math.floor(cz / size) * size)
+        if key not in by_xz:
+            continue
+        local = tri - np.array([key[0], 0, key[1]])
+        out[by_xz[key]].extend(np.round(local * 100).astype(np.int64).reshape(-1).tolist())
+    return out
+
+
+def write_quays(world, manifest, per_tile):
+    changed = []
+    for entry in manifest['chunks']:
+        path = world / entry['file']
+        data, start, size, collision = tile_json.read(path)
+        old = collision[QUAYS] if len(collision) > QUAYS else None
+        new = per_tile.get(entry['file']) or None
+        if new == old:
+            continue
+        collision = list(collision)
+        if new is None:
+            del collision[QUAYS:]
+            while len(collision) > 8 and collision[-1] is None:
+                collision.pop()
+        else:
+            while len(collision) < QUAYS:
+                collision.append([] if len(collision) < 8 else None)
+            collision[QUAYS:QUAYS + 1] = [new]
+        tile_json.write(path, data, start, size, collision)
+        changed.append(entry['file'])
+    return changed
+
+
+def run(world, params=None, only=None):
+    world = Path(world)
+    quays = Quays(world, params, only)
+    tris, lowered, length = quays.run()
+    stats = quays.write()  # the lowered bed (segments 3 / 11); .grade only records lifts
+    manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+    changed = write_quays(world, manifest, _by_tile(tris, manifest))
+    if changed:
+        _patch_sizes(world, manifest, changed)
+    return {'metres': round(length), 'triangles': len(tris), 'lowered': lowered, 'tiles': len(changed),
+            'groundTiles': stats['tiles']}
+
+
+def _patch_sizes(world, manifest, files):
+    """Rewrite the byte counts of the changed tiles in manifest.json, keeping its text otherwise as it is."""
+    import re
+    sizes = {file: (world / file).stat().st_size for file in files}
+    seen = set()
+
+    def patch(match):
+        if match.group(1) not in sizes:
+            return match.group(0)
+        seen.add(match.group(1))
+        return f'"file":"{match.group(1)}","bytes":{sizes[match.group(1)]}'
+
+    text = re.sub(r'"file":"([^"]+)","bytes":(\d+)', patch, (world / 'manifest.json').read_text(encoding='utf-8'))
+    if seen != set(sizes):
+        raise ValueError(f'{sorted(set(sizes) - seen)[0]}: manifest entry not found')
+    (world / 'manifest.json').write_text(text, encoding='utf-8', newline='')
+
+
+def apply(world, fix, only=None):
+    s = run(world, fix.get('params'), only)
+    return (f"{s['metres']} m of quay wall ({s['triangles']} triangles) in {s['tiles']} tiles, "
+            f"{s['lowered']} bed samples lowered at the quay foot in {s['groundTiles']} tiles")
+
+
+if __name__ == '__main__':
+    import sys
+    from fixes import load
+    print(apply(Path(sys.argv[1]), load('zzz-water-quays'), set(sys.argv[2].split(',')) if len(sys.argv) > 2 else None))

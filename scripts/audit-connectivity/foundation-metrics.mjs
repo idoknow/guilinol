@@ -49,7 +49,7 @@ export function walkablePaths(streets) {
   return paths
 }
 
-export function platformFindings(tile, grade, surfaces, lifts, ground, thresholds) {
+export function platformFindings(tile, grade, surfaces, lifts, ground, thresholds, water = null) {
   if (!grade) return []
   if (grade.length !== 65 * 65) throw Error(`${tile.file}: invalid grade grid`)
   const paths = [],
@@ -81,6 +81,8 @@ export function platformFindings(tile, grade, surfaces, lifts, ground, threshold
     for (let col = 0; col <= 64; col++) {
       const rise = grade[row * 65 + col] / 10
       if (rise < thresholds.platformLift) continue
+      // a wet sample (segment 4) raised is a bank foot z-water-banks eased (steepen), not ground lifted beside a street
+      if (water && water[row * 65 + col] !== -32768) continue
       const x = tile.x + col * 4,
         z = tile.z + row * 4
       if (

@@ -146,6 +146,25 @@ class RegradeTest(unittest.TestCase):
             # a second run finds nothing graded on the 8 m mesh
             self.assertIn('nothing to do', regrade.apply(old, {}))
 
+    def test_regrade_adds_to_the_lift_record_of_tiles_it_keeps(self):
+        # a rail-cut tile stays on the 8 m mesh and is not restored; lift added on top of its old lift is recorded
+        # on top of the old record, so the .grade file still says how far the ground stands above the original
+        rng = np.random.default_rng(6)
+        ground = 1500 + rng.integers(-15, 15, (CELLS, CELLS))
+        ground[:, :] -= np.abs(np.arange(CELLS) - 33)[None, :] * 2  # falls away on both sides of the road
+        streets = [ROAD, [], [], None, [], [151500, [0] * 35 * 35]]
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, ground, streets, rail_cuts=[[0, 0]])
+            rtg.apply(world, {'params': {'fineMesh': False, 'maxLift': 0.5}})
+            grade = rtg.Grade(world, {}, restore=True)
+            self.assertFalse(grade.restored)
+            grade.raise_ground(); grade.settle(); grade.write()
+            now = drawn(world, 8)[0]
+            lift = np.frombuffer(gzip.decompress((world / '104_39.grade').read_bytes()), np.uint8).reshape(CELLS, CELLS)
+            self.assertGreater(lift.max(), 5)
+            np.testing.assert_array_equal(lift, np.clip(now - ground, 0, 255))
+
 
 if __name__ == '__main__':
     unittest.main()

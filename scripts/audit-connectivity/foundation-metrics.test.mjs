@@ -68,6 +68,15 @@ test('platforms preserve holes in walkable polygons and use the registered bank 
   assert.equal(measure().length, 0)
 })
 
+test('a raised wet sample is an eased bank foot, not a platform', () => {
+  const grade = raised(32, 32)
+  const water = new Int16Array(65 * 65).fill(-32768)
+  const measure = () => platformFindings(tile, grade, [], [], () => 150, thresholds, water)
+  assert.equal(measure().length, 1)
+  water[32 * 65 + 32] = 1480
+  assert.equal(measure().length, 0)
+})
+
 function waterCells(cells) {
   return cells.flatMap(([col, row]) => {
     const x = col * 4,
