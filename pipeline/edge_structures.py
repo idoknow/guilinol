@@ -38,7 +38,7 @@ import numpy as np
 
 import tile_json
 from block_lifts import CELLS, DRY, patch_bytes
-from road_terrain_grade import lattice, triangles_at
+from road_terrain_grade import lattice, mesh_step, triangles_at
 
 FIELD = CELLS*CELLS*2
 STRUCTURES = 10    # collision element with the structure triangles (cm)
@@ -69,7 +69,7 @@ class Tile:
         tail = deck_at + 18*decks
         self.drawn = np.frombuffer(data, '<i2', CELLS*CELLS, tail if len(data) == tail + FIELD else 24)
         self.wet = self.water != DRY
-        self.step = 4 if self.wet.any() else 8
+        self.step = mesh_step(entry, self.wet)
         self.wet_edges = tuple(bool(line.any()) for line in
                                (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))
         self.mesh_y = None

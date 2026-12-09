@@ -1,0 +1,151 @@
+"""Road terrain grading on the 4 m mesh (pipeline/road_terrain_grade.py, docs/foundation-repair.md P2-1/P2-2)."""
+import gzip
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import road_terrain_grade as rtg
+
+CELLS = 65
+
+
+def pack(path, ground_dm, streets, rail_cuts=()):
+    """A one-tile dry pack at the origin with the given 65 x 65 ground (dm) and street list."""
+    terrain = np.asarray(ground_dm, '<i2').tobytes()
+    water = np.full((CELLS, CELLS), -32768, '<i2').tobytes()
+    body = json.dumps([[], streets, [], [], [], [], list(rail_cuts)], separators=(',', ':')).encode()
+    blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + terrain + water + body, mtime=0)
+    (path / '104_39.glc').write_bytes(blob)
+    heights = np.zeros((3, 3), '<i2')
+    (path / 'heights.bin').write_bytes(heights.tobytes())
+    (path / 'underlay.bin').write_bytes(heights.tobytes())
+    manifest = {'extent': [0, 0, 256, 256], 'chunks': [{'x': 0, 'z': 0, 'file': '104_39.glc', 'bytes': len(blob)}],
+                'overview': {'step': 128, 'heights': {'file': 'heights.bin', 'bytes': 18},
+                             'underlay': {'file': 'underlay.bin', 'bytes': 18}}}
+    (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+
+
+def drawn(path, entry_mesh):
+    """Ground (dm grid) and mesh step the client would use for the packed tile."""
+    data = gzip.decompress((path / '104_39.glc').read_bytes())
+    grid = np.frombuffer(data, '<i2', CELLS * CELLS, 24).reshape(CELLS, CELLS).astype(np.float64)
+    return grid, 4 if entry_mesh == 4 else 8
+
+
+def render(grid, step, x, z):
+    """world.ts ground mesh at (x, z), interior points only (no edge interpolation)."""
+    k = step // 4
+    col, row = int(x // step), int(z // step)
+    u, v = x / step - col, z / step - row
+    a, b = grid[row * k, col * k], grid[row * k, (col + 1) * k]
+    c, d = grid[(row + 1) * k, col * k], grid[(row + 1) * k, (col + 1) * k]
+    return (a + (b - a) * u + (c - a) * v if u + v <= 1 else d + (c - d) * (1 - u) + (b - d) * (1 - v)) / 10
+
+
+# a 6 m wide carriageway running north-south through the middle of the tile
+ROAD = [[0, [[12900, 0], [13500, 0], [13500, 25600], [12900, 25600]]]]
+
+
+class RefineTest(unittest.TestCase):
+    def test_refined_tile_draws_the_same_ground_before_grading(self):
+        rng = np.random.default_rng(3)
+        ground = 1500 + rng.integers(-20, 20, (CELLS, CELLS))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            pack(path, ground, [ROAD, [], [], None, [], [0, [0] * 35 * 35]])
+            grade = rtg.Grade(path, {})
+            tile = next(iter(grade.tiles.values()))
+            self.assertEqual(tile.step, 4)
+            refined = tile.drawn.astype(np.float64)
+            for x, z in rng.uniform(9, 247, (200, 2)):
+                self.assertAlmostEqual(render(refined, 4, x, z), render(ground.astype(np.float64), 8, x, z), delta=0.051)
+
+    def test_rail_cut_tiles_keep_the_8_m_mesh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            pack(path, np.full((CELLS, CELLS), 1500), [ROAD, [], [], None, [], [0, [0] * 35 * 35]], rail_cuts=[[100, 14900]])
+            tile = next(iter(rtg.Grade(path, {}).tiles.values()))
+            self.assertEqual(tile.step, 8)
+
+
+class GradeTest(unittest.TestCase):
+    def test_ground_beside_a_street_over_a_dip_rises_only_near_it(self):
+        # ground at 150 m, the road spline at 151.5 m: the street stands 1.5 m over the ground
+        ground = np.full((CELLS, CELLS), 1500)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            pack(path, ground, [ROAD, [], [], None, [], [151500, [0] * 35 * 35]])
+            rtg.apply(path, {'params': {}})
+            manifest = json.loads((path / 'manifest.json').read_text(encoding='utf-8'))
+            entry = manifest['chunks'][0]
+            self.assertEqual(entry.get('mesh'), 4)
+            grid, step = drawn(path, entry.get('mesh'))
+            lift = grid[32] - 1500
+            xs = np.arange(CELLS) * 4.0
+            distance = np.maximum(np.maximum(129 - xs, xs - 135), 0)
+            self.assertTrue((lift[distance <= 1] >= 14).all(), lift)  # the ground meets the street edge
+            self.assertTrue((lift[distance > 6] == 0).all(), lift)  # no platform beyond 6 m (audit T)
+            # a second grading finds nothing to do
+            again = rtg.Grade(path, {})
+            self.assertEqual(next(iter(again.tiles.values())).step, 4)
+
+
+class PressTest(unittest.TestCase):
+    @staticmethod
+    def sunken(path, level):
+        """An underpass approach (street section 11) drawn at `level` m through 150 m ground, east of the centre."""
+        path_ring = [[14000, 12000], [24000, 12000], [24000, 13600], [14000, 13600]]
+        lower = [0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, level, 1], [256, 128, level, 1]]]
+        streets = [[[0, path_ring]], [], [], None, [], [150000, [0] * 35 * 35], [], [], [], [], [], lower]
+        pack(path, np.full((CELLS, CELLS), 1500), streets)
+        rtg.apply(path, {'params': {}})
+        return drawn(path, json.loads((path / 'manifest.json').read_text(encoding='utf-8'))['chunks'][0].get('mesh'))
+
+    def test_ground_is_pressed_under_a_sunken_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            grid, step = self.sunken(Path(tmp), 149.0)
+            top = 149.0 + rtg.KIND_OFFSET[0]
+            for x in np.arange(141.5, 239, 3.0):
+                for z in (121.5, 128.5, 135.5):
+                    self.assertLessEqual(render(grid, step, x, z), top - 0.049, (x, z))
+            # the ground away from the path keeps its level
+            self.assertEqual(grid[10, 10], 1500)
+            self.assertEqual(grid[32, 20], 1500)
+
+    def test_a_path_deep_under_the_ground_is_a_covered_underpass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            grid, _ = self.sunken(Path(tmp), 147.0)
+            self.assertTrue((grid == 1500).all())
+
+
+class RegradeTest(unittest.TestCase):
+    def test_pack_graded_on_the_8_m_mesh_is_regraded_like_a_fresh_one(self):
+        import regrade
+        rng = np.random.default_rng(5)
+        ground = 1500 + rng.integers(-15, 15, (CELLS, CELLS))
+        streets = [ROAD, [], [], None, [], [151500, [0] * 35 * 35]]
+        with tempfile.TemporaryDirectory() as old_tmp, tempfile.TemporaryDirectory() as new_tmp:
+            old, new = Path(old_tmp), Path(new_tmp)
+            pack(old, ground, streets)
+            pack(new, ground, streets)
+            rtg.apply(old, {'params': {'fineMesh': False}})  # the published pack: graded on the 8 m mesh
+            entry = json.loads((old / 'manifest.json').read_text(encoding='utf-8'))['chunks'][0]
+            self.assertTrue(entry.get('grade') and not entry.get('mesh'))
+            rtg.apply(new, {'params': {}})
+            self.assertIn('re-graded', regrade.apply(old, {}))
+            entry = json.loads((old / 'manifest.json').read_text(encoding='utf-8'))['chunks'][0]
+            self.assertEqual(entry.get('mesh'), 4)
+            self.assertEqual((old / 'manifest.json').read_text(encoding='utf-8').count('"grade"'), 1)
+            np.testing.assert_array_equal(drawn(old, 4)[0], drawn(new, 4)[0])
+            lift = lambda path: gzip.decompress((path / '104_39.grade').read_bytes())
+            self.assertEqual(lift(old), lift(new))
+            # a second run finds nothing graded on the 8 m mesh
+            self.assertIn('nothing to do', regrade.apply(old, {}))
+
+
+if __name__ == '__main__':
+    unittest.main()

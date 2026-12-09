@@ -2,7 +2,7 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
 > 最后核对：2026-12-09
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
@@ -384,14 +384,22 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P2 地面与路面（解决"路面高一截""小路悬空""地面缺块""地形穿出路面"）
 
-**P2-1 抬地改成坡（改 `pipeline/road_terrain_grade.py`，不新增修补）**
+**P2-1 抬地改成坡（改 `pipeline/road_terrain_grade.py`，不新增修补）—— 已实现（与 P2-2 一起）**
+- **实际做法**：没有另写距离变换，而是保留原来"碰到路面 1.5 m 内的三角形顶点抬到路面"的规则，把网格从 8 m 换成 4 m（P2-2）：抬起来的范围从离路 8–30 m 缩到约 5 m 内，三角形本身就是 1:1 左右的坡。
+  - `fineMesh`（默认开）：有道路控制网格、没有铁路路堑的干地块，先把 8 m 画出的地面在 4 m 格点上插值补齐（不改外观），再按 4 m 网格抬地，块条目写 `mesh: 4`。
+  - 已按旧 8 m 规则抬过地的包由 `zzz-regrade`（`pipeline/regrade.py`）处理：找出有 `grade`、没有 `mesh` 的块，按 `.grade` 记录的抬高量减回原地面，再按新规则重抬地面和岸坡。从头重放的包上它不改任何东西。
+- 建筑约束没有放进抬地：落座（P1）排在最后，会把墙脚被埋的楼整栋抬出来；4 m 网格后抬地范围本身就离楼更远。
+- 单测：`pipeline/test_road_terrain_grade.py`（4 m 不改外观、平台只到路边 5 m、重抬与从头重放结果一致）。
 - 目标高度按**真实距离**算，不按"三角形碰到路面"算：对 4 m 网格每个干格点，`d` = 到最近可走路面像素的距离（1 m 栅格的距离变换），`lift = clamp(街面高 − slope × max(0, d − reach) − 地面, 0, maxLift)`。默认 `reach 1.0`、`slope 0.67`（1:1.5 土坡），`maxLift` 保持 9 m。
 - **建筑是约束**：外墙 1 m 内的格点目标高度不超过 `max(该楼底面 + 0.05, 原地面)`；楼内格点不抬。
 - 不再通过抬 32 m 节点去改块边插值：块边在任一侧有 `.grade` 时改为逐样点画（需要 P2-2 的客户端配合）。
 - 已登记堤岸、`skip` 地点照旧。
 - 验收：T 类平台（离路 > 6 m 仍被抬 ≥ 0.3 m）→ 0；B `cliff-open` 不增加；G `sunk` 低于开发包原样的 3,326（P2-1 不再埋楼；P1 后再看最终值）。
 
-**P2-2 客户端地面分辨率（`web/src/world.ts`、`web/src/walk/collider-geometry.ts`）**
+**P2-2 客户端地面分辨率（`web/src/world.ts`、`web/src/walk/collider-geometry.ts`）—— 已实现**
+- `web/src/world.ts` 新增 `groundStep(tile, water)`：块条目 `mesh: 4` 或有水的块用 4 m，否则 8 m。碰撞（`physics.ts` 按网格步长取样）、`scripts/audit-connectivity/tile.mjs`、`scripts/vehicle-surface.ts`、`scripts/dingjiang-visible-surfaces.ts` 同步。
+- formatVersion 10 → 11（`clientMax` 11）。旧客户端会拒绝新包，不会把 4 m 数据画成 8 m。
+- 每块地面 2,048 → 8,192 个三角形，开发包上 155 块（约一半）切到 4 m。**仍需执行者**：真机 `npm run perf` 与 main 对比；超预算再改成只在离路 24 m 内细分。`verify:walk`、`verify:flight` 需要浏览器，本分支没跑。
 - 有 `.grade` 的干地块用 4 m 网格画地面（`world.ts:504` 的 `step`），块边按样点画；碰撞高度场 `walkGroundHeights` 用同一网格（它本来就和渲染共用函数，改完对一遍 F 类）。
 - 三角形数：每块 2,048 → 8,192。先 `npm run perf` 对比；超预算时改成只在离路 24 m 内细分（自定义索引，不用 `PlaneGeometry`），其余保持 8 m。
 - 这是格式语义变化（旧客户端画 8 m 会和新数据对不上）：`lib/world-format.json` 的 `current` +1，`clientMax` +1，分块格式 变更表加一行。
@@ -416,11 +424,16 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 - `road_terrain_grade` 的街面高度同步用新规则（否则会把地面抬到旧的样条高度）。
 - 验收：C `edge-gap`、B `roadctrl-over-terrain` 在小路上 → 0；交通车辆在这些路上的支撑（`carSupportAt`）走一遍 `verify:ride`。
 
-**P2-5 路下地面压低（`street-below-terrain` 25、`terrain-through` 29）**
+**P2-5 路下地面压低（`street-below-terrain` 25、`terrain-through` 29）—— 已实现（下沉路段）**
+- `road_terrain_grade.Grade.press`：对街道第 11 段（下沉路段）的路面像素，按客户端同一公式（`lower_height`）算出画出的路面高度，盖住路面的地面压到路面下 `pressDepth`（5 cm）；覆盖超过 `pressMax`（1.5 m）的视为有顶的地下通道，不动。地面上普通路面的顶点钉住不动。开发包压低 364 个样点。
+- 没有下沉段的普通路面本来就画在 `max(样条, 地面)`，地面穿不出来；剩下的 `terrain-through` 在 95_46 等块，是桥端/立交附近的个别情况，见进度。
 - 规则：每个路面像素及外扩 0.3 m 内，画出的地面 ≤ 路面 − 0.05 m（与 `walkGroundHeights` 的 `GROUND_UNDER_STREET` 一致）。只压不抬，写段 3/11。放在 P2-1 同一个步骤里做（同一套网格和沉降循环）。
 - 验收：这两个归因 → 0。
 
-**P2-6 块缝（A）**
+**P2-6 块缝（A）—— 已实现（`yy-street-seams`）**
+- 实测相邻块共享边上的道路控制网格本来就一致（最大差 1 mm），台阶来自**有路却没有道路控制网格**的旧归档块（路面贴地画），和隔壁按样条画的块在边上差 0.1–0.7 m。
+- `pipeline/street_seams.py`（修补 `yy-street-seams`，排在 `z-road-terrain-grade` 之前）给这类块补一张网格：共享节点取邻块的值，其余节点放在本块地面下 0.5 m，路面在块边与邻块同高同坡、8–16 m 内回到贴地。开发包补了 63 块。单测：`pipeline/test_street_seams.py`。
+- 下面原来的方案保留作参考。
 - 新修补 `zzz-0-seams`（排在 P1 前）：相邻块共享边上的道路控制面按两侧求值的平均重解边界两列控制点，使两侧在边上取值一致；干地边样点两侧取同一值（已有规则沿用）。
 - 排除开发包边界的假缝（96_43/96_46 的 153 m 是开发包外的空块，全城包上不会出现）。
 - 验收：A `street-step`、`ground-crack` → 0。
@@ -451,6 +464,8 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P4 桥头（解决"桥面与周围没衔接"）
 
+- **已做**：`zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块、同一参数，在所有改地面、改路边结构、补无数据格点的步骤之后再落一次桥端（开发包又接上 43 个桥端，E 22 → 17）。下面其余各条仍需执行者完成。
+
 - 冻结区剩余 `deck-not-refit-frozen`（main 后 20 条）：查明 `zz-deck-end-refit` 为什么跳过（多半是侧边判定或落点不在 0.6 m 内），扩规则而不是加新修补。
 - 车行立交桥端高差 > 2.5 m（`deck_end_refit` 现在只报告）：引道路面与桥端联合调整，在管线里把桥端外 30–60 m 的道路控制点按 ≤ 6% 坡度拉到桥端高度（同时 P2-1 的坡会把两侧地面接上），引道两侧放挡墙（P2-3）。
 - 桥台：桥端下方加翼墙/桥台（`edge_structures` 的桥墩逻辑扩展），桥面跨度 > 25 m 且下方无支撑的补桥墩。
@@ -469,7 +484,7 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-0-seams` → `zzz-ground-nodata` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-settle-deck-ends` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
@@ -491,9 +506,9 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 | 1 | 修补步骤健壮性 + UTF-8 | P0-1 | — | `pipeline/block_lifts.py`、`fixes.py` 等 | 否 |
 | 2 | 建筑审计接入门禁 | P0-2 | 1 | `package.json`、`pipeline/audit_buildings.py`、`docs/audit-connectivity.md` | 否 |
 | 3 | 收紧收口口径 + T 类 + 岸线台阶指标 + 截图脚本 | P0-3/P0-4 | 2 | `scripts/audit-connectivity/`、`scripts/foundation-shots.mjs` | 否 |
-| 4 | 抬地改坡 + 路下压地 | P2-1/P2-5 | 3 | `pipeline/road_terrain_grade.py`、`fixes/z-road-terrain-grade.json` | 与 5 同发 |
-| 5 | 客户端 4 m 地面 | P2-2 | 4 | `web/src/world.ts`、`walk/collider-geometry.ts`、`lib/world-format.json` | +1 |
-| 6 | 块缝 | P2-6 | 3 | 新 `pipeline/seams.py`、`fixes/zzz-0-seams.json` | 否 |
+| 4 | 抬地改坡 + 路下压地 | P2-1/P2-5 | 3 | `pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`fixes/zzz-regrade.json`（**已实现**） | 与 5 同发 |
+| 5 | 客户端 4 m 地面 | P2-2 | 4 | `web/src/world.ts`、`lib/world-format.json`（**已实现**，11） | +1 |
+| 6 | 块缝 | P2-6 | 3 | `pipeline/street_seams.py`、`fixes/yy-street-seams.json`（**已实现**） | 否 |
 | 7 | 建筑落座 | P1 | 4、6 | `pipeline/building_seat.py`、`fixes/zzzz-1-building-seat.json`、`web/src/city-upgrade/seat.ts`（**本分支已实现第一版**） | 是（10） |
 | 7b | 店面重落地 | P1c | 7、8 | `pipeline/storefront_reground.py`、`scripts/city-upgrade/ground-storefronts.ts`（`--seat-out`）、`seat-tables.ts`、`seat.ts`（`drop`）（**已实现**） | 否 |
 | 8 | 建筑与路面冲突 | P1b | 7 | `pipeline/building_clearance.py`、`fixes/zzzz-2-building-clearance.json`（**已实现**）、`fixes/building-arcades.json` | 否 |
@@ -501,7 +516,7 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 | 10 | 小路贴地 | P2-4 | 4 | `pipeline/`（新段 29）、`web/src/street-worker.ts`、`road_terrain_grade.py` | +1 |
 | 11 | 水位与河床 | P3-1/P3-2 | 3 | `pipeline/water_banks.py`、`pipeline/data/water-levels.json` | 否 |
 | 12 | 护岸分型与几何 | P3-3 | 11 | `pipeline/water_banks.py`、`web/src/world.ts`、`web/src/look/` | +1 |
-| 13 | 桥头与引道 | P4 | 4、9 | `pipeline/deck_end_refit.py`、`edge_structures.py` | 否 |
+| 13 | 桥头与引道 | P4 | 4、9 | `pipeline/deck_end_refit.py`、`edge_structures.py`（二次落地 `zzz-settle-deck-ends` **已实现**） | 否 |
 | 14 | 碰撞对齐与步行路线 | P5 | 7–13 | `web/src/walk/`、`scripts/verify-street-crossing.mjs` | 否 |
 | 15 | 门禁与文档收尾 | P6 | 全部 | `package.json`、`docs/` | 否 |
 

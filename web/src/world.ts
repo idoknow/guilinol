@@ -30,7 +30,7 @@ import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {grass?:string; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
+export interface Tile extends Asset {grass?:string; mesh?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -485,6 +485,13 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
 }
 
 
+/** Spacing (m) of a tile's ground mesh; pipeline/road_terrain_grade.py `mesh_step` and the connectivity audit mirror it. */
+export function groundStep(tile:{mesh?:number},water:ArrayLike<number>){
+  if(tile.mesh===4)return 4
+  for(let i=0;i<water.length;i++)if(water[i]!==-32768)return 4
+  return 8
+}
+
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
   const [buffer]=await Promise.all([readDetailBuffer(tile,signal),hydrateTileGeometry(tile)])
@@ -503,7 +510,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     return underlay[index]/10
   }
   let minY = Infinity, maxY = -Infinity
-  const step=water.some(value=>value!==-32768)?4:8, segments=256/step, stride=segments+1
+  // 4 m on tiles with water and on dry tiles the road grading refined (manifest `mesh: 4`, docs/chunk-format.md), else 8 m
+  const step=groundStep(tile,water), segments=256/step, stride=segments+1
   const edgeWet=(vertical:boolean,edge:number)=>Array.from({length:65},(_,at)=>water[vertical?at*65+edge:edge*65+at]).some(value=>value!==-32768)
   const wetEdges=[edgeWet(true,0),edgeWet(true,64),edgeWet(false,0),edgeWet(false,64)]
   const geometry = ground(256,256,step,(column,line)=>{

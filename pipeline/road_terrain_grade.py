@@ -44,6 +44,7 @@ import math
 import re
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -60,7 +61,8 @@ DRY = -32768
 WALK_KINDS = {0, 1, 4, 5, 6}
 PATH_SECTIONS = (0, 20, 21, 25, 26)
 KEEP_MARGIN = 2  # m around streets drawn at another level
-DEFAULTS = {'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'treeBand': 1.0, 'iterations': 40}
+FINE = 4  # m; the `mesh` value of refined dry tiles in the manifest
+DEFAULTS = {'fineMesh': True, 'pressDepth': 0.05, 'pressMax': 1.5, 'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'treeBand': 1.0, 'iterations': 40}
 
 
 def _bspline_weights(t):
@@ -108,7 +110,8 @@ class Tile:
             decks.append(np.asarray(sections[8][0], dtype=np.float64).reshape(-1, 9))
         self.decks = np.concatenate(decks) / 100
         self.ctrl = streets[5] if len(streets) > 5 and streets[5] else None
-        self.mask, self.keepout, self.fixed = self._street_mask(streets) if self.ctrl else (None, None, None)
+        self.mask, self.keepout, self.fixed, self.lowered = self._street_mask(streets) if self.ctrl else (None, None, None, None)
+        self.lower = streets[11] if self.lowered is not None else None
         # station roads (segment 14) with an explicit level: [ax, az, bx, bz, half width, level a, level b, ...]
         self.stations = np.asarray([seg[:7] for seg in (streets[14] if len(streets) > 14 and streets[14] else [])
                                     if len(seg) >= 7 and seg[5] is not None and seg[6] is not None], dtype=np.float64)
@@ -116,7 +119,9 @@ class Tile:
         self.plateau = None  # street pixels at grade (set by Grade)
         self.top = None  # drawn street level on those pixels
         self.wet = self.water != DRY
-        self.step = 4 if self.wet.any() else 8
+        self.rail_cuts = bool(len(sections) > 6 and sections[6])
+        self.step = mesh_step(entry, self.wet)
+        self.fine = False  # switched to the 4 m mesh by this grading (Grade.refine)
         # left, right, top, bottom edges drawn per sample instead of interpolated between 32 m nodes
         self.wet_edges = tuple(bool(line.any()) for line in (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))  # world.ts edgeWet
 
@@ -185,6 +190,7 @@ class Tile:
         other = Image.new('1', (SIZE, SIZE), 0)
         other_canvas = ImageDraw.Draw(other)
         lower = streets[11] if len(streets) > 11 and streets[11] else None
+        lowered = np.full((SIZE, SIZE), -1, np.int8)  # kind of the sunken walkable path drawn over each pixel
         for section in PATH_SECTIONS:
             if section >= len(streets) or not streets[section]:
                 continue
@@ -197,6 +203,9 @@ class Tile:
                         other_canvas.polygon(ring, fill=1, outline=1)
                         if path[0] in WALK_KINDS:
                             keep_canvas.polygon(ring, fill=1, outline=1)
+                            one = Image.new('1', (SIZE, SIZE), 0)
+                            ImageDraw.Draw(one).polygon(ring, fill=1)
+                            lowered[np.asarray(one, dtype=bool)] = path[0]
                     continue
                 rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
                 if not rings:
@@ -214,7 +223,42 @@ class Tile:
         fixed = np.asarray(other, dtype=bool) & ~mask
         if keepout.any():
             keepout = binary_dilation(keepout, iterations=KEEP_MARGIN)
-        return (mask if mask.any() else None), (keepout if keepout.any() else None), (fixed if fixed.any() else None)
+        return ((mask if mask.any() else None), (keepout if keepout.any() else None), (fixed if fixed.any() else None),
+                (lowered if (lowered >= 0).any() else None))
+
+
+# street-worker.ts: height of each path kind's top above its base level
+KIND_OFFSET = (.045, .195, .072, 0, .195, .06, .195)
+
+
+def lower_height(x, z, base, terrain, lower):
+    """street-worker.ts `lowerHeight`: level (m) of a sunken path at (x, z) before its kind offset."""
+    _, corners, profile = lower
+    start, end, _, side = corners
+    if (x - (start[0] + end[0]) / 2) * (end[0] - start[0]) + (z - (start[1] + end[1]) / 2) * (end[1] - start[1]) > 0:
+        best, height = math.inf, base
+        for a, b in zip(profile, profile[1:]):
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            t = min(1.0, max(0.0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)))
+            distance = (x - a[0] - t * dx) ** 2 + (z - a[1] - t * dz) ** 2
+            if distance < best:
+                best, height = distance, base + (a[2] + t * (b[2] - a[2]) - base) * (a[3] + t * (b[3] - a[3]))
+        return height
+
+    def outside(point):
+        dx, dz = point[0] - start[0], point[1] - start[1]
+        length = math.hypot(dx, dz)
+        along = ((x - start[0]) * dx + (z - start[1]) * dz) / length
+        return max(0.0, -along, along - length)
+
+    t = min(1.0, max(0.0, (math.hypot(outside(end), outside(side)) - 2) / 22))
+    return terrain + t * t * (3 - 2 * t) * (base - terrain)
+
+
+def mesh_step(entry, wet):
+    """Ground mesh spacing (m) world.ts `detail()` draws a tile with: 4 on tiles with water or the manifest flag
+    `mesh: 4` (dry tiles this grading refined, so the ground follows the street within 4 m), else 8."""
+    return 4 if np.any(wet) or entry.get('mesh') == FINE else 8
 
 
 def lattice(tile):
@@ -264,7 +308,7 @@ def triangles_at(step, px, pz):
 
 
 class Grade:
-    def __init__(self, world, params, only=None):
+    def __init__(self, world, params, only=None, restore=False):
         self.world = Path(world)
         self.p = {**DEFAULTS, **(params or {})}
         self.manifest_text = (self.world / 'manifest.json').read_text(encoding='utf-8')
@@ -282,6 +326,14 @@ class Grade:
         for entry in self.manifest['chunks']:
             if keep is None or (entry['x'], entry['z']) in keep:
                 self.tiles[(entry['x'], entry['z'])] = Tile(self.world, entry)
+        self.raw = {key: tile.drawn.astype(np.int32) for key, tile in self.tiles.items()}
+        self.restored = {}
+        if restore:
+            for key, tile in self.tiles.items():
+                self.restore(key, tile)
+        if self.p['fineMesh']:
+            for tile in self.tiles.values():
+                self.refine(tile)
         self.g0 = np.full((self.rows, self.cols), DRY, np.int32)
         self.dry = np.zeros((self.rows, self.cols), bool)
         for tile in self.tiles.values():
@@ -307,10 +359,45 @@ class Grade:
             rows, cols = np.ogrid[0:self.rows, 0:self.cols]
             self.frozen |= (cols * GRID + self.left - x) ** 2 + (rows * GRID + self.top - z) ** 2 <= r * r
         self.g0 = np.where(self.dry & (seam > DRY) & ~self.frozen, seam, self.g0)
-        self.original = {key: tile.drawn.astype(np.int32) for key, tile in self.tiles.items()}
+        self.original = self.raw
         self.g = self.g0.copy()
         self.lattices = {}
         self.streets = {}
+
+    def restore(self, key, tile):
+        """Re-grading a pack whose grading ran under the 8 m rule (pipeline/regrade.py): a dry tile that would now be
+        refined but carries an old lift (manifest `grade`, no `mesh` flag) gets its drawn ground back as it was before
+        the lift (drawn less the recorded `.grade` decimetres, road and bank lift together), so the grading starts
+        again from the original ground instead of on top of the old platforms."""
+        name = tile.entry.get('grade')
+        if not name or tile.step != 8 or tile.ctrl is None or tile.rail_cuts or not (self.world / name).exists():
+            return
+        lift = np.frombuffer(gzip.decompress((self.world / name).read_bytes()), np.uint8).reshape(CELLS, CELLS)
+        if not lift.any():
+            return
+        tile.drawn = (tile.drawn.astype(np.int32) - lift).astype(np.int16)
+        self.restored[key] = lift.astype(np.int32)
+
+    @staticmethod
+    def refine(tile):
+        """Draw a dry street tile with the 4 m mesh (foundation repair P2-1/P2-2): on the 8 m mesh every vertex of a
+        triangle touching a street rose to the street, so the ground stood as a flat platform up to ~10 m out (audit T
+        `raised-platform`); on the 4 m mesh the lifted vertices lie within ~5 m. The samples between the 8 m vertices
+        first take the ground the 8 m mesh draws there, so the tile looks the same until the grading lifts it. Edge
+        samples keep their 32 m interpolation (world.ts draws them the same on both meshes). Tiles with railway cuts
+        keep the 8 m mesh: their cut vertices are stored as 8 m mesh indices (collision element 6)."""
+        if tile.step != 8 or tile.ctrl is None or tile.rail_cuts:
+            return
+        idx, w = lattice(tile)
+        rows, cols = np.mgrid[0:CELLS, 0:CELLS]
+        ids, bary = triangles_at(8, (cols * GRID).reshape(-1).astype(np.float64), (rows * GRID).reshape(-1).astype(np.float64))
+        drawn = tile.drawn.astype(np.float64).reshape(-1)
+        vertex = (drawn[idx] * w).sum(1)
+        coarse = np.rint((vertex[ids] * bary).sum(1)).reshape(CELLS, CELLS)
+        inner = np.zeros((CELLS, CELLS), bool)
+        inner[1:-1, 1:-1] = True
+        tile.drawn = np.where(inner & ((rows % 2 == 1) | (cols % 2 == 1)), coarse, tile.drawn).astype(np.int16)
+        tile.step, tile.fine = 4, True
 
     def window(self, tile):
         r, c = (tile.z - self.top) // GRID, (tile.x - self.left) // GRID
@@ -449,6 +536,53 @@ class Grade:
                 np.maximum.at(flat_d, j[ok], np.minimum(target[want][ok], flat_0[j[ok]] + cap))
             lifted_vertices += int(want.sum())
         return lifted_vertices
+
+    def press(self, passes=4):
+        """Hold the ground `pressDepth` m under sunken walkable paths (an underpass approach drawn below the ground
+        around it, street section 11): their pixels where the drawn ground covers the drawn path lower the interior
+        vertices of the ground triangle by the overlap (foundation repair P2-5; audit C `terrain-through`, F
+        `street-drawn-under-ground`). Only overlaps up to `pressMax` m count (street-worker.ts likewise reads ground more
+        than 1.5 m over a path as a cut or a tunnel mouth), and no sample sinks more than that. Only lowers dry interior
+        samples; tile-edge samples, drawn from 32 m nodes, and the `skip` places stay. Repeated because a path drawn from `max(ctrl, ground)` follows the ground down."""
+        flat = self.g.reshape(-1)
+        free = (self.dry & ~self.frozen).reshape(-1)
+        pressed = set()
+        depth, floor = self.p['pressDepth'], round(self.p['pressMax'] * 10)
+        for _ in range(passes):
+            changed = False
+            for tile in self.tiles.values():
+                if tile.lowered is None:
+                    continue
+                zs, xs = np.nonzero(tile.lowered >= 0)
+                px, pz = xs + 0.5, zs + 0.5
+                ids, bary = triangles_at(tile.step, px, pz)
+                gidx, gw = self.mesh(tile)
+                ground = self.render(gidx, gw, ids, bary, self.g)
+                # streets drawn on the ground (ground above their spline) would sink with it: their vertices stay
+                pinned = set()
+                if tile.mask is not None:
+                    mz, mx = np.nonzero(tile.mask & ~(tile.lowered >= 0))
+                    mids, mbary = triangles_at(tile.step, mx + 0.5, mz + 0.5)
+                    on_ground = self.render(gidx, gw, mids, mbary, self.g) >= eval_ctrl(tile.ctrl, mx + 0.5, mz + 0.5) - 0.01
+                    pinned = set(np.unique(mids[on_ground]).tolist())
+                ctrl = eval_ctrl(tile.ctrl, px, pz)
+                for n in range(len(px)):
+                    level = lower_height(px[n], pz[n], max(ctrl[n], ground[n]), ground[n], tile.lower)
+                    over = ground[n] - (level + KIND_OFFSET[tile.lowered[zs[n], xs[n]]] - depth)
+                    if over <= 0.005 or over > self.p['pressMax']:
+                        continue  # deeper is the covered part of an underpass or a cut, drawn under the ground on purpose
+                    for vertex in ids[n]:
+                        a, b = gidx[vertex]
+                        if a != b or not free[a] or int(vertex) in pinned:
+                            continue
+                        target = max(flat[a] - math.ceil(over * 10 - 1e-6), self.g0.reshape(-1)[a] - floor)
+                        if target < flat[a]:
+                            flat[a] = target
+                            pressed.add(int(a))
+                            changed = True
+            if not changed:
+                break
+        return len(pressed)
 
     def deck_floor_at(self, tile):
         """Lowest bridge deck surface (m) over any ground triangle at each mesh vertex (stride x stride), or None."""
@@ -601,9 +735,10 @@ class Grade:
         return rounds
 
     def write(self):
-        stats = {'tiles': 0, 'samples': 0, 'maxLiftDm': 0, 'trees': 0, 'grass': 0}
+        stats = {'tiles': 0, 'samples': 0, 'maxLiftDm': 0, 'trees': 0, 'grass': 0, 'refined': 0}
         before = {c['file']: c['bytes'] for c in self.manifest['chunks']}
         graded = {}
+        self.refined = set()
         for key, tile in self.tiles.items():
             window = self.window(tile)
             new = self.g[window]
@@ -611,11 +746,17 @@ class Grade:
             if (new == old).all():
                 continue
             lift = new - self.g0[window]
+            if tile.fine:
+                self.refined.add(tile.entry['file'])
             stats['tiles'] += 1
             stats['samples'] += int((lift > 0).sum())
             stats['maxLiftDm'] = max(stats['maxLiftDm'], int(lift.max()))
             data = bytearray(gzip.decompress(tile.path.read_bytes()))
             terrain = np.frombuffer(data, '<i2', CELLS * CELLS, 24).reshape(CELLS, CELLS).astype(np.int32)
+            if key in self.restored and tile.has_underlay:
+                # the old grading wrote max(section 3, lifted underlay) where it lifted: take that lift back out
+                back = (self.restored[key] > 0) & (terrain == old)
+                terrain = np.where(back, old - self.restored[key], terrain)
             if tile.has_underlay:
                 data[len(data) - FIELD:] = new.astype('<i2').tobytes()
                 terrain = np.where(new != old, np.maximum(terrain, new), terrain)
@@ -627,15 +768,25 @@ class Grade:
             gidx, gw = self.mesh(tile)
             stats['trees'] += self._move_trees(tile, gidx, gw)
             stats['grass'] += self._move_grass(tile, gidx, gw)
-            if (lift > 0).any():
+            if (lift > 0).any() or key in self.restored:
                 graded[tile.entry['file']] = self._write_grade(tile, np.clip(lift, 0, 255))
         self._write_overview()
         self._patch_manifest(before, graded)
+        stats['refined'] = len(self.refined)
         return stats
 
     def _delta(self, tile, gidx, gw, east, south):
         ids, bary = triangles_at(tile.step, east, south)
-        return (self.render(gidx, gw, ids, bary, self.g0), self.render(gidx, gw, ids, bary, self.g))
+        new = self.render(gidx, gw, ids, bary, self.g)
+        key = (tile.x, tile.z)
+        if key not in self.restored:
+            return self.render(gidx, gw, ids, bary, self.g0), new
+        # trees and grass stand on the ground as the file draws it: the old lift on the 8 m mesh
+        coarse = SimpleNamespace(step=8, wet_edges=tile.wet_edges)
+        idx, w = lattice(coarse)
+        vertex = (self.raw[key].reshape(-1)[idx] * w).sum(1) / 10
+        ids8, bary8 = triangles_at(8, east, south)
+        return (vertex[ids8] * bary8).sum(1), new
 
     def _move_trees(self, tile, gidx, gw):
         path = tile.path.with_suffix('.trees')
@@ -647,7 +798,7 @@ class Grade:
         east, south = trees[:, 0] / 100, trees[:, 1] / 100
         y = trees[:, 2].view('<i2').astype(np.float64) / 10
         old, new = self._delta(tile, gidx, gw, east, south)
-        move = (np.abs(y - old) <= self.p['treeBand']) & (new > old)
+        move = (np.abs(y - old) <= self.p['treeBand']) & (new != old)
         if not move.any():
             return 0
         ys = trees[:, 2].view('<i2').astype(np.int32)
@@ -666,7 +817,7 @@ class Grade:
             return 0
         east, south = grass[:, 0] / 100, grass[:, 1] / 100
         old, new = self._delta(tile, gidx, gw, east, south)
-        move = (np.abs(grass[:, 2] / 100 - old) <= self.p['treeBand']) & (new > old)
+        move = (np.abs(grass[:, 2] / 100 - old) <= self.p['treeBand']) & (new != old)
         if not move.any():
             return 0
         grass[move, 2] += np.rint((new - old)[move] * 100).astype(np.int32)
@@ -711,8 +862,10 @@ class Grade:
                 return match.group(0)
             seen[file] += 1
             out = f'"file":"{file}","bytes":{chunk["bytes"]}'
-            if file in graded:
+            if file in graded and not chunk.get('grade'):
                 out += f',"grade":"{graded[file][0]}"'
+            if file in self.refined:
+                out += f',"mesh":{FINE}'
             return out
 
         # one pass over the text (a replace per chunk is quadratic in the manifest size)
@@ -736,10 +889,12 @@ def apply(world, fix):
     grade = Grade(world, fix.get('params'))
     lifted = grade.raise_ground()
     rounds = grade.settle()
+    pressed = grade.press()
     stats = grade.write()
     return (f'{lifted} mesh vertices graded, {rounds} settle rounds, seam tiles {grade.seam_raised}, '
             f'{stats["tiles"]} tiles rewritten ({stats["samples"]} samples raised, max {stats["maxLiftDm"] / 10} m), '
-            f'{stats["trees"]} trees, {stats["grass"]} grass tufts moved')
+            f'{stats["trees"]} trees, {stats["grass"]} grass tufts moved, {stats["refined"]} tiles on the 4 m mesh, '
+            f'{pressed} samples pressed under sunken paths')
 
 
 if __name__ == '__main__':

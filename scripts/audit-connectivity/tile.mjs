@@ -96,7 +96,7 @@ function groundGrid(tile, data) {
   const {underlay, water, railCuts} = data
   const sample = (col, row) => underlay[row * 65 + col] / 10
   const lerp = (a, b, t) => a + (b - a) * t
-  const step = water.some(v => v !== DRY) ? 4 : 8,
+  const step = tile.mesh === 4 || water.some(v => v !== DRY) ? 4 : 8,
     segments = 256 / step,
     stride = segments + 1
   const edgeWet = (vertical, edge) =>
