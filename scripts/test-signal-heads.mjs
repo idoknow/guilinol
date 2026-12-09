@@ -416,3 +416,10 @@ test('IDOK-1160 arrow, countdown and pedestrian heads: lit lens follows the prog
   heads.near(-9, -8.5, solid => solids.push(solid))
   assert.ok(!solids.some(solid => solid.halfWidth === .07), 'no pedestrian post solid')
 })
+
+test('the street worker draws no placeholder pole at the OSM signal points: the heads module owns every signal pole', async () => {
+  const {streetGeometry} = await import('../web/src/street-worker.ts')
+  const streets = [[], [], [], [[0, 0], [120, -80]], [], null, [], [], [], [], [], null, null, null, [], [], []]
+  const out = streetGeometry(streets, () => 151.3, [], [], () => 151.3, undefined, new Set(), [0, 0])
+  assert.equal(out.furnitureMatrices.length, 0, 'no standing pole or box at the signal points')
+})
