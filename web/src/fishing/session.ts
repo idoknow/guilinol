@@ -152,7 +152,7 @@ export function createFishing(host:Host,verify:boolean){
     const row=species.find(s=>s.id===item.speciesId),fresh=row&&inventory().bag.filter(b=>b.speciesId===row.id).length===1
     syncCount()
     // 上岸提醒：已进渔利背包，可在渔利出售（电脑写 B 键，触屏写点按钮）；「卖鱼」直接打开渔利的背包页。
-    const sell=`<p class="fc-sell">已放进渔利背包 · ${document.documentElement.dataset.inputMode==='touch'?'点「卖鱼」':'按 <kbd>B</kbd>'}去渔利出售</p>`,sellBtn='<button type="button" class="fc-go" data-sell-open>卖鱼</button>'
+    const sell=`<p class="fc-sell">已放进渔利背包 · ${document.documentElement.dataset.inputMode==='touch'?'点「卖鱼」':'按 <kbd class="hud-key">B</kbd>'}去渔利出售</p>`,sellBtn='<button type="button" class="fc-go" data-sell-open>卖鱼</button>'
     card.hidden=false;card.className=`fx-catch ${gradeClass(item.grade)}`
     card.innerHTML=row?`<img alt="" src="${fishThumb(row.id)}"><div><p class="fc-no">${row.number}${fresh?' · <b>新图鉴</b>':''}</p><h3>${esc(row.name)}</h3>
       <p class="fc-meta"><span class="fc-r">${row.rarity}</span>${row.size} · ${item.weight} kg · <b>¥${item.price}</b></p>${sell}</div><div class="fc-acts">${['high','legendary'].includes(item.grade)?`<button type="button" data-inspect="${item.id}">检视</button>`:''}${sellBtn}</div>`

@@ -242,7 +242,8 @@ body[data-fish-menu="1"] :is(.minimap,.road-name,.sky-ui,.dock){visibility:hidde
 .fx-count{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--ui-seal);color:#fff;font:700 11px/18px var(--ui-sans,system-ui);text-align:center;letter-spacing:0;pointer-events:none}
 /* 上鱼卡：提醒去渔利卖，右侧「检视 / 卖鱼」 */
 .fx-catch .fc-sell{margin-top:4px;color:rgba(246,244,239,.82)}
-.fx-catch .fc-sell kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:4px;border:1px solid rgba(246,244,239,.45);font:600 11px/1 var(--ui-sans,system-ui);color:#f6f4ef}
+/* 键帽用 HUD 统一的 .hud-key（深底半透明白字）；去掉 home.css 全局 kbd 的纸色底和内阴影 */
+.fx-catch .fc-sell .hud-key,.fx-menu .hud-key{box-shadow:none;vertical-align:middle;margin:0 2px}
 .fx-catch .fc-acts{margin-left:auto;display:flex;flex-direction:column;gap:6px;flex:none}
 .fx-catch .fc-acts button{margin-left:0}
 .fx-catch .fc-go{border-color:var(--ui-seal);background:var(--ui-seal)}
