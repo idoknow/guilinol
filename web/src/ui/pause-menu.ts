@@ -1,5 +1,5 @@
 // 左侧菜单（IDOK-1173，取代 #1025 的居中暂停菜单）：按 Esc 或点左上「菜单」从左边滑出一块上宽下窄的斜切半透明深色面板，
-// 三页：切换模式（联机 / 游览 + 大地图等入口）、我的角色（外形、衣橱、背包、账号）、设置（settings.ts 八大类）。
+// 三页：切换模式（联机 / 游览 + 大地图等入口）、我的角色（外形、资产、账号）、设置（settings.ts 八大类）。
 // 菜单打开时游戏暂停，右侧仍露出 3D 画面；点画面空白处、Esc、「继续游戏」都会关闭并恢复。
 import './pause-menu.css'
 import {getPlayMode, type PlayMode} from '../game/play-mode'
@@ -132,7 +132,7 @@ function paintRole() {
   }
   text('.pm-avatar', user ? initial(user.nickname) : '客')
   text('.pm-role-name', user?.nickname ?? '游客')
-  text('.pm-role-sub', user ? `UID ${user.uid}` : '登录后可保存角色和背包')
+  text('.pm-role-sub', user ? `UID ${user.uid}` : '登录后可保存角色与进度')
   for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-user]'))) el.hidden = !user
   for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-guest]'))) el.hidden = Boolean(user)
   for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-solo]')))
@@ -177,7 +177,6 @@ function ensureMounted() {
         <div class="pm-links">
           <button type="button" class="pm-link" data-act="assets" data-need-solo>${ico('wardrobe')}<span>我的资产</span></button>
           <button type="button" class="pm-link" data-act="look" data-need-user>${ico('look')}<span>修改外形</span></button>
-          <button type="button" class="pm-link" data-act="pack" data-need-user>${ico('pack')}<span>我的背包</span></button>
           <button type="button" class="pm-link" data-act="account" data-need-user>${ico('role')}<span>账号资料</span></button>
           <button type="button" class="pm-link" data-act="account" data-need-guest>${ico('role')}<span>登录 / 注册</span></button>
         </div>
@@ -206,7 +205,6 @@ function ensureMounted() {
     else if (act === 'look') void editCharacter()
     else if (act === 'assets')
       window.dispatchEvent(new CustomEvent('game:open-assets', {detail: {category: 'clothing'}}))
-    else if (act === 'pack') location.assign('/backpack.html')
   }
 
   for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-act]'))) {

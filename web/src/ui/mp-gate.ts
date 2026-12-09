@@ -6,7 +6,7 @@ import type {SkyArrival} from '../mp-arrival'
 // 所以先停住操作。进入流程不等它（弱网握手要几十秒，IDOK-575）：场景照常载入，这一层自己等、自己收，
 // 等得久了先给「返回主菜单」，不会把人锁死在里面；多数慢连接再等等就能连上，「重新连接」会从头握手，所以更晚才给（IDOK-800）。
 // 两个时间都从这一层露出来算起，场景载入时被进城卡盖住的那段不算。
-const SLOW_MS = 8000, RETRY_MS = 20000
+const SLOW_MS = 8000, RETRY_MS = 45000
 const BLOCKED = ['keydown','pointerdown','mousedown','wheel','touchstart','click','dblclick']
 
 /**

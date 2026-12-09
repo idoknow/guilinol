@@ -188,7 +188,7 @@ export default defineConfig(({command}) => ({
     const sha = buildSha()
     // 只收 /assets/（带哈希）+ 4 个入口页 + 3 个固定图标；
     // public/ 下的贴图、city-upgrade、smoke 等不带哈希，收进来只会白下白占空间。
-    const entries = new Set(['/index.html','/admin/index.html','/id.html','/backpack.html',
+    const entries = new Set(['/index.html','/admin/index.html','/id/index.html',
       '/manifest.webmanifest','/favicon-32.png','/apple-touch-icon.png'])
     const walk = (dir: string, prefix = ''): string[] => readdirSync(dir,{withFileTypes:true}).flatMap(entry => {
       const rel = prefix ? prefix + '/' + entry.name : entry.name
@@ -221,7 +221,7 @@ export default defineConfig(({command}) => ({
   optimizeDeps: {exclude: ['@dimforge/rapier3d-compat']},
   build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),
-    citizen: join(root,'web/id.html'), backpack: join(root,'web/backpack.html'),
+    citizen: join(root,'web/id/index.html'),
   }}},
   define: {
     __LANDMARK_HASHES__: JSON.stringify(command === 'build' ? landmarkHashes : {}),

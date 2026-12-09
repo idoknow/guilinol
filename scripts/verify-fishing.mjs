@@ -16,10 +16,10 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&flow=0`)
   await page.waitForFunction(()=>window.viewer?.walk?.active && ![1,2].includes(window.__loading?.level) && document.querySelector('.hotbar:not([hidden])'),null,{timeout:90000})
   console.log('Walk ready',await page.evaluate(()=>({ride:document.body.dataset.ride,focus:document.activeElement.tagName,pos:window.viewer.walk.position.toArray(),shop:document.body.dataset.shopOpen})))
-  await page.keyboard.press('4');await page.keyboard.press('Space');await page.waitForFunction(()=>window.fishing?.state?.().stage==='idle')
+  await page.keyboard.press('5');await page.keyboard.press('Space');await page.waitForFunction(()=>window.fishing?.state?.().stage==='idle')
   if(!checkBoard)await verifyZones(page)
   assert(await page.evaluate(()=>window.fishing.teleportToSpot('lijiang_xiangbi')))
-  await page.keyboard.press('4');await page.waitForFunction(()=>window.fishing.state().stage==='equip')
+  await page.keyboard.press('5');await page.waitForFunction(()=>window.fishing.state().stage==='equip')
   const canvasPoint=await page.evaluate(()=>{
     for(let y=80;y<innerHeight-60;y+=20)for(let x=80;x<innerWidth-80;x+=20)
       if(document.elementFromPoint(x,y)?.tagName==='CANVAS')return {x,y}
