@@ -11,6 +11,7 @@ import {TriIndex} from './tri-index.mjs'
 import {cluster, r1, r2} from './runs.mjs'
 import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
 import {edgeRuns, platformFindings, shorelineMetrics} from './foundation-metrics.mjs'
+import {surfaceTopOf} from './surface-top.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -617,6 +618,7 @@ export function analyzeTile(tile, buffer, ctx) {
     if (inBuilding(x, z)) return 'building'
     return null
   }
+  const surfaceTop = surfaceTopOf(top, deckIdx, ground) // not a median tree's crown
   let ringId = 0
   for (const {
     p: [kind, ...rings],
@@ -653,15 +655,14 @@ export function analyzeTile(tile, buffer, ctx) {
             x = ax + (bx - ax) * t,
             z = az + (bz - az) * t
           if (x < 0.6 || z < 0.6 || x > 255.4 || z > 255.4) continue
-          let inside = top.at(x - nx * 0.15, z - nz * 0.15, [])[0],
-            outsideTop = top.at(x + nx * 0.15, z + nz * 0.15, [])[0]
+          let inside = surfaceTop(x - nx * 0.15, z - nz * 0.15)
+          const outsideTop = surfaceTop(x + nx * 0.15, z + nz * 0.15)
           if (!inside || (outsideTop && (!inside || outsideTop.y > inside.y - 0.02))) {
             // orientation unknown: flip
-            const flipIn = top.at(x + nx * 0.15, z + nz * 0.15, [])[0]
-            if (flipIn) {
+            if (outsideTop) {
               nx = -nx
               nz = -nz
-              inside = flipIn
+              inside = outsideTop
             }
           }
           if (!inside || (!WALK_KINDS.has(inside.tag) && inside.tag !== 2 && inside.tag !== 7)) continue
