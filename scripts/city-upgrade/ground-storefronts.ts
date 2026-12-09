@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {tileFaces} from '../dingjiang-visible-surfaces'
+import {applySeat} from '../../web/src/city-upgrade/seat'
 import {NO_SHOP,storefrontBand} from '../../web/src/city-upgrade/storefront'
 
 const WORLD=process.env.WORLD_DIR ?? 'public/world'
@@ -90,6 +91,11 @@ function streetAt(tile:any,a:Pt,b:Pt,normal:Pt,t0:number,t1:number){
 
 const shardNames=fs.readdirSync(`${DIR}/shards`).sort()
 const shards=new Map<string,any>(shardNames.map(name=>[name,JSON.parse(fs.readFileSync(`${DIR}/shards/${name}`,'utf8'))]))
+// A world pack with seated buildings (pipeline/building_seat.py) moves their props as the client does.
+if(manifest.seat)for(const [name,shard] of shards){
+  const file=`${WORLD}/${manifest.seat.dir}/${name}`
+  if(fs.existsSync(file))applySeat(shard,JSON.parse(fs.readFileSync(file,'utf8')))
+}
 if(!check && [...shards.values()].some(s=>Object.values<any>(s.overrides??{}).some(o=>o.g)))
   throw Error('Shards are already grounded; rebuild them with build_city_upgrade.py first')
 

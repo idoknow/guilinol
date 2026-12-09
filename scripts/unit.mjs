@@ -38,6 +38,7 @@ export const UNIT_TESTS = [
   'web/src/play/gameplay-map-pins.test.mjs',
   'web/src/map/atlas.test.mjs',
   'web/src/bus/axle-pose.test.mjs',
+  'web/src/city-upgrade/seat.test.mjs',
   'scripts/test-city-peds.mjs',
 ]
 

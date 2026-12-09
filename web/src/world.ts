@@ -56,6 +56,8 @@ export interface Manifest {
   builtArea?:{type:'Polygon';coordinates:[number,number][][]}
   distantBuildings?:Asset
   landmarks?:import('./landmarks').Landmark[]
+  /** 建筑落座后随楼平移的城建升级道具表（pipeline/building_seat.py），见 city-upgrade/seat.ts。 */
+  seat?:import('./city-upgrade/seat').SeatRecord
   /** 世界包格式版本（IDOK-933）；旧包没有，按 1。见 world-format.ts。 */
   formatVersion?:number
   version:number; bbox:[number,number,number,number]; extent:[number,number,number,number]; grid:number; chunkSize:number; chunks:Tile[];

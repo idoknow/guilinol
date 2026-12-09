@@ -2,8 +2,8 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
-> 最后核对：2026-12-08
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`web/src/city-upgrade/seat.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
+> 最后核对：2026-12-09
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
 
@@ -20,6 +20,11 @@
    - 水：每个连通水面取 DEM 中位数，水下格点"至少比水面低 2 m"（4 m 网格），岸线是 4 m 台阶，岸边第一格就是 2 m 陡坎。
 5. **现有审计把问题"数字"压下去了，但没把观感修好。** main 的修补把审计条数从 3,703 压到 1,152，主要手段是"把地面抬成平台"和"立竖墙收口"。审计把路缘竖面算作"已收口"（`closed-by-face`）不计入，而且**根本不检查建筑**。所以数字下降的同时，玩家看到的是更多埋进地里的楼、更多 1–3 m 的竖墙。
 6. **修复方向**：不再叠"找补"层，而是给世界定一条**唯一的高程优先级**（结构 > 街面 > 水位 > 建筑底面 > 地面 > 树草道具），修改已有步骤（发布时从锚点重放，可以直接改规则，见 世界包），让地面最后服从、用**坡**而不是**平台/竖墙**去接；建筑按门前街面重新落座；建筑与最终路面做冲突裁剪；水岸按类型生成有设计的截面；同时把审计扩成能卡住这些问题的门禁。
+7. **进度（2026-12-09）**：
+   - P0 的建筑审计已完成。
+   - P1 建筑落座第一版已实现（`pipeline/building_seat.py`）：开发包上墙脚被埋的楼从 3,568 栋降到 119 栋，街面高于底面的从 829 栋降到 3 栋。
+   - 代价是坡地店面开间地坪高出街面的变多，由 P1c 收尾。
+   - 其余阶段（P1b、P1c、P2–P7）按第 5、6 节交给执行者。
 
 ---
 
@@ -242,37 +247,90 @@ P1 是用户最关心的，但建筑落座必须在地面规则定下来之后�
 
 ---
 
-### P1 建筑落座（解决"建筑陷入地下"）
+### P1 建筑落座（解决"建筑陷入地下"）—— 第一版已实现
 
-新修补 `zzz-1-building-seat`（`class: A`，步骤 `pipeline/building_seat.py`），排在所有改地面、改路面、改桥面的步骤之后。
+修补 `pipeline/fixes/zzzz-1-building-seat.json`（`class: A`，步骤 `pipeline/building_seat.py`，单测 `pipeline/test_building_seat.py`）。文件名排在 `zzz-ground-nodata` 之后，即**所有**改地面、改路面、改桥面的步骤之后；以后新增改地面的修补，文件名必须排在它前面，否则会把楼重新埋回去。
 
-**算法（每栋楼）**
-1. 合并同一栋楼跨块的部件，整栋一个底面。**直接复用 `pipeline/audit_buildings.py` 的 `merge()` 和 `Surfaces`（地面、门前街面的取法）**，让落座和验收用同一套定义，不另写一份。
-2. **门前街面**：轮廓外 0.3–3 m 内的可走街道像素（段 0/20/21/25/26，kind 0/1/4/5/6），高度 = `max(路面控制面, 地面)` + kind 抬高（与 `street-worker.ts` 同一公式；车站道路取段 14 的高度）。取最长一段连续临街边上的中位数 `F`。
-3. **目标底面 `B*`**：
-   - 有临街边：`B* = F`（人行道顶面，门槛齐平）。临街边上街面高差 > 0.6 m（沿坡街）时取临街边最低点，墙底由客户端照常补到地面。
-   - 无临街边：取外墙一圈地面的 30 分位，使外墙被埋 ≥ 0.3 m 的比例 ≤ 10%；低的一侧交给 `hangingFoundations`。
-   - `|B* − base| > maxShift`（默认 6 m）的不改，只报告（多半是数据错，人工看）。
-4. **整栋平移**：底面、屋顶同加 `Δ = B* − base`（层高不变），改碰撞 JSON 段 0 每个部件的 `baseDm`、`roofDm`，并重新生成该块段 5–7（顶点、法线、索引）。
-   - 生成函数必须与 `features.building_mesh` 逐字节一致：屋面顶点 = 各环坐标、每条长度 ≥ 5 mm 的边 4 个墙顶点、earcut 三角化。**先做一个自检**：对每块 `Δ = 0` 重新生成，与原段 5–7 逐字节比较；冻结区旧归档若不一致，退回"按部件顶点区间原地平移 y"（区间 = 屋面顶点数 + 4 × 有效边数，顺序与 `buildings.ts` 的 `cursor` 一致；注意 `isLegacyKuiguangSliver` 固定按 20 个顶点切）。
-5. **门前与墙脚地面**：外墙 2 m 内高于 `B* + 0.05` 的地面格点压到 `B* + 0.05`；但格点在街面、桥面或别的楼下面时不压（街面不动，那种情况第 3 步已经把楼抬到街面）。外墙 2 m 内低于 `B* − 0.6` 的不填（交给 `hangingFoundations`）。地面变化写回段 3、段 11，累加进 `.grade`（新增一个位标记来源，或单独 `.seat` 文件，见 分块格式 规则加 formatVersion）。
-6. 树、草：地面改动 1 m 内的跟着走（照抄 `road_terrain_grade` 的 `treeBand` 处理）；城建升级覆盖按部件序号对应，底面变了不影响序号，跑 `npm run audit:storefronts` 确认店招仍贴墙。
+```sh
+uv run --locked python pipeline/fixes.py apply WORLD_DIR --only zzzz-1-building-seat
+uv run --locked python pipeline/building_seat.py WORLD_DIR --dry-run   # 只打印统计
+uv run --locked python pipeline/test_building_seat.py
+```
 
-**参数**（写进 `pipeline/fixes/zzz-1-building-seat.json`）：`frontageReach 3`、`kerbTolerance 0.05`、`slopeFront 0.6`、`maxShift 6`、`buryShare 0.10`、`apron 2`。例外（地下室入口、下沉广场、依山而建的楼）放 `places`，每条写明原因。
+**做了什么（现状）**
+1. 量测直接调用 `audit_buildings.py` 的 `_bands` / `_measure`，跨块的同一栋楼按 `merge()` 合成一组。落座和 G 类审计用同一套定义：外墙脚地面、门前街面、被埋面积。
+2. 目标底面 `target_shift()`，单位 dm：
+   - `top`：取三者最大，即不被埋的最低底面：
+     - 外墙脚地面的 `1 − buryShare` 分位减去 `buryDepth`；
+     - 被埋深于 1 m 的墙长 ≤ `deepLength`；
+     - 不低于墙脚中位数。
+   - 有临街边（门前样本 ≥ `frontMin`）时，底面夹在 `[街面 − 0.05, 街面 + stepUp]`，即门槛最多高出街面 0.5 m。
+   - 店面（`city-upgrade` 有店招或 `g` 记录的楼）：若街面规则给出的底面让街面高差在 −0.6…+0.3 m 之内，且被埋面积 ≤ `shopBury`（60%）外墙，优先取街面规则，保住"门开在街上"。
+   - 规则之外，在 `{街面规则, top, 不动}` 三者中选审计子类最少、被埋最少的一个。这一步可以防止台地边上的楼被"拉到"下面那条路的高度。
+3. 整栋平移：
+   - 改碰撞 JSON 的 `baseDm` / `roofDm`，并原地平移该部件顶点区间的 y（int16 dm）。
+   - 部件的顶点区间从屋面顶点起**向前搜索**定位。旧归档块里有不属于任何部件的孤儿顶点，开发包有 41 块，按序号硬切会错位。
+   - 法线、索引、地面、`.grade` 都不改。
+4. 跳过的情况（全部记入统计）：
+   - 移动量 < `minShift` 或 > `maxShift`；
+   - `SPECIAL` 两栋特制楼；
+   - 块边裁切、邻块不在包里的楼；
+   - 在水上要下降的楼；
+   - 隐藏、`raised`、`walkPlane` 部件。
+5. 城建升级（店招、空调、招牌、雨棚是绝对高度；`g` 是相对底面的店铺地坪）**不改仓库里的分片**：
+   - 步骤写 `seat/<i>_<j>.json` = `{"v":1,"lift":{"<列表>":[[x,z,旧cm,加cm]…]},"g":[[key,旧g,新g]…]}`，在 manifest 记 `"seat":{"dir":"seat","shards":[…],"buildings":N}`，formatVersion 10。
+   - 客户端 `web/src/city-upgrade/seat.ts` 的 `applySeat()` 在分片解析后、入缓存前套用；只改值仍等于"旧值"的条目，分片更新后对不上的自动忽略。
+   - `scripts/city-upgrade/ground-storefronts.ts` 读同一张表，让 `audit:storefronts` 量的是落座后的世界。
+6. 可重入：manifest 已有 `seat` 时直接返回 `already seated`。全部块先在内存里重建，确认无误后再写盘，中途出错不会留下半改的包。
 
-**验收（开发包，再在全城包复核）**
-- G `sunk` ≤ 全部建筑的 3%（开发包 ≤ 320 栋），墙脚最深处被埋 > 3 m 的只剩 `places` 里登记的；
-- G `street-above-base` → 0（登记的例外除外）；
-- G `floating` ≤ 20 栋，逐栋确认墙脚已由 `hangingFoundations` 接地；
-- 衔接审计 A–F 各归因不增加（`--baseline`）；
-- `npm run verify:walk`（撞楼、陡壁）通过；`npm run audit:storefronts` 无新增；
-- 重复执行一次，世界目录哈希不变（可重入）。
+**参数**（`zzzz-1-building-seat.json`）：`buryDepth 0.2`、`buryShare 0.15`、`deepLength 2.0`、`stepUp 0.5`、`shopBury 0.6`、`minShift 0.2`、`maxShift 6.0`、`frontMin 2`、`propReach 1.0`（m）。例外楼放 `places`，每条写明原因（目前为空）。
+
+**开发包结果**（325 块、10,704 栋；基线为 main 全部修补重放；`audit_buildings.py --baseline` 逐栋比较）
+
+| G 子类 | 基线 | 落座后 | 新增 / 解决 |
+|---|---:|---:|---|
+| sunk（被埋） | 3,568 | **119** | 新 22 / 解决 3,471 |
+| street-above-base（街面高于底面） | 829 | **3** | 新 0 / 解决 826 |
+| floating（悬空） | 149 | 137 | 新 46 / 解决 58 |
+| on-road | 307 | 307 | P1b |
+| on-sidewalk | 841 | 841 | P1b |
+
+- 移动：抬高 5,261 栋、降低 189 栋（6,417 个部件，|Δ| 中位 0.4 m，最大 6.0 m）。
+- 城建：改高度的道具 8,219 个，重写店铺地坪 977 处。
+- 两次独立运行，世界目录哈希一致；第二次运行输出 `already seated`。
+
+`audit:storefronts`（基线本来就退出 1）：
+
+| 问题 | 基线 | 落座后 |
+|---|---:|---:|
+| 店招被埋（下沿离街面 < 1.9 m） | 397 | 228 |
+| 店招过高（> 4.5 m） | 22 | 104 |
+| 店铺地坪与街面不符（walls） | 1,665 | 2,745 |
+
+**walls 变多是已知代价**：坡地上的楼为了不被埋整体抬高后，低侧临街开间的地坪（无 `g` 时等于底面）高出街面超过 0.75 m。修法见 P1c，不要靠放松落座规则修（纯"不埋"规则 walls 3,058，"q0.9"规则 3,569，都更差）。
+
+**仍需执行者完成**
+- P1c 店面重落地：见下节。
+- `floating` 新增的 46 栋：逐栋用 `report.json` 的视角链接看，确认 `hangingFoundations` 已补墙；补不上的登记进 `places`。
+- 门前与墙脚地面（原计划第 5 步：外墙 2 m 内高于底面的地面压到底面 + 0.05 m）**未做**。它要改段 3/11 和 `.grade`，应与 P2-1 的地面"坡化"一起做，在 `road_terrain_grade` 的约束求解里加"墙脚上限"约束，不要单独再加一层。
+- `distantBuildings`（远景建筑包）不跟着落座，远景楼仍按旧底面画；高差 ≤ 6 m 远看不明显，但 P6 收尾时要么重生成，要么让远景读同一张移动表。
+- 客户端 `buildings.ts` 的顶点游标遇到孤儿顶点同样会错位（可能是个别楼墙面贴图/颜色错乱的根因），按本步骤的"向前搜索屋面"写法修，见第 7 节。
+- 全城包复跑，把数字补进本节和第 2.3 节。
+
+### P1c 落座后的店面重落地（解决 walls 增多、店招过高）
+
+- **做法**：在步骤 `building_seat.py` 写完 `seat/` 表后，用落座后的世界对**被移动且是店面**的楼重算临街开间地坪。
+  - 算法与 `ground-storefronts.ts` 写模式完全一致：同一段开间合并规则（`STEP 0.6`、`LEVEL 0.6`、`LEVEL_BARE 1`），同一 `storefrontBand`。
+  - 结果作为新的 `g` 写进 `seat` 表（`[key, 旧g, 新g]`）。
+  - 店招、招牌、雨棚按新开间带重新定高，写进 `lift`。放不下的店招不能删分片条目，所以 `seat` 表要加一个 `drop` 列表（`[[列表,x,z]…]`），客户端 `applySeat` 跟着支持并补单测。
+- **实现提示**：街面量测在 TS（`tileFaces` + `streetAt`），最省事的是给 `ground-storefronts.ts` 加 `--seat-out <dir>` 模式。它不写分片，而是把"写模式本会做的修改"与原分片做差，输出为 `seat` 表；`building_seat.py` 在 manifest 的 `seat` 写好后调用它（`npx tsx …`），或拆成紧随其后的修补 `zzzz-2-storefront-reground`。
+- **验收**：`audit:storefronts` 三项都 ≤ 基线（buried ≤ 397、high ≤ 22、walls ≤ 1,665），目标是 walls 回到几百。G 类各子类不增加。
 
 ---
 
 ### P1b 建筑与最终路面冲突（解决"建筑站在马路上"）
 
-新修补 `zzz-2-building-clearance`（步骤 `pipeline/building_clearance.py`），排在 P1 之后。
+新修补 `zzzz-3-building-clearance`（步骤 `pipeline/building_clearance.py`），排在 P1 之后。
 
 **规则**
 1. 车行道（kind 0，以及段 21/25/26 新增的车行道路径）：
@@ -364,7 +422,7 @@ P1 是用户最关心的，但建筑落座必须在地面规则定下来之后�
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-0-seams` → `zzz-1-building-seat` → `zzz-2-building-clearance`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-0-seams` → `zzz-ground-nodata` → `zzzz-1-building-seat` →（`zzzz-2-storefront-reground`）→ `zzzz-3-building-clearance`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
@@ -389,8 +447,9 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 | 4 | 抬地改坡 + 路下压地 | P2-1/P2-5 | 3 | `pipeline/road_terrain_grade.py`、`fixes/z-road-terrain-grade.json` | 与 5 同发 |
 | 5 | 客户端 4 m 地面 | P2-2 | 4 | `web/src/world.ts`、`walk/collider-geometry.ts`、`lib/world-format.json` | +1 |
 | 6 | 块缝 | P2-6 | 3 | 新 `pipeline/seams.py`、`fixes/zzz-0-seams.json` | 否 |
-| 7 | 建筑落座 | P1 | 4、6 | 新 `pipeline/building_seat.py`、`fixes/zzz-1-building-seat.json` | 视 `.seat` 是否新增 |
-| 8 | 建筑与路面冲突 | P1b | 7 | 新 `pipeline/building_clearance.py`、`fixes/zzz-2-building-clearance.json`、`fixes/building-arcades.json` | 否 |
+| 7 | 建筑落座 | P1 | 4、6 | `pipeline/building_seat.py`、`fixes/zzzz-1-building-seat.json`、`web/src/city-upgrade/seat.ts`（**本分支已实现第一版**） | 是（10） |
+| 7b | 店面重落地 | P1c | 7 | `scripts/city-upgrade/ground-storefronts.ts`（`--seat-out`）、`seat.ts`（`drop`） | 否 |
+| 8 | 建筑与路面冲突 | P1b | 7 | 新 `pipeline/building_clearance.py`、`fixes/zzzz-3-building-clearance.json`、`fixes/building-arcades.json` | 否 |
 | 9 | 竖墙换坡/挡墙 | P2-3 | 4 | `pipeline/edge_structures.py`、`fixes/zz-edge-structures.json`、`web/src/look/` | 否 |
 | 10 | 小路贴地 | P2-4 | 4 | `pipeline/`（新段 29）、`web/src/street-worker.ts`、`road_terrain_grade.py` | +1 |
 | 11 | 水位与河床 | P3-1/P3-2 | 3 | `pipeline/water_banks.py`、`pipeline/data/water-levels.json` | 否 |
@@ -419,6 +478,17 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
   - **全城现状基线**：最新的 `world-<sha12>` 发布（已含 main 的全部修补），直接跑两个审计。
   - **验证新规则**：已发布的包烘焙过旧规则，已执行的修补会按 `bakedFixes` 跳过，改了规则不能在它上面重跑。下载锚点包（当前 `world-af68aa42c802`，以 世界包 为准），复制一份后按 `pipeline/world-steps/` 编号顺序重放全部步骤（至少 `0001` 和 `0002`，即 `world_format.py` 与 `fixes.py apply`），再跑两个审计与全城基线比较。
   - 开发包不含任何 `z-*`/`zz-*` 修补，日常迭代直接在开发包副本上 `fixes.py apply` 即可；每个阶段结束时必须在全城重放结果上验收，数字以全城为准。2 核机器上全城衔接审计约 1–1.5 h、建筑审计约 11 min、重放修补数小时，用后台运行。
+- **锚点与 `bakedFixes` 的歧义**：
+  - `docs/landmark-pipeline.md` 只把 `block-lifts`、`bridge-landings` 列为 `ANCHORED`，但 `pipeline/world-steps/0005-edge-structures.json` 的说明称 `zz-edge-structures` 已在锚点包的 `bakedFixes` 里。
+  - 动 P2/P4 任何改规则的步骤前，先下载锚点包核对 `manifest.json` 的 `bakedFixes`。已烘焙的步骤改规则不会生效，要新起文件名。
+- **孤儿顶点**：
+  - 旧归档块（开发包 41 块）里，部件之间夹着不属于任何部件的顶点。
+  - 按"屋面顶点数 + 4 × 有效边数"硬切会错位，`building_seat.vertex_ranges()` 已改为向前搜索屋面。
+  - 客户端 `web/src/buildings.ts` 的 `cursor` 也是硬切。在这些块上，后续部件的墙色、窗、`hangingFoundations` 可能对到错误顶点。要单独开 issue 修：同样向前搜索，或在管线里把孤儿顶点剔除并重排索引，并给出受影响块的前后截图。
+- **新修补与落座的顺序**：落座步骤文件名是 `zzzz-1-…`，之后不能再有改地面、路面、桥面的步骤。新增此类步骤时，文件名排在 `zzzz-` 之前；它们都会被落座看到，所以不必自己处理建筑。
+- **`seat` 表**（manifest `seat`、`seat/<i>_<j>.json`，见分块格式）：
+  - 只描述城建分片的修正，仓库里的 `public/city-upgrade/shards` 不改。
+  - 以后重新生成分片（`ground-storefronts.ts` 写模式等）时，要在**已落座**的世界上跑，再由落座步骤重新生成 `seat` 表。表里"旧值"对不上的条目会被客户端自动忽略，不会叠加两次。
 - **不要**为了让审计数字下降去扩大"不计入"的范围；口径只能收紧（P0-3），放宽要在 PR 里单独说明理由。
 - PR 描述写：改了什么、前后审计数字（开发包 + 全城包）、≤ 3 张前后截图、更新了哪些文档。
 
