@@ -4,6 +4,9 @@ export const TRAFFIC_WIRE_VERSION: number
 export const HEADER_BYTES: number
 export const POS_SCALE: number
 export const SPEED_SCALE: number
+export const PED_DRIFT_M: number
+export const PED_REFRESH_MS: number
+export const FLAGS: Readonly<{RESET: number; PEDS: number}>
 export const BITS: Readonly<{
   INDICATOR: number
   BRAKE: number
@@ -43,7 +46,7 @@ export function resetView(view: ViewState): void
 export function encodeFrame(
   view: ViewState,
   entities: Iterable<WireEntity>,
-  options: {time: number; originX: number; originZ: number; network?: number; keepAlive?: boolean},
+  options: {time: number; originX: number; originZ: number; network?: number; keepAlive?: boolean; peds?: boolean},
 ): Uint8Array | null
 export interface WireRecord {
   id: number
@@ -64,6 +67,8 @@ export interface WireRecord {
 export interface WireFrame {
   time: number
   reset: boolean
+  /** The server hosts the pedestrians (dead-reckoned `ped` records). */
+  peds: boolean
   originX: number
   originZ: number
   network: number

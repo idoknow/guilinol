@@ -4,7 +4,7 @@
 // module keeps the decoded entities with a short pose history so the street sim (rt-cars.ts) can
 // show them ~100 ms in the past, interpolated between server ticks (10 Hz). No three.js, no sim
 // imports: net.ts loads it on the critical path.
-import {TRAFFIC_MAGIC, decodeFrame} from '../../../lib/traffic-core/wire.mjs'
+import {PED_REFRESH_MS, TRAFFIC_MAGIC, decodeFrame} from '../../../lib/traffic-core/wire.mjs'
 
 /** Render this far behind the newest server tick (one tick at 10 Hz + jitter). */
 export const RT_TRAFFIC_DELAY_MS = 110
@@ -29,6 +29,8 @@ export interface RtEntity {
   width: number
   lane: number
   conn: boolean
+  /** A walker: dead-reckoned (an omitted one goes on at its speed and heading), not held still. */
+  ped: boolean
   /** Oldest first; at most `HISTORY` entries. */
   samples: RtSample[]
 }
@@ -48,6 +50,8 @@ class RtTrafficFeed {
   bytes = 0
   network = 0
   lastTick = 0
+  /** The latest frame said the server hosts the pedestrians (rt-peds.ts shows them; no local walkers). */
+  pedsHosted = false
 
   /** Capability string the client announces in `join` (rt only sends traffic to clients that ask). */
   get capability() {
@@ -78,6 +82,7 @@ class RtTrafficFeed {
     this.bytes += data.byteLength
     this.network = frame.network
     this.lastTick = frame.time
+    this.pedsHosted = frame.peds
     const sample = frame.time - now
     if (!(sample <= this.offset) || !Number.isFinite(this.offset)) this.offset = sample
     else this.offset += (sample - this.offset) * 0.02
@@ -109,6 +114,7 @@ class RtTrafficFeed {
           width: record.width ?? 1.8,
           lane: record.lane ?? 0,
           conn: record.conn,
+          ped: record.ped,
           samples: [],
         }
         this.entities.set(record.id, entity)
@@ -118,7 +124,9 @@ class RtTrafficFeed {
       const last = entity.samples.at(-1)
       // Unchanged entities are omitted from frames: an old last sample means "stood still until the
       // previous tick", so repeat it there before the new one (no creeping interpolation).
-      if (last && !frame.reset && frame.time - last.t > 150) entity.samples.push({...last, t: frame.time - 100})
+      // Walkers are dead-reckoned instead: the line from the last record to this one is the walk in between.
+      if (last && !entity.ped && !frame.reset && frame.time - last.t > 150)
+        entity.samples.push({...last, t: frame.time - 100})
       entity.samples.push({
         t: frame.time,
         x: record.x,
@@ -149,8 +157,11 @@ export function rtPose(entity: RtEntity, t: number, out: RtSample, lastTick = rt
   const newest = samples[samples.length - 1]
   if (!newest) return out
   if (t >= newest.t) {
-    // Frames after the newest sample left this entity out: it did not change until `lastTick`.
-    const ahead = Math.min(0.25, Math.max(0, t - Math.max(newest.t, lastTick)) / 1000)
+    // Frames after the newest sample left this entity out: a vehicle did not change until `lastTick`; a
+    // walker went on at its speed and heading (the server re-sends it before that guess is 12 cm off).
+    const ahead = entity.ped
+      ? Math.min(PED_REFRESH_MS + 500, Math.max(0, t - newest.t)) / 1000
+      : Math.min(0.25, Math.max(0, t - Math.max(newest.t, lastTick)) / 1000)
     Object.assign(out, newest)
     out.x = newest.x + Math.cos(newest.yaw) * newest.v * ahead
     out.z = newest.z + Math.sin(newest.yaw) * newest.v * ahead

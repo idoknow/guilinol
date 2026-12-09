@@ -1,9 +1,9 @@
 # 行人与非机动车核心
 
 > 状态：现行
-> 负责范围：行人过街（行人灯三态、人行横道、急性子横穿）、行人之间避让不穿模、电动车/自行车骑行（遵守机动车信号、两次左转、少量逆行），以及与车辆核心的冲突判定
-> 代码入口：`lib/traffic-core/pedestrians.mjs`、`lib/traffic-core/ped-network.mjs`、`lib/traffic-core/conflicts.mjs`、`web/src/traffic/core-peds.ts`、`scripts/test-ped-rules.mjs`、`scripts/sim-ped-world.mjs`、`scripts/verify-core-peds.mjs`、`scripts/lib/crossroads-fixture.mjs`
-> 最后核对：2026-12-07
+> 负责范围：行人过街（行人灯三态、人行横道、急性子横穿）、行人之间避让不穿模、电动车/自行车骑行（遵守机动车信号、两次左转、少量逆行），与车辆核心的冲突判定，以及联机时由 rt 托管、在人行道网上自由走动的服务端行人
+> 代码入口：`lib/traffic-core/pedestrians.mjs`、`lib/traffic-core/ped-network.mjs`、`lib/traffic-core/conflicts.mjs`、`lib/traffic-core/sidewalks.mjs`、`lib/traffic-core/city-peds.mjs`、`web/src/traffic/core-peds.ts`、`web/src/traffic/rt-peds.ts`、`scripts/test-ped-rules.mjs`、`scripts/test-city-peds.mjs`、`scripts/sim-ped-world.mjs`、`scripts/verify-core-peds.mjs`、`scripts/lib/crossroads-fixture.mjs`
+> 最后核对：2026-12-09
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 4 节为准（IDOK-1159 / IDOK-1163；条例第 68、75 条）。和[车辆核心](traffic-vehicles.md)一样是纯 JS：不依赖 three.js、DOM，浏览器、rt 服务器、node 测试跑同一份文件。信号求值见 [红绿灯](traffic-signals.md)。
 
@@ -99,6 +99,26 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 - **与车辆核心互通**：`CoreCars.step` 多收一个 `peds` 参数，把 `vehicleInputs()` 的行人和骑车人并入横道让行和障碍物；核心不驱动的其他 actor（旧行人、旧电动车、rt 下发的车、玩家的车）作为车身交给行人核心，行人和骑车人不会走进去。
 - **旧行人视野内不再互穿**：两名旧行人在窄处迎面卡住 1.5 s，视野外仍可「错身穿过」（`ghostPassUntil`）；视野内改成 id 大的一方转身走反向轨道。执勤死锁链设置的 `ghostPassUntil` 同样只在视野外生效。
 
+## 服务端行人
+
+联机时人行道上的行人由 rt 计算（`city.mjs` 里的 `createCityPeds`），所有玩家看到同一群人；下发和客户端显示见 [rt 车流](traffic-rt.md)。浏览器此时不再自己生成人行道行人（`Traffic`）和过街行人（`CorePeds`）。离线、验收模式不变。
+
+### 人行道网（`sidewalks.mjs`）
+
+`buildSidewalks(graph, {onRoad})` 在 rt 启动时建一张可走的图，全城约 600 km、2.3 万个节点、105 条可过的人行横道，约 0.7 s：
+
+- **人行道**：路网 `lanes[].npcWalks`（管线烘焙的主次干道人行道中线，已对照人行道面审核），压到车行道的地方切断，短于 1 m 的碎段丢掉。
+- **拐角**：每个悬空的端点向前接到 9 m 内最近的人行道点（不接背后的平行段），转过路口角。
+- **人行横道**：烘焙路口的 `crosswalks`（`buildCrossings` 合并后），两端各从路缘往回退 1.2 m（不行就 2.5 m），接到 18 m 内最近的人行道点；接上的是 `walk → cross → walk` 的边，路缘节点带 `kerb`。十字街地面没有横道（`noSurfaceCrossing`，走地下通道）。
+
+### 自由走动（`city-peds.mjs`）
+
+- **在哪生成**：每名玩家周围 155–210 m 的人行道上（所有观察者视野外）；刚进服或刚传送 3 s 内的玩家身边 20 m 外直接补。目标人数 = 玩家 250 m 内人行道长度 × 0.045 人/m × 时段系数（深夜约 0.1，傍晚 1），每名玩家最多 100 人，全城上限 1800（随 tick 耗时自适应，最低 300）。离所有玩家 250 m 外、视野外的行人回收。
+- **没有固定路线**：每人只往前规划 25 m，走到岔口再决定：在路缘遇到横道就过；其他横道 45 % 概率过；4 % 概率掉头；走到死胡同掉头；否则按直行程度加权挑一条。每人步速三档之一（慢 0.8–1.05、常 1.15–1.45、快 1.5–1.7 m/s），平均每 70 s 停下 3–11 s（看橱窗、等人），每 18 s 换一次靠左/靠右的位置。
+- **规则不变**：行走、过街等灯、红闪加快、互相避让不穿模全部用同一份 `pedestrians.mjs`（见上文规则表）；横道上和将要上横道的行人交给车辆核心让行。
+- **远处降频**：离最近玩家超过 165 m 的行人每 4 个 tick 推进一次（步长乘 4），回收检查分 5 批错开。
+- **形象**：客户端按 id 选外形，人群渲染里离镜头最近的 28 名（手机 12 名）用带骨骼的人物模型，其余是简化模型。
+
 ## 执勤命令
 
 `sim.command(rider, 'pull' | 'hold' | 'slow' | null)`：拦停平稳刹停、立即停住、慢行驶离、恢复正常（IDOK-1165，映射见 [服务车辆 · 执勤车流](traffic-services.md#执勤车流)）。
@@ -107,15 +127,18 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 
 - 只读 `signals.mjs` 求值的灯色（或宿主给的 `pedColor`），不自己计时。
 - 随机数来自 `rng(seed)`，同样的种子和输入得到同样的结果。
-- 不依赖浏览器 API；rt 托管行人时（`lib/traffic-core/city.mjs` 将来跑本模块）直接 import 同一份文件。
+- 不依赖浏览器 API；rt 托管行人时（`city-peds.mjs`）直接 import 同一份文件。宿主可以给行人设 `lodSkip`（这一步不推进）和 `lodScale`（步长倍数）。
 
 ## 验收
 
 ```sh
 npm run test:ped-rules
+npm run test:city-peds
 npm run sim:ped-world -- public/world --minutes 10
 npm run test:traffic-rules
 npm run verify:core-peds
 ```
 
 `test:ped-rules` 覆盖：中央分隔两半合成一条过街；红灯、红闪不上横道，绿灯才走；红闪时横道上的人加快走完；转弯车让过街行人，来不及停的车先过、行人在路缘等；迎面 12 人互相避让不穿模；窄处排队通过；电动车左转两次过街；电动车红灯停线、绿灯通过；急性子只在支路无车时横穿，普通行人不横穿；逆行电动车只在路缘、不过路口并在车道起点掉头。
+
+`test:city-peds`（也在 `test:unit` 里）覆盖：人行道、拐角和四条横道连成一张图且不压车行道；十字街没有地面横道；服务端行人各走各的路线，会停、会掉头、会过横道，人与人不重叠，玩家离开后全部回收；下发按航位推算、转弯立刻补发；`city.mjs` 把行人和车放在同一帧，传送后的玩家重新按刚进服算。

@@ -101,6 +101,7 @@
     "test:traffic-rules": "node scripts/test-traffic-rules.mjs",
     "sim:traffic-world": "node scripts/sim-traffic-world.mjs",
     "test:ped-rules": "node scripts/test-ped-rules.mjs",
+    "test:city-peds": "node --test scripts/test-city-peds.mjs",
     "sim:ped-world": "node scripts/sim-ped-world.mjs",
     "test:traffic-services": "node scripts/test-traffic-services.mjs",
     "sim:bus-fleet": "node scripts/sim-bus-fleet.mjs",
