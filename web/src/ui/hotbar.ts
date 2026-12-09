@@ -19,6 +19,12 @@ let bar: HTMLElement | null = null
 let touchPill: HTMLButtonElement | null = null
 let cardTip: HTMLButtonElement | null = null
 let fishingButton:HTMLButtonElement|null=null
+// 靠近钓点的提示（同角色卡提示的位置：底中物品栏上方）。'near' = 40 m 内但还没进岸点圈，'ready' = 已在圈里能出竿。
+// 每个阶段只亮 12 s，自己收起；走出 40 m 再回来重新提示。
+let fishTip:HTMLButtonElement|null=null
+let fishPhase:'off'|'near'|'ready'='off'
+let fishPhaseAt=0
+const FISH_TIP_MS=12000
 let peekTimer = 0
 let lastWheelAt = 0
 let openingCard = false
@@ -72,7 +78,28 @@ export function peekHotbar(durationMs = 2500) {
     bar?.classList.remove('hotbar--peek')
   }, durationMs)
 }
-export function showFishingSlot(near:boolean){if(fishingButton&&fishingButton.hidden===near)fishingButton.hidden=!near}
+/** 每帧由 walk/tick.ts 调用：near = 40 m 内亮鱼竿格；ready = 已站进岸点圈，按 5 / 滚轮能出竿。 */
+export function showFishingSlot(near:boolean,ready=false){
+  if(fishingButton&&fishingButton.hidden===near)fishingButton.hidden=!near
+  const phase=!near?'off':ready?'ready':'near'
+  if(phase!==fishPhase){fishPhase=phase;fishPhaseAt=performance.now()}
+  syncFishTip()
+}
+
+function syncFishTip(){
+  if(!fishTip)return
+  const show=fishPhase!=='off'&&slot!=='fishing'&&slot!=='card'&&!!bar&&!bar.hidden&&!riding()&&performance.now()-fishPhaseAt<FISH_TIP_MS
+  if(fishTip.hidden===!show&&fishTip.dataset.phase===fishPhase)return
+  fishTip.hidden=!show
+  if(!show)return
+  fishTip.dataset.phase=fishPhase
+  // 电脑写滚轮和 5 键（键帽触屏下隐藏）；触屏写点这里。没进圈时只提示往岸边走，点了没用就不让点。
+  fishTip.innerHTML=fishPhase==='ready'
+    ?'<span class="ft-desk">滚轮或按 <kbd class="hud-key">5</kbd> 拿出鱼竿</span><span class="ft-touch">点这里拿出鱼竿</span>'
+    :'附近有钓点 · 走到岸边亮圈里就能出竿'
+  fishTip.disabled=fishPhase!=='ready'
+}
+
 
 /** street-hud 在徒步时写 data-ride=foot，骑车 / 开车 / 坐船时写交通工具种类。 */
 export function riding() {
@@ -90,6 +117,7 @@ export function selectSlot(next: HotbarSlot) {
   slot = next
   syncTouchPill()
   syncCardTip()
+  syncFishTip()
   if (!bar) return
   for (const button of Array.from(bar.querySelectorAll<HTMLButtonElement>('.hotbar-slot'))) {
     const on = button.dataset.slot === slot
@@ -202,6 +230,16 @@ export function mountHotbar() {
   cardTip.addEventListener('pointerdown', event => event.preventDefault())
   cardTip.onclick = () => void openPassCard()
   document.body.append(cardTip)
+  fishTip = document.createElement('button')
+  fishTip.type = 'button'
+  fishTip.className = 'hotbar-card-tip hotbar-fish-tip'
+  fishTip.hidden = true
+  fishTip.addEventListener('pointerdown', event => event.preventDefault())
+  fishTip.onclick = () => {
+    window.dispatchEvent(new Event('fishing:slot'))
+    peekHotbar()
+  }
+  document.body.append(fishTip)
   // 触屏端提供轻触按钮展开/收起物品栏（≥42px 热区），无需滚轮也能单手切换
   touchPill = document.createElement('button')
   touchPill.type = 'button'
