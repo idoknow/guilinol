@@ -525,6 +525,8 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
               f.title, f.status
        FROM feedback_messages m JOIN feedback f ON f.id=m.feedback_id
        WHERE m.relayed_at IS NULL AND m.author_kind<>'agent'
+         -- 已结案的反馈不该再进待处理队列：站点 bridge/pending 也是这么过滤的。
+         AND f.status NOT IN ('draft','live','resolved','rejected','duplicate','unbanned','upheld')
        ORDER BY m.id DESC LIMIT $1`,
       [take],
     )
