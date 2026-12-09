@@ -36,7 +36,7 @@ class BuildingAuditTest(unittest.TestCase):
 
     def test_gate_catches_a_new_member_hidden_by_a_resolved_one(self):
         def finding(sub, tile, part):
-            return dict(id=f'G-{sub}-{part}', sub=sub, tile=tile, parts=[[tile, part]], x=0, z=0, view='v')
+            return dict(id=f'G-{sub}-{part}', sub=sub, tile=tile, parts=[[tile, part]], x=part * 20, z=0, view='v')
         before = [finding('sunk', '1_1', 0), finding('sunk', '1_1', 1), finding('floating', '2_2', 3)]
         after = [finding('sunk', '1_1', 1), finding('sunk', '1_2', 4), finding('floating', '2_2', 3)]
         gate = audit.membership(before, after)
@@ -44,6 +44,28 @@ class BuildingAuditTest(unittest.TestCase):
         self.assertEqual((gate['sunk']['resolved'], gate['sunk']['persistent']), (1, 1))
         self.assertEqual((gate['floating']['new'], gate['floating']['persistent']), ([], 1))
         self.assertEqual(gate['on-road'], dict(new=[], resolved=0, persistent=0))
+
+    def test_gate_keeps_a_building_whose_group_lost_a_part(self):
+        def finding(parts, x, z):
+            return dict(id='G', sub='on-road', tile=parts[0][0], parts=parts, x=x, z=z, view='v')
+        # B/0 hidden after the fix: A/0 still overlaps the road, so it is the same building, not new + resolved
+        before = [finding([['1_1', 0], ['1_2', 0]], 250.0, 10.0)]
+        after = [finding([['1_1', 0]], 240.0, 10.0)]
+        self.assertEqual(audit.membership(before, after)['on-road'], dict(new=[], resolved=0, persistent=1))
+
+    def test_gate_matches_renumbered_parts_by_position_only_nearby(self):
+        def finding(part, x, z):
+            return dict(id='G', sub='sunk', tile='1_1', parts=[['1_1', part]], x=x, z=z, view='v')
+        # a rebuild renumbered the part, the building stayed put: persistent
+        gate = audit.membership([finding(3, 100.0, 100.0)], [finding(5, 100.4, 100.0)])
+        self.assertEqual((gate['sunk']['new'], gate['sunk']['persistent']), ([], 1))
+        # a tower on the podium that was sunk before: same centre, another base, so it is a new member
+        tower = dict(finding(5, 100.0, 100.0), y=158.0)
+        gate = audit.membership([dict(finding(3, 100.0, 100.0), y=150.0)], [tower])
+        self.assertEqual((len(gate['sunk']['new']), gate['sunk']['resolved']), (1, 1))
+        # the old index now names a building across the tile: new, and the old one resolved
+        gate = audit.membership([finding(3, 10.0, 10.0)], [finding(3, 200.0, 200.0)])
+        self.assertEqual((len(gate['sunk']['new']), gate['sunk']['resolved']), (1, 1))
 
 
 if __name__ == '__main__':

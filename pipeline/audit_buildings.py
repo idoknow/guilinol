@@ -9,9 +9,10 @@ on a carriageway / sidewalk.
 
 Writes DIR (default `audit-buildings`): `buildings.jsonl` (one line per building, sorted), `report.json` (counts per
 sub-category, thresholds, findings sorted by severity) and `report.md`. With `--baseline` the exit code is 1 when any
-sub-category has more findings than the baseline report, or when any building (matched by its tile and part indices)
-enters a sub-category it was not in before, so a fix elsewhere cannot hide a new defect; `gate.json` lists the new,
-resolved and persistent members per sub-category. Same pack, same bytes.
+sub-category has more findings than the baseline report, or when any building (matched by a shared tile part, or by
+position when parts were renumbered; see membership) enters a sub-category it was not in before, so a fix elsewhere
+cannot hide a new defect; `gate.json` lists the new, resolved and persistent members per sub-category. Same pack,
+same bytes.
 
 What is measured, per building (parts of one building split across tiles are merged: same seed, base, roof, kind and
 floors in neighbouring tiles):
@@ -392,7 +393,17 @@ def main():
     report = dict(auditVersion=3, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
+    baseline = None
+    if a.baseline:
+        # read before writing: --baseline may point at this run's own report.json
+        baseline = json.loads(a.baseline.read_text(encoding='utf-8'))
+        if baseline.get('auditVersion') != report['auditVersion'] or baseline.get('thresholds') != THRESHOLDS:
+            print('Baseline audit version or thresholds differ; re-audit the baseline pack with these rules',
+                  file=sys.stderr)
+            sys.exit(2)
     a.out.mkdir(parents=True, exist_ok=True)
+    # a gate.json left by an earlier run must not sit next to this report as if it compared it
+    (a.out / 'gate.json').unlink(missing_ok=True)
     (a.out / 'buildings.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8', newline='')
     (a.out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='')
     names = {'sunk': '墙脚被埋', 'street-above-base': '门前街面高于底面', 'floating': '底面高于门前街面',
@@ -409,17 +420,15 @@ def main():
                       f'{f["frontMed"]} | {f["overlap"]} | {f["severity"]} | {"是" if f["frozen"] else ""} | [打开]({f["view"]}) |')
     (a.out / 'report.md').write_text('\n'.join(md) + '\n', encoding='utf-8', newline='')
     print(json.dumps(report['counts'], ensure_ascii=False), f'{len(rows)} buildings, {len(targets)} tiles → {a.out}')
-    if a.baseline:
-        baseline = json.loads(a.baseline.read_text(encoding='utf-8'))
-        if baseline.get('auditVersion') != report['auditVersion'] or baseline.get('thresholds') != THRESHOLDS:
-            print('Baseline audit version or thresholds differ; re-audit the baseline pack with these rules',
-                  file=sys.stderr)
-            sys.exit(2)
-        old = baseline['counts']
+    if baseline is not None:
+        # a --tiles run only measured these tiles: baseline buildings elsewhere are neither compared nor resolved
+        scope = {tile_name(c) for c in targets} if wanted is not None else None
+        before = [f for f in baseline['findings'] if scope is None or any(t in scope for t, _ in f['parts'])]
+        old = baseline['counts'] if scope is None else Counter(f['sub'] for f in before)
         worse = {s: (old.get(s, 0), report['counts'][s]) for s in SUBS if report['counts'][s] > old.get(s, 0)}
-        for s, (before, after) in worse.items():
-            print(f'regression {s}: {before} -> {after}')
-        gate = membership(baseline['findings'], findings)
+        for s, (before_n, after_n) in worse.items():
+            print(f'regression {s}: {before_n} -> {after_n}')
+        gate = membership(before, findings)
         (a.out / 'gate.json').write_text(json.dumps(gate, ensure_ascii=False, indent=1) + '\n', encoding='utf-8',
                                          newline='')
         for s in SUBS:
@@ -431,17 +440,41 @@ def main():
         sys.exit(1 if worse or entered else 0)
 
 
+# A building keeps its identity when one of its parts leaves the group (a hidden or landmark-covered part) or when a
+# --tiles run measured only some of its parts: findings that share a (tile, part) and whose centres lie within SHARE_M
+# are the same building. A rebuild that renumbers parts still matches a building whose centre stayed within SAME_M in
+# the same tile with its base within SAME_M too (a tower on a podium shares the podium's centre, not its base); the
+# SHARE_M bound keeps a renumbered index that now names another building from matching.
+SHARE_M = 60.0
+SAME_M = 1.0
+
+
+def _apart(a, b):
+    return math.hypot(a['x'] - b['x'], a['z'] - b['z'])
+
+
 def membership(before, after):
     """Per sub-category: findings of buildings not in it before, and how many left it or stayed."""
-    def members(findings, sub):
-        return {tuple(tuple(part) for part in f['parts']): f for f in findings if f['sub'] == sub}
     gate = {}
     for s in SUBS:
-        old, new = members(before, s), members(after, s)
-        gate[s] = dict(new=[dict(id=f['id'], tile=f['tile'], parts=f['parts'], x=f['x'], z=f['z'], view=f['view'])
-                            for key, f in new.items() if key not in old],
-                       resolved=sum(1 for key in old if key not in new),
-                       persistent=sum(1 for key in old if key in new))
+        old = [f for f in before if f['sub'] == s]
+        by_part, by_tile = {}, {}
+        for i, f in enumerate(old):
+            for part in f['parts']:
+                by_part.setdefault(tuple(part), []).append(i)
+            by_tile.setdefault(f['tile'], []).append(i)
+        matched, new = set(), []
+        for f in after:
+            if f['sub'] != s:
+                continue
+            hits = {i for part in f['parts'] for i in by_part.get(tuple(part), ()) if _apart(old[i], f) <= SHARE_M}
+            hits |= {i for i in by_tile.get(f['tile'], ()) if _apart(old[i], f) <= SAME_M
+                     and abs(old[i].get('y', 0) - f.get('y', 0)) <= SAME_M}
+            if hits:
+                matched |= hits
+            else:
+                new.append(dict(id=f['id'], tile=f['tile'], parts=f['parts'], x=f['x'], z=f['z'], view=f['view']))
+        gate[s] = dict(new=new, resolved=len(old) - len(matched), persistent=len(matched))
     return gate
 
 
