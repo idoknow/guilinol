@@ -56,4 +56,6 @@ stateDiagram-v2
 
 前端状态与姿势分别在 `web/src/combat/state.ts` 和 `poses.ts`。HUD 使用 `cb-` 前缀，倒计时与救援条通过 CSS 变量 `--p` 读取 0 到 1 的进度。打击颜色、尺寸和时长在 `look.ts`。可以监听 window 的 `combat:hp`（hp、max）、`combat:state`（state）与 `combat:hit`（dmg、heavy、dir，弧度）更新表现。
 
+气血 / 体力匣（`.cb-vitals`）的位置：桌面左下雷达右侧；触屏（IDOK-1226）竖屏贴屏幕最底边（`bottom: env(safe-area-inset-bottom)`，匣高 `20px * --k`，落在摇杆 / 拇指键底边之下）、横屏居中贴底 `bottom: 8px`。物品栏让出底边后气血才能贴底，详见 [ui.md](ui.md) 的「触屏右手精简与物品栏竖排」。
+
 扩充武器或技能时，在配置表新增数值，在服务端增加动作资格、距离与冷却校验，再接入命中检测和姿势层。限定组队救援时，在取得锁前检查双方的服务端队伍关系。每次改动可运行 `node --test rt/combat-test.mjs`（需私有 `rt/`）和 `node --test web/src/combat/*.test.mjs`。构建开发世界后，运行 `node scripts/verify-mp.mjs --combat`（转入 `scripts/verify-combat.mjs`）做双端验收，附加 `--frames` 测量八个可见角色的同场帧间隔。
