@@ -31,6 +31,7 @@ import {trafficAdmin} from './traffic-admin.mjs'
 import {createWorldWeather, loadWeatherRegions} from './world-weather.mjs'
 import {worldAdmin} from './world-admin.mjs'
 import {createMcpRoute} from './mcp.mjs'
+import {rescueProxy} from './rescue-proxy.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -229,6 +230,9 @@ const apiFetch=async (request,serverEnv) => {
   // 因此必须放在下面的 /api/ 判定之前，否则会被当成静态文件 404。
   if (url.pathname === '/mcp') return mcpRoute(request)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
+  // 捞人（位置复原）的机器通道：插件只持联机服令牌，没有管理员会话；
+  // 由 rescue-proxy 校验令牌后转发到联机服，不走下面的管理员会话分支。
+  if (url.pathname.startsWith('/api/admin/rescue/')) return rescueProxy(request, url)
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
   if(url.pathname==='/api/square-screen')return request.method==='GET'?json(await readScreen()):json({error:'method'},405)
   if(url.pathname==='/api/gfx')return request.method==='GET'?json(await readGfx()):json({error:'method'},405)
