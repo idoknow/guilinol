@@ -437,6 +437,14 @@ const KEY_GROUPS = (): {id: string; title: string; rows: Row[]}[] => [
       {keys: [k('interact')], label: '按铃 / 下车'},
     ],
   },
+  {
+    id: 'fish',
+    title: '钓鱼（岸边按 5 出竿）',
+    rows: [
+      {keys: ['空格'], label: '按住蓄力、松开抛竿；咬钩提竿，角力时按住收线'},
+      {keys: ['B'], label: '打开 / 关闭渔利（买饵、卖鱼、图鉴）'},
+    ],
+  },
   {id: 'duty', ...getDutyGuideKeyGroup()},
   {
     id: 'ui',
