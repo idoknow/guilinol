@@ -7,8 +7,8 @@ const NAMES = {
   D: '水岸（高差、竖墙）',
   E: '桥头衔接',
   F: '碰撞面与路面不符（掉进地里）',
-  G: '地标铺装边缘与世界路面/地面不齐',
   H: '驾驶追尾相机进到可见地面/桥面以下',
+  L: '地标铺装边缘与世界路面/地面不齐',
   T: '离可走路面超过 6 m 的抬地平台',
 }
 const ROUTE = {
@@ -184,18 +184,18 @@ export function renderMarkdown(report) {
   out.push(
     '## 按块热力（问题条数前 30 块）',
     '',
-    '| 块 | 冻结 | A | B | C | D | E | F | G | H | T | 合计 |',
+    '| 块 | 冻结 | A | B | C | D | E | F | H | L | T | 合计 |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   )
   const tiles = new Map()
   for (const f of findings) {
-    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, G: 0, H: 0, T: 0})
+    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, H: 0, L: 0, T: 0})
     tiles.get(f.tile)[f.cat]++
   }
-  const total = t => t.A + t.B + t.C + t.D + t.E + t.F + t.G + t.H + t.T
+  const total = t => t.A + t.B + t.C + t.D + t.E + t.F + t.H + t.L + t.T
   for (const [tile, t] of [...tiles].sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0])).slice(0, 30))
     out.push(
-      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${t.G} | ${t.H} | ${t.T} | ${total(t)} |`,
+      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${t.H} | ${t.L} | ${t.T} | ${total(t)} |`,
     )
   out.push('', `阈值：\`${JSON.stringify(report.thresholds)}\``, '')
   return out.join('\n')

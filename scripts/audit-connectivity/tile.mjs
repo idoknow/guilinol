@@ -803,7 +803,7 @@ export function analyzeTile(tile, buffer, ctx) {
     })
   }
 
-  // ---- G: landmark paving edges vs the world surface next to them (surface-checks.mjs)
+  // ---- L: landmark paving edges vs the world surface next to them (surface-checks.mjs)
   if (L.length) findings.push(...landmarkSeams(env))
 
   // ---- D: water banks ---------------------------------------------------------------------------------------

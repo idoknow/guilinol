@@ -1,4 +1,4 @@
-// Connectivity audit checks added in IDOK-1214: ground no-data pits (A), landmark paving edges (G) and the chase
+// Connectivity audit checks added in IDOK-1214: ground no-data pits (A), landmark paving edges (L) and the chase
 // camera on bridge decks (H). Called from tile.mjs analyzeTile with the tile's surface indices; see
 // docs/audit-connectivity.md.
 import {cluster, r2} from './runs.mjs'
@@ -37,11 +37,11 @@ export function groundPits(tile, data, T, world) {
   return out
 }
 
-// G: landmark paving edges vs the world surface next to them.
+// L: landmark paving edges vs the world surface next to them.
 // B/C/F skip everything a landmark covers, so a landmark plaza or bridge end that stops short of the world street, or
 // sits above / below it, was never measured. On a 1 m grid: a landmark surface near the ground ("paving") whose
 // neighbour 1 m away has no landmark surface at that level is a landmark edge; the world surface drawn there (street
-// top, deck or ground) must meet it within gSeam.
+// top, deck or ground) must meet it within lSeam.
 export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}) {
   const out = []
   const seams = []
@@ -52,14 +52,14 @@ export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuild
     for (const h of deckIdx.at(x, z, scratch)) if (h.y <= ref + 1 && h.y > best) best = h.y
     return best
   }
-  // paving: the landmark surface closest to the world surface drawn at the same point, within gGround of it (a
+  // paving: the landmark surface closest to the world surface drawn at the same point, within lGround of it (a
   // plaza, bridge end or forecourt laid over the world; not a roof, floor slab or podium)
   const lmScratch = []
   const paving = (x, z) => {
     const gy = worldTop(x, z, Infinity)
     let best = null
     for (const h of lm.at(x, z, lmScratch))
-      if (Math.abs(h.y - gy) <= T.gGround && (best === null || Math.abs(h.y - gy) < Math.abs(best - gy))) best = h.y
+      if (Math.abs(h.y - gy) <= T.lGround && (best === null || Math.abs(h.y - gy) < Math.abs(best - gy))) best = h.y
     return best
   }
   for (let z = 1.5; z < 255; z += 1)
@@ -81,7 +81,7 @@ export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuild
         const w = waterAt(ox, oz)
         if (w !== null && w > wy - 0.05) continue // a landmark edge at the water: D handles banks
         const d = py - wy
-        if (Math.abs(d) <= T.gSeam) continue
+        if (Math.abs(d) <= T.lSeam) continue
         // a vertical face (the landmark's own plinth or skirt, or a street kerb / skirt) standing over the whole step
         // closes it: that is a raised plaza or a kerb, not a gap
         const ex = x + dx * 0.5,
@@ -96,7 +96,7 @@ export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuild
     if (run.length < 2) continue
     const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
     out.push({
-      cat: 'G',
+      cat: 'L',
       sub: w.d > 0 ? 'landmark-edge-above' : 'landmark-edge-below',
       tile: tile.file.replace('.glc', ''),
       x: world(w.x, w.z)[0],
