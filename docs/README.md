@@ -111,6 +111,7 @@
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
+| [mcp.md](mcp.md) | MCP 服务：19 个工具、只读 SQL 约束、打码与配额 | 现行 |
 
 ## 设计规范
 

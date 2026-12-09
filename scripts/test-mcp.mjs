@@ -462,7 +462,10 @@ await checks(async () => {
   check('db_tables 每张表都有列数', () => assert.ok(tables.tables.every(t => t.columns > 0)))
 
   const filtered = await call('db_tables', {q: 'feedback'})
-  check('db_tables 按名字过滤', () => assert.ok(filtered.tables.every(t => t.table.includes('feedback'))))
+  check('db_tables 按名字过滤', () => {
+    assert.ok(filtered.tables.length > 0, '过滤结果为空时 every() 会假通过')
+    assert.ok(filtered.tables.every(t => t.table.includes('feedback')))
+  })
 
   const schema = await call('db_schema', {table: 'users'})
   check('db_schema 出列定义', () => assert.ok(schema.columns.some(c => c.column_name === 'digest')))
@@ -485,15 +488,21 @@ await checks(async () => {
   const unsafe = await callError('db_query', {sql: 'select pg_sleep(30)'})
   check('db_query 拒绝副作用函数', () => assert.match(unsafe, /不允许的函数/))
 
-  const masked = await call('db_query', {sql: 'select salt, digest, email from users order by id limit 1'})
+  const masked = await call('db_query', {sql: 'select * from users order by id limit 1'})
   check('db_query 打码 salt / digest', () => {
     assert.equal(masked.rows[0].salt, '***')
     assert.equal(masked.rows[0].digest, '***')
   })
   check('db_query 普通列不打码', () => assert.match(masked.rows[0].email, /@example\.test$/))
+  const creds = await callError('db_query', {sql: 'select digest as x from users'})
+  check('db_query 点名凭据列被拒', () => assert.match(creds, /凭据列/))
+  const unicode = await callError('db_query', {sql: 'select U&"pg_read_fil\\0065"()'})
+  check('db_query 拒绝 Unicode 转义标识符', () => assert.match(unicode, /Unicode 转义/))
+  const quoted = await call('db_query', {sql: "select ';' as semi"})
+  check('db_query 字符串里的分号不算多语句', () => assert.equal(quoted.rows[0].semi, ';'))
 
   const stats = await call('db_stats')
-  check('db_stats 出库大小', () => assert.ok(String(stats.database.size).length > 0))
+  check('db_stats 出库大小', () => assert.ok(typeof stats.database.size === 'string' && stats.database.size.length > 0))
   check('db_stats 出连接分布', () => assert.ok(Array.isArray(stats.connections) && stats.connections.length > 0))
 
   const ops = await call('ops_status', {storage: false})
@@ -504,8 +513,9 @@ await checks(async () => {
   check('ops_status 出队列数字', () => assert.ok(Number.isInteger(ops.queues.feedback_inbox)))
 
   const biz = await call('business_stats', {days: 7})
-  check('business_stats 出用户数', () => assert.ok(biz.users_total >= 2))
-  check('business_stats 出反馈数', () => assert.ok(biz.feedback_new >= 2))
+  // 夹具固定：2 个用户，3 条反馈（f-1/f-2/f-3）都在 7 天窗口内。
+  check('business_stats 用户数与夹具一致', () => assert.equal(biz.users_total, 2))
+  check('business_stats 反馈数与夹具一致', () => assert.equal(biz.feedback_new, 3))
 
   if (!process.env.RT_ADMIN_TOKEN) {
     const live = await callError('live_status', {})

@@ -541,11 +541,20 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
 
   /** 凭据类列一律打码：这里给的是「看数据」，不是「拿密码」。 */
   const SECRET_COLUMN = /(?:^|_)(?:salt|digest|password|passwd|token|secret|api_key|access_key|private_key)$/i
+  // 单个字段先截断：FETCH 限的是行数，不限值大小，一列 50 MB 的 text 照样能把进程撑爆。
+  const MAX_CELL_CHARS = 4000
+  const MAX_RESULT_CHARS = 200_000
   const maskRow = row => {
     const out = {}
     for (const [key, value] of Object.entries(row)) {
-      const secret = SECRET_COLUMN.test(key) && value !== null && value !== ''
-      out[key] = secret ? '***' : value
+      if (SECRET_COLUMN.test(key) && value !== null && value !== '') {
+        out[key] = '***'
+        continue
+      }
+      out[key] =
+        typeof value === 'string' && value.length > MAX_CELL_CHARS
+          ? `${value.slice(0, MAX_CELL_CHARS)}…（共 ${value.length} 字符，已截断）`
+          : value
     }
     return out
   }
@@ -565,9 +574,51 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     rateHits.push(now)
     return true
   }
-  // 只读事务挡得住写，但挡不住「读文件 / 连别的库 / 杀会话」这类副作用函数。
+  // 只读事务挡得住写，但挡不住「读文件 / 连别的库 / 杀会话 / 占锁」这类副作用函数。
+  // 正则跑在去掉反斜杠的文本上，避免 `pg_read_fil\0065` 这种拼写绕过。
   const UNSAFE_SQL =
-    /\b(pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|lo_import|lo_export|dblink|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|set_config|pg_rotate_logfile)\b/i
+    /\b(pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|lo_import|lo_export|dblink|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|set_config|pg_rotate_logfile|pg_advisory_xact_lock|pg_advisory_xact_lock_shared|pg_advisory_unlock|pg_advisory_unlock_all|pg_advisory_unlock_shared|pg_try_advisory_lock|pg_try_advisory_lock_shared|pg_advisory_lock|pg_advisory_lock_shared)\b/i
+
+  // 凭据列：查询里点名就拒绝。按输出列名打码挡不住 `select digest as x` / `row_to_json(users)`，
+  // 所以这里要求 SQL 本身不出现这些列（`select *` 仍然可以，靠输出打码兜住）。
+  const CREDENTIAL_IDENT =
+    /\b(salt|digest|password|passwd|password_hash|token|secret|api_key|access_key|private_key)\b/i
+
+  /**
+   * 语句分隔符检测：带引号的字符串、标识符和注释里的分号不是分隔符，
+   * 直接 `text.includes(';')` 会把 `where body like '%;%'` 这种正常查询判死。
+   */
+  function hasStatementSeparator(sql) {
+    let quote = null
+    for (let i = 0; i < sql.length; i++) {
+      const ch = sql[i]
+      if (quote) {
+        if (ch === quote) {
+          if (sql[i + 1] === quote) i++
+          else quote = null
+        }
+        continue
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        quote = ch
+        continue
+      }
+      if (ch === '-' && sql[i + 1] === '-') {
+        const end = sql.indexOf('\n', i)
+        if (end === -1) return false
+        i = end
+        continue
+      }
+      if (ch === '/' && sql[i + 1] === '*') {
+        const end = sql.indexOf('*/', i + 2)
+        if (end === -1) return false
+        i = end + 1
+        continue
+      }
+      if (ch === ';') return true
+    }
+    return false
+  }
 
   async function dbTables({q, exact = false} = {}) {
     const needle = q ? likeNeedle(q) : null
@@ -587,9 +638,10 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     // 精确行数要逐表 count(*)：表名来自系统目录，不是用户输入。
     if (exact) {
       for (const row of rows) {
+        // bigint：int4 在 21 亿行时溢出，精确计数不能只在中小表上正确。
         const {
           rows: [count],
-        } = await pool.query(`SELECT count(*)::int AS n FROM public.${quoteIdent(row.table)}`)
+        } = await pool.query(`SELECT count(*)::bigint AS n FROM public.${quoteIdent(row.table)}`)
         row.exact_rows = count.n
       }
     }
@@ -599,21 +651,30 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
   async function dbSchema({table} = {}) {
     const name = String(table ?? '').trim()
     if (!name) throw new ToolError('请给 table（先调用 db_tables 找表名）')
-    const {rows: found} = await pool.query(
-      `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
-      [name],
-    )
-    if (!found.length) throw new ToolError(`没有这张表：${name}`)
-    const [columns, indexes, foreign] = await Promise.all([
-      pool.query(
+    // 存在性检查、列、索引、外键必须在同一个可重复读快照里：部署迁移改表结构时，
+    // 分开查会拿到「表还在、列没了」这种混合版本。
+    const client = await pool.connect()
+    let columns, indexes, foreign
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      await client.query("SET LOCAL statement_timeout = '5000'")
+      const {rows: found} = await client.query(
+        `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
+        [name],
+      )
+      if (!found.length) throw new ToolError(`没有这张表：${name}`)
+      columns = await client.query(
         `SELECT column_name, data_type, is_nullable, column_default, character_maximum_length
            FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = $1
           ORDER BY ordinal_position`,
         [name],
-      ),
-      pool.query(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`, [name]),
-      pool.query(
+      )
+      indexes = await client.query(
+        `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`,
+        [name],
+      )
+      foreign = await client.query(
         `SELECT kcu.column_name, ccu.table_name AS references_table, ccu.column_name AS references_column
            FROM information_schema.table_constraints tc
            JOIN information_schema.key_column_usage kcu
@@ -622,8 +683,16 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
              ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
           WHERE tc.table_schema = 'public' AND tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'`,
         [name],
-      ),
-    ])
+      )
+      await client.query('COMMIT')
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK')
+      } catch {}
+      throw error
+    } finally {
+      client.release()
+    }
     return {
       table: name,
       columns: columns.rows,
@@ -644,18 +713,23 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
       .replace(/;\s*$/, '')
     if (!text) throw new ToolError('sql 不能为空')
     if (text.length > 8000) throw new ToolError('sql 太长（上限 8000 字符）')
-    if (text.includes(';')) throw new ToolError('一次只能跑一条语句')
+    if (hasStatementSeparator(text)) throw new ToolError('一次只能跑一条语句')
+    // PostgreSQL 的 Unicode 转义标识符（U&"..."）能把禁用的函数名拼出来，正则匹配不到。
+    if (/U&/i.test(text)) throw new ToolError('不支持 Unicode 转义标识符')
     const head = text
       .replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '')
       .slice(0, 8)
       .toUpperCase()
     if (!/^(SELECT|WITH|TABLE|VALUES)/.test(head)) throw new ToolError('只允许只读查询：SELECT / WITH / TABLE / VALUES')
-    if (UNSAFE_SQL.test(text)) throw new ToolError('查询里出现了不允许的函数（读文件/连库/杀会话这类）')
+    const flattened = text.replace(/\\/g, '')
+    if (UNSAFE_SQL.test(flattened)) throw new ToolError('查询里出现了不允许的函数（读文件/连库/杀会话/占锁这类）')
+    if (CREDENTIAL_IDENT.test(text)) throw new ToolError('凭据列（salt/digest/token/secret 等）不允许查询')
     if (dbInFlight >= MAX_DB_INFLIGHT) throw new ToolError('并发只读查询已达上限，请稍后重试')
     const take = Math.max(1, Math.min(1000, Number(max_rows) || 200))
     dbInFlight += 1
-    const client = await pool.connect()
+    let client
     try {
+      client = await pool.connect()
       await client.query('BEGIN TRANSACTION READ ONLY')
       await client.query("SET LOCAL statement_timeout = '5000'")
       await client.query("SET LOCAL idle_in_transaction_session_timeout = '20000'")
@@ -663,19 +737,28 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
       const {rows} = await client.query(`FETCH ${take + 1} FROM mcp_cursor`)
       await client.query('CLOSE mcp_cursor')
       await client.query('COMMIT')
-      const truncated = rows.length > take
       const sliced = rows.slice(0, take)
-      return {count: sliced.length, truncated, rows: sliced.map(maskRow)}
+      // 再按总字节收口：慢网络下 1000 行大 JSON 一样会撑爆会话上下文。
+      const kept = []
+      let size = 0
+      for (const row of sliced.map(maskRow)) {
+        const rowSize = JSON.stringify(row).length
+        if (kept.length && size + rowSize > MAX_RESULT_CHARS) break
+        kept.push(row)
+        size += rowSize
+      }
+      const truncated = rows.length > take || kept.length < sliced.length
+      return {count: kept.length, truncated, rows: kept}
     } catch (error) {
       try {
-        await client.query('ROLLBACK')
+        await client?.query('ROLLBACK')
       } catch {}
       if (error?.code === '25006') throw new ToolError('只读：这条语句试图写库')
       if (error?.code === '57014') throw new ToolError('查询超过 5 秒被取消，请加过滤条件或先聚合')
       throw error
     } finally {
       dbInFlight -= 1
-      client.release()
+      client?.release()
     }
   }
 
@@ -686,7 +769,9 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
   async function liveStatus({sections = 'server,players', limit = 20, include_identity = false} = {}) {
     const token = process.env.RT_ADMIN_TOKEN
     if (!token) throw new ToolError('RT_ADMIN_TOKEN 未配置，读不到联机服状态')
-    const base = process.env.RT_INTERNAL_URL || 'http://glol-rt.idoknow.svc.cluster.local:8790'
+    // 内部地址只从部署配置来：本仓库公开发布，不能把集群主机名写进源码（AGENTS.md 仓库边界）。
+    const base = process.env.RT_INTERNAL_URL
+    if (!base) throw new ToolError('RT_INTERNAL_URL 未配置，读不到联机服状态')
     const response = await fetch(`${base}/admin/state`, {
       headers: {'X-Admin-Token': token},
       signal: AbortSignal.timeout(3500),
@@ -710,11 +795,20 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
         if (value !== undefined) out[section] = value
         continue
       }
+      // 只有显式 true 才给身份字段：字符串 "false" 在 JS 里是真值，不能直接拿它判。
+      const withIdentity = include_identity === true
+      const rowsInSection = withIdentity
+        ? value
+        : value.filter(row => !String(row?.type ?? '').includes('session-device'))
       out[section] = {
-        total: value.length,
-        items: value.slice(0, take).map(row => {
+        total: rowsInSection.length,
+        items: rowsInSection.slice(0, take).map(row => {
           const copy = {...row}
-          if (!include_identity) for (const key of ['ip', 'nodeIp', 'fp', 'sessionId']) delete copy[key]
+          if (!withIdentity) {
+            // rt 用 id 表示会话/槽位标识，和 sessionId 是同一件事，一起删。
+            // ua 也是设备指纹的一部分，默认一样不给。
+            for (const key of ['ip', 'nodeIp', 'fp', 'sessionId', 'id', 'value', 'ua']) delete copy[key]
+          }
           return copy
         }),
       }
@@ -755,11 +849,15 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
       pool.query(`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`),
       pool
         .query(
-          `SELECT round(sum(mean_exec_time)::numeric, 1) AS total_mean_ms, calls,
-                  round(max_exec_time)::int AS max_ms, left(query, 160) AS query
+          `SELECT left(query, 160) AS query,
+                  sum(calls)::bigint AS calls,
+                  round(sum(total_exec_time)::numeric, 1) AS total_ms,
+                  round(avg(mean_exec_time)::numeric, 1) AS mean_ms,
+                  round(max(max_exec_time))::int AS max_ms
              FROM pg_stat_statements
             WHERE query NOT ILIKE '%pg_stat_statements%'
-            ORDER BY total_exec_time DESC LIMIT 10`,
+            GROUP BY 1
+            ORDER BY 3 DESC NULLS LAST LIMIT 10`,
         )
         .catch(() => ({rows: null, unavailable: true})),
     ])
@@ -832,8 +930,10 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
        SELECT
          (SELECT count(*)::int FROM users) AS users_total,
          (SELECT count(*)::int FROM users WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS users_new,
+         -- 与窗口有重叠就算活跃：窗口开始前进来、窗口内还在线的也要算，否则会低报。
          (SELECT count(DISTINCT uid)::int FROM mp_sessions
-           WHERE joined_at > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS players_active,
+           WHERE joined_at <= now()
+             AND coalesce(left_at, now()) >= now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS players_active,
          (SELECT coalesce(sum(balance), 0)::bigint FROM player_wallets) AS money_total,
          (SELECT count(*)::int FROM player_ledger_txns
            WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS ledger_txns,
@@ -846,8 +946,9 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
            WHERE ts > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS player_hours,
          (SELECT count(*)::int FROM fishing_catches
            WHERE caught_at > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS fishing_catches,
+         -- mp_cheat_events.at 存的是毫秒，和 unixepoch() 的秒直接比会把旧事件全算进来。
          (SELECT count(*)::int FROM mp_cheat_events
-           WHERE at >= unixepoch() - (SELECT seconds FROM span)) AS cheat_events
+           WHERE at >= (extract(epoch FROM now()) * 1000)::bigint - (SELECT seconds FROM span) * 1000) AS cheat_events
        FROM span`,
       [window],
     )
@@ -864,7 +965,8 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
   async function storageStats({prefix, limit = 20000} = {}) {
     const endpoint = process.env.S3_ENDPOINT
     if (!endpoint) throw new ToolError('S3_ENDPOINT 未配置，读不到对象存储')
-    return bucketStats(endpoint, undefined, {prefix: prefix ? String(prefix) : '', limit: Number(limit) || 20000})
+    const capped = Math.max(1, Math.min(20000, Number(limit) || 20000))
+    return bucketStats(endpoint, undefined, {prefix: prefix ? String(prefix) : '', limit: capped})
   }
 
   const tools = [
@@ -1086,9 +1188,6 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     if (!authorized(request, token())) {
       return json({jsonrpc: '2.0', id: null, error: {code: -32001, message: 'unauthorized'}}, 401)
     }
-    if (!takeQuota()) {
-      return json({jsonrpc: '2.0', id: null, error: {code: -32005, message: 'too many requests'}}, 429)
-    }
     const declared = Number(request.headers.get('content-length') || 0)
     if (declared > MAX_BODY_BYTES) {
       return json({jsonrpc: '2.0', id: null, error: {code: -32003, message: 'request too large'}}, 413)
@@ -1121,6 +1220,11 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
       const {id, method, params} = message
       // 通知没有 id：按 spec 既不执行也不回包——写操作绝不能靠通知触发。
       if (id === undefined || id === null) continue
+      // 配额按「每条 JSON-RPC 调用」计：按 HTTP 请求计的话，一个 20 条的批次能放大 20 倍。
+      if (!takeQuota()) {
+        replies.push({jsonrpc: '2.0', id, error: {code: -32005, message: 'too many requests'}})
+        continue
+      }
       try {
         if (method === 'initialize') {
           replies.push({
