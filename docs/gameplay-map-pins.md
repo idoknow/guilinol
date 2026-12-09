@@ -14,7 +14,7 @@
 - **玩家**：按 `M` 或点击右上角小地图打开大地图。
   - 画布上画出登记表里所有固定玩法：商铺、米粉店、茶饮店、人民医院、十字街地下商业街、小香港、升旗台、广场大屏、10 处码头、10 处钓点、4 处亲水游泳岸、七星公园 6 处游园点、观光直升机、两江机场 T2、解放桥劝导站，加上景册打卡（点亮后才出）和公交站（公交图层）。玩法徽章不受迷雾影响；Tier 1 各级缩放都写名，Tier 2/3 拉近到 `scale ≥ 0.24` 再写名；全名超过 6 字写短名（`mapLabelOf`）。
   - 同一坐标的不同玩法（如杉湖码头与杉湖亲水岸）在街区层级由 `separateCoincidentPins` 在屏幕空间拆开 22 px，点选按拆开后的位置算；小地图与城区总览（`scale < 0.09`）不拆、画小。
-  - 右侧兴趣点列表按 5 个家族分组（饮食打工 / 市井休闲 / 山水舟渔 / 出行低空 / 执勤任务），与画布共用同一套矢量图标，点击条目居中聚焦并弹出浮牌（前往 / 标记导航 / 打车去）。
+  - 右侧兴趣点列表按 5 个家族分组（饮食打工 / 市井休闲 / 山水舟渔 / 出行低空 / 执勤任务），与画布共用同一套矢量图标，点击条目居中聚焦并弹出浮牌（前往 / 标记导航 / 打车去）。条目名字后面用小图标标出和钱包的关系：绿色铜钱 = 能赚钱，橙色购物袋 = 能消费，列表顶部一行图例说明；景册打卡的赏金领过就不再标能赚钱。
   - 搜索：玩法点位走 `searchGameplay`（名字、短名、副标题、关键字，大小写不敏感，如「米粉」「奶茶」「lincheng」「医院」「游泳」「劝导」），另有地标、公交线路号与站名、底图地名。
   - 不上图的：四类任务（米粉外卖 / 同城跑腿 / 街道竞速 / 专车接单）从 `L` 菜单「接取任务」进，接单大厅里挑单，地图只标进行中任务的目标；桂柳牌局、无人机、龟龟打车随地可玩。
 - **开发者（新增玩法必读）**：
@@ -35,7 +35,7 @@
 | `menu` | 不上图，从 `L` 菜单进 | `mission_noodle`、`mission_errand`、`mission_race`、`mission_taxi` |
 | `anywhere` | 随地可玩，没有点位 | `cards`、`drone`、`taxi_ride` |
 
-`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
+`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。类别上的 `money`（`'earn' | 'spend'`）只算进出服务端钱包的钱：能赚钱的必须有 `lib/economy.ts` 的 `REWARD_RULES` 或任务表入账来源（单测检查），能消费的是 purchase / service 扣费；米粉店经营用店内资金（`mifen/state.ts` 的 `funds`），不进钱包，不标。现有标记：茶饮店（当店员 / 点单）、钓点（卖鱼 / 买饵）、桂柳牌局赚钱又消费；三家商铺、观光直升机、公交、打车只消费；景册打卡、劝导站、四类任务只赚钱。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
 
 ### 5 大矿物家族与 26 类玩法 · 31 枚图标
 

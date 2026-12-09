@@ -17,6 +17,7 @@ import {
   landmarksReplacedByPins,
   mapLayerOf,
   mapPoiPins,
+  moneyOf,
   searchAnywhere,
   searchGameplay,
   separateCoincidentPins,
@@ -39,6 +40,7 @@ import {DRINKS_SITE_CANDIDATES} from '../drinks/site.ts'
 import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand.ts'
 import {helipad} from '../helicopter/site.ts'
 import {mapLandmarks} from './map-landmarks.ts'
+import {MISSION_SOURCES, REWARD_RULES} from '../../../lib/economy.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -436,4 +438,40 @@ test('玩法徽章顶替的区域地标：id 真实存在、离点位不超过 1
     assert.ok(d <= 150, `${p.id} 与顶替的地标 ${id} 相距 ${d.toFixed(0)} m，不是同一处`)
   }
   assert.equal(GAMEPLAY_FIXED_PINS.filter(p => p.landmarkId).length, replaced.size, '一处地标只能被一个点位顶替')
+})
+
+test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，米粉店（店内资金）不标', () => {
+  const tagged = Object.fromEntries(GAMEPLAY_CATEGORIES.filter(c => c.money?.length).map(c => [c.id, [...c.money]]))
+  assert.deepEqual(tagged, {
+    drinks: ['earn', 'spend'],
+    ebike_shop: ['spend'],
+    clothing_shop: ['spend'],
+    smoke_shop: ['spend'],
+    cards: ['earn', 'spend'],
+    fishing: ['earn', 'spend'],
+    scenic_photo: ['earn'],
+    helicopter: ['spend'],
+    bus_stop: ['spend'],
+    taxi_ride: ['spend'],
+    traffic_duty: ['earn'],
+    mission_noodle: ['earn'],
+    mission_errand: ['earn'],
+    mission_race: ['earn'],
+    mission_taxi: ['earn'],
+  })
+  // 入账来源必须在服务端登记过，否则这个「能赚钱」是假的
+  const source = {
+    drinks: 'mission_errand:mixue_staff_shift',
+    cards: 'cards',
+    fishing: 'fishing',
+    scenic_photo: 'spot_bounty',
+    traffic_duty: 'mission_errand:traffic_duty_jiefang',
+  }
+  for (const c of GAMEPLAY_CATEGORIES.filter(c => c.money?.includes('earn'))) {
+    if (c.id.startsWith('mission_'))
+      assert.ok(MISSION_SOURCES.includes(c.id === 'mission_noodle' ? 'mission_delivery' : c.id))
+    else assert.ok(source[c.id] in REWARD_RULES, `${c.id} 标了能赚钱，但 REWARD_RULES 里没有 ${source[c.id]}`)
+  }
+  assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('mifen')), [])
+  assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('hospital')), [])
 })

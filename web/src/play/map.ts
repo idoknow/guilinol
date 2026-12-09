@@ -15,8 +15,9 @@ import {loadBuildingMarks,type BuildingMarks} from '../map/building-marks'
 import {ll2xz} from '../../../lib/projection'
 import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
+import {hasClaimedSpotBounty} from '../game/commerce'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {buildGameplayFixedPins, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
+import {buildGameplayFixedPins, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, moneyOf, type GameplayMoney, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
 import {drawBadge, renderIconSvg, gameplayBadgeStyle, landmarkBadgeStyle, ownedEbikeStyle, scenicBadgeStyle, type MapPaletteName} from './gameplay-map-icons'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 /** 玩家昵称等外部字符串写进 innerHTML 前必须转义。 */
@@ -74,6 +75,12 @@ function gameplayStyle(cat:GameplayCategoryId){
   const c = GAMEPLAY_CATEGORY_BY_ID[cat]
   return gameplayBadgeStyle(GAMEPLAY_FAMILY_BY_ID[c.family].palette[PALETTE],c.tier,PALETTE)
 }
+/** 兴趣点列表的钱包小图标：能赚钱 = 带加号的铜钱，能消费 = 购物袋。颜色由 play.css 的 .atlas-money-* 给。 */
+const MONEY_ICON:Record<GameplayMoney,string> = {
+  earn:'<svg class="atlas-money-earn" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.3" fill="currentColor"/><path d="M6 3.5v5M3.5 6h5" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  spend:'<svg class="atlas-money-spend" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4.3 4.6V3.5a1.7 1.7 0 0 1 3.4 0v1.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M2.3 4.3h7.4l-.6 6a.9.9 0 0 1-.9.8H3.8a.9.9 0 0 1-.9-.8Z" fill="currentColor"/></svg>',
+}
+const MONEY_LABEL:Record<GameplayMoney,string> = {earn:'能赚钱', spend:'能消费'}
 /** 玩法徽章尺寸（CSS px）：Tier 1 > 2 > 3，小地图整体缩小。 */
 const badgePx = (tier:number, mini:boolean)=>mini?(tier===1?14:tier===2?12.5:11):(tier===1?21:tier===2?19:17)
 export function setMapPalette(name:'ink'|'street'){if(name==='street')Object.assign(C,STREET); PALETTE = name}
@@ -654,6 +661,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     <div class="atlas-scale" aria-hidden="true"><i></i><span></span></div>
     <aside class="atlas-pois" id="atlas-pois-panel" aria-label="地图兴趣点列表">
       <header class="atlas-pois-head"><h3>兴趣点</h3><span class="atlas-pois-count ui-num"></span></header>
+      <p class="atlas-pois-legend">${MONEY_ICON.earn}${MONEY_LABEL.earn}${MONEY_ICON.spend}${MONEY_LABEL.spend}</p>
       <div class="atlas-pois-list" role="listbox" aria-label="兴趣点"></div>
     </aside>
     <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置" aria-pressed="true">◎</button>
@@ -710,10 +718,13 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       for(const item of items) {
         const btn = document.createElement('button')
         btn.type = 'button'; btn.className = 'atlas-poi-item'; btn.dataset.poiId = item.id
-        btn.title = item.sub ? `${item.name} · ${item.sub}` : item.name
+        // 景册打卡的赏金只发一次：领过的点不再标「能赚钱」
+        const money = moneyOf(item).filter(m=>!(m==='earn'&&item.spotId&&hasClaimedSpotBounty(item.spotId)))
+        const moneyText = money.map(m=>MONEY_LABEL[m]).join('、')
+        btn.title = [item.name,item.sub,moneyText].filter(Boolean).join(' · ')
         btn.setAttribute('role','option'); btn.setAttribute('aria-selected','false')
         const done = !!item.spotId&&ui.stamps.has(item.spotId), scenic = mapLayerOf(item)==='scenic'
-        btn.innerHTML = `<i class="atlas-poi-badge is-svg${done?' is-done':''}" aria-hidden="true">${renderIconSvg(item.category,{size:14,badge:scenic?scenicBadgeStyle(done,PALETTE):gameplayStyle(item.category)})}</i><span class="atlas-poi-name">${esc(item.name)}</span><span class="atlas-poi-dist ui-num">${formatDistance(Math.hypot(item.x-p.x,item.z-p.z))}</span>`
+        btn.innerHTML = `<i class="atlas-poi-badge is-svg${done?' is-done':''}" aria-hidden="true">${renderIconSvg(item.category,{size:14,badge:scenic?scenicBadgeStyle(done,PALETTE):gameplayStyle(item.category)})}</i><span class="atlas-poi-name">${esc(item.name)}</span><span class="atlas-poi-money"${moneyText?` aria-label="${moneyText}"`:''}>${money.map(m=>MONEY_ICON[m]).join('')}</span><span class="atlas-poi-dist ui-num">${formatDistance(Math.hypot(item.x-p.x,item.z-p.z))}</span>`
         btn.onclick = ()=>selectPoi(item)
         poiButtons.set(item.id,btn)
         sec.append(btn)
