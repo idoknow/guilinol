@@ -1,0 +1,6 @@
+{
+  "issue": "IDOK-1201",
+  "note": "按新的路缘采样规则重算路边结构（碰撞第 10 项）：隔离带几何离地 1.5 m 以上的面（中央紫薇树丛的树冠）不再算路面，绿化带里每棵小树外面那圈 4 m 高挡土墙（看起来是水泥柱）去掉；车站、坡上和堤上真正的挡土墙和高架照旧。zz-edge-structures 已记入锚点包的 bakedFixes，0002-fixes 会跳过它，所以单独重跑。",
+  "script": "pipeline/edge_structures.py",
+  "args": ["{world}"]
+}
