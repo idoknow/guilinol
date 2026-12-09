@@ -35,15 +35,33 @@ export async function streamBytes(stream, cap = MAX_STREAM_PUT_BYTES) {
  * 只读，且只列元数据，不取对象内容；超过 limit 就停下并标记 truncated，
  * 免得一个满桶把一次 MCP 调用变成几分钟的翻页。
  */
+// 每个 endpoint 复用同一个客户端：每次调用新建会把 HTTP 连接池堆起来，
+// 重复调用 storage_stats / ops_status 最终会连不上桶。
+const clients = new Map()
+function clientFor(endpoint) {
+  let client = clients.get(endpoint)
+  if (!client) {
+    client = new S3Client({endpoint, region: 'us-east-1', forcePathStyle: true})
+    clients.set(endpoint, client)
+  }
+  return client
+}
+
 export async function bucketStats(endpoint, Bucket = 'glol-feedback', {prefix = '', limit = 20000} = {}) {
-  const client = new S3Client({endpoint, region: 'us-east-1', forcePathStyle: true})
+  const client = clientFor(endpoint)
+  const capped = Math.max(1, Math.min(20000, Number(limit) || 20000))
   const byPrefix = new Map()
-  let token, objects = 0, bytes = 0, truncated = false
-  do {
+  let token, objects = 0, bytes = 0, more = true
+  while (more) {
     const page = await client.send(
       new ListObjectsV2Command({Bucket, Prefix: prefix, ContinuationToken: token, MaxKeys: 1000}),
     )
     for (const item of page.Contents ?? []) {
+      // 到达上限就停：此时确实还有对象没列出来，才叫 truncated。
+      if (objects >= capped) {
+        more = false
+        break
+      }
       objects += 1
       bytes += item.Size ?? 0
       const key = String(item.Key ?? '')
@@ -52,13 +70,12 @@ export async function bucketStats(endpoint, Bucket = 'glol-feedback', {prefix = 
       slot.objects += 1
       slot.bytes += item.Size ?? 0
       byPrefix.set(head, slot)
-      if (objects >= limit) {
-        truncated = true
-        break
-      }
     }
+    if (!more) break
     token = page.IsTruncated ? page.NextContinuationToken : undefined
-  } while (token && !truncated)
+    if (!token) more = false
+  }
+  const truncated = objects >= capped
   return {
     bucket: Bucket,
     prefix: prefix || null,
