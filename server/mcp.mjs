@@ -13,6 +13,7 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto'
 import {edges, appealEdges, APPEAL, TERMINAL_STATUSES, labels} from '../lib/feedback-contract.ts'
 import {notifyFeedback} from '../lib/feedback-webhook.ts'
+import {bucketStats} from './bucket.mjs'
 import {validNpc, npcDefaults} from '../lib/npc.ts'
 import {validScreenUpdate, normalizeScreen} from '../lib/square-screen.ts'
 import {validGfx, gfxDefaults} from '../lib/gfx.ts'
@@ -533,6 +534,339 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     return {items: rows}
   }
 
+  // ---- 全量数据（只读） -------------------------------------------------
+  // 这一段只读：不写库、不改状态。写库的工具仍然是 feedback_* / settings_set。
+  // 目标是「站点里有什么就能查到什么」——65 张表不可能一个表一个工具，所以给
+  // 目录（db_tables）、结构（db_schema）和受限的只读查询（db_query），再配运维/运营汇总。
+
+  /** 凭据类列一律打码：这里给的是「看数据」，不是「拿密码」。 */
+  const SECRET_COLUMN = /(?:^|_)(?:salt|digest|password|passwd|token|secret|api_key|access_key|private_key)$/i
+  const maskRow = row => {
+    const out = {}
+    for (const [key, value] of Object.entries(row)) {
+      const secret = SECRET_COLUMN.test(key) && value !== null && value !== ''
+      out[key] = secret ? '***' : value
+    }
+    return out
+  }
+  const quoteIdent = name => `"${String(name).replace(/"/g, '""')}"`
+
+  // 公网令牌一旦泄露，也不该能靠刷请求把连接池打满或把库压死：
+  // 单进程 60 秒内 240 次调用封顶，只读查询同时最多 3 条。
+  const RATE_WINDOW_MS = 60_000
+  const RATE_MAX = 240
+  const MAX_DB_INFLIGHT = 3
+  let rateHits = []
+  let dbInFlight = 0
+  function takeQuota() {
+    const now = Date.now()
+    rateHits = rateHits.filter(at => now - at < RATE_WINDOW_MS)
+    if (rateHits.length >= RATE_MAX) return false
+    rateHits.push(now)
+    return true
+  }
+  // 只读事务挡得住写，但挡不住「读文件 / 连别的库 / 杀会话」这类副作用函数。
+  const UNSAFE_SQL =
+    /\b(pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|lo_import|lo_export|dblink|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|set_config|pg_rotate_logfile)\b/i
+
+  async function dbTables({q, exact = false} = {}) {
+    const needle = q ? likeNeedle(q) : null
+    const {rows} = await pool.query(
+      `SELECT c.relname AS table,
+              (SELECT count(*)::int FROM information_schema.columns col
+                WHERE col.table_schema = 'public' AND col.table_name = c.relname) AS columns,
+              c.reltuples::bigint AS est_rows,
+              pg_total_relation_size(c.oid)::bigint AS bytes,
+              obj_description(c.oid, 'pg_class') AS note
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r','p','m')
+          ${needle ? 'AND c.relname ILIKE $1' : ''}
+        ORDER BY pg_total_relation_size(c.oid) DESC`,
+      needle ? [needle] : [],
+    )
+    // 精确行数要逐表 count(*)：表名来自系统目录，不是用户输入。
+    if (exact) {
+      for (const row of rows) {
+        const {
+          rows: [count],
+        } = await pool.query(`SELECT count(*)::int AS n FROM public.${quoteIdent(row.table)}`)
+        row.exact_rows = count.n
+      }
+    }
+    return {count: rows.length, tables: rows}
+  }
+
+  async function dbSchema({table} = {}) {
+    const name = String(table ?? '').trim()
+    if (!name) throw new ToolError('请给 table（先调用 db_tables 找表名）')
+    const {rows: found} = await pool.query(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
+      [name],
+    )
+    if (!found.length) throw new ToolError(`没有这张表：${name}`)
+    const [columns, indexes, foreign] = await Promise.all([
+      pool.query(
+        `SELECT column_name, data_type, is_nullable, column_default, character_maximum_length
+           FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = $1
+          ORDER BY ordinal_position`,
+        [name],
+      ),
+      pool.query(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`, [name]),
+      pool.query(
+        `SELECT kcu.column_name, ccu.table_name AS references_table, ccu.column_name AS references_column
+           FROM information_schema.table_constraints tc
+           JOIN information_schema.key_column_usage kcu
+             ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
+           JOIN information_schema.constraint_column_usage ccu
+             ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+          WHERE tc.table_schema = 'public' AND tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'`,
+        [name],
+      ),
+    ])
+    return {
+      table: name,
+      columns: columns.rows,
+      indexes: indexes.rows.map(r => r.indexdef),
+      foreign_keys: foreign.rows,
+    }
+  }
+
+  /**
+   * 只读查询。用户 SQL 原样交给 Postgres（不拼接、不改写），靠三层约束兜住：
+   * 1. 单条语句（拒绝中途的分号）；
+   * 2. `BEGIN TRANSACTION READ ONLY`——写库语句直接被库拒绝（SQLSTATE 25006）；
+   * 3. 游标 `FETCH n+1`——行数在服务端截断，不会把整表拉进内存。
+   */
+  async function dbQuery({sql, max_rows = 200} = {}) {
+    const text = String(sql ?? '')
+      .trim()
+      .replace(/;\s*$/, '')
+    if (!text) throw new ToolError('sql 不能为空')
+    if (text.length > 8000) throw new ToolError('sql 太长（上限 8000 字符）')
+    if (text.includes(';')) throw new ToolError('一次只能跑一条语句')
+    const head = text
+      .replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '')
+      .slice(0, 8)
+      .toUpperCase()
+    if (!/^(SELECT|WITH|TABLE|VALUES)/.test(head)) throw new ToolError('只允许只读查询：SELECT / WITH / TABLE / VALUES')
+    if (UNSAFE_SQL.test(text)) throw new ToolError('查询里出现了不允许的函数（读文件/连库/杀会话这类）')
+    if (dbInFlight >= MAX_DB_INFLIGHT) throw new ToolError('并发只读查询已达上限，请稍后重试')
+    const take = Math.max(1, Math.min(1000, Number(max_rows) || 200))
+    dbInFlight += 1
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN TRANSACTION READ ONLY')
+      await client.query("SET LOCAL statement_timeout = '5000'")
+      await client.query("SET LOCAL idle_in_transaction_session_timeout = '20000'")
+      await client.query(`DECLARE mcp_cursor NO SCROLL CURSOR FOR ${text}`)
+      const {rows} = await client.query(`FETCH ${take + 1} FROM mcp_cursor`)
+      await client.query('CLOSE mcp_cursor')
+      await client.query('COMMIT')
+      const truncated = rows.length > take
+      const sliced = rows.slice(0, take)
+      return {count: sliced.length, truncated, rows: sliced.map(maskRow)}
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK')
+      } catch {}
+      if (error?.code === '25006') throw new ToolError('只读：这条语句试图写库')
+      if (error?.code === '57014') throw new ToolError('查询超过 5 秒被取消，请加过滤条件或先聚合')
+      throw error
+    } finally {
+      dbInFlight -= 1
+      client.release()
+    }
+  }
+
+  /**
+   * 联机服实时状态（运维）。rt 的 /admin/state 一次给 160 KB 以上（玩家/事件/聊天/活动），
+   * 直接返回会把会话撑爆，所以按 section 取、按 limit 截，并默认去掉 ip / 设备指纹。
+   */
+  async function liveStatus({sections = 'server,players', limit = 20, include_identity = false} = {}) {
+    const token = process.env.RT_ADMIN_TOKEN
+    if (!token) throw new ToolError('RT_ADMIN_TOKEN 未配置，读不到联机服状态')
+    const base = process.env.RT_INTERNAL_URL || 'http://glol-rt.idoknow.svc.cluster.local:8790'
+    const response = await fetch(`${base}/admin/state`, {
+      headers: {'X-Admin-Token': token},
+      signal: AbortSignal.timeout(3500),
+      redirect: 'error',
+    })
+    if (!response.ok) throw new ToolError(`联机服返回 ${response.status}`)
+    const body = await response.json()
+    const take = Math.max(1, Math.min(200, Number(limit) || 20))
+    const wanted = String(sections)
+      .split(',')
+      .map(section => section.trim())
+      .filter(Boolean)
+    const out = {}
+    for (const section of wanted) {
+      const value = body?.[section]
+      if (section === 'server') {
+        out.server = value ?? null
+        continue
+      }
+      if (!Array.isArray(value)) {
+        if (value !== undefined) out[section] = value
+        continue
+      }
+      out[section] = {
+        total: value.length,
+        items: value.slice(0, take).map(row => {
+          const copy = {...row}
+          if (!include_identity) for (const key of ['ip', 'nodeIp', 'fp', 'sessionId']) delete copy[key]
+          return copy
+        }),
+      }
+    }
+    return out
+  }
+
+  async function dbStats() {
+    const {
+      rows: [size],
+    } = await pool.query(
+      `SELECT pg_size_pretty(pg_database_size(current_database())) AS size,
+              pg_database_size(current_database())::bigint AS bytes,
+              current_setting('max_connections')::int AS max_connections`,
+    )
+    const [connections, biggest, slow, locks, statements] = await Promise.all([
+      pool.query(
+        `SELECT coalesce(state, 'unknown') AS state, count(*)::int AS n
+           FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1 ORDER BY 2 DESC`,
+      ),
+      pool.query(
+        `SELECT c.relname AS table, c.reltuples::bigint AS est_rows,
+                pg_size_pretty(pg_total_relation_size(c.oid)) AS size,
+                pg_total_relation_size(c.oid)::bigint AS bytes,
+                s.n_dead_tup::bigint AS dead_rows, s.last_autovacuum
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+          WHERE n.nspname = 'public' AND c.relkind IN ('r','p','m')
+          ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 12`,
+      ),
+      pool.query(
+        `SELECT pid, round(extract(epoch FROM (now() - query_start))::numeric, 1) AS seconds,
+                state, left(query, 160) AS query
+           FROM pg_stat_activity
+          WHERE datname = current_database() AND state <> 'idle' AND query_start < now() - interval '10 seconds'
+          ORDER BY query_start LIMIT 10`,
+      ),
+      pool.query(`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`),
+      pool
+        .query(
+          `SELECT round(sum(mean_exec_time)::numeric, 1) AS total_mean_ms, calls,
+                  round(max_exec_time)::int AS max_ms, left(query, 160) AS query
+             FROM pg_stat_statements
+            WHERE query NOT ILIKE '%pg_stat_statements%'
+            ORDER BY total_exec_time DESC LIMIT 10`,
+        )
+        .catch(() => ({rows: null, unavailable: true})),
+    ])
+    return {
+      database: size,
+      connections: connections.rows,
+      waiting_locks: locks.rows[0]?.waiting ?? 0,
+      biggest_tables: biggest.rows,
+      slow_queries: slow.rows,
+      statement_stats: statements.rows ?? 'pg_stat_statements 未安装',
+    }
+  }
+
+  async function opsStatus({storage = true} = {}) {
+    const memory = process.memoryUsage()
+    const [
+      {
+        rows: [db],
+      },
+      {
+        rows: [queues],
+      },
+      bucket,
+    ] = await Promise.all([
+      pool.query(
+        `SELECT pg_size_pretty(pg_database_size(current_database())) AS db_size,
+                (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()) AS connections,
+                (SELECT count(*)::int FROM pg_locks WHERE NOT granted) AS waiting_locks,
+                (SELECT count(*)::int FROM pg_stat_activity
+                  WHERE datname = current_database() AND state <> 'idle'
+                    AND query_start < now() - interval '10 seconds') AS slow_queries`,
+      ),
+      pool.query(
+        `SELECT (SELECT count(*)::int FROM feedback_mail) AS bridge_queue,
+                (SELECT count(*)::int FROM feedback_messages
+                  WHERE relayed_at IS NULL AND author_kind <> 'agent') AS unrelayed_messages,
+                (SELECT count(*)::int FROM feedback WHERE status IN ('submitted','approved','need_info')) AS feedback_inbox,
+                (SELECT count(*)::int FROM mp_sessions WHERE left_at IS NULL AND last_seen > now() - interval '5 minutes') AS players_online,
+                (SELECT count(*)::int FROM rate_limits WHERE until > unixepoch()) AS rate_limited_keys`,
+      ),
+      storage && process.env.S3_ENDPOINT ? bucketStats(process.env.S3_ENDPOINT).catch(() => null) : null,
+    ])
+    let presence = null
+    try {
+      presence = (await live?.()) ?? null
+    } catch {
+      presence = null
+    }
+    return {
+      runtime: {
+        pid: process.pid,
+        uptime_s: Math.round(process.uptime()),
+        node: process.version,
+        rss_mb: Number((memory.rss / 1048576).toFixed(1)),
+        heap_used_mb: Number((memory.heapUsed / 1048576).toFixed(1)),
+        build: process.env.BUILD_SHA || process.env.GIT_SHA || null,
+      },
+      database: db,
+      queues,
+      presence,
+      storage: bucket ?? 'S3_ENDPOINT 未配置或读取失败',
+    }
+  }
+
+  /** 运营概览：同一窗口内的用户、活跃、经济、反馈、在线，一次快照。 */
+  async function businessStats({days = 1} = {}) {
+    const window = Math.max(1, Math.min(90, Number(days) || 1))
+    const {rows} = await pool.query(
+      `WITH span AS (SELECT ($1::int * 86400) AS seconds)
+       SELECT
+         (SELECT count(*)::int FROM users) AS users_total,
+         (SELECT count(*)::int FROM users WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS users_new,
+         (SELECT count(DISTINCT uid)::int FROM mp_sessions
+           WHERE joined_at > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS players_active,
+         (SELECT coalesce(sum(balance), 0)::bigint FROM player_wallets) AS money_total,
+         (SELECT count(*)::int FROM player_ledger_txns
+           WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS ledger_txns,
+         (SELECT coalesce(sum(delta), 0)::bigint FROM player_ledger_txns
+           WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS money_flow,
+         (SELECT count(*)::int FROM feedback
+           WHERE created_at >= unixepoch() - (SELECT seconds FROM span)) AS feedback_new,
+         (SELECT count(*)::int FROM feedback WHERE status IN ('submitted','approved','need_info')) AS feedback_inbox,
+         (SELECT coalesce(sum(online), 0)::int FROM mp_online_hour
+           WHERE ts > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS player_hours,
+         (SELECT count(*)::int FROM fishing_catches
+           WHERE caught_at > now() - ((SELECT seconds FROM span) || ' seconds')::interval) AS fishing_catches,
+         (SELECT count(*)::int FROM mp_cheat_events
+           WHERE at >= unixepoch() - (SELECT seconds FROM span)) AS cheat_events
+       FROM span`,
+      [window],
+    )
+    const row = rows[0]
+    let presence = null
+    try {
+      presence = (await live?.()) ?? null
+    } catch {
+      presence = null
+    }
+    return {days: window, ...row, live: presence}
+  }
+
+  async function storageStats({prefix, limit = 20000} = {}) {
+    const endpoint = process.env.S3_ENDPOINT
+    if (!endpoint) throw new ToolError('S3_ENDPOINT 未配置，读不到对象存储')
+    return bucketStats(endpoint, undefined, {prefix: prefix ? String(prefix) : '', limit: Number(limit) || 20000})
+  }
+
   const tools = [
     {
       name: 'feedback_list',
@@ -638,6 +972,83 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
       description: '最近的后台操作审计（含 MCP 自己的写入）。',
       inputSchema: {type: 'object', properties: {limit: {type: 'number'}}},
     },
+    {
+      name: 'db_tables',
+      description:
+        '站点数据库目录：全部业务表、列数、行数估计、占用大小。不知道数据在哪张表时先调这个，再用 db_schema / db_query。exact=true 会逐表精确计数（慢）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          q: {type: 'string', description: '按表名过滤'},
+          exact: {type: 'boolean', description: '是否精确 count(*)，默认 false'},
+        },
+      },
+    },
+    {
+      name: 'db_schema',
+      description: '单表结构：列名/类型/可空/默认值、索引、外键。',
+      inputSchema: {
+        type: 'object',
+        properties: {table: {type: 'string', description: '表名'}},
+        required: ['table'],
+      },
+    },
+    {
+      name: 'db_query',
+      description:
+        '只读 SQL 查询（SELECT / WITH / TABLE / VALUES），5 秒超时，行数在服务端截断。凭据类列（salt/digest/password/token/secret）自动打码。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sql: {type: 'string', description: '单条只读 SQL，不要带结尾分号'},
+          max_rows: {type: 'number', description: '最多返回行数，1-1000，默认 200'},
+        },
+        required: ['sql'],
+      },
+    },
+    {
+      name: 'db_stats',
+      description: '数据库运维指标：库大小、连接分布、最大的表与死行数、超过 10 秒的慢查询、等待中的锁、最耗时的语句。',
+      inputSchema: {type: 'object', properties: {}},
+    },
+    {
+      name: 'ops_status',
+      description: '运维总览：进程运行时长/内存、数据库大小与连接、待推送队列与未转发消息、在线玩家、对象存储用量。',
+      inputSchema: {
+        type: 'object',
+        properties: {storage: {type: 'boolean', description: '是否统计对象存储（默认 true）'}},
+      },
+    },
+    {
+      name: 'business_stats',
+      description:
+        '运营概览（默认近 1 天，最长 90 天）：新增用户、活跃玩家、钱包总额与流水、新增反馈与积压、游戏时长、钓鱼次数、作弊事件、当前在线。',
+      inputSchema: {type: 'object', properties: {days: {type: 'number'}}},
+    },
+    {
+      name: 'live_status',
+      description:
+        '联机服实时状态：进程（在线/峰值/内存）、玩家坐标与状态、封禁、事件、聊天、活动。按 sections 选段（server,players,bans,events,chat,activities），limit 截条数；默认不带 IP 和设备指纹。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sections: {type: 'string', description: '逗号分隔，默认 server,players'},
+          limit: {type: 'number', description: '每个列表最多返回多少条，1-200，默认 20'},
+          include_identity: {type: 'boolean', description: '是否返回 ip / fp / sessionId，默认 false'},
+        },
+      },
+    },
+    {
+      name: 'storage_stats',
+      description: '对象存储用量：对象数、总字节、按前缀分组的前 12 项。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prefix: {type: 'string', description: '只看某个前缀，如 fb/'},
+          limit: {type: 'number', description: '最多列举多少个对象，默认 20000'},
+        },
+      },
+    },
   ]
 
   const handlers = {
@@ -652,6 +1063,14 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     settings_get: settingsGet,
     settings_set: settingsSet,
     audit_tail: auditTail,
+    db_tables: dbTables,
+    db_schema: dbSchema,
+    db_query: dbQuery,
+    db_stats: () => dbStats(),
+    ops_status: opsStatus,
+    business_stats: businessStats,
+    storage_stats: storageStats,
+    live_status: liveStatus,
   }
 
   return async function mcpRoute(request) {
@@ -666,6 +1085,9 @@ export function createMcpRoute({pool, live, invalidateScreen = () => {}, webhook
     }
     if (!authorized(request, token())) {
       return json({jsonrpc: '2.0', id: null, error: {code: -32001, message: 'unauthorized'}}, 401)
+    }
+    if (!takeQuota()) {
+      return json({jsonrpc: '2.0', id: null, error: {code: -32005, message: 'too many requests'}}, 429)
     }
     const declared = Number(request.headers.get('content-length') || 0)
     if (declared > MAX_BODY_BYTES) {
