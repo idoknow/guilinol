@@ -1,0 +1,89 @@
+"""Building clearance (pipeline/building_clearance.py, docs/foundation-repair.md P1b): trim, hide, splice, re-run."""
+import gzip
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from shapely import Point, Polygon, box
+
+import building_clearance as clearance
+import building_seat as seat
+from features import building_mesh
+
+CELLS = 65
+
+
+def world_with(path, polygons, streets):
+    """A one-tile pack: buildings [(polygon, base, roof)] and section-0 street paths [(kind, polygon)]."""
+    parts = [(poly, (base, roof, 1, 2, 7 + i, Point(poly.representative_point()),
+                     [[round((x - poly.representative_point().x) * 100), round((z - poly.representative_point().y) * 100)]
+                      for x, z in list(poly.minimum_rotated_rectangle.exterior.coords)[:4]], False))
+             for i, (poly, base, roof) in enumerate(polygons)]
+    positions, normals, indices, collision = building_mesh(parts, np.array([0.0, 0.0]))
+    paths = [[kind, np.rint(np.asarray(poly.exterior.coords)[:-1] * 100).astype(int).tolist()] for kind, poly in streets]
+    terrain = np.full((CELLS, CELLS), 1500, '<i2').tobytes()
+    water = np.full((CELLS, CELLS), -32768, '<i2').tobytes()
+    body = json.dumps([collision, [paths]], separators=(',', ':')).encode()
+    V, I = len(positions) // 6, len(indices) // 4
+    data = b'GL04' + struct.pack('<5I', V, I, len(body), 0, 0) + terrain + water + positions + normals + indices + body
+    blob = gzip.compress(data, mtime=0)
+    (path / '0_0.glc').write_bytes(blob)
+    manifest = {'version': 4, 'bakedFixes': ['legacy-hidden'], 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': len(blob)}]}
+    (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8')
+    return collision
+
+
+class ClearanceTest(unittest.TestCase):
+    def test_trims_hides_and_keeps_every_other_part(self):
+        road = box(0, 20, 256, 30)
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            world_with(world, [(box(10, 10, 30, 22), 150.0, 156.2),   # 2 m of its 12 m depth on the road: trimmed
+                               (box(60, 0, 80, 18), 150.0, 153.1),    # clear of the road: untouched
+                               (box(100, 19, 110, 31), 150.0, 153.1)],  # almost all road: hidden
+                       [(0, road)])
+            before = clearance.ClearTile(world, {'x': 0, 'z': 0, 'file': '0_0.glc'})
+            old_ranges = seat.vertex_ranges(before.parts, before.positions(), before.normals())
+            old_second = before.positions()[slice(*old_ranges[1])].copy()
+            report = clearance.run(world, city_upgrade=world / 'none')
+            self.assertIn('1 parts trimmed', report)
+            self.assertIn('1 hidden', report)
+            manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(manifest['chunks'][0]['hiddenParts'], [2])
+            self.assertEqual(manifest['buildingClearance'], 2)
+            self.assertEqual(manifest['chunks'][0]['bytes'], (world / '0_0.glc').stat().st_size)
+            after = clearance.ClearTile(world, manifest['chunks'][0])
+            positions, indices = after.positions(), after.indices()
+            ranges = seat.vertex_ranges(after.parts, positions, after.normals())
+            self.assertLess(int(indices.max()), after.V)
+            outline = Polygon([(x / 100, z / 100) for x, z in after.parts[0][2][0]])
+            self.assertAlmostEqual(outline.area, 20 * 9.8, places=3)
+            self.assertLess(outline.intersection(road).area, 1e-6)
+            self.assertTrue(all(z <= 1980 for _, z in after.parts[0][2][0]))
+            # the pitched roof rectangle follows the trimmed outline, relative to the anchor
+            anchor = after.parts[0][6]
+            rect = Polygon([(anchor[0] + x, anchor[1] + z) for x, z in after.parts[0][7]])
+            self.assertAlmostEqual(rect.area / 1e4, outline.area, places=1)
+            np.testing.assert_array_equal(positions[slice(*ranges[1])], old_second)
+            self.assertEqual(after.parts[1], before.parts[1])
+            # every triangle still lies inside one part's vertices
+            tri = indices.reshape(-1, 3)
+            owners = [np.searchsorted([r[0] for r in ranges], tri[:, k], side='right') - 1 for k in range(3)]
+            self.assertTrue((owners[0] == owners[1]).all() and (owners[1] == owners[2]).all())
+            self.assertEqual(clearance.run(world, city_upgrade=world / 'none'), 'already cleared')
+
+    def test_manifest_fields_are_top_level_only(self):
+        text = '{"version":4,"bridges":[{"clearance":4.5}],"chunks":[]}\n'
+        out = clearance.set_manifest_field(text, 'clearance', 3)
+        self.assertEqual(json.loads(out), {'version': 4, 'bridges': [{'clearance': 4.5}], 'chunks': [], 'clearance': 3})
+        self.assertTrue(out.endswith('}\n'))
+        again = clearance.set_manifest_field(out, 'clearance', {'a': [1, 2]})
+        self.assertEqual(json.loads(again)['clearance'], {'a': [1, 2]})
+        self.assertEqual(json.loads(again)['bridges'], [{'clearance': 4.5}])
+
+
+if __name__ == '__main__':
+    unittest.main()

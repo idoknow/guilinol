@@ -11,7 +11,10 @@ type GroundedBays = [number, ...number[]][]
 export interface SeatShard {
   v: 1
   lift?: Partial<Record<'fascias' | 'acUnits' | 'blades' | 'eaves', Lift[]>>
-  g?: [key: string, from: GroundedBays, to: GroundedBays][]
+  /** Grounded bays; `from` null adds them to an override that has none. */
+  g?: [key: string, from: GroundedBays | null, to: GroundedBays][]
+  /** Props the storefront pass removes (no shop floor fits under them). */
+  drop?: Partial<Record<'fascias' | 'acUnits' | 'blades' | 'eaves', [index: number, fromCm: number][]>>
 }
 
 export interface SeatRecord {
@@ -23,27 +26,40 @@ export interface SeatRecord {
 /** The y field of each prop list (eaves: [x1, z1, x2, z2, y, ...]; the others [x, y, z, ...]). */
 const Y_FIELD = {fascias: 1, acUnits: 1, blades: 1, eaves: 4} as const
 
-/** Apply one seat table to a freshly loaded shard; returns how many props and overrides changed. */
+/**
+ * Apply one seat table to a freshly loaded shard; returns how many props and overrides changed. Indices and the
+ * heights they are checked against are those of the shard as loaded: drops are matched first and filtered out last.
+ */
 export function applySeat(shard: CityUpgradeShard, seat: SeatShard) {
   let props = 0,
-    bays = 0
+    bays = 0,
+    dropped = 0
   for (const list of Object.keys(Y_FIELD) as (keyof typeof Y_FIELD)[]) {
     const items = shard[list] as number[][] | undefined
     const field = Y_FIELD[list]
+    const gone = new Set<number[]>()
+    for (const [index, from] of seat.drop?.[list] ?? []) {
+      const item = items?.[index]
+      if (item && Math.round(item[field] * 100) === from) gone.add(item)
+    }
     for (const [index, from, add] of seat.lift?.[list] ?? []) {
       const item = items?.[index]
       if (!item || Math.round(item[field] * 100) !== from) continue
       item[field] = (from + add) / 100
       props++
     }
+    if (gone.size && items) {
+      ;(shard as Record<string, unknown>)[list] = items.filter(item => !gone.has(item))
+      dropped += gone.size
+    }
   }
   for (const [key, from, to] of seat.g ?? []) {
     const override = shard.overrides?.[key]
-    if (!override?.g || JSON.stringify(override.g) !== JSON.stringify(from)) continue
+    if (!override || JSON.stringify(override.g ?? null) !== JSON.stringify(from)) continue
     override.g = to.map(bays => [...bays] as [number, ...number[]])
     bays++
   }
-  return {props, bays}
+  return {props, bays, dropped}
 }
 
 let record: SeatRecord | undefined

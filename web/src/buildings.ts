@@ -4,6 +4,7 @@ import {buildingColor} from './look/buildings'
 import {getBuildingOverride, getLoadedShard, shardKeyForTile, type BuildingOverride} from './city-upgrade/state'
 import {edgeFacadeSpan, floorLine, levelFloor, matchEdgeFascias, NO_SHOP, storefrontBand, type MatchedFasciaBay} from './city-upgrade/storefront'
 import {legacyHiddenParts} from './legacy-hidden'
+import {roofCapStart} from './roof-cap'
 
 type Pair=[number,number]
 type Vertex=[number,number,number]
@@ -81,7 +82,7 @@ export function buildingGeometry(
     const part=parts[partIdx]
     marks.push([cursor,xyz.length/3,occluders.length])
     const [base,origTop,loops,origKind,origFloors,seed,anchor,rectangle,complex,raised,walkPlane]=part
-    const startVertex=cursor
+    let startVertex=cursor
     if(isLegacyKuiguangSliver(tileX,tileZ,part)){
       const endVertex=cursor+20
       const first=faces.findIndex(index=>index===cursor || (index>cursor && index<endVertex))
@@ -124,7 +125,8 @@ export function buildingGeometry(
       for(let i=0;i<4;i++){const a=lid[i],b=lid[(i+1)%4];face([a,[a[0],y0,a[2]],[b[0],y0,b[2]],b],details,tintHex)}
     }
 
-    // 1) Roof cap vertices (elevate to CMAB level if overridden)
+    // 1) Roof cap vertices (elevate to CMAB level if overridden); stray packed vertices before it are left as they are.
+    cursor=startVertex=roofCapStart(positions,normals,cursor,loops)
     for(const loop of loops)for(let i=0;i<loop.length;i++){
       if(ov) xyz[3*cursor+1]=level
       tag(cursor++,1,floors,0,roofTint)

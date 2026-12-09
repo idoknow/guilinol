@@ -21,7 +21,7 @@ test('lifts the listed props and lowers the grounded bays', () => {
     lift: {fascias: [[0, 15217, 40]], acUnits: [[0, 15475, 40]], eaves: [[0, 15320, 40]]},
     g: [['0,0:3', [[1, 6, 999, 8]], [[1, 2, 999, 4]]]],
   })
-  assert.deepEqual(result, {props: 3, bays: 1})
+  assert.deepEqual(result, {props: 3, bays: 1, dropped: 0})
   assert.equal(s.fascias[0][1], 152.57)
   assert.equal(s.fascias[1][1], 160.5)
   assert.equal(s.acUnits[0][1], 155.15)
@@ -46,7 +46,31 @@ test('ignores a stale table: a rebuilt shard keeps its own heights', () => {
       ['5,5:0', [[0, 1]], [[0, 0]]],
     ],
   })
-  assert.deepEqual(result, {props: 0, bays: 0})
+  assert.deepEqual(result, {props: 0, bays: 0, dropped: 0})
   assert.equal(s.fascias[0][1], 151.0)
   assert.deepEqual(s.overrides['0,0:3'].g, [[1, 0, 999, 0]])
+})
+
+test('drops props by their loaded index and grounds an override that had no bays', () => {
+  const s = shard()
+  delete s.overrides['0,0:3'].g
+  const result = applySeat(s, {
+    v: 1,
+    lift: {fascias: [[1, 16050, -30]]},
+    drop: {
+      fascias: [
+        [0, 15217],
+        [1, 99],
+      ],
+      eaves: [[0, 15320]],
+    },
+    g: [['0,0:3', null, [[1, 0, 999, 4]]]],
+  })
+  assert.deepEqual(result, {props: 1, bays: 1, dropped: 2})
+  assert.deepEqual(
+    s.fascias.map(item => item[1]),
+    [160.2],
+  )
+  assert.equal(s.eaves.length, 0)
+  assert.deepEqual(s.overrides['0,0:3'].g, [[1, 0, 999, 4]])
 })

@@ -15,7 +15,27 @@
 
 块条目可选 `hiddenParts` 为升序整数数组：该块建筑段（段 1 的第 0 项）里不绘制、不建碰撞的部件序号，由 `legacy-hidden` 修补（`pipeline/legacy_hidden_parts.py`）写入，用于冻结旧城区块里落在晚建地标内的普通建筑。部件本身保留，序号不变（城建升级覆盖、`buildingColliderRings`、悬空基础都按序号对应）。清单含 `bakedFixes` 的 `legacy-hidden` 时客户端只读这个字段，否则仍用 `web/src/legacy-hidden.json`；旧客户端忽略该字段，结果相同。
 
-可选 `seat` 为 `{"dir":"seat","shards":["<i>_<j>",…],"buildings":N}`，由建筑落座修补 `zzzz-1-building-seat`（`pipeline/building_seat.py`）写入。该步骤把墙脚被埋或低于门前街面的楼整栋上下平移：段 1 的 `baseDm`、`roofDm` 和段 5 该部件顶点的 y 同加一个量，部件序号不变。城建升级分片（`public/city-upgrade/shards/<i>_<j>.json`）里的店招、空调、招牌、雨棚是绝对高度，店铺地坪 `g` 相对底面，所以要跟着改。仓库里的分片不动，改动写在 `<dir>/<i>_<j>.json`：`{"v":1,"lift":{"fascias"|"acUnits"|"blades"|"eaves":[[x,z,旧y厘米,加厘米],…]},"g":[["<块x>,<块z>:<部件>",旧g,新g],…]}`。客户端（`web/src/city-upgrade/seat.ts`）加载分片时套用：只改高度仍等于"旧 y"的条目（`x,z` 为条目原值，高度在 `eaves` 第 4 项、其余第 1 项），`g` 只在原值与"旧 g"完全相同时替换，所以分片后来重生成也不会叠加两次。`shards` 只列有改动的分片；没有 `seat` 字段的包不做任何修正。
+可选 `seat` 为 `{"dir":"seat","shards":["<i>,<j>",…],"buildings":N,"reground":true}`。
+- 由建筑落座修补 `zzzz-1-building-seat`（`pipeline/building_seat.py`）写入，`zzzz-2-building-clearance`、`zzzz-3-storefront-reground` 补充。
+- 落座把墙脚被埋或低于门前街面的楼整栋上下平移：段 1 的 `baseDm`、`roofDm` 和段 5 该部件顶点的 y 同加一个量，部件序号不变。
+- 城建升级分片（`public/city-upgrade/shards/<i>_<j>.json`）里的店招、空调、招牌、雨棚是绝对高度，店铺地坪 `g` 相对底面，所以要跟着改。仓库里的分片不动，改动写在 `<dir>/<i>_<j>.json`：
+  ```
+  {"v":1,
+   "lift":{"fascias"|"acUnits"|"blades"|"eaves":[[序号,原y厘米,加厘米],…]},
+   "drop":{<同上列表>:[[序号,原y厘米],…]},
+   "g":[["<块x>,<块z>:<部件>",原g或null,新g],…]}
+  ```
+- 序号和"原值"都指分片文件里的条目；高度在 `eaves` 第 4 项、其余第 1 项。
+- 客户端 `web/src/city-upgrade/seat.ts` 的 `applySeat` 在分片加载时套用：
+  - 只改高度仍等于原值的条目；
+  - `drop` 先核对、最后统一过滤；
+  - `g` 只在当前值（无则 `null`）与原值完全相同时替换。
+  所以分片后来重生成也不会叠加两次。
+- `shards` 只列有改动的分片；没有 `seat` 字段的包不做任何修正。`reground` 表示店面已在本包地面上重落地（`--seat-out`，见[地基修复方案](foundation-repair.md) P1c）。
+
+可选顶层 `buildingClearance` 为整数：`zzzz-2-building-clearance`（`pipeline/building_clearance.py`）裁剪或隐藏的部件数，只作为"已执行"标记。
+- 被裁剪的部件在段 5–7 重新生成，后面部件的顶点和索引整体平移，段 1 的环、坡屋顶矩形和锚点同步改写。
+- 被隐藏的部件追加到块条目 `hiddenParts`。
 
 可选 `marks` 为数组，世界编辑器标注的地图点位（`pipeline/fixes/map-marks.json` 经 `map_marks.py` 写入，见[世界编辑器](world-editor.md)）。每项 `{id, kind, name, x, z, radius, yaw?, props?}`：`kind` 为 `mission` / `photo` / `parking` / `dock`，`x`、`z` 为世界米制，`radius` 米，`yaw` 度（0 = 北，顺时针）；地面高度由运行时取。`landmark-moves` 修补直接改 `landmarks[]` 的 `position` / `rotation`，不新增字段。
 
@@ -119,4 +139,4 @@
 | 7 | 2026-12-06 | 格式不变，客户端删除运行时补丁的回退代码（IDOK-1111）：23 项修补只从包里读，不再在浏览器里现算 | 7..7（`clientMin` 提到 7：读到 6 及以下的包会提示「世界数据版本比游戏旧」，不会漏修） |
 | 8 | 2026-12-07 | 块条目新增可选 `grade`（`<块>.grade`，道路两侧地面抬高量，`z-road-terrain-grade`，IDOK-1170）；段 3、段 11 的地面、`.trees` 的 y、草的 y 和两张 128 m 总览网格随抬高改写 | 7..8（旧客户端忽略 `grade`，按规则 1 提示刷新） |
 | 9 | 2026-12-08 | 碰撞 JSON 新增可选第 10 项（路边挡土墙、高架边梁和桥墩，`zz-edge-structures`）；第 8、9 项可能为 `null`；`zz-deck-removals` 删掉 `highway=proposed` 的群力大桥桥面（段 10 三角形数变少，第 2、3、8 项序号重排）（IDOK-1201） | 7..9（旧客户端忽略第 10 项，只是没有挡墙和桥墩；按规则 1 提示刷新） |
-| 10 | 2026-12-09 | manifest 新增可选 `seat` 和 `seat/<i>_<j>.json`（城建升级分片的高度修正）；`zzzz-1-building-seat` 整栋平移被埋、低于街面的建筑，段 1 第 0 项的底面/屋顶和段 5 该部件顶点 y 改写 | 7..10（旧客户端忽略 `seat`，楼已落座但店招仍在旧高度；按规则 1 提示刷新） |
+| 10 | 2026-12-09 | manifest 新增可选 `seat`、`seat/<i>_<j>.json`（城建升级分片的高度修正、掉落和店铺地坪）和 `buildingClearance`。`zzzz-1-building-seat` 整栋平移被埋、低于街面的建筑：段 1 第 0 项的底面/屋顶和段 5 该部件顶点 y 改写。`zzzz-2-building-clearance` 裁剪压在路面上的部件：段 5–7 重排，`hiddenParts` 增加 | 7..10（旧客户端忽略 `seat`，楼已落座但店招仍在旧高度；按规则 1 提示刷新） |

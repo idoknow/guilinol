@@ -2,7 +2,7 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`web/src/city-upgrade/seat.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/water_banks.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`
 > 最后核对：2026-12-09
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
@@ -22,9 +22,10 @@
 6. **修复方向**：不再叠"找补"层，而是给世界定一条**唯一的高程优先级**（结构 > 街面 > 水位 > 建筑底面 > 地面 > 树草道具），修改已有步骤（发布时从锚点重放，可以直接改规则，见 世界包），让地面最后服从、用**坡**而不是**平台/竖墙**去接；建筑按门前街面重新落座；建筑与最终路面做冲突裁剪；水岸按类型生成有设计的截面；同时把审计扩成能卡住这些问题的门禁。
 7. **进度（2026-12-09）**：
    - P0 的建筑审计已完成。
-   - P1 建筑落座第一版已实现（`pipeline/building_seat.py`）：开发包上墙脚被埋的楼从 3,568 栋降到 119 栋，街面高于底面的从 829 栋降到 3 栋。
-   - 代价是坡地店面开间地坪高出街面的变多，由 P1c 收尾。
-   - 其余阶段（P1b、P1c、P2–P7）按第 5、6 节交给执行者。
+   - 建筑三步已实现：P1 落座（`building_seat.py`）、P1b 让出路面（`building_clearance.py`）、P1c 店面重落地（`storefront_reground.py`）。
+   - 开发包：被埋 3,568 → 119、街面高于底面 829 → 3、压车行道 145 → 8；店面问题 2,297 → 268（店铺地坪不符 1,665 → 0）。
+   - 客户端旧归档块的部件错位已修（`web/src/roof-cap.ts`）。
+   - 其余阶段（P2–P7）按第 5、6 节交给执行者。
 
 ---
 
@@ -285,62 +286,95 @@ uv run --locked python pipeline/test_building_seat.py
 
 **参数**（`zzzz-1-building-seat.json`）：`buryDepth 0.2`、`buryShare 0.15`、`deepLength 2.0`、`stepUp 0.5`、`shopBury 0.6`、`minShift 0.2`、`maxShift 6.0`、`frontMin 2`、`propReach 1.0`（m）。例外楼放 `places`，每条写明原因（目前为空）。
 
-**开发包结果**（325 块、10,704 栋；基线为 main 全部修补重放；`audit_buildings.py --baseline` 逐栋比较）
+**开发包结果**（325 块、10,704 栋；基线为 main 全部修补重放；建筑审计 v4，`--baseline` 逐栋比较）。下表是落座 + 裁剪 + 店面重落地三步一起的结果：
 
-| G 子类 | 基线 | 落座后 | 新增 / 解决 |
+| G 子类 | 基线 | 修复后 | 新增 / 解决 |
 |---|---:|---:|---|
 | sunk（被埋） | 3,568 | **119** | 新 22 / 解决 3,471 |
 | street-above-base（街面高于底面） | 829 | **3** | 新 0 / 解决 826 |
-| floating（悬空） | 149 | 137 | 新 46 / 解决 58 |
-| on-road | 307 | 307 | P1b |
-| on-sidewalk | 841 | 841 | P1b |
+| floating（悬空） | 149 | 136 | 新 45 / 解决 58 |
+| on-road（压车行道 ≥ 2 m²） | 145 | **8** | 新 0 / 解决 137 |
+| on-sidewalk（压人行道 ≥ 4 m²） | 0 | 0 | v3 的 841 是栅格假阳性，见 P1b |
 
-- 移动：抬高 5,261 栋、降低 189 栋（6,417 个部件，|Δ| 中位 0.4 m，最大 6.0 m）。
-- 城建：改高度的道具 8,219 个，重写店铺地坪 977 处。
-- 两次独立运行，世界目录哈希一致；第二次运行输出 `already seated`。
+- 落座：抬高 5,261 栋、降低 189 栋，共 6,417 个部件；|Δ| 中位 0.4 m，最大 6.0 m。
+- 剩下 8 栋压路：
+  - 6 栋的路面比楼底低 3–5 m，超出 `levelReach`，被当作高架或隧道跳过（100_38 部件 59/75/76、101_33 部件 3/12/26）。多半是台地上的楼伸出到下方路面上空，要截图人工核对：是楼的轮廓错了就加大 `levelReach` 或登记裁剪，是真实的悬挑就登记例外。
+  - 2 栋重叠 1.96 m²，低于 `roadMin`，审计四舍五入到 2.0 才报出来。
+- 衔接审计 A–F、H、L、T 与基线逐类相同（`--baseline` 退出 0）。三步都不改地面和路面。
+- 两次独立运行，世界目录哈希一致；再跑一次分别输出 `already seated` / `already cleared` / `already regrounded`。
 
 `audit:storefronts`（基线本来就退出 1）：
 
-| 问题 | 基线 | 落座后 |
-|---|---:|---:|
-| 店招被埋（下沿离街面 < 1.9 m） | 397 | 228 |
-| 店招过高（> 4.5 m） | 22 | 104 |
-| 店铺地坪与街面不符（walls） | 1,665 | 2,745 |
+| 问题 | 基线 | 只落座 | 落座 + 裁剪 + 重落地 |
+|---|---:|---:|---:|
+| 店招被埋（下沿离街面 < 1.9 m） | 397 | 228 | **6** |
+| 店招过高（> 4.5 m） | 22 | 104 | **20** |
+| 店铺地坪与街面不符（walls） | 1,665 | 2,745 | **0** |
+| 问题总数（含不贴墙的散招牌 242） | 2,297 | 3,319 | **268** |
 
-**walls 变多是已知代价**：坡地上的楼为了不被埋整体抬高后，低侧临街开间的地坪（无 `g` 时等于底面）高出街面超过 0.75 m。修法见 P1c，不要靠放松落座规则修（纯"不埋"规则 walls 3,058，"q0.9"规则 3,569，都更差）。
+只落座时坡地店面变差：楼抬高后，低侧开间的地坪高出街面。P1c 在落座后的地面上重算全部店面，包括分片烘焙时已有 `g` 的；重算后所有开间都平地，就写 `g: []`，客户端不会留着旧值。三项都低于基线。剩下的 242 条是不贴任何墙的散招牌，基线里也有，seat-out 不处理（写模式按高度删除它们）。
 
 **仍需执行者完成**
-- P1c 店面重落地：见下节。
 - `floating` 新增的 46 栋：逐栋用 `report.json` 的视角链接看，确认 `hangingFoundations` 已补墙；补不上的登记进 `places`。
 - 门前与墙脚地面（原计划第 5 步：外墙 2 m 内高于底面的地面压到底面 + 0.05 m）**未做**。它要改段 3/11 和 `.grade`，应与 P2-1 的地面"坡化"一起做，在 `road_terrain_grade` 的约束求解里加"墙脚上限"约束，不要单独再加一层。
 - `distantBuildings`（远景建筑包）不跟着落座，远景楼仍按旧底面画；高差 ≤ 6 m 远看不明显，但 P6 收尾时要么重生成，要么让远景读同一张移动表。
-- 客户端 `buildings.ts` 的顶点游标遇到孤儿顶点同样会错位（可能是个别楼墙面贴图/颜色错乱的根因），按本步骤的"向前搜索屋面"写法修，见第 7 节。
+- 客户端顶点游标遇到孤儿顶点会错位：开发包 41 块、1,039 个部件，屋面标记和覆盖高度写到了无主顶点上，真正的墙被跳过。已修：`web/src/roof-cap.ts`（`roofCapStart`，与 `vertex_ranges` 同一规则），`buildings.ts` 在每个部件的屋面前调用。需要在这些块上截图确认墙色、窗、店面恢复正常。
 - 全城包复跑，把数字补进本节和第 2.3 节。
 
-### P1c 落座后的店面重落地（解决 walls 增多、店招过高）
+### P1b 建筑让出最终路面（解决"建筑站在马路上"）—— 已实现
 
-- **做法**：在步骤 `building_seat.py` 写完 `seat/` 表后，用落座后的世界对**被移动且是店面**的楼重算临街开间地坪。
-  - 算法与 `ground-storefronts.ts` 写模式完全一致：同一段开间合并规则（`STEP 0.6`、`LEVEL 0.6`、`LEVEL_BARE 1`），同一 `storefrontBand`。
-  - 结果作为新的 `g` 写进 `seat` 表（`[key, 旧g, 新g]`）。
-  - 店招、招牌、雨棚按新开间带重新定高，写进 `lift`。放不下的店招不能删分片条目，所以 `seat` 表要加一个 `drop` 列表（`[[列表,x,z]…]`），客户端 `applySeat` 跟着支持并补单测。
-- **实现提示**：街面量测在 TS（`tileFaces` + `streetAt`），最省事的是给 `ground-storefronts.ts` 加 `--seat-out <dir>` 模式。它不写分片，而是把"写模式本会做的修改"与原分片做差，输出为 `seat` 表；`building_seat.py` 在 manifest 的 `seat` 写好后调用它（`npx tsx …`），或拆成紧随其后的修补 `zzzz-2-storefront-reground`。
-- **验收**：`audit:storefronts` 三项都 ≤ 基线（buried ≤ 397、high ≤ 22、walls ≤ 1,665），目标是 walls 回到几百。G 类各子类不增加。
+修补 `pipeline/fixes/zzzz-2-building-clearance.json`（`class: A`，步骤 `pipeline/building_clearance.py`，单测 `pipeline/test_building_clearance.py`），排在落座之后、店面重落地之前。
 
----
+```sh
+uv run --locked python pipeline/fixes.py apply WORLD_DIR --only zzzz-2-building-clearance
+uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
+```
 
-### P1b 建筑与最终路面冲突（解决"建筑站在马路上"）
+**先修了量测**：
+- 建筑审计 v3 用 1 m 栅格求"楼与路面重叠"，两边边界像素都算进去，所以墙刚好贴着人行道的楼也能量出约 10 m²。
+- 开发包 841 栋 `on-sidewalk` 全部是这种假阳性，`on-road` 307 栋里也有一半。
+- 审计 v4（`auditVersion=4`）改为精确多边形求交，`--baseline` 遇到 v3 报告会拒绝比较。
+- 开发包 v4 基线：`on-road` 145、`on-sidewalk` 0。全城的数字要用 v4 重跑。
 
-新修补 `zzzz-3-building-clearance`（步骤 `pipeline/building_clearance.py`），排在 P1 之后。
+**规则（现状）**
+1. 路面取审计同一套：段 0/20/21/25/26 的路径多边形，kind 0 车行道、kind 1 人行道（`audit_buildings.street_polygons`）。
+2. 一个部件满足以下全部条件时处理：
+   - 压住车行道 ≥ `roadMin` m² 或人行道 ≥ `sidewalkMin` m²；
+   - 那里的路面与楼底高差 ≤ `levelReach` m（高架、隧道不算冲突）；
+   - 不是抬高部件、步行面、已隐藏部件或客户端特制的两栋楼。
+3. 轮廓减去车行道外扩 `roadBuffer` 和人行道外扩 `sidewalkBuffer`，保留最大一块：
+   - 剩余面积 ≥ `keepShare` × 原面积且 ≥ `minKeep` m²：用 `features.building_mesh` 重新生成屋面和墙。新顶点、三角形替换原部件在段 5–7 里的那一段，后面部件的索引整体平移。碰撞条目换新环；坡屋顶（kind 1/2）的最小外接矩形（第 7 项）和形状位（第 8 项）按 `features.py` 的算法重算，锚点落到轮廓外时移到轮廓内。
+   - 不满足就整个部件隐藏：追加到 manifest 块条目 `hiddenParts`，序号不变，需要 `legacy-hidden` 已烘焙。
+4. 挂在被裁掉的墙上、`propGone` m 内又没有别的墙的城建道具，写进 `seat` 表的 `drop`。
+5. 可重入：manifest 顶层 `buildingClearance`（处理的部件数）存在时直接返回 `already cleared`。
 
-**规则**
-1. 车行道（kind 0，以及段 21/25/26 新增的车行道路径）：
-   - 部件与车行道重叠 ≥ 40% 面积或 ≥ 30 m² → 整个部件隐藏（追加到块条目 `hiddenParts`，沿用 `legacy-hidden` 的机制，不删部件、序号不变）；
-   - 其余重叠 → 轮廓减去 `车行道.buffer(0.2 m)`，按 P1 的生成函数重建该部件网格；碎片 < 6 m² 丢弃。
-2. 人行道（kind 1）：重叠 ≥ 4 m² 的，裁到人行道留出 ≥ 1.5 m 净宽；骑楼、过街楼等确实压在人行道上的，登记 `pipeline/fixes/building-arcades.json`（`places`，写明 OSM id 和净高），跳过。
-3. 裁剪后城建升级的店招（`city-upgrade` 分片 `fascias`，按边对应）可能对不上：被裁部件的店招覆盖删除或重算，跑 `npm run audit:storefronts`。
-4. 碰撞：`buildingColliderRings` 读的是段 0 的环，跟着变，不用另改。
+**参数**：`roadMin 2`、`sidewalkMin 4`、`roadBuffer 0.2`、`sidewalkBuffer 0`、`keepShare 0.4`、`minKeep 12`、`levelReach 3`、`propGone 0.6`、`propReach 1`（m / m²）。
 
-**验收**：G `on-road`（与车行道重叠 ≥ 2 m²）→ 0；G `on-sidewalk`（≥ 4 m²）只剩登记的骑楼；`verify:walk`、`verify:ride` 通过；交通（`npm run test:unit` 里的交通单测、`verify:*` 车流）无新增卡死。
+**开发包结果**：
+- 138 个部件裁剪（共 1,931 m²）、3 个隐藏、6 处高差超出 `levelReach` 跳过，涉及 66 块，掉落道具 4 个。
+- 结构自检：325 块全部能按部件找回顶点区间，索引不越界，`bytes` 与文件一致。
+- 第二次运行输出 `already cleared`。
+- G 审计结果见下面 P1 汇总表。
+
+**仍需执行者完成**：
+- 骑楼、过街楼的例外登记（目前开发包没有遇到）；
+- 在全城包上看 `skippedLevel` 的几处是否真是高架；
+- 有路面开口的地标院落是否被误裁，需要截图核对。
+
+### P1c 落座后的店面重落地 —— 已实现
+
+修补 `pipeline/fixes/zzzz-3-storefront-reground.json`（步骤 `pipeline/storefront_reground.py`）。它调用 `node --import tsx scripts/city-upgrade/ground-storefronts.ts --seat-out`，需要先 `npm ci`。
+
+- **seat-out 模式**：在包自己的（已落座、已裁剪的）地面上重算店面，仓库分片不改。
+  - 量每个开间门前画出的地面，开间合并规则、店铺地坪、`storefrontBand` 与写模式完全相同。
+  - 原来没有 `g` 的店面直接按写模式落地。
+  - 分片烘焙时已有 `g` 的店面，先把那几面墙上的道具还原到 `build_city_upgrade.py` 放置时的相对高度（以落座后的底面为准；空调按落座平移量），删掉旧 `g`，再按同一规则重算。
+  - 被包隐藏的部件（`hiddenParts`）跳过。
+- **输出**：
+  - 与仓库分片逐条比较，写成包里的 `seat/<分片>.json`（`lift`、`drop`、`g`，`g` 的旧值可为 `null`）。脚本 `scripts/city-upgrade/seat-tables.ts` 负责。
+  - manifest `seat` 记 `"reground":true`，再跑一次输出 `already regrounded`。
+  - 客户端 `applySeat` 支持 `drop`（按加载时的序号和高度核对，最后统一过滤）和 `from=null` 的 `g`，单测在 `web/src/city-upgrade/seat.test.mjs`。
+- **排查**：`STOREFRONT_PROBLEMS=<文件> npm run audit:storefronts` 输出全部问题条目。
 
 ---
 
@@ -422,7 +456,7 @@ uv run --locked python pipeline/test_building_seat.py
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-0-seams` → `zzz-ground-nodata` → `zzzz-1-building-seat` →（`zzzz-2-storefront-reground`）→ `zzzz-3-building-clearance`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-0-seams` → `zzz-ground-nodata` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
@@ -448,8 +482,8 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 | 5 | 客户端 4 m 地面 | P2-2 | 4 | `web/src/world.ts`、`walk/collider-geometry.ts`、`lib/world-format.json` | +1 |
 | 6 | 块缝 | P2-6 | 3 | 新 `pipeline/seams.py`、`fixes/zzz-0-seams.json` | 否 |
 | 7 | 建筑落座 | P1 | 4、6 | `pipeline/building_seat.py`、`fixes/zzzz-1-building-seat.json`、`web/src/city-upgrade/seat.ts`（**本分支已实现第一版**） | 是（10） |
-| 7b | 店面重落地 | P1c | 7 | `scripts/city-upgrade/ground-storefronts.ts`（`--seat-out`）、`seat.ts`（`drop`） | 否 |
-| 8 | 建筑与路面冲突 | P1b | 7 | 新 `pipeline/building_clearance.py`、`fixes/zzzz-3-building-clearance.json`、`fixes/building-arcades.json` | 否 |
+| 7b | 店面重落地 | P1c | 7、8 | `pipeline/storefront_reground.py`、`scripts/city-upgrade/ground-storefronts.ts`（`--seat-out`）、`seat-tables.ts`、`seat.ts`（`drop`）（**已实现**） | 否 |
+| 8 | 建筑与路面冲突 | P1b | 7 | `pipeline/building_clearance.py`、`fixes/zzzz-2-building-clearance.json`（**已实现**）、`fixes/building-arcades.json` | 否 |
 | 9 | 竖墙换坡/挡墙 | P2-3 | 4 | `pipeline/edge_structures.py`、`fixes/zz-edge-structures.json`、`web/src/look/` | 否 |
 | 10 | 小路贴地 | P2-4 | 4 | `pipeline/`（新段 29）、`web/src/street-worker.ts`、`road_terrain_grade.py` | +1 |
 | 11 | 水位与河床 | P3-1/P3-2 | 3 | `pipeline/water_banks.py`、`pipeline/data/water-levels.json` | 否 |
@@ -481,11 +515,8 @@ P1–P6 是在已发布包上修，能解决观感但保留了"单值样条 + �
 - **锚点与 `bakedFixes` 的歧义**：
   - `docs/landmark-pipeline.md` 只把 `block-lifts`、`bridge-landings` 列为 `ANCHORED`，但 `pipeline/world-steps/0005-edge-structures.json` 的说明称 `zz-edge-structures` 已在锚点包的 `bakedFixes` 里。
   - 动 P2/P4 任何改规则的步骤前，先下载锚点包核对 `manifest.json` 的 `bakedFixes`。已烘焙的步骤改规则不会生效，要新起文件名。
-- **孤儿顶点**：
-  - 旧归档块（开发包 41 块）里，部件之间夹着不属于任何部件的顶点。
-  - 按"屋面顶点数 + 4 × 有效边数"硬切会错位，`building_seat.vertex_ranges()` 已改为向前搜索屋面。
-  - 客户端 `web/src/buildings.ts` 的 `cursor` 也是硬切。在这些块上，后续部件的墙色、窗、`hangingFoundations` 可能对到错误顶点。要单独开 issue 修：同样向前搜索，或在管线里把孤儿顶点剔除并重排索引，并给出受影响块的前后截图。
-- **新修补与落座的顺序**：落座步骤文件名是 `zzzz-1-…`，之后不能再有改地面、路面、桥面的步骤。新增此类步骤时，文件名排在 `zzzz-` 之前；它们都会被落座看到，所以不必自己处理建筑。
+- **孤儿顶点**：旧归档块（开发包 41 块）里，部件之间夹着不属于任何部件的顶点。管线（`building_seat.vertex_ranges`）和客户端（`web/src/roof-cap.ts`）都按"向前搜索屋面"定位部件。以后任何按部件切顶点的代码都要用这两个函数之一，不要按"屋面顶点数 + 4 × 有效边数"硬切。
+- **新修补与落座的顺序**：落座、裁剪、店面重落地是 `zzzz-1/2/3-…`，之后不能再有改地面、路面、桥面的步骤。新增此类步骤时，文件名排在 `zzzz-` 之前；它们都会被落座看到，所以不必自己处理建筑。
 - **`seat` 表**（manifest `seat`、`seat/<i>_<j>.json`，见分块格式）：
   - 只描述城建分片的修正，仓库里的 `public/city-upgrade/shards` 不改。
   - 以后重新生成分片（`ground-storefronts.ts` 写模式等）时，要在**已落座**的世界上跑，再由落座步骤重新生成 `seat` 表。表里"旧值"对不上的条目会被客户端自动忽略，不会叠加两次。
