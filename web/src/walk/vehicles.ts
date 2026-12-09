@@ -13,6 +13,7 @@ import {createFreeBoats, type MooringSlot} from './boat'
 import type {createPhysics} from './physics'
 import {createCarControl, type CarDynamicTelemetry, type CarStepControl} from './car'
 import {walkConfig as wcfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal} from './config'
+import {parkedSolid} from './parked-solid'
 import {env as skyEnv} from '../look/time'
 import {
   resolveEbikeKind,
@@ -366,11 +367,8 @@ export async function vehicles(
   }
 
   function store(mesh: T.Object3D, pickup?: () => void, solid?: Solid) {
-    if (mesh.name === 'car') {
-      const carSolid = solid ?? {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5}
-      pickupSolids.set(mesh, carSolid)
-      pickupHandles.set(mesh, pickup ?? pickups.add(carSolid))
-    }
+    const s = solid ?? parkedSolid(mesh, CAR_SCALE)
+    if (s) { pickupSolids.set(mesh, s); pickupHandles.set(mesh, pickup ?? pickups.add(s)) }
     const cell = parkingCell(mesh.position.x, mesh.position.z)
     if (!cell.group) {
       cell.group = new T.Group()
@@ -1376,7 +1374,7 @@ export async function vehicles(
               // Spread the rechecks so a full rack does not probe in one frame.
               mesh.userData.nextGroundProbe = now + (moved ? 1000 : 2000) + Math.random()*500 // rng:visual — wall-clock recheck schedule, not simulation
               if (moved) {
-                mesh.position.y=fit.y; mesh.rotation.x=fit.pitch; mesh.updateMatrix()
+                mesh.position.y=fit.y; mesh.rotation.x=fit.pitch; mesh.updateMatrix(); const ps=pickupSolids.get(mesh); if (ps) { ps.y=fit.y; pickups.touch() }
                 if (mesh.userData.parkedModel) { parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true }
               }
             }

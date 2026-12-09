@@ -17,11 +17,11 @@ let touchPill: HTMLButtonElement | null = null
 let fishingButton:HTMLButtonElement|null=null
 let peekTimer = 0
 let lastWheelAt = 0
-const SLOT_LABELS: Record<HotbarSlot, string> = {hand: '空手', camera: '相机', smoke: '香烟', fishing: '鱼竿'}
 
 function syncTouchPill() {
   if (!touchPill) return
-  touchPill.textContent = `物品 · ${SLOT_LABELS[slot] ?? '空手'}`
+  // IDOK-1226: 竖排入口只露「物品」两字，选中格的名字在展开后的格子上看。
+  touchPill.textContent = '物品'
 }
 
 /** 切物品时短时淡入物品栏，停止操作 2.5 秒后自动隐藏。 */

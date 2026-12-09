@@ -22,15 +22,19 @@ html[data-input-mode="desktop"] .dock-buttons,
 html[data-input-mode="desktop"] .dock-head {
   display: none !important;
 }
-html[data-input-mode="desktop"] .walk-ui {
-  display: none !important;
-}
-html[data-input-mode="desktop"] body:not([data-hud="street"]) .dock {
-  right: auto !important;
-  top: auto !important;
-  left: calc(14px + env(safe-area-inset-left)) !important;
-  bottom: calc(14px + env(safe-area-inset-bottom)) !important;
-  align-items: flex-start !important;
+/* IDOK-1226：桌面分区规则只给细指针。input-mode 会被任何一次鼠标点击翻成 desktop（无头自测即如此），
+   若只看 input-mode，粗指针手机视口会误套桌面布局（摇杆/拇指键被藏、dock 挪左下），量不到真机 HUD。 */
+@media (pointer: fine) {
+  html[data-input-mode="desktop"] .walk-ui {
+    display: none !important;
+  }
+  html[data-input-mode="desktop"] body:not([data-hud="street"]) .dock {
+    right: auto !important;
+    top: auto !important;
+    left: calc(14px + env(safe-area-inset-left)) !important;
+    bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+    align-items: flex-start !important;
+  }
 }
 /* 侧边快捷键列表（guide.ts）：右侧中部，夹在右上余额 / 任务与右下速度表之间；关掉后由 [hidden] 隐藏 */
 /* 聊天 / 同城名册站在左下 dock 上方：dock = 小地图 150px + 路名牌 + 全屏键，共 224px（底边 14px），再留 8px */
@@ -62,17 +66,22 @@ html[data-input-mode="desktop"] .spot-card {
   transform: none !important;
 }
 /* 气血 / 体力匣：区 3 左下是 150px 小地图，匣子放在小地图右侧、聊天气泡上方（与旧按键卡在左下时的位置一致）；
-   聊屉 / 名册展开时由 combat.css 的避让规则接管（这里用 :where 压低优先级，让那几条照常生效） */
-:where(html[data-input-mode="desktop"]) body:not([data-hud="street"]) .cb-vitals {
-  left: calc(290px + env(safe-area-inset-left));
-  bottom: calc(44px + env(safe-area-inset-bottom));
+   聊屉 / 名册展开时由 combat.css 的避让规则接管（这里用 :where 压低优先级，让那几条照常生效）。
+   IDOK-1226：只给细指针（桌面 / 触屏笔记本）；粗指针手机走 combat.css 的贴底规则，无头自测（鼠标点击会翻 input-mode）也量得到真机布局。 */
+@media (pointer: fine) {
+  :where(html[data-input-mode="desktop"]) body:not([data-hud="street"]) .cb-vitals {
+    left: calc(290px + env(safe-area-inset-left));
+    bottom: calc(44px + env(safe-area-inset-bottom));
+  }
 }
-/* 覆盖 walk.css 旧的 @media(pointer:coarse) 规则，确保桌面模式下物品栏始终居中在底中区 4 */
-html[data-input-mode="desktop"] body .hotbar {
-  left: 50% !important;
-  right: auto !important;
-  bottom: calc(14px + env(safe-area-inset-bottom)) !important;
-  transform: translateX(-50%) !important;
+/* 覆盖 walk.css 旧的 @media(pointer:coarse) 规则，确保桌面模式下物品栏始终居中在底中区 4（IDOK-1226：仅细指针） */
+@media (pointer: fine) {
+  html[data-input-mode="desktop"] body .hotbar {
+    left: 50% !important;
+    right: auto !important;
+    bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+    transform: translateX(-50%) !important;
+  }
 }
 
 /* ── 顶部极简触发按钮（桌面 + 触屏共用） ─────────────────────────────── */
@@ -174,8 +183,27 @@ html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]) {
   display: inline-flex;
 }
 html[data-input-mode="touch"] .hotbar.hotbar--auto.hotbar--peek {
-  bottom: calc(62px + env(safe-area-inset-bottom));
+  bottom: auto;
 }
+
+/* IDOK-1226 触屏物品栏入口：右上角地图/dock 列正下方一枚竖排「物品」签，点按后格子在它下面竖向展开。
+   用 coarse 媒体（与拇指键同一信号）而非 input-mode，保证无头自测与真机一致；桌面（any-pointer:fine）不受影响。 */
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  body { --hb-top: 275px; }
+  /* 键盘快捷键卡是桌面辅助，粗指针上不显示（也免得和右上「物品」签相撞） */
+  .keys-card { display: none; }
+  .hotbar-touch-pill:not([hidden]) { display: inline-flex; }
+  .hotbar-touch-pill {
+    left: auto; bottom: auto; transform: none;
+    right: calc(12px + env(safe-area-inset-right));
+    top: calc(var(--hb-top) + env(safe-area-inset-top));
+    writing-mode: vertical-rl; justify-content: center;
+    min-width: var(--ui-hit); min-height: 0; padding: 8px 0; letter-spacing: .14em;
+  }
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-width: 359px) { body { --hb-top: 241px; } }
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) { body { --hb-top: 146px; } }
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 430px) { body { --hb-top: 122px; } }
 
 /* ── 触屏防遮挡（实测 390×844、667×375、740×360、844×390） ─────────────────
  * 1. 触屏顶栏按钮按 ≥42px 可点区加高后，比旧的 40px 顶栏低 6px：左上的时辰条、同城读数、聊天气泡下移 6px 让开，
