@@ -1,9 +1,11 @@
 // 服务端行人单测（人行道网、自由游走、兴趣下发的航位推算、city.mjs 接入）。纯 node，不要世界包。
 //   npm run test:city-peds
 // 十字路口夹具（scripts/lib/crossroads-fixture.mjs）：中心 (0,0)，x 东 z 南，四条 200 m 进口道，每个进口道外侧 6 m
-// 有一条人行横道。这里给每条路两侧加上烘焙人行道中线（离路中心 5 m，从路口 8 m 到 190 m）。
+// 有一条人行横道。这里给每条路两侧加上烘焙人行道中线（离路中心 5 m，从路口 8 m 到 190 m），西进口道南侧再加一条
+// 独立的双向非机动车道（中线 z = 9，x 从 −190 到 −10；向东一侧 z = 10.5，向西一侧 z = 7.5）。
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {markBikeLanes} from '../lib/traffic-core/bike-lanes.mjs'
 import {createCityPeds} from '../lib/traffic-core/city-peds.mjs'
 import {createCityTraffic} from '../lib/traffic-core/city.mjs'
 import {roadTester} from '../lib/traffic-core/ped-network.mjs'
@@ -27,9 +29,10 @@ function fixture() {
       walks.push([dx * 8 + nx, dz * 8 + nz, dx * 190 + nx, dz * 190 + nz])
     }
   const lanes = world.raw.map((lane, i) => (i < walks.length ? {...lane, npcWalks: [walks[i]]} : lane))
+  const cycle = {cls: 'cycleway', kind: 'nonmotor', offset: 1.5, width: 3, speedKmh: 20, oneway: false}
   const graph = {
-    nodes: world.nodes,
-    lanes,
+    nodes: [...world.nodes, {id: 50, x: -190, z: 9}, {id: 51, x: -10, z: 9}],
+    lanes: [...lanes, {id: 900, from: 50, to: 51, ...cycle}, {id: 901, from: 51, to: 50, ...cycle}],
     junctions: [world.junction],
     signals: [],
   }
@@ -207,4 +210,53 @@ test('city: walkers go out in the same frames as cars; a jumping player is fresh
   city.setPlayers([{id: 'a', x: 150, z: 0}])
   assert.equal(city.players.get('a').fresh, true, 'teleported: nothing drawn there yet')
   assert.equal(createCityTraffic(graph, {peds: false}).peds, null, 'peds: false keeps the walkers in the browser')
+})
+
+test('cycle tracks: the road beside one is ridden on it (against the flow only there); motorways are banned', () => {
+  const {world, graph} = fixture()
+  const net = world.net
+  for (const lane of world.out('S').lanes) lane.cls = 'motorway'
+  const marked = markBikeLanes(graph, net)
+  assert.equal(marked.roads, 1)
+  const west = net.lanes.get(world.in('W'))
+  assert.equal(west.bikeLane, true)
+  // Motor lane centre z = 1.5; the eastbound half of the track z = 10.5, the westbound half z = 7.5.
+  assert.ok(Math.abs(west.bikeLat - 9) < 0.05, `on the track: ${west.bikeLat}`)
+  assert.ok(Math.abs(west.bikeLatBack - 6) < 0.05, `against the flow on its other half: ${west.bikeLatBack}`)
+  for (const arm of ['E', 'N', 'S']) assert.ok(!net.lanes.get(world.in(arm)).bikeLane, `${arm}: no cycle track`)
+  assert.equal(world.out('S').noBikes, true)
+  assert.ok(!world.out('N').noBikes)
+})
+
+test('city: riders ride around the player, keep moving, never against the flow in a motor lane', () => {
+  const {graph} = fixture()
+  let now = 0
+  const city = createCityTraffic(graph, {now: () => now, pedTuning: {minNetwork: 50}, bikeTuning: {perKm: 40}})
+  const ridden = new Map()
+  let scooters = 0,
+    flagged = 0
+  for (let tick = 0; tick < 900; tick++) {
+    now += 100
+    city.setPlayers([{id: 'a', x: 0, z: 0}])
+    city.step(0.1, now)
+    for (const b of city.bikes.bikes) {
+      ridden.set(b, (ridden.get(b) ?? 0) + b.v * 0.1)
+      if (b.contra) {
+        assert.equal(b.edge.type, 'lane', 'no junction against the flow')
+        assert.ok(b.edge.link.lanes.at(-1).bikeLane, 'against the flow only beside a cycle track')
+      }
+    }
+    for (const {frame} of city.frames()) {
+      const decoded = decodeFrame(frame)
+      if (decoded.bikes) flagged++
+      scooters += decoded.records.filter(r => r.kind === 'scooter').length
+    }
+  }
+  assert.ok(city.bikes.bikes.length >= 4, `riders: ${city.bikes.bikes.length}`)
+  assert.ok(flagged > 800 && scooters > 10, `frames say riders are hosted (${flagged}), riders sent (${scooters})`)
+  const moving = [...ridden].filter(([b, m]) => m > 20 && city.bikes.bikes.includes(b)).length
+  assert.ok(moving >= city.bikes.bikes.length * 0.6, `riders that rode on: ${moving} of ${city.bikes.bikes.length}`)
+  assert.ok(city.bikes.counters.onTrack > 0, 'some start on the cycle track')
+  assert.equal(city.admin().riders.cycleTrackRoads, 1)
+  assert.equal(createCityTraffic(graph, {bikes: false}).bikes, null, 'bikes: false keeps the riders in the browser')
 })

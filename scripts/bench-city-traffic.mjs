@@ -1,7 +1,8 @@
 // IDOK-1164 — load test for server-authoritative city traffic (lib/traffic-core/city.mjs).
 //
-//   node scripts/bench-city-traffic.mjs [world=public/world] [--players 50] [--seconds 180] [--hour 8] [--no-peds] [--json]
-// `--no-peds`: without the server-hosted walkers (city-peds.mjs), the cars alone.
+//   node scripts/bench-city-traffic.mjs [world=public/world] [--players 50] [--seconds 180] [--hour 8] [--no-peds] [--no-bikes] [--json]
+// `--no-peds`: without the server-hosted walkers and riders (the cars alone); `--no-bikes`: without the riders
+// (city-bikes.mjs).
 //
 // Puts N simulated players across the city (half at signalised junctions, half at random junctions
 // inside the signalised area), moves them like walkers / drivers, runs the city at 10 Hz and encodes
@@ -31,7 +32,11 @@ const graph = JSON.parse(gunzipSync(fs.readFileSync(path.join(world, 'roads', 'g
 const t0 = performance.now()
 // World time at HOUR o'clock (signals, density) on an arbitrary day.
 let at = WORLD_EPOCH_MS + 30 * 24 * WORLD_HOUR_MS + HOUR * WORLD_HOUR_MS
-const city = createCityTraffic(graph, {now: () => at, peds: !args.includes('--no-peds')})
+const city = createCityTraffic(graph, {
+  now: () => at,
+  peds: !args.includes('--no-peds'),
+  bikes: !args.includes('--no-bikes'),
+})
 const buildMs = performance.now() - t0
 const random = rng(50)
 
@@ -126,6 +131,7 @@ const result = {
   buildMs: Math.round(buildMs),
   vehicles: admin.vehicles,
   peds: admin.peds,
+  bikes: admin.bikes,
   pedCap: admin.pedestrians?.cap ?? null,
   scale: admin.scale,
   liveCap: admin.liveCap,
