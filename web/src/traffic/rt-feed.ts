@@ -52,6 +52,8 @@ class RtTrafficFeed {
   lastTick = 0
   /** The latest frame said the server hosts the pedestrians (rt-peds.ts shows them; no local walkers). */
   pedsHosted = false
+  /** The latest frame said the server hosts the riders (e-bikes, bicycles; rt-peds.ts shows them). */
+  bikesHosted = false
 
   /** Capability string the client announces in `join` (rt only sends traffic to clients that ask). */
   get capability() {
@@ -83,6 +85,7 @@ class RtTrafficFeed {
     this.network = frame.network
     this.lastTick = frame.time
     this.pedsHosted = frame.peds
+    this.bikesHosted = frame.bikes
     const sample = frame.time - now
     if (!(sample <= this.offset) || !Number.isFinite(this.offset)) this.offset = sample
     else this.offset += (sample - this.offset) * 0.02

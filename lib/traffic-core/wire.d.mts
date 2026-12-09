@@ -6,7 +6,7 @@ export const POS_SCALE: number
 export const SPEED_SCALE: number
 export const PED_DRIFT_M: number
 export const PED_REFRESH_MS: number
-export const FLAGS: Readonly<{RESET: number; PEDS: number}>
+export const FLAGS: Readonly<{RESET: number; PEDS: number; BIKES: number}>
 export const BITS: Readonly<{
   INDICATOR: number
   BRAKE: number
@@ -46,7 +46,15 @@ export function resetView(view: ViewState): void
 export function encodeFrame(
   view: ViewState,
   entities: Iterable<WireEntity>,
-  options: {time: number; originX: number; originZ: number; network?: number; keepAlive?: boolean; peds?: boolean},
+  options: {
+    time: number
+    originX: number
+    originZ: number
+    network?: number
+    keepAlive?: boolean
+    peds?: boolean
+    bikes?: boolean
+  },
 ): Uint8Array | null
 export interface WireRecord {
   id: number
@@ -69,6 +77,8 @@ export interface WireFrame {
   reset: boolean
   /** The server hosts the pedestrians (dead-reckoned `ped` records). */
   peds: boolean
+  /** The server hosts the riders (e-bikes, bicycles; kind 'scooter'): the client spawns none of its own. */
+  bikes: boolean
   originX: number
   originZ: number
   network: number

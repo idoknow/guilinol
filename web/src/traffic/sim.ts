@@ -71,7 +71,7 @@ export class Traffic {
   corePeds?:CorePeds
   /** IDOK-1164: street cars from rt while online (rt-cars.ts). */
   rtCars?:RtCars
-  /** Server-hosted walkers: while rt hosts them the sim spawns no walkers of its own. */
+  /** Server-hosted walkers and riders: while rt hosts them the sim spawns none of its own (riders: traffic duty aside). */
   rtPeds?:RtPeds
   private coreGraph?:Graph
   time=0
@@ -846,10 +846,12 @@ export class Traffic {
                 const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
                 if(!scooter){
                   // Street cars are server-authoritative: they only come from rt (rt-cars.ts). The browser spawns its own
-                  // only on the offline local test harness (ui/mp-pref.ts). Scooters and people are still local for now.
+                  // only on the offline local test harness (ui/mp-pref.ts). Walkers and riders come from rt too while it hosts them.
                   if(!rtTraffic.active&&localSimAllowed()&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
                   continue
                 }
+                // Riders come from rt while it hosts them (rt-peds.ts); traffic duty keeps its own violating riders.
+                if(this.rtPeds?.bikesActive&&!this.dutyConfig.active)break
                 if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){
                   const localNm:Track[]=[]
                   for(let i=0;i<this.nearbyRealNonmotor.length;i++){
@@ -941,7 +943,7 @@ export class Traffic {
       const core=this.coreCars
       this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))
       this.rtPeds??=new RtPeds([...this.exits.values()].flat(),this.sampleGround)
-      this.rtPeds.step(dt,this.actors,camera,visible,actor=>actor.remote===undefined)
+      this.rtPeds.step(dt,this.actors,camera,visible,actor=>actor.remote===undefined&&(actor.kind!=='scooter'||(!this.dutyConfig.active&&!actor.cited&&(actor.dutyState??'normal')==='normal')))
       // IDOK-1163: crossing walkers and riders first (they see the cars), then the cars (they see them).
       if(CORE_PEDS_ENABLED){this.corePeds??=new CorePeds(core.sim.net,this.coreGraph,[...this.exits.values()].flat(),this.sampleGround,(x,z)=>{if(this.hitsMotorLane(x,z,.4))return true;const ks=this.surfaceAt?.(x,z);return Boolean(ks&&!isSafeWalkSurface(ks))},(x,z,dx,dz)=>this.sideClearances(x,z,dx,dz).betweenMotors);this.corePeds.step(dt,this.actors,camera,core.sim.vehicles,visible,vehicle)}
       this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible,this.corePeds)
