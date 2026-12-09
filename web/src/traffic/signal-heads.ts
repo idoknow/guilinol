@@ -9,7 +9,7 @@
 // type, position, facing, colour and seconds left.
 // IDOK-1160: arrow heads (three arrow lenses in a housing out along the arm), countdown boards on arm
 // heads and pedestrian heads (red standing / green walking figure at each crosswalk end, hung on the
-// nearest signal pole; a post of its own only where no pole is near) are two more instanced meshes: housings and posts as boxes, lens faces as atlas quads
+// nearest signal pole; never a post of its own) are two more instanced meshes: housings as boxes, lens faces as atlas quads
 // (`signal-glyphs.ts`). Four draw calls for the whole city.
 import * as THREE from 'three'
 import {SIGNAL_TIMING, type SignalStateFull} from '../../../lib/traffic-core/signals.mjs'
@@ -129,8 +129,9 @@ const PED_HOUSING = {width: .4, height: .8, depth: .2}
 const PED_LENS = .32
 const PED_BACK = .9
 const PED_SIDE = 2.5
-/** A pedestrian head hangs on the junction's nearest signal pole within this reach of its spot, metres. */
-const PED_POLE_REACH = 14
+/** A pedestrian head hangs on the junction's nearest signal pole within this reach of its spot, metres. Without
+ * one (a pole not loaded yet, a crosswalk far from every approach) it is left out: no light stands on the ground. */
+const PED_POLE_REACH = 30
 /** Radius of the signal pole at head height; how far out the housing's back stands (clear of a housing at
  * right angles beside it), and the vertical step when two heads on one pole face nearly the same way. */
 const POLE_RADIUS = .09
@@ -165,9 +166,9 @@ export type SignalHeadProbe = {
   heads: {key: string, node: number, group: number, lane: number, x: number, y: number, z: number, yaw: number, arm: number, back: number, kerb: number, shown: string, truth: string | null}[]
   /** Arrow, countdown and pedestrian heads drawn (IDOK-1160; 0 = the two extra meshes are hidden). */
   placeholders: number
-  /** Pedestrian heads hung on a signal pole, and those standing on a post of their own (no pole in reach). */
+  /** Pedestrian heads hung on a signal pole, and those left out (no pole in reach yet). */
   pedOnPole: number
-  pedOnPost: number
+  pedSkipped: number
   /** Per extra head: the glyph cell each lens shows and whether it is lit (read back from the instance buffers). */
   extras: {key: string, type: string, glyphs: {cell: number, lit: boolean}[]}[]
 }
@@ -221,9 +222,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     ...(['red', 'yellow', 'green'] as const).map(name => new THREE.Color(SIGNAL_LENS_HEX[name].lit)),
     ...(['red', 'yellow', 'green'] as const).map(name => new THREE.Color(SIGNAL_LENS_HEX[name].off).multiplyScalar(OFF_GAIN)),
   ]
-  /** The pedestrian posts as obstacles, like the vehicle poles (rebuilt with the extras). */
-  const pedPosts = new SolidGrid()
-  let pedOnPole = 0, pedOnPost = 0
+  let pedOnPole = 0, pedSkipped = 0
   const placedGroups = new Set<number>()
   const frameStates = new Map<number, SignalStateFull | null>()
   const statePool: SignalStateFull[] = []
@@ -267,7 +266,6 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     }
     const box = (placement: {x: number, y: number, z: number, yaw: number}, lx: number, ly: number, lz: number, w: number, h: number, d: number, hex: number) =>
       boxList.push({...local(placement, lx, ly, lz), yaw: placement.yaw, w, h, d, hex})
-    pedPosts.clear()
     for (const head of heads) {
       const {placement} = head
       const headX = -placement.arm, headY = ARM_HEAD_Y, headZ = .06
@@ -299,7 +297,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
       }
     }
     placedGroups.clear()
-    pedOnPole = pedOnPost = 0
+    pedOnPole = pedSkipped = 0
     /** Facings of the pedestrian heads already hung on each vehicle head's pole, per height level. */
     const onPole = new Map<Head, number[][]>()
     const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
@@ -326,36 +324,27 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
             if (!kinds || (kinds.length && !kinds.includes(SURFACE_ROAD))) break
           }
           const yaw = Math.atan2(dx, dz)
-          // Hung on the junction's nearest signal pole, facing the far end; a post of its own only where no
-          // pole stands in reach (a crosswalk away from every approach's kerb).
+          // Hung on the junction's nearest signal pole, facing the far end. No pole in reach (not loaded yet,
+          // or a crosswalk away from every approach): no head at all — never a light standing on the ground.
           let pole: Head | undefined, best = PED_POLE_REACH ** 2
           for (const other of heads) {
             if (other.approach.group !== head.approach.group) continue
             const distance = (other.placement.x - x) ** 2 + (other.placement.z - z) ** 2
             if (distance < best) { best = distance; pole = other }
           }
-          let mount: {x: number, y: number, z: number, yaw: number}, headY = PED_HEAD_Y, back: number
-          if (pole) {
-            // Round the pole at one height (a corner pole serves the two crosswalks at right angles); one level
-            // up only for a head facing nearly the same way as one already there.
-            const levels = onPole.get(pole) ?? []
-            onPole.set(pole, levels)
-            let level = levels.findIndex(yaws => yaws.every(other => apart(other, yaw) >= PED_SHARE_ANGLE))
-            if (level < 0) { level = levels.length; levels.push([]) }
-            levels[level].push(yaw)
-            mount = {x: pole.placement.x, y: pole.placement.y, z: pole.placement.z, yaw}
-            headY = PED_HEAD_Y + level * PED_STACK
-            back = PED_POLE_BACK - .06
-            box(mount, 0, headY, (POLE_RADIUS + PED_POLE_BACK) / 2, .1, .1, PED_POLE_BACK - POLE_RADIUS + .02, POLE_HEX)
-            pedOnPole++
-          } else {
-            // Pavement height: the junction's pole base (the street lookup gives kinds, not heights).
-            mount = {x, y: head.placement.y, z, yaw}
-            back = .05
-            box(mount, 0, (PED_HEAD_Y + .4) / 2, 0, .1, PED_HEAD_Y + .4, .1, POLE_HEX)
-            pedPosts.add({x, y: mount.y, z, yaw, halfWidth: .07, halfLength: .07, height: PED_HEAD_Y + .4})
-            pedOnPost++
-          }
+          if (!pole) { pedSkipped++; continue }
+          // Round the pole at one height (a corner pole serves the two crosswalks at right angles); one level
+          // up only for a head facing nearly the same way as one already there.
+          const levels = onPole.get(pole) ?? []
+          onPole.set(pole, levels)
+          let level = levels.findIndex(yaws => yaws.every(other => apart(other, yaw) >= PED_SHARE_ANGLE))
+          if (level < 0) { level = levels.length; levels.push([]) }
+          levels[level].push(yaw)
+          const mount = {x: pole.placement.x, y: pole.placement.y, z: pole.placement.z, yaw}
+          const headY = PED_HEAD_Y + level * PED_STACK
+          box(mount, 0, headY, (POLE_RADIUS + PED_POLE_BACK) / 2, .1, .1, PED_POLE_BACK - POLE_RADIUS + .02, POLE_HEX)
+          pedOnPole++
+          const back = PED_POLE_BACK - .06
           box(mount, 0, headY, back + .06 + PED_HOUSING.depth / 2, PED_HOUSING.width, PED_HOUSING.height, PED_HOUSING.depth, HOUSING_HEX)
           next.push({key: `${head.approach.group}:ped${programmeHead.crosswalk}${end}`, type: 'ped', node: head.approach.node, group: head.approach.group, index,
             ...local(mount, 0, headY, back + .06 + PED_HOUSING.depth + .006), yaw, glyph: glyphCount, glyphs: 2})
@@ -364,7 +353,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
       }
     }
     extras = next
-    // Boxes: one instance per housing, post, hanger and arm extension.
+    // Boxes: one instance per housing, hanger and arm extension.
     ensureCapacity(boxes, boxList.length, false)
     boxList.forEach((part, i) => {
       turn.setFromAxisAngle(up, part.yaw)
@@ -615,7 +604,6 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     near(x: number, z: number, visit: (solid: Solid) => void) {
       if (!group.visible) return
       poles.near(x, z, visit)
-      pedPosts.near(x, z, visit)
     },
     /** Every approach that has a pole standing, with where it stands. Read-only. */
     placed(visit: (approach: SignalApproach, placement: HeadPlacement) => void) {
@@ -661,7 +649,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
         unplaced: approaches.filter(approach => resolved.get(approach.key) === 'none' || !resolved.has(approach.key))
           .map(approach => ({key: approach.key, x: approach.endX, z: approach.endZ, state: resolved.has(approach.key) ? 'none' as const : 'pending' as const})),
         visible: group.visible, drawCalls: group.visible && group.parent === scene ? group.children.filter(child => child.visible).length : 0,
-        placeholders: extras.length, pedOnPole, pedOnPost,
+        placeholders: extras.length, pedOnPole, pedSkipped,
         extras: extras.map(extra => {
           const cells = (glyphs.geometry.getAttribute('aCell') as THREE.InstancedBufferAttribute).array as Float32Array
           return {key: extra.key, type: extra.type, glyphs: Array.from({length: extra.glyphs}, (_, lens) =>
