@@ -30,7 +30,7 @@
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [vehicle-models.md](vehicle-models.md) | 汽车 / 国标电动自行车 / 宽体电摩程序化车模、车辆分层材质、车流夜间地面光池 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
-| [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
+| [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
