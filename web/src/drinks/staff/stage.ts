@@ -173,7 +173,7 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
 
   // 1) 门外双面 A 字招聘立牌
   const recruitStandee = buildRecruitStandee({
-    brandName: '蜜雪冰城',
+    brandName: '蜜雪林城',
     headline: '招聘',
     rolesLine: '调饮师 · 全/兼职',
     salaryLine: '单班现结 · 多劳多得',

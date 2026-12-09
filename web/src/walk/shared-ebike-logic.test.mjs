@@ -384,6 +384,31 @@ test('damaged shared e-bike lockout in unlock flow and interact-arbiter priority
   assert.equal(withHealthy.label, '解锁共享电动车（¥2）')
 })
 
+test('Wangcheng drinks door yields to a rideable vehicle outside the shop, keeps [F] inside', () => {
+  const ctx = {
+    soloEnabled: false,
+    active: true,
+    modalOrOverlayBlocked: false,
+    crashed: false,
+    standingUp: false,
+    pickingUpKind: null,
+    aboardKind: null,
+    inQuietZone: false,
+    nearDownedVehicle: null,
+    nearServiceBay: null,
+    nearBoat: null,
+    nearVehicle: {kind: 'car', downed: false, distance: 3.9, ownership: 'personal'},
+  }
+  const door = {shopId: 'wangcheng_drinks_shop', brandName: '蜜雪林城', displayName: '蜜雪林城', distance: 1.2}
+  const outside = resolveInteraction({...ctx, nearShop: {...door, yieldsToVehicle: true}})
+  assert.equal(outside.action, 'mount_vehicle', 'car parked at the shop front must stay mountable')
+  const inside = resolveInteraction({...ctx, nearShop: {...door, displayName: '点单 · 蜜雪林城', distance: 0}})
+  assert.equal(inside.action, 'open_shop')
+  assert.equal(inside.label, '点单 · 蜜雪林城')
+  const noVehicle = resolveInteraction({...ctx, nearVehicle: null, nearShop: {...door, yieldsToVehicle: true}})
+  assert.equal(noVehicle.action, 'open_shop')
+})
+
 test('compensation ledger credits +¥200 persistently, enforces permanent bay claim + 10m cooldown + 2/day cap, and merges cleanly', () => {
   const mem = new MemoryStorage()
   globalThis.localStorage = mem

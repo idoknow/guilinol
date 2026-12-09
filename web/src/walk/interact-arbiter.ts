@@ -59,6 +59,8 @@ export interface ShopCandidateSnapshot {
   distance: number
   /** The door works outside the solo layer too (tour mode), like the Wangcheng drinks shop and the cigarette shop. */
   anyMode?: boolean
+  /** The player is outside a walk-in shop (Wangcheng drinks): any rideable vehicle within reach wins over the door. */
+  yieldsToVehicle?: boolean
 }
 
 export interface ServiceBayCandidateSnapshot {
@@ -191,7 +193,9 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   // would only toast "别人的电动车" and soft-lock the shop door.
   const healthyVehicle =
     ctx.nearVehicle && !ctx.nearVehicle.damaged && !ctx.nearVehicle.foreign ? ctx.nearVehicle : null
-  const vehicleBeatsShop = Boolean(healthyVehicle && ctx.nearShop && healthyVehicle.distance < ctx.nearShop.distance)
+  const vehicleBeatsShop = Boolean(
+    healthyVehicle && ctx.nearShop && (ctx.nearShop.yieldsToVehicle || healthyVehicle.distance < ctx.nearShop.distance),
+  )
   const vehicleBeatsBay = Boolean(healthyVehicle && ctx.nearServiceBay && healthyVehicle.distance < ctx.nearServiceBay.distance)
 
   // Priority 4: Strict duty priority on foot: handover > fine ticket > talk officer > shop/service > vehicle/boat

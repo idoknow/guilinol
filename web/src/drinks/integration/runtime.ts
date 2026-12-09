@@ -4,6 +4,7 @@ import type { DrinksSimEvent } from '../sim/types.ts'
 export interface DrinksLodConfig {
   readonly nearEnterRadiusM: number
   readonly nearExitRadiusM: number
+  /** [F] 点单 / 取杯触发距离：自门店室内外墙（平面矩形）量起，站进店里为 0（m）。 */
   readonly interactRadiusM: number
   readonly orderAlertRadiusM: number
   readonly orderPanelCloseRadiusM: number
@@ -12,7 +13,7 @@ export interface DrinksLodConfig {
 export const DEFAULT_DRINKS_LOD_CONFIG: DrinksLodConfig = {
   nearEnterRadiusM: 85,
   nearExitRadiusM: 105,
-  interactRadiusM: 16,
+  interactRadiusM: 2.5,
   orderAlertRadiusM: 45,
   orderPanelCloseRadiusM: 28,
 }
@@ -32,7 +33,8 @@ export function computeDistanceXZ(ax: number, az: number, bx: number, bz: number
 }
 
 export interface DrinksLodController {
-  update(distanceM: number, hasActivePlayerOrder: boolean, canShowHud: boolean): DrinksLodState
+  /** `interactDistanceM`：玩家到门店外墙的距离（店内为 0）；缺省时回落到 `distanceM`。 */
+  update(distanceM: number, hasActivePlayerOrder: boolean, canShowHud: boolean, interactDistanceM?: number): DrinksLodState
   isVisualActive(): boolean
   reset(): void
 }
@@ -46,15 +48,17 @@ export function createDrinksLodController(config: DrinksLodConfig = DEFAULT_DRIN
   let visualActive = false
 
   return {
-    update(distanceM: number, hasActivePlayerOrder: boolean, canShowHud: boolean): DrinksLodState {
+    update(distanceM: number, hasActivePlayerOrder: boolean, canShowHud: boolean, interactDistanceM?: number): DrinksLodState {
       const safeDist = Number.isFinite(distanceM) && distanceM >= 0 ? distanceM : Infinity
+      const rawEdge = interactDistanceM ?? distanceM
+      const edgeDist = Number.isFinite(rawEdge) && rawEdge >= 0 ? rawEdge : Infinity
       const prevVisual = visualActive
       if (!visualActive && safeDist <= config.nearEnterRadiusM) {
         visualActive = true
       } else if (visualActive && safeDist > config.nearExitRadiusM) {
         visualActive = false
       }
-      const nearInteract = canShowHud && safeDist <= config.interactRadiusM
+      const nearInteract = canShowHud && edgeDist <= config.interactRadiusM
       const showPickupHud =
         canShowHud && (nearInteract || (hasActivePlayerOrder && safeDist <= config.orderAlertRadiusM))
       const shouldCloseOrderPanel = safeDist > config.orderPanelCloseRadiusM

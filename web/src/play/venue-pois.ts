@@ -1,4 +1,4 @@
-// 玩法商铺 POI 单点源（IDOK-972）：田源米粉与饮品店（蜜雪冰城）。
+// 玩法商铺 POI 单点源（IDOK-972）：田源米粉与饮品店（蜜雪林城）。
 // map-pois.ts 把它们与直升机等设施合成 mapVenues()，绘制、直达签、点选、搜索统一消费。
 // 品牌字样只从 drinks/shop/brand.ts 读取；落位与地点关键词随 resolveDrinksSite(search) 联动，
 // ?drinks=0 关闭饮品店时同步下架，保证搜索与地图图标、直达签坐标一致。
