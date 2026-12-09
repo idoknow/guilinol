@@ -90,6 +90,7 @@
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
+| [shops.md](shops.md) | 商铺与全城分店 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
 | [car-rental.md](car-rental.md) | 路边租车：街边汽车闯荡模式 ¥8 租用、车顶「租车 ¥8」提示 | 现行 |
 | [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |

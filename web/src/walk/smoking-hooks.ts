@@ -7,17 +7,23 @@ import {smokeEnabled} from '../citizen/use-item'
 import {isDutyScopeActive, hits} from '../input/keymap'
 import {getActiveSaveSnapshot, takeFromPack, openPack} from '../game/save'
 import {smokeVisual} from '../smoke/visual'
-import {findNearbyShopTrigger, getShop, SMOKE_SHOP_ID} from '../game/shops'
+import {findNearbyShopTrigger, getShop, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
 import {walkConfig as cfg} from './config'
 import type {WalkCtx} from './walker-ctx'
 
-/** Toast when the player reaches for cigarettes with none left: cigarettes are only sold at the shop. */
-export const NO_PACKS_TOAST = `没有香烟了，去十字街南方大厦楼下的「${getShop(SMOKE_SHOP_ID)?.brandName ?? '香烟铺'}」买（地图搜「香烟」）`
+/** Toast when the player reaches for cigarettes with none left: cigarettes are only sold at the shops. */
+export const NO_PACKS_TOAST = `没有香烟了，去最近的「${getShop(SMOKE_SHOP_ID)?.brandName ?? '香烟铺'}」买（地图搜「香烟」）`
 
-/** True while the walker stands inside the cigarette shop's trigger ring (the only place cigarettes are sold). */
-export function atSmokeShop(ctx: WalkCtx) {
+/** The cigarette shop whose trigger ring the walker stands in (十字街总店或任一分店), if any. */
+export function smokeShopHere(ctx: WalkCtx): ShopTriggerDef | null {
   const pos = ctx.sim.body.translation()
-  return !!findNearbyShopTrigger(pos.x, pos.z, pos.y - cfg.height / 2, {filter: shop => shop.kind === 'smoke'})?.inReach
+  const hit = findNearbyShopTrigger(pos.x, pos.z, pos.y - cfg.height / 2, {filter: shop => shop.kind === 'smoke'})
+  return hit?.inReach ? hit.shop : null
+}
+
+/** True while the walker stands inside a cigarette shop's trigger ring (the only places cigarettes are sold). */
+export function atSmokeShop(ctx: WalkCtx) {
+  return !!smokeShopHere(ctx)
 }
 
 export function usable(ctx: WalkCtx) {
@@ -59,7 +65,8 @@ export function cancelSmokeForDuty(ctx: WalkCtx, notify: boolean, dt = 0) {
 }
 
 export async function openSmokeShop(ctx: WalkCtx, message?: string) {
-  if (!ctx.usable() || !smokeEnabled() || !atSmokeShop(ctx)) return
+  const shop = smokeShopHere(ctx)
+  if (!ctx.usable() || !smokeEnabled() || !shop) return
   if (isDutyScopeActive()) {
     ctx.cancelSmokeForDuty(false)
     ctx.notifyDutyNoSmoking()
@@ -73,7 +80,7 @@ export async function openSmokeShop(ctx: WalkCtx, message?: string) {
   ctx.smokeHint.hidden = true
   ctx.updateSmokePrompt('')
   ctx.smokeMeter?.hide()
-  ctx.shopOverlay.openSmoke(message)
+  ctx.shopOverlay.openSmoke(message, shop.shopId)
 }
 
 export function chooseSmoke(ctx: WalkCtx) {

@@ -73,6 +73,7 @@ import type {createLampClusterMaterial} from './vehicle-lights'
 import type {fishingMarks} from '../fishing/marks'
 import type {createSteles} from '../fishing/steles'
 import type {createSpotSigns} from '../play/spot-signs'
+import type {createBranchSigns} from '../play/branch-signs'
 import type {createSmokeStorefront} from '../smoke/storefront'
 import type {emotePlayback} from '../emote/playback'
 import type {createTicketHandover} from '../emote/ticket-handover'
@@ -329,6 +330,7 @@ export interface WalkCtx {
   readonly fishMarks: ReturnType<typeof fishingMarks> | undefined
   readonly steles: ReturnType<typeof createSteles> | undefined
   readonly spotSigns: ReturnType<typeof createSpotSigns>
+  readonly branchSigns: ReturnType<typeof createBranchSigns>
   readonly smokeStorefront: ReturnType<typeof createSmokeStorefront>
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean

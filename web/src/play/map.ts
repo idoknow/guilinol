@@ -17,7 +17,9 @@ import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
 import {hasClaimedSpotBounty} from '../game/commerce'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {buildGameplayFixedPins, formatDistance, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, moneyOf, type GameplayMoney, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
+import {buildGameplayFixedPins, carouselLabelOf, GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILIES, GAMEPLAY_FAMILY_BY_ID, landmarksReplacedByPins, mapLabelOf, mapLayerOf, mapPoiPins, moneyOf, poiListRows, type GameplayMoney, searchGameplay, separateCoincidentPins, type GameplayCategoryId, type GameplayPin} from './gameplay-map-pins'
+import {createPoiList, type PoiEntry, type PoiRow, type PoiSection} from './map-poi-list'
+import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import {drawBadge, renderIconSvg, gameplayBadgeStyle, landmarkBadgeStyle, ownedEbikeStyle, scenicBadgeStyle, type MapPaletteName} from './gameplay-map-icons'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 /** 玩家昵称等外部字符串写进 innerHTML 前必须转义。 */
@@ -652,7 +654,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
 
   // --- Full map
   // 搜索框下的快捷签：商铺、米粉 / 茶饮店、直升机和两处主码头（都在登记表里，其余玩法看右侧兴趣点列表）。
-  const quickPins = badgePins.filter(p=>p.family==='food_work'||p.shopId||p.dockId||p.category==='helicopter')
+  // 直达签只放十字街三家总店：全城分店走兴趣点列表（合成一行切换）和搜索，不把签排成一长串。
+  const quickPins = badgePins.filter(p=>p.family==='food_work'||(p.shopId&&!shopById.get(p.shopId)?.landmarkId.startsWith('branch:'))||p.dockId||p.category==='helicopter')
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${quickPins.map(p=>`<button type="button"${p.dockId?'':' class="atlas-shop-btn"'} data-pin="${esc(p.id)}">${esc(p.name)} · ${esc(p.dockId?dockById.get(p.dockId)?.badge:p.shopId?shopById.get(p.shopId)?.mapMarker.badge:GAMEPLAY_CATEGORY_BY_ID[p.category].actionHint)}</button>`).join('')}</div><ol></ol></div>
     <i class="atlas-me" aria-hidden="true"></i>
@@ -673,64 +676,52 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const view = {x:0,z:0,scale:.5}
   const meRing = sheet.querySelector<HTMLElement>('.atlas-me')!, hereBtn = sheet.querySelector<HTMLButtonElement>('.atlas-here')!
   const scaleBar = sheet.querySelector<HTMLElement>('.atlas-scale i')!, scaleText = sheet.querySelector<HTMLElement>('.atlas-scale span')!
-  let poiItems:GameplayPin[] = [], poiButtons = new Map<string,HTMLButtonElement>(), lastPoiDistX = NaN, lastPoiDistZ = NaN
+  let poiPins = new Map<string,GameplayPin>()
   const poiSidebarReserve = ()=>!taxi&&(poiPanel?.offsetWidth??0)>0?(poiPanel?.offsetWidth??0)+14:0
-  function selectPoi(item:GameplayPin) {
+  // 列表一行（docs/gameplay-map-pins.md「兴趣点列表」）：连锁分店、钓点、我的电动车合成一行左右切换，见 map-poi-list.ts。
+  const poiList = poiListEl?createPoiList({list:poiListEl,count:poiCountEl,here,select:selectPoi}):null
+  function selectPoi(entry:PoiEntry) {
     const nextScale = Math.max(view.scale,.9)
     const reserve = poiSidebarReserve()
-    focus(item.x+(reserve/2)/nextScale,item.z,nextScale)
-    setPin(pinOf(item))
+    focus(entry.x+(reserve/2)/nextScale,entry.z,nextScale)
+    const item = poiPins.get(entry.id)
+    setPin(item?pinOf(item):{x:entry.x,z:entry.z,name:'我的电动车',sub:entry.title.split(' · ')[1],poiId:entry.id})
   }
-  function syncPoiDistances(force=false) {
-    if(!poiItems.length) return
-    const p = here()
-    if(!force&&Math.hypot(p.x-lastPoiDistX,p.z-lastPoiDistZ)<15) return
-    lastPoiDistX = p.x; lastPoiDistZ = p.z
-    for(const item of poiItems) {
-      const btn = poiButtons.get(item.id)
-      const distEl = btn?.querySelector<HTMLElement>('.atlas-poi-dist')
-      if(distEl) distEl.textContent = formatDistance(Math.hypot(item.x-p.x,item.z-p.z))
-    }
-  }
+  const syncPoiDistances = (force=false)=>poiList?.syncDistances(force)
   function syncPoiSelection(scrollIntoView=false) {
     const currentPin = pin
-    const activeId = currentPin?.poiId ?? (currentPin?poiItems.find(item=>Math.hypot(item.x-currentPin.x,item.z-currentPin.z)<1.5)?.id:undefined)
-    for(const [id,btn] of poiButtons) {
-      const active = id===activeId
-      btn.setAttribute('aria-selected',String(active))
-      btn.classList.toggle('is-active',active)
-      if(active&&scrollIntoView) btn.scrollIntoView({block:'nearest'})
-    }
+    const activeId = currentPin?.poiId ?? (currentPin?poiList?.entries().find(e=>Math.hypot(e.x-currentPin.x,e.z-currentPin.z)<1.5)?.id:undefined)
+    poiList?.syncSelection(activeId,scrollIntoView)
+  }
+  function poiEntry(item:GameplayPin, inRow:boolean):PoiEntry {
+    // 景册打卡的赏金只发一次：领过的点不再标「能赚钱」
+    const money = moneyOf(item).filter(m=>!(m==='earn'&&item.spotId&&hasClaimedSpotBounty(item.spotId)))
+    const moneyText = money.map(m=>MONEY_LABEL[m]).join('、')
+    const done = !!item.spotId&&ui.stamps.has(item.spotId), scenic = mapLayerOf(item)==='scenic'
+    return {id:item.id,x:item.x,z:item.z,name:inRow?carouselLabelOf(item):item.name,title:[item.name,item.sub,moneyText].filter(Boolean).join(' · '),done,
+      badge:renderIconSvg(item.category,{size:14,badge:scenic?scenicBadgeStyle(done,PALETTE):gameplayStyle(item.category)}),moneyHtml:money.map(m=>MONEY_ICON[m]).join(''),moneyText}
+  }
+  /** 我的电动车（只在单机层有实体）：停车位，没骑过就是买车那家店的提车位。 */
+  function myBikeRows():PoiRow[] {
+    if(getPlayMode()!=='solo') return []
+    const badge = renderIconSvg('owned_ebike',{size:14,badge:ownedEbikeStyle(PALETTE)}), p = here()
+    const entries = Object.values(getState().garage.vehicles).flatMap(vehicle=>{
+      const pose = parkingOf(vehicle), model = vehicle.nickname ?? PERSONAL_EBIKE_MODELS[vehicle.modelId]?.name ?? '电动车'
+      return pose?[{id:`my-ebike-${vehicle.id}`,x:pose.x,z:pose.z,name:model,title:`我的电动车 · ${model}`,badge,moneyHtml:'',moneyText:''}]:[]
+    }).sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))
+    if(!entries.length) return []
+    return entries.length>1?[{carousel:'我的电动车',entries}]:[{entries:[{...entries[0],name:'我的电动车'}]}]
   }
   function renderPoiList() {
-    if(!poiListEl) return
-    poiItems = mapPoiPins(gameplayPins,{contains:built.contains,unlocked})
-    if(poiCountEl) poiCountEl.textContent = `${poiItems.length}`
-    poiListEl.innerHTML = ''
-    poiButtons = new Map()
-    const p = here()
-    lastPoiDistX = p.x; lastPoiDistZ = p.z
-    for(const family of GAMEPLAY_FAMILIES) {
-      const items = poiItems.filter(item=>item.family===family.id)
-      if(!items.length) continue
-      const sec = document.createElement('section'); sec.className = 'atlas-pois-group'
-      const h = document.createElement('h4'); h.textContent = family.label; sec.append(h)
-      for(const item of items) {
-        const btn = document.createElement('button')
-        btn.type = 'button'; btn.className = 'atlas-poi-item'; btn.dataset.poiId = item.id
-        // 景册打卡的赏金只发一次：领过的点不再标「能赚钱」
-        const money = moneyOf(item).filter(m=>!(m==='earn'&&item.spotId&&hasClaimedSpotBounty(item.spotId)))
-        const moneyText = money.map(m=>MONEY_LABEL[m]).join('、')
-        btn.title = [item.name,item.sub,moneyText].filter(Boolean).join(' · ')
-        btn.setAttribute('role','option'); btn.setAttribute('aria-selected','false')
-        const done = !!item.spotId&&ui.stamps.has(item.spotId), scenic = mapLayerOf(item)==='scenic'
-        btn.innerHTML = `<i class="atlas-poi-badge is-svg${done?' is-done':''}" aria-hidden="true">${renderIconSvg(item.category,{size:14,badge:scenic?scenicBadgeStyle(done,PALETTE):gameplayStyle(item.category)})}</i><span class="atlas-poi-name">${esc(item.name)}</span><span class="atlas-poi-money"${moneyText?` aria-label="${moneyText}"`:''}>${money.map(m=>MONEY_ICON[m]).join('')}</span><span class="atlas-poi-dist ui-num">${formatDistance(Math.hypot(item.x-p.x,item.z-p.z))}</span>`
-        btn.onclick = ()=>selectPoi(item)
-        poiButtons.set(item.id,btn)
-        sec.append(btn)
-      }
-      poiListEl.append(sec)
-    }
+    if(!poiList) return
+    const items = mapPoiPins(gameplayPins,{contains:built.contains,unlocked}), p = here()
+    poiPins = new Map(items.map(item=>[item.id,item]))
+    const sections:PoiSection[] = [{label:'我的',rows:myBikeRows()}]
+    for(const family of GAMEPLAY_FAMILIES) sections.push({label:family.label,rows:poiListRows(items.filter(item=>item.family===family.id),p).map(row=>{
+      const carousel = row.items.length>1?GAMEPLAY_CATEGORY_BY_ID[row.category].carousel:undefined
+      return {carousel,entries:row.items.map(item=>poiEntry(item,!!carousel))}
+    })})
+    poiList.render(sections)
     syncPoiSelection(false)
   }
   poiListEl?.addEventListener('keydown',event=>{
@@ -866,7 +857,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       if(!pin.wreck&&!built.contains(pin.x,pin.z)){pop.textContent='未开放'; redraw(); return}
       const me = roster().me
       const sub = pin.wreck?`${pin.wreck.cause}损坏 · 点「导航过去」走到残骸旁修复`
-        :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:pin.bus?`公交站 · ${pin.bus.routes.length} 条线路停靠`:pin.sub ?? atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
+        :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.sub??pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:pin.bus?`公交站 · ${pin.bus.routes.length} 条线路停靠`:pin.sub ?? atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
       const isNav = !!navTarget && Math.hypot(navTarget.x-pin.x,navTarget.z-pin.z)<1
       pop.innerHTML = `<b>${esc(pin.name)}</b>${sub&&sub!==pin.name?`<span>${esc(sub)}</span>`:''}${pin.bus?`<div class="atlas-bus">${pin.bus.routes.map(route=>`<button type="button" data-line="${esc(route.id)}" aria-pressed="${route.id===busLine}">${esc(route.code)}</button>`).join('')}</div>${pin.bus.routes.filter(route=>route.id===busLine).map(route=>`<span>${esc(route.name)} · ${esc(route.hours)}</span>`).join('')}`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>${pin.wreck||document.body.dataset.taxiRide?'':'<button type="button" class="atlas-nav-btn atlas-taxi-btn" data-act="taxi">打车去</button>'}`
       pop.querySelector<HTMLButtonElement>('[data-act="taxi"]')?.addEventListener('click',()=>{const {x,z,name} = pin!; close(); window.dispatchEvent(new CustomEvent('taxi:hail',{detail:{x,z,name}}))})

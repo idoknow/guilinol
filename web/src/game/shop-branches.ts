@@ -1,0 +1,260 @@
+/**
+ * 全城分店（`web/src/game/shop-branches.ts`）：三个品牌在十字街以外各开 5 家，按城区摊开（中区 2、城北 3、城南 3、
+ * 城东 2、城西 2、临桂 2、东拓 1，同类店相距 ≥ 2.3 km）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
+ * 身后 2.5–5.5 m 有连续临街楼面、朝路 6 m 内无楼、2.6 m 内无树，离路口 ≥ 30 m，避开学校安静区 40 m。
+ * `n` 是朝车行道的单位法向；店门朝向、镜头、提车位都由它推出。电驴行分店的试驾点 `ride` 在同侧车道上，朝行车方向。
+ * 分店只有一块立式灯箱招牌（`shop-branch-signs.ts`），不摆展车、没有充修工位（充电维修回十字街总店）。
+ */
+import type {ShopKind, ShopTriggerDef} from './shops'
+
+export interface BranchSite {
+  id: string
+  kind: ShopKind
+  /** 门店所在街道，店名用「<品牌> · <街道>店」。 */
+  street: string
+  district: string
+  x: number
+  /** 人行道铺装面高度（路面 + 0.15 m）；镜头和提车位运行时再贴地。 */
+  y: number
+  z: number
+  /** 朝车行道的单位法向 (x, z)。 */
+  n: readonly [number, number]
+  /** 身后临街楼面离点位的距离（m），招牌立在楼前。 */
+  facade: number
+  ride?: {x: number; y: number; z: number; yaw: number}
+}
+
+export const BRANCH_SITES: readonly BranchSite[] = [
+  {
+    id: 'shop_fengbei_apparel',
+    kind: 'clothing',
+    street: '凤北路',
+    district: '中区',
+    x: -221.71,
+    y: 150.81,
+    z: -699.88,
+    n: [0.3746, -0.9272],
+    facade: 2.5,
+  },
+  {
+    id: 'shop_nanhuan_ebike',
+    kind: 'ebike',
+    street: '南环路',
+    district: '中区',
+    x: -1244.82,
+    y: 152.32,
+    z: 987.3,
+    n: [0.0265, 0.9996],
+    facade: 4.5,
+    ride: {x: -1244.62, y: 152.17, z: 994.8, yaw: 1.5973},
+  },
+  {
+    id: 'shop_huanchengbei_smoke',
+    kind: 'smoke',
+    street: '环城北一路',
+    district: '城北',
+    x: -562.06,
+    y: 157.3,
+    z: -2820.2,
+    n: [-0.2273, 0.9738],
+    facade: 4.5,
+  },
+  {
+    id: 'shop_xierhuan_ebike',
+    kind: 'ebike',
+    street: '西二环路',
+    district: '城北',
+    x: 26.72,
+    y: 160.71,
+    z: -5062.93,
+    n: [-0.1759, 0.9844],
+    facade: 2.5,
+    ride: {x: 24.43, y: 160.56, z: -5050.13, yaw: 1.394},
+  },
+  {
+    id: 'shop_baliwu_apparel',
+    kind: 'clothing',
+    street: '八里五路',
+    district: '城北',
+    x: 474.3,
+    y: 160.31,
+    z: -7675.5,
+    n: [0.1995, -0.9799],
+    facade: 4.5,
+  },
+  {
+    id: 'shop_fuxing_smoke',
+    kind: 'smoke',
+    street: '辅星路',
+    district: '城南',
+    x: 600.14,
+    y: 162.31,
+    z: 1498.89,
+    n: [-1, 0.0025],
+    facade: 5.5,
+  },
+  {
+    id: 'shop_jianan_apparel',
+    kind: 'clothing',
+    street: '建安路',
+    district: '城南',
+    x: -1618.72,
+    y: 152.75,
+    z: 2421.37,
+    n: [0.0004, 1],
+    facade: 5.5,
+  },
+  {
+    id: 'shop_wayao_ebike',
+    kind: 'ebike',
+    street: '瓦窑路',
+    district: '城南',
+    x: -1109.63,
+    y: 155.47,
+    z: 4720.46,
+    n: [-0.6454, 0.7639],
+    facade: 2.5,
+    ride: {x: -1117.05, y: 155.32, z: 4729.24, yaw: 0.8693},
+  },
+  {
+    id: 'shop_jiangan_ebike',
+    kind: 'ebike',
+    street: '建干路',
+    district: '城东',
+    x: 854.71,
+    y: 154.11,
+    z: -65.67,
+    n: [-0.9602, -0.2794],
+    facade: 5.5,
+    ride: {x: 849.43, y: 153.96, z: -67.21, yaw: -0.2832},
+  },
+  {
+    id: 'shop_liuhe_apparel',
+    kind: 'clothing',
+    street: '六合路',
+    district: '城东',
+    x: 2443.61,
+    y: 156.77,
+    z: -205.4,
+    n: [-0.0528, -0.9986],
+    facade: 4.5,
+  },
+  {
+    id: 'shop_zhongyin_smoke',
+    kind: 'smoke',
+    street: '中隐路',
+    district: '城西',
+    x: -3388.22,
+    y: 152.7,
+    z: 94.01,
+    n: [0.7715, 0.6363],
+    facade: 5.5,
+  },
+  {
+    id: 'shop_zhongyin_ebike',
+    kind: 'ebike',
+    street: '中隐路',
+    district: '城西',
+    x: -4950.84,
+    y: 151.39,
+    z: 385.81,
+    n: [0.3412, -0.94],
+    facade: 5.5,
+    ride: {x: -4946.75, y: 151.24, z: 374.53, yaw: -1.919},
+  },
+  {
+    id: 'shop_xinlong_smoke',
+    kind: 'smoke',
+    street: '新龙路',
+    district: '临桂',
+    x: -12576.18,
+    y: 158.46,
+    z: 4067.58,
+    n: [0.0808, -0.9967],
+    facade: 3.5,
+  },
+  {
+    id: 'shop_jinshan_apparel',
+    kind: 'clothing',
+    street: '金山路',
+    district: '临桂',
+    x: -9276.07,
+    y: 162.52,
+    z: 3925.52,
+    n: [0.9477, -0.3192],
+    facade: 5.5,
+  },
+  {
+    id: 'shop_jinji_smoke',
+    kind: 'smoke',
+    street: '金鸡路',
+    district: '东拓',
+    x: 4892.2,
+    y: 159.2,
+    z: -946.07,
+    n: [0.0282, 0.9996],
+    facade: 3.5,
+  },
+]
+
+export const BRAND_OF: Record<ShopKind, {brand: string; badge: string; words: string}> = {
+  clothing: {brand: '漓尚服饰', badge: '服饰', words: '服装店买衣服换装衣橱'},
+  ebike: {brand: '漓行电驴行', badge: '电摩', words: '电动车行电驴行买车试驾'},
+  smoke: {brand: '桂香烟酒', badge: '香烟', words: '香烟铺烟铺买烟烟酒店'},
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100
+const r4 = (v: number) => Math.round(v * 10000) / 10000
+
+/** 沿街方向（站在店门口面朝马路时的右手边）。 */
+export const alongOf = (s: Pick<BranchSite, 'n'>): [number, number] => [-s.n[1], s.n[0]]
+
+export function branchShop(s: BranchSite): ShopTriggerDef {
+  const [nx, nz] = s.n
+  const [ax, az] = alongOf(s)
+  const {brand, badge, words} = BRAND_OF[s.kind]
+  // 店门 -Z 朝马路；镜头站在马路一侧回看人/车，店面在背景里。电驴取 3/4 侧面。
+  const outYaw = Math.atan2(nx, nz)
+  const bike = s.kind === 'ebike'
+  const stage = bike ? 0.6 : 0.3
+  const def: ShopTriggerDef = {
+    shopId: s.id,
+    kind: s.kind,
+    displayName: `${brand} · ${s.street}店`,
+    brandName: brand,
+    landmarkId: `branch:${s.district}`,
+    triggerPos: [s.x, s.y, s.z],
+    triggerRadius: 2.2,
+    hintRadius: 18,
+    facingYaw: r4(Math.atan2(-nx, -nz)),
+    cameraRig: {
+      stagePos: [r2(s.x + nx * stage), s.y, r2(s.z + nz * stage)],
+      stageYaw: r4(bike ? outYaw - 0.6 : outYaw),
+      orbitRadius: bike ? 3.2 : 2.4,
+      minRadius: bike ? 2.2 : 1.8,
+      maxRadius: bike ? 4.2 : 3.4,
+      pitchRad: bike ? 0.16 : 0.14,
+      targetHeightOffset: bike ? 0.72 : 1.05,
+      fovDeg: bike ? 42 : 44,
+    },
+    quietCheck: true,
+    mapMarker: {
+      label: `${brand}·${s.street}店`,
+      badge,
+      keywords: `${brand}${s.street}${s.district}${words}分店`,
+    },
+  }
+  if (bike) {
+    // 提车位在店门右手边 3.4 m、往路沿挪 0.5 m：离触发圈心 > 2.8 m，站在车旁按键是骑车而不是再进店。
+    def.deliveryBay = {
+      x: r2(s.x + ax * 3.4 + nx * 0.5),
+      y: s.y,
+      z: r2(s.z + az * 3.4 + nz * 0.5),
+      yaw: r4(Math.atan2(-ax, -az)),
+    }
+    if (s.ride) def.testRideSpawn = {...s.ride}
+  }
+  return def
+}
+
+export const BRANCH_SHOPS: readonly ShopTriggerDef[] = BRANCH_SITES.map(branchShop)

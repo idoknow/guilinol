@@ -94,7 +94,7 @@ export interface ShopOverlayHandle {
   root: HTMLElement
   openShop: (shopId: string, initialTab?: string) => boolean
   openServiceBay: (shopId: string) => boolean
-  openSmoke: (message?:string) => boolean
+  openSmoke: (message?: string, shopId?: string) => boolean // shopId：站着的那家烟铺，缺省十字街总店
   openWardrobe: () => boolean
   openGarage: () => boolean
   setFacingBack: (back: boolean) => void
@@ -414,7 +414,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
   let open = false
   let mode: ShopOverlayMode = 'shop'
-  let currentShop: ShopTriggerDef | null = null
+  let currentShop: ShopTriggerDef | null = null, smokeShop: ShopTriggerDef | null = null
   let activeTab = 'presets'
   let selectedKey: string | null = null
   let previewSnapshot: EquippedOutfit | null = null
@@ -977,7 +977,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         : mode === 'garage'
           ? '个人电动车库'
           : currentShop?.displayName ?? '桂林商圈'
-    if (mode === 'smoke') {badgeEl.textContent = '十字街 · 南方大厦'; titleEl.textContent = getShop(SMOKE_SHOP_ID)?.brandName ?? '香烟铺'}
+    if (mode === 'smoke') {badgeEl.textContent = !smokeShop || smokeShop.shopId === SMOKE_SHOP_ID ? '十字街 · 南方大厦' : smokeShop.displayName.split(' · ')[1] ?? '分店'; titleEl.textContent = smokeShop?.brandName ?? '香烟铺'}
     walletValEl.textContent = fmtMoney(s.money)
 
     const tabs = tabsForMode()
@@ -1501,8 +1501,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       if (!shop) return false
       return openInternal('service', shop, 'service')
     },
-    openSmoke(message) {
-      const opened=openInternal('smoke',null,'packs')
+    openSmoke(message, shopId) {
+      smokeShop = getShop(shopId ?? SMOKE_SHOP_ID) ?? null; const opened=openInternal('smoke',null,'packs')
       if(message)setStatus(message,'warn')
       return opened
     },
