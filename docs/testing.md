@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
-> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`
-> 最后核对：2026-12-08
+> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`、`.github/workflows/foundation.yml`
+> 最后核对：2026-12-09
 
 本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
 
@@ -29,6 +29,7 @@
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
+| 地基审计（`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`） | `npm run test:foundation`；CI `foundation / test` 只在改动 `pipeline/`、审计脚本、`pyproject.toml`、`uv.lock` 或 `package.json` 时运行。改审计口径再按 [全城衔接审计](audit-connectivity.md) 在全城包上跑基线对比 |
 | 新物体、特效、加载 | 本地 `npm run perf:route` 对比；合并后看次日 10:00 的 `route-perf` 报告 |
 
 ## 纯逻辑单测
