@@ -85,10 +85,11 @@ test('placeSignalHead: on the kerb to the driver\'s right, past the corner, faci
   assert.ok(head.arm >= 3 && head.arm <= 6.5, `arm ${head.arm}`)
   assert.ok(Math.abs(head.z - head.arm - 1.5) < 1e-9, 'arm tip over the centre of the rightmost lane')
 
-  const post = placeSignalHead(north, crossroads)
-  assert.equal(post.arm, 0, 'small roads get the head on the pole')
-  assert.ok(post.x < -5 && !crossroads(post.x, post.z).includes(ROAD), 'heading south, the right is −x')
-  assert.ok(Math.abs(Math.cos(post.yaw) + 1) < 1e-9, 'faces north')
+  // Small roads hang their head over the lane too: no pole-top heads anywhere.
+  const small = placeSignalHead(north, crossroads)
+  assert.ok(small.arm > 0 && Math.abs(small.arm - Math.min(6.5, small.kerb + .75)) < 1e-9, `residential road gets an arm too (${small.arm})`)
+  assert.ok(small.x < -5 && !crossroads(small.x, small.z).includes(ROAD), 'heading south, the right is −x')
+  assert.ok(Math.abs(Math.cos(small.yaw) + 1) < 1e-9, 'faces north')
 })
 
 test('placeSignalHead: waits for missing tiles, gives up where there is no kerb', () => {
@@ -401,8 +402,17 @@ test('IDOK-1160 arrow, countdown and pedestrian heads: lit lens follows the prog
     seen.add(`arrow:${state.arrowColor}`).add(`ped:${state.ped}`)
   }
   for (const want of ['arrow:green', 'arrow:red', 'ped:green', 'ped:red']) assert.ok(seen.has(want), `saw ${want} over a cycle (${[...seen]})`)
-  // Posts are obstacles too.
-  const posts = []
-  heads.near(-9, -8.5, solid => posts.push(solid))
-  assert.ok(posts.some(solid => solid.halfWidth === .07), 'pedestrian post is a solid')
+  // Pedestrian heads hang on the junction's signal poles (no posts of their own when a pole is in reach),
+  // facing the far end of the crosswalk, at walking-eye height.
+  const probe = heads.probe()
+  assert.equal(probe.pedOnPost, 0, 'no free-standing pedestrian posts next to signal poles')
+  assert.equal(probe.pedOnPole, 2)
+  const poles = probe.heads.map(head => [head.x, head.z])
+  for (const ped of heads.list().filter(head => head.type === 'ped')) {
+    assert.ok(poles.some(([x, z]) => Math.hypot(ped.x - x, ped.z - z) < .5), `pedestrian head ${ped.key} on a pole`)
+    assert.ok(ped.y - 150 > 2 && ped.y - 150 < 5, `pedestrian head height ${ped.y}`)
+  }
+  const solids = []
+  heads.near(-9, -8.5, solid => solids.push(solid))
+  assert.ok(!solids.some(solid => solid.halfWidth === .07), 'no pedestrian post solid')
 })
