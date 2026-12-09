@@ -1,9 +1,9 @@
 /**
- * 全城分店（`web/src/game/shop-branches.ts`）：三个品牌在十字街以外各开 5 家，按城区摊开（中区 2、城北 3、城南 3、
- * 城东 2、城西 2、临桂 2、东拓 1，同类店相距 ≥ 2.3 km）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
+ * 全城分店（`web/src/game/shop-branches.ts`）：三个品牌在十字街以外各开 7 家，按城区摊开（中区 2、城北 6、城南 3、
+ * 城东 2、城西 2、临桂 5、东拓 1；临桂和城北每个品牌至少两家，同类店相距 ≥ 2.3 km）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
  * 身后 2.5–5.5 m 有连续临街楼面、朝路 6 m 内无楼、2.6 m 内无树，离路口 ≥ 30 m，避开学校安静区 40 m。
  * `n` 是朝车行道的单位法向；店门朝向、镜头、提车位都由它推出。电驴行分店的试驾点 `ride` 在同侧车道上，朝行车方向。
- * 分店只有一块立式灯箱招牌（`shop-branch-signs.ts`），不摆展车、没有充修工位（充电维修回十字街总店）。
+ * 分店只有一块立式灯箱招牌（`play/branch-signs.ts`），不摆展车、没有充修工位（充电维修回十字街总店）。
  */
 import type {ShopKind, ShopTriggerDef} from './shops'
 
@@ -194,6 +194,74 @@ export const BRANCH_SITES: readonly BranchSite[] = [
     z: -946.07,
     n: [0.0282, 0.9996],
     facade: 3.5,
+  },
+  {
+    id: 'shop_pinggui_ebike',
+    kind: 'ebike',
+    street: '平桂路',
+    district: '临桂',
+    x: -14096.55,
+    y: 157.68,
+    z: 3238.04,
+    n: [-0.9994, -0.035],
+    facade: 2.5,
+    ride: {x: -14104.04, y: 157.53, z: 3237.78, yaw: -0.035},
+  },
+  {
+    id: 'shop_wanping_smoke',
+    kind: 'smoke',
+    street: '万平路',
+    district: '临桂',
+    x: -15041.19,
+    y: 159.42,
+    z: 4930.06,
+    n: [-0.5651, 0.825],
+    facade: 3.5,
+  },
+  {
+    id: 'shop_feihu_apparel',
+    kind: 'clothing',
+    street: '飞虎路',
+    district: '临桂',
+    x: -14539.83,
+    y: 155.9,
+    z: 6568.77,
+    n: [0.9183, -0.3959],
+    facade: 5.5,
+  },
+  {
+    id: 'shop_ludi_apparel',
+    kind: 'clothing',
+    street: '芦笛路',
+    district: '城北',
+    x: -2626.76,
+    y: 151,
+    z: -2646.88,
+    n: [-0.3574, -0.934],
+    facade: 2.5,
+  },
+  {
+    id: 'shop_fuli_ebike',
+    kind: 'ebike',
+    street: '福利路',
+    district: '城北',
+    x: -1458.61,
+    y: 156.5,
+    z: -8518.28,
+    n: [-0.9864, 0.1642],
+    facade: 3.5,
+    ride: {x: -1470.94, y: 156.35, z: -8516.23, yaw: 0.1649},
+  },
+  {
+    id: 'shop_jinhe_smoke',
+    kind: 'smoke',
+    street: '金河路',
+    district: '城北',
+    x: 490.59,
+    y: 158.74,
+    z: -5892.67,
+    n: [-0.0557, -0.9984],
+    facade: 5.5,
   },
 ]
 

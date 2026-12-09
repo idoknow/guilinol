@@ -300,18 +300,6 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     keywords: '牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳',
   }),
   cat({
-    id: 'boat_dock',
-    family: 'scenic_water',
-    iconId: 'boat_dock',
-    label: '划船码头',
-    shortLabel: '划船',
-    tier: 2,
-    placement: 'fixed',
-    modulePath: 'web/src/walk/boat.ts',
-    actionHint: '划船',
-    keywords: '码头 划船 开船 竹筏 游船 小船',
-  }),
-  cat({
     id: 'fishing',
     family: 'scenic_water',
     iconId: 'fishing',
@@ -324,6 +312,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/fishing',
     actionHint: '钓鱼',
     keywords: '钓鱼 钓点 渔 鱼竿 垂钓',
+  }),
+  cat({
+    id: 'boat_dock',
+    family: 'scenic_water',
+    iconId: 'boat_dock',
+    label: '划船码头',
+    shortLabel: '划船',
+    tier: 2,
+    placement: 'fixed',
+    carousel: '码头',
+    modulePath: 'web/src/walk/boat.ts',
+    actionHint: '划船',
+    keywords: '码头 划船 开船 竹筏 游船 小船',
   }),
   cat({
     id: 'scenic_photo',
@@ -631,7 +632,9 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         name: shop.mapMarker.label,
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
         // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
-        sub: shop.landmarkId.startsWith('branch:') ? `${shop.landmarkId.slice(7)} · 分店` : shop.displayName,
+        sub: shop.landmarkId.startsWith('branch:')
+          ? `${shop.landmarkId.slice(7)} · 分店`
+          : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
         shopId: shop.shopId,
@@ -849,9 +852,18 @@ export const moneyOf = (p: {category: GameplayCategoryId}): readonly GameplayMon
 
 /** 合成一行时，当前这一处在行里显示的名字：分店写「凤北路店」，钓点写水域名。 */
 export function carouselLabelOf(p: Pick<GameplayPin, 'name' | 'sub' | 'shopId' | 'fishId'>): string {
-  if (p.shopId) return p.name.split('·')[1] ?? p.sub.split(' · ')[1] ?? p.name
+  if (p.shopId) return p.name.split('·')[1] ?? p.sub.split(' · ')[0]
   if (p.fishId) return p.name.replace(/ 钓点$/, '')
   return p.name
+}
+
+/**
+ * 选中的点位若属于连锁 / 同类多处类别（`carousel`），给出同类全部点位（含它自己），地图上一起高亮；否则空。
+ */
+export function carouselGroupOf(id: string | undefined, pins: readonly GameplayPin[]): GameplayPin[] {
+  const hit = id ? pins.find(p => p.id === id) : undefined
+  if (!hit || !GAMEPLAY_CATEGORY_BY_ID[hit.category].carousel) return []
+  return pins.filter(p => p.category === hit.category)
 }
 
 /**
