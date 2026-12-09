@@ -97,13 +97,15 @@ export function* tickWalk(
   ctx.interactArbiter.sync(ctx.actionButton)
   ctx.syncGameTravelState()
   ctx.updateShopHintRings(start.x, start.z, footYNow)
+  const fishShore = nearestFishingShore(start.x, start.z)
   showFishingSlot(
     ctx.fishingOn &&
       !ctx.rides?.bike &&
       !ctx.rides?.boat &&
       !ctx.rides?.car &&
       !deepSwimHead &&
-      (hotbarSlot() === 'fishing' || nearestFishingShore(start.x, start.z).distance <= ctx.FISH_NEAR),
+      (hotbarSlot() === 'fishing' || fishShore.distance <= ctx.FISH_NEAR),
+    fishShore.inZone,
   )
   ctx.fishMarks?.tick(start.x, start.z, dt, hotbarSlot() === 'fishing', start.y)
   ctx.steles?.tick(start.x, start.z)

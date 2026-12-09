@@ -88,3 +88,10 @@ body:not([data-hud=street]) .hotbar-slot.on .pack-count.empty{color:var(--ui-ink
 .hotbar-card-tip:hover{background:var(--ui-paper);color:var(--ui-ink)}
 .hotbar-card-tip[hidden],html[data-input-mode="touch"] .hotbar-card-tip,body[data-shop-open="1"] .hotbar-card-tip{display:none}
 body[data-shop-open="1"] .hotbar{display:none}
+/* 靠近钓点提示：和角色卡提示同位同款；触屏也显示（点它出竿），可点区 42px */
+.hotbar-fish-tip .hud-key{margin:0 3px;vertical-align:middle;box-shadow:none}
+.hotbar-fish-tip:disabled{cursor:default;color:var(--ui-text-2)}
+.hotbar-fish-tip:disabled:hover{background:var(--ui-surface-float);color:var(--ui-text-2)}
+.hotbar-fish-tip .ft-touch,html[data-input-mode="touch"] .hotbar-fish-tip .ft-desk{display:none}
+html[data-input-mode="touch"] .hotbar-fish-tip .ft-touch{display:inline}
+html[data-input-mode="touch"] .hotbar-fish-tip:not([hidden]){display:block;min-height:var(--ui-hit);padding:0 16px}
