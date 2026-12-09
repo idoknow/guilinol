@@ -142,7 +142,7 @@ F 类对应的客户端规则，改这几处时重跑 F 类（`--tiles` 抽块�
 npm run test:foundation   # 衔接审计指标单测 + 建筑审计单测（门禁逐栋配对、地标排除、视角链接）
 ```
 
-CI 的 `foundation / test`（`.github/workflows/foundation.yml`）跑同一条命令，只在改动 `pipeline/`、`scripts/audit-connectivity*`、`pyproject.toml`、`uv.lock` 或 `package.json` 时触发。
+CI 的 `foundation / test`（`.github/workflows/foundation.yml`）跑同一条命令，只在改动 `pipeline/`、`scripts/audit-connectivity*`、`pyproject.toml`、`uv.lock`、`package.json` 或工作流文件本身时触发。
 
 ```sh
 npm run audit:connectivity -- <world 目录> --tiles 105_27   # 新码巷（IDOK-671）应报 C edge-gap ≈ 0.9 m

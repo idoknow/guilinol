@@ -29,7 +29,7 @@
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
-| 地基审计（`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`） | `npm run test:foundation`；CI `foundation / test` 只在改动 `pipeline/`、审计脚本、`pyproject.toml`、`uv.lock` 或 `package.json` 时运行。改审计口径再按 [全城衔接审计](audit-connectivity.md) 在全城包上跑基线对比 |
+| 地基审计（`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`） | `npm run test:foundation`；CI `foundation / test` 只在改动 `pipeline/`、审计脚本、`pyproject.toml`、`uv.lock`、`package.json` 或工作流文件本身时运行。改审计口径再按 [全城衔接审计](audit-connectivity.md) 在全城包上跑基线对比 |
 | 新物体、特效、加载 | 本地 `npm run perf:route` 对比；合并后看次日 10:00 的 `route-perf` 报告 |
 
 ## 纯逻辑单测
