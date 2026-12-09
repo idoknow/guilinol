@@ -303,8 +303,9 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
 }
 /* 竖屏（IDOK-1226）：气血贴底、物品栏上右上后，匾落到摇杆正上方原气血位，左对齐让开右侧 dock 列 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
-  /* 匾这一高度右侧没有 dock 和拇指键，宽度放到整屏；极窄屏放不下时带内换行，按钮不再伸出匾外（IDOK-616） */
-  html body .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 12px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  /* 汽车右手只剩手刹 + 视野，匾落到摇杆正上方原气血位（IDOK-1226）；两轮车右侧仍有压弯 / 档位拇指键，匾保持高位让开 */
+  html body[data-ride="car"] .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 12px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  html body:not([data-ride="car"]) .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
   .vc-hud .vc-band{flex-wrap:wrap;row-gap:4px}
 }
 /* 横屏：双行 Grid 严密包裹（消灭 100px 死黑边），下沉至 bottom 14px 留足 ≥8px 呼吸距，且「下车」与匾共用同一水平中心轴。
