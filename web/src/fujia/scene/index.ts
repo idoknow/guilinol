@@ -10,6 +10,7 @@ import {createActors} from './actors'
 import {HALL_K, TABLE_Y, buildBoard, type Shared} from './board'
 import {createCard3d} from './card-art'
 import {createCarriers} from './carriers'
+import {pureChunks} from './chunks'
 import {cut} from './cutaway'
 import {createDrama} from './drama'
 import {createFestoon} from './festoon'
@@ -87,6 +88,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  pureChunks(renderer)
 
   const bin = new Bin()
   const tweens = new Tweens()

@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：十字街桌游馆里的桂林游线地产桌游：规则、角色、道具、拍卖与交易、对局界面和棋盘小世界
-> 代码入口：`web/src/fujia/`、`web/src/fujia/scene/hall.ts`、`web/fujia.html`、`web/src/game/commerce.ts`
+> 代码入口：`web/src/fujia/`、`web/src/fujia/scene/hall.ts`、`web/src/fujia/scene/chunks.ts`、`web/fujia.html`、`web/src/game/commerce.ts`
 > 最后核对：2026-12-10
 
 四人一桌的地产桌游。玩家带着主城里捏的人和身上那套衣服进到立体书风格的棋盘小世界，沿 32 格真实桂林游线走格子、买地、盖楼、收过路钱。局内用桂花币，和主城钱包分开；入座每人每局扣主城钱包 ¥500（纯消费，不退）。
@@ -124,6 +124,7 @@
 - 位置：文化大厦转角内凹弧墙正中，头顶 4.4 m 是玻璃圆塔底，门楼整体压在 4.2 m 以内，只有廊下灯笼的吊绳够到塔底。
 - 进馆：步行输入挂 `fujia` 锁（`walk/hold-locks.ts`）；`body[data-fujia-open="1"]` 期间主城停画（`main.ts`）、`Esc` 菜单不弹（`entry.ts`）、触屏输入守卫放行 `.fj`（`walk/input-guard.ts`）。
 - 模块加载失败时提示刷新页面，并解开步行锁。
+- 着色器隔离：主城 `look/atmosphere.ts`、`look/sun-shadows.ts` 全局改写了 `THREE.ShaderChunk`（城市雾、街景调色、PCSS）。`scene/chunks.ts` 包住桌游渲染器的 `render` / `compile`，期间换回 three 原版的雾和阴影片段，结束还原；不包的话进馆后整盘发灰、迷你棋盘发黑。
 - 大地图：`web/src/play/gameplay-map-pins.ts` 的类别与点位 `fujia_board`（市井休闲家族，只消费），图标同名。
 
 ## 约束
