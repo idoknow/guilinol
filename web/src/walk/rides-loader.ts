@@ -41,7 +41,8 @@ export function loadRides(ctx: WalkCtx) {
                 ctx.rides.car.rotation.set(0, rHeading, 0, 'YXZ')
                 ctx.rides.car.userData.waterRescued = {heading: rHeading}
                 ctx.facing = rHeading + avatar.yaw
-                ctx.driverPose.startDismount(new THREE.Vector3(rx, ry, rz), rHeading, ctx.active)
+                ctx.driverPose.startDismount(new THREE.Vector3(rx, ry, rz), rHeading, ctx.active, found, ctx.rides.car)
+                ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
                 notifyDismountBlocked('已将你和车送回岸边')
               } else {
                 if (ctx.rides?.car) ctx.rides.car.userData.waterRescued = {}
