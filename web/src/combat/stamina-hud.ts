@@ -1,27 +1,36 @@
 /**
- * IDOK-691 体力匣：紧贴「青玉气血匣」的跑步三档体力条。
+ * IDOK-691 体力匣：紧贴「青玉气血匣」的一段式跑步体力条（有体力就全速跑，耗尽才力竭）。
  *
  * 这里只做两件事，零 CSS 导入、零 Three.js，node 可直接单测：
  * 1. `staminaMeterView`：把 `walk:stamina` 的 StaminaSnapshot 映射成要写进 DOM 的字符串；
  * 2. `bindStaminaMeter`：读-比-写，只写变了的那几项（无变化 0 次 DOM 写）。
  *
  * 视觉全部在 combat.css（`.cb-st`），只读这里写的：
- * - `--st`：剩余比例 0..1（三位小数），三枚档格各自算填充；
- * - `aria-valuenow`：剩余秒数向上取整，15..21 / 8..14 / 1..7 / 0 正好对应 满 / 中 / 低档 / 力竭；
- * - `aria-valuetext`：满档 / 中档 / 低档 / 力竭恢复中；
- * - `data-stamina-tier|phase|exhausted|draining|recovering`：样式与测试钩子（布尔值写 "1" / "0"）。
+ * - `--st`：剩余比例 0..1（三位小数），一条连续体力槽按它填充；
+ * - `aria-valuenow`：剩余秒数向上取整（0..40）；
+ * - `aria-valuetext`：充足 / 偏低 / 力竭恢复中（偏低只是提醒，速度不变）；
+ * - `data-stamina-tier|phase|exhausted|draining|recovering|low`：样式与测试钩子（布尔值写 "1" / "0"）。
  */
-import {STAMINA_MAX_SEC, STAMINA_TIERS, type StaminaPhase, type StaminaSnapshot, type StaminaTier} from '../walk/stamina'
+import {
+  STAMINA_LOW_RATIO,
+  STAMINA_MAX_SEC,
+  type StaminaPhase,
+  type StaminaSnapshot,
+  type StaminaTier,
+} from '../walk/stamina'
 
 export const WALK_STAMINA_EVENT = 'walk:stamina'
 
 export type StaminaMeterInput = Pick<
   StaminaSnapshot,
   'value' | 'max' | 'ratio' | 'tier' | 'phase' | 'draining' | 'recovering' | 'exhausted'
->
+> & {
+  /** 旧调用方可以不给：缺省按 ratio ≤ STAMINA_LOW_RATIO 推算。 */
+  readonly low?: boolean
+}
 
 export interface StaminaMeterView {
-  /** `--st`：剩余比例 0..1，三位小数（21 s 槽里 0.021 s 一级，远小于一像素）。 */
+  /** `--st`：剩余比例 0..1，三位小数（40 s 槽里 0.04 s 一级，远小于一像素）。 */
   readonly fill: string
   readonly max: string
   readonly now: string
@@ -31,6 +40,7 @@ export interface StaminaMeterView {
   readonly exhausted: '0' | '1'
   readonly draining: '0' | '1'
   readonly recovering: '0' | '1'
+  readonly low: '0' | '1'
 }
 
 type AttrKey = Exclude<keyof StaminaMeterView, 'fill'>
@@ -45,35 +55,41 @@ const ATTRS: ReadonlyArray<readonly [AttrKey, string]> = [
   ['exhausted', 'data-stamina-exhausted'],
   ['draining', 'data-stamina-draining'],
   ['recovering', 'data-stamina-recovering'],
+  ['low', 'data-stamina-low'],
 ]
 
-const TIER_TEXT = ['力竭恢复中', '低档', '中档', '满档'] as const
+const TEXT_EXHAUSTED = '力竭恢复中'
+const TEXT_LOW = '偏低'
+const TEXT_OK = '充足'
 const PHASES: ReadonlySet<string> = new Set<StaminaPhase>(['full', 'draining', 'delay', 'recovering', 'exhausted'])
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
 const flag = (on: boolean): '0' | '1' => (on ? '1' : '0')
 
-/** 读屏文字：力竭锁止（含 tier 0）统一读「力竭恢复中」，否则按档。 */
-export function staminaValueText(tier: StaminaTier, exhausted: boolean): string {
-  return exhausted ? TIER_TEXT[0] : (TIER_TEXT[tier] ?? TIER_TEXT[0])
+/** 读屏文字：力竭锁止（含 tier 0）统一读「力竭恢复中」；能跑时只分「充足 / 偏低」。 */
+export function staminaValueText(tier: StaminaTier, exhausted: boolean, low = false): string {
+  if (exhausted || tier !== 1) return TEXT_EXHAUSTED
+  return low ? TEXT_LOW : TEXT_OK
 }
 
 export function staminaMeterView(s: StaminaMeterInput): StaminaMeterView {
   const max = Number.isFinite(s.max) && s.max > 0 ? s.max : STAMINA_MAX_SEC
   const value = clamp(Number.isFinite(s.value) ? s.value : max, 0, max)
   const ratio = clamp(Number.isFinite(s.ratio) ? s.ratio : value / max, 0, 1)
-  const tier: StaminaTier = s.tier === 0 || s.tier === 1 || s.tier === 2 || s.tier === 3 ? s.tier : 0
   const exhausted = Boolean(s.exhausted)
+  const tier: StaminaTier = !exhausted && s.tier === 1 && value > 0 ? 1 : 0
+  const low = typeof s.low === 'boolean' ? s.low : ratio <= STAMINA_LOW_RATIO
   return {
     fill: String(Math.round(ratio * 1000) / 1000),
     max: String(max),
     now: String(Math.ceil(value)),
-    text: staminaValueText(tier, exhausted),
-    tier: String(exhausted ? 0 : tier),
+    text: staminaValueText(tier, exhausted, low),
+    tier: String(tier),
     phase: PHASES.has(s.phase) ? s.phase : exhausted ? 'exhausted' : 'recovering',
     exhausted: flag(exhausted),
     draining: flag(Boolean(s.draining)),
     recovering: flag(Boolean(s.recovering)),
+    low: flag(low),
   }
 }
 
@@ -82,19 +98,20 @@ export const STAMINA_METER_FULL: StaminaMeterView = staminaMeterView({
   value: STAMINA_MAX_SEC,
   max: STAMINA_MAX_SEC,
   ratio: 1,
-  tier: 3,
+  tier: 1,
   phase: 'full',
   draining: false,
   recovering: false,
   exhausted: false,
+  low: false,
 })
 
-/** 体力匣标记：一个 meter + 三枚空档格，不放任何可见文字。`--st` 初值由 CSS 给（1）。 */
+/** 体力匣标记：一个 meter + 一条体力槽，不放任何可见文字。`--st` 初值由 CSS 给（1）。 */
 export function staminaMeterHtml(view: StaminaMeterView = STAMINA_METER_FULL): string {
   const attrs = ATTRS.map(([key, attr]) => ` ${attr}="${view[key]}"`).join('')
   return (
     `<div class="cb-st" role="meter" aria-label="体力" aria-valuemin="0"${attrs}>` +
-    '<i class="cb-st-cell"></i>'.repeat(STAMINA_TIERS) +
+    '<i class="cb-st-cell"></i>' +
     '</div>'
   )
 }
