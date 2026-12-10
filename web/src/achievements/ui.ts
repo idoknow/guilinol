@@ -524,8 +524,21 @@ export function mountAchievements() {
   toastBox = document.createElement('div')
   toastBox.className = 'ach-toasts'
   root.append(toastBox)
+  type UnlockDetail = {id: string; name: string; points: number; title: string | null; decor: string | null; yuan?: number}
+  // IDOK-938：米粉外卖结算卡（mission-ui.ts，body[data-mission-result]）开着时成就弹窗会叠在它上面，
+  // 先排队，卡片收起（'mission-result:closed'）后再依次弹出。setTimeout 0 让同一次送达里先挂出的卡片标记生效。
+  const pending: UnlockDetail[] = []
   window.addEventListener('glol:achievement-unlock', event => {
-    const detail = (event as CustomEvent<{id: string; name: string; points: number; title: string | null; decor: string | null; yuan?: number}>).detail
+    const detail = (event as CustomEvent<UnlockDetail>).detail
+    setTimeout(() => {
+      if (document.body.dataset.missionResult) pending.push(detail)
+      else showToast(detail)
+    }, 0)
+  })
+  window.addEventListener('mission-result:closed', () => {
+    for (const detail of pending.splice(0)) showToast(detail)
+  })
+  function showToast(detail: UnlockDetail) {
     if (!toastBox) return
     // 一次补发几十个成就时限流：最多 3 张明细，其余合并成一条汇总，避免刷屏。
     if (toastBox.querySelectorAll('.ach-toast:not(.ach-toast-more)').length >= 3) {
@@ -550,7 +563,7 @@ export function mountAchievements() {
     toastBox.append(card)
     requestAnimationFrame(() => card.classList.add('show'))
     setTimeout(() => { card.classList.remove('show'); setTimeout(() => card.remove(), 400) }, 4200)
-  })
+  }
   off = onAchievements(() => { renderHead() })
   renderHead()
 }

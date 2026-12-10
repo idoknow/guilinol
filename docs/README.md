@@ -88,6 +88,7 @@
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
+| [noodle-delivery.md](noodle-delivery.md) | 米粉外卖：手感、送达反馈、赏金拆项、好玩指标 | 现行 |
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [shops.md](shops.md) | 商铺与全城分店 | 现行 |

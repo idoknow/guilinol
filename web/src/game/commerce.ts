@@ -960,25 +960,45 @@ export function claimSpotBounty(spotId: string, idempotencyKey = `spot_bounty:${
 /** IDOK-1006 骑手补贴：米粉外卖以电动车/自行车/步行送达时赏金 ×1.3，开车送达拿基础价。 */
 export const RIDER_BONUS_MULTIPLIER = 1.3
 
-export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
-  if (mission.line !== 'noodle') {
-    const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
-    return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
-  }
+export interface MissionPayoutBreakdown {
+  /** 首通或复刷底价 */
+  base: number
+  /** 汤 ≥ 90% 的满汤奖（不满为 0） */
+  fullBonus: number
+  /** 每洒 10% 扣 ¥20 */
+  penalty: number
+  /** 扣完低于保底时按保底发 */
+  floorApplied: boolean
+  /** 骑手补贴（×1.3）多出来的部分，没有为 0 */
+  rider: number
+  total: number
+}
+
+/** 米粉外卖赏金拆项（送达结算卡用），和 computeMissionPayout 同一套算法。 */
+export function missionPayoutBreakdown(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, riderBonus = false): MissionPayoutBreakdown {
   const clampedSoup = Math.max(0, Math.min(1, soupRatio))
   const spilledPct = Math.max(0, 1 - clampedSoup) * 100
   const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.55))
-  const fullBonus = isFirstClear
+  const full = isFirstClear
     ? (mission.fullSoupBonus ?? 0)
     : (mission.repeatFullSoupBonus ?? Math.round((mission.fullSoupBonus ?? 0) * 0.65))
   const floor = isFirstClear
     ? (mission.minReward ?? Math.round(base * 0.5))
     : (mission.repeatMinReward ?? Math.round(base * 0.5))
-  const spillSteps = Math.floor(spilledPct / 10)
-  const penalty = spillSteps * 20
-  const bonus = clampedSoup >= 0.90 ? fullBonus : 0
-  const payout = Math.max(floor, base + bonus - penalty)
-  return riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
+  const penalty = Math.floor(spilledPct / 10) * 20
+  const fullBonus = clampedSoup >= 0.90 ? full : 0
+  const raw = base + fullBonus - penalty
+  const payout = Math.max(floor, raw)
+  const total = riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
+  return {base, fullBonus, penalty, floorApplied: raw < floor, rider: total - payout, total}
+}
+
+export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
+  if (mission.line !== 'noodle') {
+    const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
+    return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
+  }
+  return missionPayoutBreakdown(mission, soupRatio, isFirstClear, riderBonus).total
 }
 
 export function settleMissionReward(params: {
