@@ -67,6 +67,18 @@ function toast(text: string, ms = 2400) {
   window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms}}))
 }
 
+function achievementHint(): string | undefined {
+  const worn = document.querySelector<HTMLElement>('.dock-buttons .dock-ach')?.dataset.worn?.trim()
+  return worn || undefined
+}
+
+function openAchievementsFromMenu() {
+  const event = new CustomEvent('glol:open-achievements', {cancelable: true})
+  window.dispatchEvent(event)
+  if (event.defaultPrevented) return
+  clickSelector('.dock-buttons .dock-ach', '成就面板暂不可用')
+}
+
 const isSolo = () => getPlayMode() === 'solo'
 const aboard = () => document.body.hasAttribute('data-aboard')
 
@@ -156,6 +168,12 @@ function rootEntries(): MenuEntry[] {
       label: '名胜景册',
       desc: '翻看你去过的桂林名胜和集到的印章。',
       run: () => clickSelector('.dock-buttons .btn-book, [data-act="book"]', '景册暂不可用'),
+    },
+    {
+      label: '成就',
+      hint: achievementHint(),
+      desc: '查看已达成的成就、领取成就奖励，以及在称号衣橱里更换佩戴称号。',
+      run: openAchievementsFromMenu,
     },
     {label: '更多', section: true},
     {

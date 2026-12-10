@@ -142,6 +142,10 @@
 }
 .im-item small {
   flex: none;
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 500 var(--ui-fs-xs)/1 var(--ui-num);
   color: var(--ui-text-3);
   letter-spacing: 0.04em;
