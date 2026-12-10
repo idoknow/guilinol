@@ -71,15 +71,15 @@ export function setSeatSource(next: SeatRecord | undefined, fetcher: (file: stri
   fetchSeat = fetcher
 }
 
-/** The seat table of a shard key ('x,z'), or null when the world has none or it cannot be read. */
+/**
+ * The seat table of a shard key ('x,z'), or null when the world lists none for it. A listed table that cannot be
+ * fetched rejects, so the shard load fails with it and is retried (city-upgrade/state.ts) instead of being cached
+ * without its corrections.
+ */
 export async function loadSeat(key: string): Promise<SeatShard | null> {
   if (!record || !fetchSeat || !record.shards.includes(key)) return null
-  try {
-    const response = await fetchSeat(`${record.dir}/${key.replace(',', '_')}.json`)
-    if (!response.ok) return null
-    const seat = (await response.json()) as SeatShard
-    return seat?.v === 1 ? seat : null
-  } catch {
-    return null
-  }
+  const response = await fetchSeat(`${record.dir}/${key.replace(',', '_')}.json`)
+  if (!response.ok) throw Error(`seat table ${key}: HTTP ${response.status}`)
+  const seat = (await response.json()) as SeatShard
+  return seat?.v === 1 ? seat : null
 }

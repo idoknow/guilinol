@@ -93,7 +93,18 @@ def street_level_near(tile, mask_poly, base):
     inside = np.fromiter((mask_poly.covers(Point(x, z)) for x, z in zip(gx, gz)), bool, len(gx))
     if not inside.any() or not tile.ctrl:
         return None
-    level, _ = tile.street_level(gx[inside], gz[inside])
+    px, pz = gx[inside], gz[inside]
+    level, _ = tile.street_level(px, pz)
+    if tile.lowered is not None:
+        # a sunken path is drawn at its lowered height (street-worker.ts lowerHeight), not at the control level
+        for n in range(len(px)):
+            col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)
+            kind = tile.lowered[row, col]
+            if kind >= 0:
+                ground = tile.drawn[min(round(pz[n] / rtg.GRID), rtg.CELLS - 1),
+                                    min(round(px[n] / rtg.GRID), rtg.CELLS - 1)] / 10
+                level[n] = rtg.lower_height(px[n], pz[n], max(level[n], ground), ground, tile.lower) \
+                    + rtg.KIND_OFFSET[kind]
     return float(np.median(level))
 
 

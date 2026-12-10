@@ -74,3 +74,12 @@ test('drops props by their loaded index and grounds an override that had no bays
   assert.equal(s.eaves.length, 0)
   assert.deepEqual(s.overrides['0,0:3'].g, [[1, 0, 999, 4]])
 })
+
+test('a listed seat table that fails to load rejects (the shard is retried), an unlisted one is null', async () => {
+  const {setSeatSource, loadSeat} = await import('./seat.ts')
+  setSeatSource({dir: 'seat', shards: ['1,2']}, async () => new Response('', {status: 503}))
+  await assert.rejects(loadSeat('1,2'), /HTTP 503/)
+  assert.equal(await loadSeat('3,4'), null)
+  setSeatSource({dir: 'seat', shards: ['1,2']}, async () => new Response('{"v":1,"lift":{}}'))
+  assert.deepEqual(await loadSeat('1,2'), {v: 1, lift: {}})
+})

@@ -243,7 +243,7 @@ class Quays(Banks):
         keep, i, last = [0], 0, len(pts) - 1
         while i < last:
             best = i + 1
-            for j in range(i + 2, last + 1):
+            for j in range(i + 2, last + 1) if best not in pinned else ():
                 d = pts[j] - pts[i]
                 if np.hypot(*d) > p['maxSpan'] or self._crosses_tile(pts[i], pts[j]):
                     break
@@ -560,9 +560,12 @@ def _by_tile(tris, manifest):
     return out
 
 
-def write_quays(world, manifest, per_tile):
+def write_quays(world, manifest, per_tile, only=None):
+    """Element 11 of every tile (or of the `only` tiles: a scoped run leaves the quays of the rest as they are)."""
     changed = []
     for entry in manifest['chunks']:
+        if only is not None and entry['file'][:-4] not in only:
+            continue
         path = world / entry['file']
         data, start, size, collision = tile_json.read(path)
         old = collision[QUAYS] if len(collision) > QUAYS else None
@@ -589,7 +592,7 @@ def run(world, params=None, only=None):
     tris, lowered, length = quays.run()
     stats = quays.write()  # the lowered bed (segments 3 / 11); .grade only records lifts
     manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
-    changed = write_quays(world, manifest, _by_tile(tris, manifest))
+    changed = write_quays(world, manifest, _by_tile(tris, manifest), only)
     if changed:
         _patch_sizes(world, manifest, changed)
     return {'metres': round(length), 'triangles': len(tris), 'lowered': lowered, 'tiles': len(changed),

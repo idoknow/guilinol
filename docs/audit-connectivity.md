@@ -23,7 +23,7 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 
 输出：
 
-- `report.json` 包含全部条目，同包、同模型、同 build 参数重复运行字节一致。条目有 `id`、`cat`（A–F、H、L、T）、`sub`、`tile`、`x`/`z`/`y`（世界米）、`max`（最大高差或缝宽，m）、`length`（m）、`frozen`、`cause`、`severity` 和 `view`。报告记录 `auditVersion=3`，新增 `shoreline` 的总长、台阶段长和比例，T 条目附 `cells` 和 `area`。
+- `report.json` 包含全部条目，同包、同模型、同 build 参数重复运行字节一致。条目有 `id`、`cat`（A–F、H、L、T）、`sub`、`tile`、`x`/`z`/`y`（世界米）、`max`（最大高差或缝宽，m）、`length`（m）、`frozen`、`cause`、`severity` 和 `view`。报告记录 `auditVersion=4`（v4 起 D 认护岸收口、竖墙只算水面以上，T 不计湿格点；v3 基线不能比较，先用当前代码重跑基线包），带 `shoreline` 的总长、台阶段长和比例，T 条目附 `cells` 和 `area`。
 - `report.md`：每类总数和长度、子类、按归因汇总的修法表、每类最严重 20 条、按块的热力表。
 - 退出码：0 正常；1 比基线多；2 有块分析失败（`errors`）。
 
@@ -80,7 +80,7 @@ D 新增 `bank-staircase`。从裁剪后水面三角形提取唯一外边，去�
 
 ## 建筑审计 G
 
-`pipeline/audit_buildings.py` 按外墙每 0.5 m 取画出的地面，跳过块边裁切边。同栋建筑的相邻块部件按 seed、底面、屋顶、类型、层数合并。门前街面在轮廓外 1–3 m 采样，跨块读取邻接街面，车站道路使用站台道路高程。重叠面积按路径多边形与轮廓的精确求交计算（建筑审计 `auditVersion=4`；v3 用 1 m 栅格，两边的边界像素都计入，墙贴着人行道就会报约 10 m²，开发包 841 栋 `on-sidewalk` 全是这种假阳性）。v4 报告不能和 v3 基线比较，先用当前代码重跑基线。
+`pipeline/audit_buildings.py` 按外墙每 0.5 m 取画出的地面，跳过块边裁切边。同栋建筑的相邻块部件按 seed、底面、屋顶、类型、层数合并。门前街面在轮廓外 1–3 m 采样，跨块读取邻接街面，车站道路使用站台道路高程。重叠面积按路径多边形与轮廓的精确求交计算（建筑审计 `auditVersion=4`；v3 用 1 m 栅格，两边的边界像素都计入，墙贴着人行道就会报约 10 m²，开发包 841 栋 `on-sidewalk` 全是这种假阳性）。v4 报告不能和 v3 基线比较，先用当前代码重跑基线。v5 按未取整的重叠面积判定（v4 先取 0.1 m² 再比，1.96 m² 会被当成 2 m² 报 `on-road`），报告里仍保留 0.1 m²。
 
 | 子类 | 默认判定 |
 |---|---|

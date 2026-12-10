@@ -134,6 +134,32 @@ class QuayTest(unittest.TestCase):
             water_quays.apply(world, {'params': {}})
             self.assertEqual((world / '104_39.glc').read_bytes(), before)
 
+    def test_a_deck_sample_right_after_a_kept_vertex_is_kept_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 100, 106, deck=(43, 45, 150.5))  # pins z = 44, right after the 40 m vertex at z = 40
+            water_quays.apply(world, {'params': {}})
+            _, quays = read(world)
+            # the wall top line (highest vertex at each z), straight between its vertices: 0.3 m under the deck at
+            # the pinned sample, never up to the deck between
+            corners = {}
+            for x, y, z in quays.reshape(-1, 3):
+                corners[round(z, 3)] = max(corners.get(round(z, 3), -1e9), y)
+            zs = sorted(corners)
+            self.assertAlmostEqual(corners[44.0], 150.2, places=2)
+            for z in np.arange(43.0, 45.01, 0.25):
+                self.assertLess(np.interp(z, zs, [corners[k] for k in zs]), 150.5)
+
+    def test_a_scoped_run_leaves_the_quays_of_other_tiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 100, 106)
+            water_quays.apply(world, {'params': {}})
+            before = (world / '104_39.glc').read_bytes()
+            self.assertEqual(water_quays.write_quays(world, json.loads((world / 'manifest.json').read_text()), {},
+                                                     only={'1_1'}), [])
+            self.assertEqual((world / '104_39.glc').read_bytes(), before)
+
     def test_a_straight_wall_never_crosses_a_tile_border(self):
         cross = water_quays.Quays._crosses_tile
         self.assertFalse(cross(np.array([10.0, 0.0]), np.array([256.0, 40.0])))

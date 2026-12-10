@@ -362,6 +362,14 @@ class Grade:
         self.g0 = np.where(self.dry & (seam > DRY) & ~self.frozen, seam, self.g0)
         self.original = self.raw
         self.g = self.g0.copy()
+        # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
+        # that ends up lower than before reaches the overview too (_write_overview)
+        self.g_before = self.g0.copy()
+        self.restored_at = np.zeros_like(self.dry)
+        for key, lift in self.restored.items():
+            window = self.window(self.tiles[key])
+            self.g_before[window] += lift
+            self.restored_at[window] |= lift > 0
         self.lattices = {}
         self.streets = {}
 
@@ -574,7 +582,11 @@ class Grade:
                         continue  # deeper is the covered part of an underpass or a cut, drawn under the ground on purpose
                     for vertex in ids[n]:
                         a, b = gidx[vertex]
-                        if a != b or not free[a] or int(vertex) in pinned:
+                        line, column = divmod(int(vertex), SIZE // tile.step + 1)
+                        # tile-border vertices stay (a == b also at a dry tile corner, where the neighbour's 32 m
+                        # edge interpolation would spread the dip)
+                        if (a != b or not free[a] or int(vertex) in pinned
+                                or line in (0, SIZE // tile.step) or column in (0, SIZE // tile.step)):
                             continue
                         target = max(flat[a] - math.ceil(over * 10 - 1e-6), self.g0.reshape(-1)[a] - floor)
                         if target < flat[a]:
@@ -842,7 +854,7 @@ class Grade:
         overview = self.manifest['overview']
         step = overview['step'] // GRID
         sub = np.s_[::step, ::step]
-        old, new = self.g0[sub], self.g[sub]
+        old, new = self.g_before[sub], self.g[sub]
         changed = (old != new) & self.dry[sub]
         if not changed.any():
             return
@@ -850,8 +862,8 @@ class Grade:
             path = self.world / overview[key]['file']
             grid = np.frombuffer(path.read_bytes(), '<i2').reshape(old.shape).astype(np.int32)
             hit = changed & (grid == old)
-            if key == 'heights':
-                hit = changed & (grid <= new)
+            if key == 'heights':  # only raised, except where restore() took an old lift off
+                hit = changed & ((grid <= new) | (self.restored_at[sub] & (grid == old)))
             grid = np.where(hit, new, grid)
             path.write_bytes(grid.astype('<i2').tobytes())
             if key == 'underlay' and overview.get('packedUnderlay'):

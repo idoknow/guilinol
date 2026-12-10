@@ -399,7 +399,7 @@ shoreline.ratio = shoreline.length ? shoreline.staircaseLength / shoreline.lengt
 shoreline.length = Math.round(shoreline.length * 100) / 100
 shoreline.staircaseLength = Math.round(shoreline.staircaseLength * 100) / 100
 const report = {
-  auditVersion: 3,
+  auditVersion: 4,
   world: worldDir.split('/').slice(-2).join('/'),
   bakedFixes: manifest.bakedFixes ?? [],
   tiles: chunks.length,

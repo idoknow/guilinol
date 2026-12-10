@@ -333,6 +333,7 @@ export async function ensureShardByKey(key: string): Promise<CityUpgradeShard | 
   let pending = shardPromises.get(key)
   if (!pending) {
     const seat = loadSeat(key)
+    seat.catch(() => {}) // awaited below; a failure there fails the shard load, which is retried
     pending = fetch(`${BASE_URL}/shards/${shardFilename(key)}`)
       .then(async res => {
         if (!res.ok) throw Error(`HTTP ${res.status}`)

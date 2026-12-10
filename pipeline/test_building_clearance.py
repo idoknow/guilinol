@@ -75,6 +75,18 @@ class ClearanceTest(unittest.TestCase):
             self.assertTrue((owners[0] == owners[1]).all() and (owners[1] == owners[2]).all())
             self.assertEqual(clearance.run(world, city_upgrade=world / 'none'), 'already cleared')
 
+    def test_a_sunken_road_is_measured_at_its_drawn_height(self):
+        from types import SimpleNamespace
+        lowered = np.full((256, 256), -1, np.int8)
+        lowered[120:136, 140:240] = 0
+        tile = SimpleNamespace(
+            ctrl=[150000], street_level=lambda x, z: (np.full(np.shape(x), 150.0), None), lowered=lowered,
+            drawn=np.full((CELLS, CELLS), 1500, np.int16),
+            lower=[0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, 149.0, 1], [256, 128, 149.0, 1]]])
+        # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.0, places=3)
+
     def test_manifest_fields_are_top_level_only(self):
         text = '{"version":4,"bridges":[{"clearance":4.5}],"chunks":[]}\n'
         out = clearance.set_manifest_field(text, 'clearance', 3)

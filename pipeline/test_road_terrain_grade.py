@@ -116,6 +116,18 @@ class PressTest(unittest.TestCase):
             self.assertEqual(grid[10, 10], 1500)
             self.assertEqual(grid[32, 20], 1500)
 
+    def test_a_sunken_path_at_a_tile_corner_leaves_the_tile_border(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            ring = [[0, 23600], [2000, 23600], [2000, 25600], [0, 25600]]
+            lower = [0, [[0, 236], [20, 236], [20, 256], [0, 256]], [[0, 246, 149.0, 1], [20, 246, 149.0, 1]]]
+            streets = [[[0, ring]], [], [], None, [], [150000, [0] * 35 * 35], [], [], [], [], [], lower]
+            pack(path, np.full((CELLS, CELLS), 1500), streets)
+            rtg.apply(path, {'params': {}})
+            grid, _ = drawn(path, None)
+            self.assertTrue((grid[64, :] == 1500).all() and (grid[:, 0] == 1500).all())
+            self.assertLess(grid[61, 2], 1500)  # the interior under the path is pressed
+
     def test_a_path_deep_under_the_ground_is_a_covered_underpass(self):
         with tempfile.TemporaryDirectory() as tmp:
             grid, _ = self.sunken(Path(tmp), 147.0)
@@ -145,6 +157,22 @@ class RegradeTest(unittest.TestCase):
             self.assertEqual(lift(old), lift(new))
             # a second run finds nothing graded on the 8 m mesh
             self.assertIn('nothing to do', regrade.apply(old, {}))
+
+    def test_regrade_lowers_the_overview_where_the_old_lift_is_gone(self):
+        import regrade
+        road = [[0, [[13600, 0], [14200, 0], [14200, 25600], [13600, 25600]]]]  # 136-142 m: off the 128 m sample
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, np.full((CELLS, CELLS), 1500), [road, [], [], None, [], [151500, [0] * 35 * 35]])
+            for name in ('heights.bin', 'underlay.bin'):
+                (world / name).write_bytes(np.full((3, 3), 1500, '<i2').tobytes())
+            rtg.apply(world, {'params': {'fineMesh': False}})  # the 8 m mesh lifts the vertex at 128 m
+            overview = lambda name: np.frombuffer((world / name).read_bytes(), '<i2').reshape(3, 3)
+            self.assertEqual(overview('heights.bin')[1, 1], 1515)
+            regrade.apply(world, {})  # the 4 m mesh does not: ground and overview both come back down
+            self.assertEqual(drawn(world, 4)[0][32, 32], 1500)
+            self.assertEqual(overview('heights.bin')[1, 1], 1500)
+            self.assertEqual(overview('underlay.bin')[1, 1], 1500)
 
     def test_regrade_adds_to_the_lift_record_of_tiles_it_keeps(self):
         # a rail-cut tile stays on the 8 m mesh and is not restored; lift added on top of its old lift is recorded

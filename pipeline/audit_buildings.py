@@ -279,7 +279,8 @@ def _measure(args):
             tops = np.zeros(0)
         footprint = make_valid(Polygon([(x / 100, z / 100) for x, z in rings[0]],
                                        [[(x / 100, z / 100) for x, z in r] for r in rings[1:] if len(r) >= 3]))
-        overlap = {str(k): round(a, 1) for k, a in ((k, footprint.intersection(p).area) for k, p in sorted(s.streets.items()))
+        # full precision through the cross-tile sum and the thresholds; report.json rounds at write time
+        overlap = {str(k): a for k, a in ((k, footprint.intersection(p).area) for k, p in sorted(s.streets.items()))
                    if a >= .05}
         outline = np.asarray(rings[0], dtype=np.float64) / 100
         out.append(dict(
@@ -342,7 +343,7 @@ def assess(group):
         gmax=round(max(i[0] for i in inner), 2) if inner else None,
         frontage=int(front.size), frontMed=round(float(np.median(front)), 2) if front.size else None,
         frontMax=round(float(front.max()), 2) if front.size else None,
-        overlap=dict(sorted(overlap.items())), subs=[])
+        overlap={k: round(v, 1) for k, v in sorted(overlap.items())}, subs=[])
     sev = {}
     if perimeter and (row['buriedShare'] >= T['sunkShare'] or deep >= T['deepLength']):
         sev['sunk'] = float((np.clip(fg, 0, None) * fl).sum())
@@ -408,7 +409,7 @@ def main():
                            frozen=any(frozen[tile] for tile, _ in r['parts']))
             finding['view'] = view_link(finding, build)
             findings.append(finding)
-    report = dict(auditVersion=4, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
+    report = dict(auditVersion=5, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
     baseline = None
