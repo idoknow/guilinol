@@ -48,11 +48,12 @@ export function setCloudAccount(owner:string|null) {
     try{
       flushThrottledSave()
       // 先把本地账本里没结算的交易交给服务端裁定，随后拉到的存档余额就是服务端钱包余额。
-      const settled=await settleEconomy(account,headers,AbortSignal.any([events.signal,AbortSignal.timeout(8000)])).catch(()=>'failed')
+      const settled=await settleEconomy(account,headers,AbortSignal.any([events.signal,AbortSignal.timeout(8000)])).catch(()=>'transient')
       if(!valid())return
-      // IDOK-1221: 结算失败就别继续上传对账——服务端会把未入账的新购电摩当违规删掉再写回本地，车库被抹空、召唤刷不出。
-      // 本地账本保留待结算交易，留待下一轮成功结算后再同步（成功交换前本地存档始终权威）。
-      if(settled==='failed'){pending=true;return}
+      // IDOK-1221: 瞬时结算失败（网络/超时/5xx/429）跳过本轮对账——服务端会把未入账的新购车当违规抹掉、车库被清空。
+      // 不设 pending（否则 finally 会 350ms 再 sync，服务器故障时所有客户端不停重试）；靠 30s 轮询与 save/focus/online 事件重试。
+      // 永久 4xx（'failed'）不在此跳过，照常对账，免得该账号云存档永远不再同步。
+      if(settled==='transient')return
       const signal=AbortSignal.any([events.signal,AbortSignal.timeout(5000)])
       const response=await fetch('/api/me/save',{headers,signal})
       if(!response.ok)return
