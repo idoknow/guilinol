@@ -15,10 +15,11 @@ CELLS = 65
 DRY = -32768
 
 
-def pack(path, street_x0, street_x1, deck=None, hole=None):
+def pack(path, street_x0, street_x1, deck=None, hole=None, station=None):
     """One tile: a river west of x = 96 m (water 145 m, bed 143 m), a bank at 150 m east of it, and a north-south
     street from street_x0 to street_x1 m on a flat road control at 150 m. deck = (z0, z1, y): a flat bridge deck
-    from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8)."""
+    from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8). station: a
+    station road segment (streets section 14)."""
     ground = np.full((CELLS, CELLS), 1500, '<i2')
     water = np.full((CELLS, CELLS), DRY, '<i2')
     ground[:, :24] = 1430  # samples 0..23 (x < 96 m) are river bed
@@ -28,6 +29,8 @@ def pack(path, street_x0, street_x1, deck=None, hole=None):
         x0, x1, z0, z1 = (v * 100 for v in hole)
         road[0].append([[x0, z0], [x0, z1], [x1, z1], [x1, z0]])
     streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
+    if station:  # one station road segment [ax, az, bx, bz, half width, level a, level b] (m)
+        streets += [[]] * 8 + [[station]]
     sections = [[], streets]
     if deck:
         z0, z1, y = (round(v * 100) for v in deck)
@@ -147,6 +150,21 @@ class QuayTest(unittest.TestCase):
             inside = (corners[:, 0] > 86.1) & (corners[:, 0] < 91.9) & (corners[:, 2] > 100.1) & (corners[:, 2] < 139.9)
             self.assertTrue(inside.any())  # walls stand inside the opening, along its edge
             self.assertAlmostEqual(corners[inside, 1].max(), 150.9, places=2)
+
+    def test_an_edge_quay_in_a_station_band_is_as_high_as_the_blended_street(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            # a station road at 160 m along x = 84.5 m, 6 m half width: the street edge at x = 80 m lies 4 m off its
+            # centre line, where the worker blends half way from the 150 m control toward 160 m
+            pack(world, 80, 104, station=[84.5, 0, 84.5, 256, 6, 160, 160])
+            water_quays.apply(world, {'params': {}})
+            _, quays = read(world)
+            corners = quays.reshape(-1, 3)
+            edge = corners[corners[:, 0] < 82]
+            self.assertTrue(len(edge))
+            # wall top = the drawn street level + 0.9 m: the blend (155.x m), not the full station level (160 m)
+            self.assertGreater(edge[:, 1].max(), 155.4)
+            self.assertLess(edge[:, 1].max(), 158.9)
 
     def test_a_deck_sample_right_after_a_kept_vertex_is_kept_too(self):
         with tempfile.TemporaryDirectory() as tmp:

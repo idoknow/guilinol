@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -51,6 +52,25 @@ ROAD = [[0, [[12900, 0], [13500, 0], [13500, 25600], [12900, 25600]]]]
 
 
 class RefineTest(unittest.TestCase):
+    def test_the_station_blend_is_the_street_workers(self):
+        # station-road-surface.ts height(): a 6 m half-width station road at 146 m; 4 m off its centre line the base
+        # (max(control 160 m, ground 150 m) = 160 m) is blended half way to it: 153 m
+        road = [0, 0, 100, 0, 6, 146, 146]
+        self.assertAlmostEqual(rtg.station_height([road], 50, 4, 160), 153)
+        self.assertAlmostEqual(rtg.station_height([road], 50, 1, 160), 146)  # in the core: the station level
+        self.assertAlmostEqual(rtg.station_height([road], 50, 7, 160), 160)  # outside the road: the base
+        # protected main pavement (null levels) within 4.1 m of its edge cancels the blend, fading out over 4 m
+        main = [0, 10, 100, 10, 2, None, None]
+        self.assertAlmostEqual(rtg.station_height([road, main], 50, 4, 160), 160)
+        self.assertAlmostEqual(rtg.station_height([road, main], 50, 1, 160), 146 + 14 * (1 - .725))
+        # a graded segment never lifts the street above the base, and is cancelled on protected pavement
+        graded = [0, 0, 100, 0, 6, 170, 170, 1]
+        self.assertAlmostEqual(rtg.station_height([graded], 50, 1, 160), 160)
+        self.assertAlmostEqual(rtg.station_height([[0, 0, 100, 0, 6, 150, 150, 1]], 50, 1, 160), 150)
+        # the tile method blends max(control, ground)
+        tile = SimpleNamespace(ctrl=None, station_segments=[road])
+        self.assertAlmostEqual(rtg.Tile.drawn_base(tile, 50, 4, 150.0), 148)
+
     def test_refined_tile_draws_the_same_ground_before_grading(self):
         rng = np.random.default_rng(3)
         ground = 1500 + rng.integers(-20, 20, (CELLS, CELLS))

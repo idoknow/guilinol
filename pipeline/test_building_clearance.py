@@ -80,7 +80,7 @@ class ClearanceTest(unittest.TestCase):
         lowered = np.full((256, 256), -1, np.int8)
         lowered[120:136, 140:240] = 0
         tile = SimpleNamespace(
-            ctrl=[150000], street_level=lambda x, z: (np.full(np.shape(x), 150.0), None), lowered=lowered,
+            ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=lowered,
             drawn=np.full((CELLS, CELLS), 1500, np.int16),
             lower=[0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, 149.0, 1], [256, 128, 149.0, 1]]])
         # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m

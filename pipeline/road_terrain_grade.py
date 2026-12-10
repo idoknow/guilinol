@@ -115,6 +115,8 @@ class Tile:
         # station roads (segment 14) with an explicit level: [ax, az, bx, bz, half width, level a, level b, ...]
         self.stations = np.asarray([seg[:7] for seg in (streets[14] if len(streets) > 14 and streets[14] else [])
                                     if len(seg) >= 7 and seg[5] is not None and seg[6] is not None], dtype=np.float64)
+        # every station road segment, protected main pavement (null levels) included, as station-road-surface.ts
+        self.station_segments = [seg for seg in (streets[14] if len(streets) > 14 and streets[14] else []) if len(seg) >= 7]
         self.deck_floor = self._deck_floor(self.decks) if self.ctrl and len(self.decks) else None
         self.plateau = None  # street pixels at grade (set by Grade)
         self.top = None  # drawn street level on those pixels
@@ -177,6 +179,12 @@ class Tile:
             level.flat[near[hit]] = (ya + t * (yb - ya))[hit]
             core.flat[near[hit]] = distance[hit] <= width - 4
         return level, core
+
+    def drawn_base(self, x, z, ground):
+        """The street worker's base level at one point (street-worker.ts rawBaseLevel): `max(ctrl, ground)` blended
+        towards the station road level across each station road's 4 m band (station-road-surface.ts height)."""
+        base = max(float(eval_ctrl(self.ctrl, np.array([x]), np.array([z]))[0]), ground) if self.ctrl else ground
+        return station_height(self.station_segments, x, z, base)
 
     @staticmethod
     def _street_mask(streets):
@@ -253,6 +261,41 @@ def lower_height(x, z, base, terrain, lower):
 
     t = min(1.0, max(0.0, (math.hypot(outside(end), outside(side)) - 2) / 22))
     return terrain + t * t * (3 - 2 * t) * (base - terrain)
+
+
+def station_height(segments, x, z, base):
+    """station-road-surface.ts `height(x, z, base)`: the drawn street level at one point given the base level."""
+    grades = {}
+    closest, y, blend, protection, precise, paved = math.inf, base, 0.0, 1.0, False, False
+    ix, iz = math.floor(x / 8), math.floor(z / 8)
+    for segment in segments:
+        ax, az, bx, bz, width, ya, yb = segment[:7]
+        graded = segment[7] if len(segment) > 7 else None
+        # the worker only sees the segments binned into the point's 8 m cell
+        if not (math.floor((min(ax, bx) - width - 4) / 8) <= ix <= math.floor((max(ax, bx) + width + 4) / 8)
+                and math.floor((min(az, bz) - width - 4) / 8) <= iz <= math.floor((max(az, bz) + width + 4) / 8)):
+            continue
+        dx, dz = bx - ax, bz - az
+        t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz or 1)))
+        distance = math.hypot(x - ax - t * dx, z - az - t * dz)
+        if ya is None or yb is None:
+            paved = paved or distance <= width + .02
+            protection = min(protection, max(0.0, (distance - width - 4.1) / 4))
+            continue
+        if graded and distance < width and distance < grades.get(graded, (math.inf,))[0]:
+            grades[graded] = (distance, ya + t * (yb - ya), width)
+        if distance >= closest or distance >= width:
+            continue
+        closest, precise, y = distance, bool(graded), ya + t * (yb - ya)
+        blend = min(1.0, (width - distance) / 4)
+    if precise and len(grades) > 1:  # an at-grade fork blends both carriageways across their shared shoulder
+        for distance, level, width in grades.values():
+            blend = max(blend, min(1.0, (width - distance) / 4))
+            weight = min(1.0, (width - distance) / 3)
+            y = min(y, y + (level - y) * weight)
+    if precise:
+        y = min(y, base)
+    return base + (y - base) * blend * ((not paved) if precise else protection)
 
 
 def mesh_step(entry, wet):

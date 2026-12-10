@@ -437,10 +437,8 @@ class Quays(Banks):
                     return None
                 if tile.deck_floor is not None and tile.deck_floor[z, x] < 1e8:
                     return None
-                # as the street worker draws it: baseLevel = max(level, ground), except in a station road's core
-                level, core = tile.street_level(np.array([x + 0.5]), np.array([z + 0.5]))
-                level = float(np.asarray(level).reshape(-1)[0])
-                return level if np.asarray(core).reshape(-1)[0] else max(level, ground_at((x + 0.5, z + 0.5)))
+                # as the street worker draws it: max(ctrl, ground), blended across station road bands
+                return tile.drawn_base(x + 0.5, z + 0.5, float(ground_at((x + 0.5, z + 0.5))))
 
             def water_near(pt):
                 c, r = int(np.floor(pt[0] / GRID)), int(np.floor(pt[1] / GRID))
