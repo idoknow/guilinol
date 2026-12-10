@@ -22,7 +22,9 @@ Rule:
   outer corners (`maxNotch`, `maxSpan`, never across a tile border, so each tile stores and draws whole walls), and
   a slab at the crest fills the notches behind it.
 - Where a street is drawn out over the bank the wall steps out to clear it (up to `maxShift` m), with the same slab
-  between the crest line and the wall; there and in the notches the wall stands free down to its foot.
+  between the crest line and the wall; there and in the notches the wall stands free down to its foot. Where no
+  shift clears the street the wall stands as far out as the bank triangle allows and its top stays 5 cm under the
+  lowest street over it (no parapet: the street is drawn on the quay).
 - The wall: `thickness` m of stone from `foot` m under the water up to `parapet` m above the crest, with a coping,
   end faces and the inner face down to `bury` m under the crest. Outer corners are mitred so a bent run stays
   closed. Under a bridge deck within 2 m the wall is the abutment: its top stays `deckClearance` m under the deck,
@@ -32,6 +34,12 @@ Rule:
   are lowered until that part is no wider than `sliver` m in front of the wall line, at most `maxDepth` m under the
   water: deep water at the quay foot. Not within `deckReach` m of a bridge deck, whose ends land on that ground
   (zz-deck-end-refit). Only wet samples move, only down; the water grid is unchanged.
+- Where a street is drawn out over the water itself, or so far over the bank that no crest wall fits outside it,
+  the street's own outer edge is the quay (an edge quay): along every edge piece (`edgePiece` m) of a walkable
+  street at grade (or within `edgeReach` m of street at grade) whose outside is no street, has water within one 4 m cell, lies `edgeOpen` m below the street
+  2 m out, and is `minHeight` m above that water, with no bank quay within `edgeClear` m outside it and no bridge
+  deck over it, a wall stands just outside the edge: `thickness` m thick, from `foot` m under the water to
+  `parapet` m above the street, its inner face down to `bury` m under the street. The bed is not lowered there.
 - The triangles go into collision element 11 (chunk-local cm, 9 integers per triangle, y absolute cm), separate
   from zz-edge-structures' element 10, which world step 0005 recomputes. The client draws them in stone and gives
   them the same collider as element 10 (web/src/world.ts, web/src/look/bridge.ts, web/src/walk/physics.ts).
@@ -45,10 +53,15 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt, minimum_filter
+from scipy.ndimage import binary_dilation, distance_transform_edt, minimum_filter
+from shapely.geometry import Polygon
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 import tile_json
-from road_terrain_grade import CELLS, DRY, GRID, SIZE
+from PIL import Image, ImageDraw
+
+from road_terrain_grade import CELLS, DRY, GRID, PATH_SECTIONS, SIZE, WALK_KINDS, triangles_at
 from water_banks import Banks
 
 QUAYS = 11  # collision element with the quay triangles (cm)
@@ -68,6 +81,10 @@ DEFAULTS = {
     'maxSpan': 40.0,      # m longest straight wall between two crest samples
     'maxNotch': 3.0,      # m deepest notch of the crest staircase behind a straight wall
     'maxDepth': 20.0,     # m deepest bed at the quay foot
+    'edgePiece': 2.0,     # m longest piece of a street edge tested for an edge quay
+    'edgeOpen': 1.0,      # m the ground 2 m out of a street edge lies below the street for an edge quay
+    'edgeClear': 3.5,     # m out of a street edge within which a bank quay already closes the drop
+    'edgeReach': 12,      # m from street at grade a street drawn out over the water may be to get an edge quay
 }
 
 # the tile mesh at the 4 m step (world.ts detail): per cell a=(r,c) b=(r,c+1) c=(r+1,c) d=(r+1,c+1), (a,b,c) (d,c,b)
@@ -102,8 +119,9 @@ class Quays(Banks):
         return near
 
     def find(self):
-        """Wall edges {(u, v): (w, level dm, shift m)} keyed by global sample ids, u < v; w is the wet sample faced
-        and shift how far out of the crest line the wall stands to clear a street drawn out over the bank."""
+        """Wall edges {(u, v): (w, level dm, shift m, cap m)} keyed by global sample ids, u < v; w is the wet sample
+        faced, shift how far out of the crest line the wall stands to clear a street drawn out over the bank, and cap
+        the highest its top may stand (under a street it could not clear), else None."""
         self.mark_plateau()
         minimum = round(self.p['minHeight'] * 10)
         edges = {}
@@ -130,10 +148,10 @@ class Quays(Banks):
                         if g[flat[u]] - level < minimum or g[flat[v]] - level < minimum:
                             continue
                         a, b = sorted((int(flat[u]), int(flat[v])))
-                        shift = self._shift(a, b, int(flat[w]))
-                        if shift is None:
+                        found = self._shift(a, b, int(flat[w]))
+                        if found is None:
                             continue
-                        edges[(a, b)] = (int(flat[w]), level, shift)
+                        edges[(a, b)] = (int(flat[w]), level, *found)
         return edges
 
     def _street(self, x, z):
@@ -145,21 +163,40 @@ class Quays(Banks):
         return any(m is not None and m[row, col] for m in (tile.mask, tile.fixed))
 
     def _shift(self, a, b, w):
-        """How far out of the crest line (m, toward w) the wall between samples a and b must stand to clear the
-        streets: a street drawn out over the bank keeps its edge and the quay stands under it, with a slab between
-        (`maxShift`); None where even that would stand on a street, or leave too little of the bank triangle."""
+        """(shift, cap) for the wall between samples a and b facing w. shift: how far out of the crest line (m, toward
+        w) the wall must stand to clear the streets: a street drawn out over the bank keeps its edge and the quay
+        stands under it, with a slab between (`maxShift`). Where no shift clears them the wall stands as far out as
+        the bank triangle allows and its top stays just under the lowest street over it (cap, m): the street is
+        drawn on the quay, its edge over the water. None where not even that leaves room, or where the street runs
+        out over the wet sample itself (edge_quays builds the quay at the street's own edge)."""
         pa, pb, pw = self.xz(a), self.xz(b), self.xz(w)
         d = pb - pa
         n = np.array([d[1], -d[0]]) / np.hypot(*d)
         if np.dot(pw - pa, n) < 0:
             n = -n
         room = float(np.dot(pw - pa, n)) - self.p['thickness'] - 0.5
+        if room < 0:
+            return None
         ts = np.linspace(0, 1, max(2, round(np.hypot(*d) / 0.5) + 1))
+        footprint = lambda shift: [pa + d * t + n * o for t in ts for o in (
+            shift + 0.2, shift + 0.5 * self.p['thickness'] + 0.1, shift + self.p['thickness'] + 0.2)]
+        widest = 0.0
         for shift in np.arange(0, min(self.p['maxShift'], room) + 1e-9, 0.25):
-            offsets = (shift + 0.2, shift + 0.5 * self.p['thickness'] + 0.1, shift + self.p['thickness'] + 0.2)
-            if not any(self._street(*(pa + d * t + n * o)) for t in ts for o in offsets):
-                return float(shift)
-        return None
+            widest = float(shift)
+            if not any(self._street(*q) for q in footprint(shift)):
+                return float(shift), None
+        if self._street(*((pa + pb + pw) / 3)) and self._street(*(pw * 0.8 + (pa + pb) * 0.1)):
+            return None  # the street runs out over the water itself: its own edge gets the quay (edge_quays)
+        tops = [t for t in (self._street_top(*q) for q in footprint(widest)) if t is not None]
+        return (widest, min(tops) - 0.05) if tops else None
+
+    def _street_top(self, x, z):
+        """The drawn street level (m) at a world point on a walkable street at grade, else None."""
+        tile = self.tiles.get((math.floor(x / SIZE) * SIZE, math.floor(z / SIZE) * SIZE))
+        if tile is None or tile.top is None:
+            return None
+        value = tile.top[min(int(z - tile.z), SIZE - 1), min(int(x - tile.x), SIZE - 1)]
+        return float(value) if value < 1e8 else None
 
     def chains(self, edges):
         """Polylines of global sample ids through the wall edges (open runs and closed loops)."""
@@ -255,9 +292,10 @@ class Quays(Banks):
                 continue
             kept += length
             # outward (water side) unit normal, water level and street shift of each crest edge
-            normals, levels, shifts = [], [], []
+            normals, levels, shifts, caps = [], [], [], []
             for a, b in zip(run, run[1:]):
-                w, level, shift = edges[tuple(sorted((a, b)))]
+                w, level, shift, cap = edges[tuple(sorted((a, b)))]
+                caps.append(1e9 if cap is None else cap)
                 d = self.xz(b) - self.xz(a)
                 n = np.array([d[1], -d[0]]) / np.hypot(*d)
                 if np.dot(self.xz(w) - self.xz(a), n) < 0:
@@ -266,10 +304,11 @@ class Quays(Banks):
                 levels.append(level / 10)
                 shifts.append(shift)
             crest = [g[i] / 10 for i in run]
+            # samples under a bridge deck keep their own (lower) wall top; a street's cap holds for its whole span
             keep = self._straighten(pts, normals, {k for k, idx in enumerate(run) if idx in self.ceiling})
             spans = list(zip(keep, keep[1:]))
             # each span: the straight line's outward normal, its water, shift, and the top it must clear
-            span_n, span_water, span_shift, span_top = [], [], [], []
+            span_n, span_water, span_shift, span_top, span_cap = [], [], [], [], []
             for i, j in spans:
                 d = pts[j] - pts[i]
                 n = np.array([d[1], -d[0]]) / np.hypot(*d)
@@ -279,6 +318,7 @@ class Quays(Banks):
                 span_water.append(min(levels[i:j]))
                 span_shift.append(max(shifts[i:j]))
                 span_top.append(max(crest[i:j + 1]) + p['parapet'])
+                span_cap.append(min(caps[i:j]))
             m = len(keep)
             adjacent = lambda values, k, pick: pick(values[s] for s in (k - 1, k) if 0 <= s < len(values))
             loop = closed and m > 2
@@ -294,7 +334,7 @@ class Quays(Banks):
                 water.append(min(span_water[s] for s in around))
                 shift.append(max(span_shift[s] for s in around))
                 # under a bridge deck the wall is its abutment: up to the deck, never below the crest
-                cap = max(self.ceiling.get(run[keep[k]], 1e9), crest[keep[k]])
+                cap = max(min(self.ceiling.get(run[keep[k]], 1e9), min(span_cap[s] for s in around)), crest[keep[k]] - 0.05)
                 top.append(min(max(span_top[s] for s in around), cap))
                 low.append(water[-1] - p['foot'])
             inside = [pts[keep[k]] + mitres[k] * shift[k] for k in range(m)]
@@ -352,11 +392,150 @@ class Quays(Banks):
                 if (dr or dc) and 0 <= rr < self.rows and 0 <= cc < self.cols and self.water_level[rr * self.cols + cc] != DRY:
                     yield rr * self.cols + cc, GRID * math.hypot(dr, dc)
 
+    def edge_quays(self, bank):
+        """World-space triangles of the edge quays (see Rule) and their length (m); bank: the crest quays' triangles."""
+        p = self.p
+        taken = {}
+        for tri in bank:  # 1 m footprint of the bank quays, per tile
+            key = (math.floor(tri[:, 0].mean() / SIZE) * SIZE, math.floor(tri[:, 2].mean() / SIZE) * SIZE)
+            image = taken.setdefault(key, Image.new('1', (SIZE + 2 * 8, SIZE + 2 * 8), 0))
+            ImageDraw.Draw(image).polygon([(x - key[0] + 8, z - key[1] + 8) for x, _, z in tri], fill=1, outline=1)
+        taken = {k: np.asarray(v, dtype=bool) for k, v in taken.items()}
+
+        def near_bank(key, pt, n):
+            image = taken.get(key)
+            if image is None:
+                return False
+            for d in np.arange(0, p['edgeClear'] + 1e-9, 0.5):
+                x, z = pt + n * d + 8
+                if 0 <= x < SIZE + 16 and 0 <= z < SIZE + 16 and image[int(z), int(x)]:
+                    return True
+            return False
+
+        tris, length = [], 0.0
+
+        def quad(a, b, c, d):
+            tris.extend([(a, b, c), (a, c, d)])
+
+        for tile in self.tiles.values():
+            if not tile.wet.any() or tile.plateau is None:
+                continue
+            key = (tile.x, tile.z)
+            streets = tile_json.read(tile.path)[3][1]
+            gidx, gw = self.mesh(tile)
+            # walkable street at base level, at grade or within `edgeReach` m of street at grade (drawn out over
+            # the water, where no ground is near to call it at grade; a flyover far from any is left alone)
+            reach = round(p['edgeReach'])
+            yy, xx = np.mgrid[-reach:reach + 1, -reach:reach + 1]
+            usable = tile.mask & binary_dilation(tile.plateau, structure=xx ** 2 + yy ** 2 <= reach * reach)
+            if tile.keepout is not None:
+                usable &= ~tile.keepout
+
+            def top_at(pt):
+                x, z = int(np.floor(pt[0])), int(np.floor(pt[1]))
+                if not (0 <= x < SIZE and 0 <= z < SIZE) or not usable[z, x]:
+                    return None
+                if tile.deck_floor is not None and tile.deck_floor[z, x] < 1e8:
+                    return None
+                return float(tile.street_level(np.array([x + 0.5]), np.array([z + 0.5]))[0][0])
+
+            def water_near(pt):
+                c, r = int(np.floor(pt[0] / GRID)), int(np.floor(pt[1] / GRID))
+                levels = [tile.water[rr, cc] for rr in (r, r + 1) for cc in (c, c + 1)
+                          if 0 <= rr < CELLS and 0 <= cc < CELLS and tile.water[rr, cc] != DRY]
+                return max(levels) / 10 if levels else None
+
+            def ground_at(pt):
+                if not (0 <= pt[0] < SIZE and 0 <= pt[1] < SIZE):
+                    return None
+                ids, bary = triangles_at(tile.step, np.array([pt[0]]), np.array([pt[1]]))
+                return float(self.render(gidx, gw, ids, bary, self.g)[0])
+
+            # the outline of everything drawn as street (all paths, all kinds): its edge pieces are tested, each with
+            # the outward normal; the union's exteriors run counter-clockwise, holes clockwise (shapely orient)
+            shapes = []
+            for section in PATH_SECTIONS:
+                for path in (streets[section] if section < len(streets) and streets[section] else []):
+                    for ring in (path[1:2] if path else []):
+                        if len(ring) >= 3:
+                            shape = Polygon(np.asarray(ring, np.float64) / 100).buffer(0)
+                            if not shape.is_empty:
+                                shapes.append(shape)
+            if not shapes:
+                continue
+            union = unary_union(shapes).buffer(0.05).buffer(-0.05)
+            outlines = []
+            for poly in getattr(union, 'geoms', [union]):
+                poly = orient(poly, 1.0)
+                outlines.extend([poly.exterior] + list(poly.interiors))
+            for outline in outlines:
+                ring = np.asarray(outline.coords, np.float64)[:-1]
+                if len(ring) < 3:
+                    continue
+                pieces = []  # (a, b, outward normal, water level, street) of accepted pieces in order; None between
+                for a, b in zip(ring, np.roll(ring, -1, axis=0)):
+                    d = b - a
+                    length_ab = float(np.hypot(*d))
+                    if length_ab < 1e-6:
+                        continue
+                    n = np.array([d[1], -d[0]]) / length_ab
+                    count = max(1, math.ceil(length_ab / p['edgePiece']))
+                    for k in range(count):
+                        a_k, b_k = a + d * k / count, a + d * (k + 1) / count
+                        mid = (a_k + b_k) / 2
+                        street = top_at(mid - n * 0.4)
+                        level = water_near(mid + n * 2)
+                        ground = ground_at(mid + n * 2)
+                        ok = (street is not None and level is not None and ground is not None
+                              and street - level >= p['minHeight']
+                              and max(ground, level) <= street - p['edgeOpen']
+                              and not near_bank(key, mid, n))
+                        pieces.append((a_k, b_k, n, level, street) if ok else None)
+                runs, current = [], []
+                for piece in pieces + [None]:
+                    if piece is None:
+                        if current:
+                            runs.append(current)
+                        current = []
+                    else:
+                        current.append(piece)
+                for run in runs:
+                    run_length = sum(float(np.hypot(*(b - a))) for a, b, *_ in run)
+                    if run_length < p['minRun']:
+                        continue
+                    length += run_length
+                    pts = [run[0][0]] + [b for _, b, *_ in run]
+                    normals = [n for _, _, n, *_ in run]
+                    m = len(pts)
+                    verts = []
+                    for k in range(m):
+                        adj = [normals[j] for j in (k - 1, k) if 0 <= j < len(normals)]
+                        mean = sum(adj)
+                        mean = mean / (np.hypot(*mean) or 1)
+                        mitre = mean / max(min(float(np.dot(mean, n)) for n in adj), 0.35)
+                        near = [run[j] for j in (k - 1, k) if 0 <= j < len(run)]
+                        street = top_at(pts[k] - mean * 0.4)
+                        street = max(x[4] for x in near) if street is None else street
+                        low = min(x[3] for x in near) - p['foot']
+                        origin = np.array([tile.x, tile.z])
+                        verts.append((pts[k] + origin, pts[k] + origin + mitre * p['thickness'],
+                                      street + p['parapet'], street - p['bury'], low))
+                    v = lambda q, y: (q[0], y, q[1])
+                    for (I0, O0, t0, b0, l0), (I1, O1, t1, b1, l1) in zip(verts, verts[1:]):
+                        quad(v(O0, l0), v(O1, l1), v(O1, t1), v(O0, t0))  # outer face
+                        quad(v(I0, t0), v(O0, t0), v(O1, t1), v(I1, t1))  # coping
+                        quad(v(I1, b1), v(I0, b0), v(I0, t0), v(I1, t1))  # inner face
+                    for I, O, t, _, l in (verts[0], verts[-1]):
+                        quad(v(I, l), v(O, l), v(O, t), v(I, t))
+        return np.asarray(tris, np.float64).reshape(-1, 3, 3), length
+
     def run(self):
         self.water_level = self._globals().reshape(-1)
         edges = self.find()
         runs = self.chains(edges)
         tris, trench, length = self.walls(edges, runs)
+        edge, edge_length = self.edge_quays(tris)
+        tris, length = np.concatenate([tris, edge]), length + edge_length
         g = self.g.reshape(-1)
         lowered = 0
         for w, target in sorted(trench.items()):

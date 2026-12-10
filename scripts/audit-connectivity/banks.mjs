@@ -9,10 +9,18 @@ const SKIRT = 3
 
 export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding, tile, world, structures}) {
   const findings = []
-  // a wall face standing 0.5-8 m landwards of the shore sample, from just above the water up
+  // a wall face standing from 1.5 m seawards (a straightened quay cutting across the shore sample) to 8 m
+  // landwards of the shore sample, from just above the water up
+  // (or, where a street is drawn out over the water past the shore sample, at that street's own outer edge)
+  const onStreet = (x, z) => top.at(x, z, []).some(h => WALK_KINDS.has(h.tag))
   const walled = (x, z, dc, dr, level) => {
-    for (let d = 0.5; d <= 8; d += 0.5)
+    for (let d = -1.5; d <= 8; d += 0.5)
       if (structures.covers(x + dc * d, z + dr * d, 0.35, level + 0.3, level + 1.2)) return true
+    let out = 0
+    while (out < 12 && onStreet(x - dc * out, z - dr * out)) out += 0.5
+    if (out > 0)
+      for (let d = out - 1; d <= out + 1.5; d += 0.5)
+        if (structures.covers(x - dc * d, z - dr * d, 0.35, level + 0.3, level + 1.2)) return true
     return false
   }
   const W = g.water
@@ -138,6 +146,7 @@ export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding
         dir: [w.nx, w.nz],
         cause: closed ? 'closed-by-structure' : typeof cause === 'function' ? cause(w) : cause,
         ...(closed ? {closed: true} : {}),
+        ...(closed ? {} : {openAt: run.filter(p => !p.closed).map(p => [...world(p.x, p.z), p.nx, p.nz])}),
       })
     }
   }

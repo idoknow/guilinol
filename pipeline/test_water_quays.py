@@ -105,6 +105,35 @@ class QuayTest(unittest.TestCase):
             self.assertTrue((ground[23:38, 23] == 1430).all())
             self.assertTrue((ground[45:64, 23] == 1250).all())
 
+    def test_a_street_too_far_over_the_bank_to_clear_gets_the_quay_under_its_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 93, 104)  # 3 m over the bank: no shift up to 2.5 m clears the street
+            water_quays.apply(world, {'params': {}})
+            _, quays = read(world)
+            self.assertIsNotNone(quays)
+            # the wall stands as far out as the bank allows (2.5 m), its top just under the street: no parapet on it
+            self.assertAlmostEqual(quays[:, :, 0].min(), 92.9, places=2)
+            self.assertAlmostEqual(quays[:, :, 1].max(), 149.95, places=2)
+            self.assertAlmostEqual(quays[:, :, 1].min(), 143.5, places=2)
+
+    def test_a_street_drawn_out_over_the_water_gets_a_quay_along_its_own_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 86, 104)  # 10 m of street over the river, no room for a crest wall outside it
+            water_quays.apply(world, {'params': {}})
+            ground, quays = read(world)
+            self.assertIsNotNone(quays)
+            # the wall stands just outside the street edge x = 86 m, from water - 1.5 m to street + 0.9 m
+            self.assertAlmostEqual(quays[:, :, 0].max(), 86, places=2)
+            self.assertAlmostEqual(quays[:, :, 0].min(), 85.4, places=2)
+            self.assertAlmostEqual(quays[:, :, 1].max(), 150.9, places=2)
+            self.assertAlmostEqual(quays[:, :, 1].min(), 143.5, places=2)
+            self.assertTrue((ground[:, :24] == 1430).all())  # no bed lowered at an edge quay
+            before = (world / '104_39.glc').read_bytes()
+            water_quays.apply(world, {'params': {}})
+            self.assertEqual((world / '104_39.glc').read_bytes(), before)
+
     def test_a_straight_wall_never_crosses_a_tile_border(self):
         cross = water_quays.Quays._crosses_tile
         self.assertFalse(cross(np.array([10.0, 0.0]), np.array([256.0, 40.0])))
