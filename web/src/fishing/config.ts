@@ -18,6 +18,13 @@ const likeWater:Record<string,string> = {
   yanhu:'mulonghu', taohuajiang_lujia:'taohuajiang', xihu:'guihu', lijiang_yushan:'lijiang_diecai',
   lijiang_zizhou:'lijiang_xiangbi', xiaodongjiang_chuanshan:'xiaodongjiang', nanxihe:'taohuajiang',
   xinghu:'mulonghu', lingui_wanping:'taohuajiang', lingui_huanhu:'guihu', lingui_shatang:'taohuajiang',
+  // 漓江上游（叠彩以北）随叠彩山段，下游（象鼻山以南）随象鼻山段
+  lijiang_chengbei:'lijiang_diecai', lijiang_binjiang:'lijiang_diecai', lijiang_wufu:'lijiang_diecai',
+  lijiang_anxin:'lijiang_xiangbi', lijiang_wayao:'lijiang_xiangbi', lijiang_jingping:'lijiang_xiangbi',
+  lijiang_heping:'lijiang_xiangbi', xiaodongjiang_huizhan:'xiaodongjiang',
+  taohuajiang_ludi:'taohuajiang', taohuajiang_maanshan:'taohuajiang', taohuajiang_ximen:'taohuajiang',
+  taohuajiang_daguanyuan:'taohuajiang', taohuajiang_guihua:'taohuajiang', lingui_pinggui:'taohuajiang',
+  lingui_shanshui:'taohuajiang', lingui_zhihe:'taohuajiang', lingui_xichengbei:'taohuajiang', lingui_qinglian:'taohuajiang',
 }
 export const waters = shoreData.map(shore => {
   const base = likeWater[shore.id] ?? shore.id, index = shoreData.findIndex(row=>row.id===base)
