@@ -125,8 +125,8 @@ test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图�
 
   assert.equal(
     GAMEPLAY_ICON_IDS.length,
-    39,
-    `预期 39 枚矢量图标（34 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+    40,
+    `预期 40 枚矢量图标（35 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
   )
 
   for (const iconId of GAMEPLAY_ICON_IDS) {
@@ -466,6 +466,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
     smoke_shop: ['spend'],
     mod_garage: ['earn', 'spend'],
     cards: ['earn', 'spend'],
+    fujia_board: ['spend'],
     fishing: ['earn', 'spend'],
     scenic_photo: ['earn'],
     helicopter: ['spend'],

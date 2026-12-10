@@ -80,6 +80,7 @@ import type {ModGarageStorefront} from '../mod-garage/storefront'
 import type {StreetShowHandle} from '../mod-garage/street-show'
 import type {StallSystem} from '../stall'
 import type {createSmokeStorefront} from '../smoke/storefront'
+import type {FujiaDoor} from '../fujia/door'
 import type {emotePlayback} from '../emote/playback'
 import type {createTicketHandover} from '../emote/ticket-handover'
 import type {emoteWheel} from '../emote/wheel'
@@ -346,6 +347,7 @@ export interface WalkCtx {
   readonly streetShow: StreetShowHandle | undefined
   /** 三多路三轮车行与摆摊（docs/stall.md）。 */
   readonly stall: StallSystem | undefined
+  readonly fujiaDoor: FujiaDoor
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean
   readonly soleOffset: number

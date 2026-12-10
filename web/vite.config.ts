@@ -226,6 +226,7 @@ export default defineConfig(({command}) => ({
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),
     citizen: join(root,'web/id/index.html'),
     rongdong: join(root,'web/rongdong.html'),
+    fujia: join(root,'web/fujia.html'),
   }}},
   define: {
     __LANDMARK_HASHES__: JSON.stringify(command === 'build' ? landmarkHashes : {}),

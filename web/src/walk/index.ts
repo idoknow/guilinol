@@ -25,6 +25,7 @@ import {createModGarageStorefront} from '../mod-garage/storefront'
 import {createStreetShow} from '../mod-garage/street-show'
 import {createStall} from '../stall'
 import {createSmokeStorefront} from '../smoke/storefront'
+import {createFujiaDoor} from '../fujia/door'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
 import {createSmokePrompt} from '../smoke/prompt'
@@ -318,7 +319,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get fishMarks(){return fishMarks};
     get steles(){return steles};
     get spotSigns(){return spotSigns};get branchStorefronts(){return branchStorefronts};
-    get smokeStorefront(){return smokeStorefront};get modGarageStorefront(){return modGarageStorefront};get streetShow(){return streetShow};get stall(){return stall};
+    get smokeStorefront(){return smokeStorefront};get fujiaDoor(){return fujiaDoor};get modGarageStorefront(){return modGarageStorefront};get streetShow(){return streetShow};get stall(){return stall};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
     get soleOffset(){return soleOffset};get footTmp(){return footTmp};
@@ -766,6 +767,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // 三多路三轮车行 + 摆摊（docs/stall.md）
   const stall=createStall(ctx)
   if(verify)Object.assign(window,{modGarageStorefront,streetShow,stall})
+  // 十字街「甲天下桌游馆」：门口 [F] 进馆玩富甲天下（docs/fujia-board.md）。
+  const fujiaDoor=createFujiaDoor(scene,sim.syncObstacleVolume,{hold:on=>holds.set('fujia',on),toast:text=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms:2600}}))})
   fishingHooks.installFishingSlot(ctx)
   fishingHooks.installAirFish(ctx)
   if(verify)Object.assign(window,{fishing:{teleportToSpot:async(id:string)=>(await loadFishing()).teleportToSpot(id)}})
