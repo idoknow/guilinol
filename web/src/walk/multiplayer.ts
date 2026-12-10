@@ -30,6 +30,7 @@ export function currentActivity(ctx: WalkCtx) {
       detail: ds.mifenCooking === '1' ? '煮粉出餐' : ds.mifenStoryActive === '1' ? '米粉剧情' : '田源米粉店',
     }
   }
+  if (ds.cardsOpen === '1') return {act: 'shop', detail: '棋牌室打牌'}
   const gState = getGameState()
   if (ctx.shopOverlay?.isOpen() || ds.shopOpen === '1') {
     const kind = gState.activeShop?.kind

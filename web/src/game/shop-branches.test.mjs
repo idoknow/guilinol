@@ -11,13 +11,15 @@ import {
 } from '../play/branch-storefronts.ts'
 import {isPointInQuietZone} from './quiet-zones.ts'
 import {BRANCH_SITES, alongOf, branchDoorPoint} from './shop-branches.ts'
-import {findNearbyShopTrigger, listShops} from './shops.ts'
+import {findNearbyShopTrigger, listShops, shopOpensInAnyMode} from './shops.ts'
+import {resolveInteraction} from '../walk/interact-arbiter.ts'
 
-test('三个品牌各 7 家分店，id 不重复，全部登记进商铺表', () => {
+test('服饰/电驴/烟铺各 7 家分店、棋牌室 8 家，id 不重复，全部登记进商铺表', () => {
   const ids = new Set(BRANCH_SITES.map(s => s.id))
-  assert.equal(ids.size, 21)
+  assert.equal(ids.size, 29)
   for (const kind of ['clothing', 'ebike', 'smoke'])
     assert.equal(BRANCH_SITES.filter(s => s.kind === kind).length, 7, kind)
+  assert.equal(BRANCH_SITES.filter(s => s.kind === 'cards').length, 8, 'cards')
   const shops = new Map(listShops().map(s => [s.shopId, s]))
   for (const s of BRANCH_SITES) {
     const shop = shops.get(s.id)
@@ -25,13 +27,48 @@ test('三个品牌各 7 家分店，id 不重复，全部登记进商铺表', ()
     assert.equal(shop.kind, s.kind)
     assert.match(shop.displayName, new RegExp(`· ${s.street}店$`))
   }
-  assert.equal(listShops().length, 24)
+  assert.equal(listShops().length, 32)
+  assert.equal(shopOpensInAnyMode({kind: 'cards'}), true)
+  assert.equal(shopOpensInAnyMode({kind: 'smoke'}), true)
+  assert.equal(shopOpensInAnyMode({kind: 'clothing'}), false)
+  assert.equal(shopOpensInAnyMode({kind: 'ebike'}), false)
 })
 
-test('临桂、城北三个品牌都有', () => {
+test('临桂、城北四个品牌都有', () => {
   for (const district of ['临桂', '城北'])
-    for (const kind of ['clothing', 'ebike', 'smoke'])
+    for (const kind of ['clothing', 'ebike', 'smoke', 'cards'])
       assert.ok(BRANCH_SITES.filter(s => s.district === district && s.kind === kind).length >= 1, `${district} ${kind}`)
+})
+
+test('棋牌室门口在游览与闯荡模式都能触发打牌提示', () => {
+  const parlor = listShops().find(s => s.kind === 'cards')
+  assert.ok(parlor)
+  for (const soloEnabled of [false, true]) {
+    const decision = resolveInteraction({
+      soloEnabled,
+      active: true,
+      modalOrOverlayBlocked: false,
+      crashed: false,
+      standingUp: false,
+      pickingUpKind: null,
+      aboardKind: null,
+      inQuietZone: false,
+      nearDownedVehicle: null,
+      nearShop: {
+        shopId: parlor.shopId,
+        brandName: parlor.brandName,
+        displayName: `打牌 · ${parlor.brandName}`,
+        distance: 0.6,
+        anyMode: shopOpensInAnyMode(parlor),
+      },
+      nearServiceBay: null,
+      nearVehicle: null,
+      nearBoat: null,
+    })
+    assert.equal(decision.action, 'open_shop')
+    assert.equal(decision.label, '打牌 · 桂柳棋牌室')
+    assert.equal(decision.shopId, parlor.shopId)
+  }
 })
 
 test('均匀分布：同类店相距 ≥ 2 km，离十字街总店 ≥ 600 m，不在学校安静区', () => {

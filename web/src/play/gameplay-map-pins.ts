@@ -291,14 +291,15 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     id: 'cards',
     family: 'city_life',
     iconId: 'cards',
-    label: '桂柳牌局',
-    shortLabel: '牌局',
+    label: '棋牌室',
+    shortLabel: '棋牌室',
     tier: 1,
-    placement: 'anywhere',
+    placement: 'fixed',
     money: ['earn', 'spend'], // 牌局输赢 cardsTransaction
+    carousel: '桂柳棋牌室',
     modulePath: 'web/src/cards',
-    actionHint: '随地开局',
-    keywords: '牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳',
+    actionHint: '打牌麻将',
+    keywords: '棋牌室 桂柳棋牌室 牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳 分店',
   }),
   cat({
     id: 'fishing',
@@ -528,7 +529,7 @@ export interface GameplayPin {
 }
 
 export interface GameplayAnywhereEntry {
-  id: 'cards' | 'drone' | 'taxi_ride'
+  id: 'drone' | 'taxi_ride'
   category: GameplayCategoryId
   family: GameplayFamilyId
   iconId: GameplayIconId
@@ -623,7 +624,9 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
           ? 'clothing_shop'
           : shop.kind === 'smoke'
             ? 'smoke_shop'
-            : null
+            : shop.kind === 'cards'
+              ? 'cards'
+              : null
     if (!category) continue
     out.push(
       pin(category, {
@@ -632,7 +635,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
         // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
         sub: shop.landmarkId.startsWith('branch:')
-          ? `${shop.landmarkId.slice(7)} · 分店`
+          ? `${shop.landmarkId.slice(7)} · ${shop.kind === 'cards' ? '棋牌室' : '分店'}`
           : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
@@ -828,9 +831,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
 export const GAMEPLAY_FIXED_PINS: readonly GameplayPin[] = buildGameplayFixedPins()
 export const GAMEPLAY_PIN_BY_ID: ReadonlyMap<string, GameplayPin> = new Map(GAMEPLAY_FIXED_PINS.map(p => [p.id, p]))
 
-export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
-  ['cards', 'drone', 'taxi_ride'] as const
-).map(id => {
+export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (['drone', 'taxi_ride'] as const).map(id => {
   const c = GAMEPLAY_CATEGORY_BY_ID[id]
   return {
     id,

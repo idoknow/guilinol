@@ -264,9 +264,11 @@ export function play(host:Host) {
   buttons.append(aboutEntry)
   // 放开锁不看 active：面板可能在步行模式外关闭（IDOK-1149）。
   bindRackGuard(on=>{const walker = host.walker(); if(on && !walker?.active) return; walker?.hold(on,'rack')})
-  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
+  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，走棋牌室门口或聊天邀请时按需加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
+  let cardsLoaded = false
   const loadCards = (then: (module: typeof import('../cards')) => void) => void import('../cards').then(module => {
+    cardsLoaded = true
     const net = host.walker()?.net
     module.configureCards({
       hold: on => { const walker = host.walker(); if (!on || walker?.active) walker?.hold(on, 'cards') },
@@ -280,10 +282,22 @@ export function play(host:Host) {
     then(module)
   }).catch(error => console.error('cards open failed', error))
   cardsEntry.onclick = () => loadCards(module => module.openCards())
-  // 聊天里点了牌局邀请卡片的「加入」。
+  // 棋牌室门口按 F 进店开局。
+  window.addEventListener('glol:cards-open', event => {
+    const detail = (event as CustomEvent<{shopId?: string; name?: string} | null>).detail
+    loadCards(module => module.openCards(undefined, detail?.name))
+  })
+  // 聊天里点了牌局邀请卡片的「加入」（无需到棋牌室门口，直接进房）。
   window.addEventListener('glol:cards-join', event => {
     const {roomId, game, stake} = (event as CustomEvent<{roomId: string; game: 'mahjong' | 'zipai' | 'doudizhu'; stake: number}>).detail
     loadCards(module => module.joinCardsRoom(roomId, game, stake))
+  })
+  // 收到其他玩家直接发来的牌局邀请时，没进过棋牌室也按需拉起邀请弹窗。
+  window.addEventListener('glol:cards-net', event => {
+    if (cardsLoaded) return
+    const detail = (event as CustomEvent<{k?: string} | null>).detail
+    if (detail?.k !== 'invite') return
+    loadCards(() => window.dispatchEvent(new CustomEvent('glol:cards-net', {detail})))
   })
   buttons.append(cardsEntry)
 

@@ -1,5 +1,5 @@
 // Walker: shop hint rings, showroom bikes, shop/garage/wardrobe overlay and its camera, free test rides (moved from walk/index.ts, IDOK-1128).
-import {getShop, listShops, nearestShopPhrase} from '../game/shops'
+import {getShop, listShops, nearestShopPhrase, shopOpensInAnyMode} from '../game/shops'
 import * as THREE from 'three'
 import {ebikeBodyStyleFor, vehicleModel} from './vehicle-model'
 import {twoWheelModelFor} from './two-wheel-models'
@@ -52,7 +52,14 @@ export function renderAssetsView(ctx: WalkCtx, renderer: THREE.WebGLRenderer): b
 export function makeShopRings(ctx: WalkCtx) {
   return listShops().map(shop => {
     const mat = new THREE.MeshBasicMaterial({
-      color: shop.kind === 'clothing' ? 0xffc53d : shop.kind === 'smoke' ? 0xe0614a : 0x20d6c1,
+      color:
+        shop.kind === 'clothing'
+          ? 0xffc53d
+          : shop.kind === 'smoke'
+            ? 0xe0614a
+            : shop.kind === 'cards'
+              ? 0x35b878
+              : 0x20d6c1,
       transparent: true,
       opacity: 0.48,
       depthWrite: false,
@@ -503,9 +510,10 @@ export function syncShopOverlay(ctx: WalkCtx) {
     window.removeEventListener('game:open-wardrobe', prevListeners.wardrobe)
     assetsListeners.delete(ctx)
   }
+  if (!ctx.shopHintGroup.parent) ctx.scene.add(ctx.shopHintGroup)
   if (services) {
     ctx.shopOverlay = ctx.mountOverlay(services.mountShopOverlay)
-    ctx.scene.add(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
+    ctx.scene.add(ctx.shopEbikeShowcaseRig.root)
     const onOpenAssets: EventListener = event => {
       const detail = (event as CustomEvent<OpenAssetsOptions | null | undefined>).detail
       openAssetsView(ctx, detail ?? undefined)
@@ -534,7 +542,7 @@ export function syncShopOverlay(ctx: WalkCtx) {
       ctx.fittingStage = undefined
     }
     delete document.body.dataset.shopFitting
-    ctx.scene.remove(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
+    ctx.scene.remove(ctx.shopEbikeShowcaseRig.root)
   }
 }
 
@@ -611,8 +619,8 @@ export function updateShopHintRings(ctx: WalkCtx, x: number, z: number, footY: n
     }
   }
   ctx.ebikeShowroomGroup.visible = anyShowroomVisible
+  const solo = getPlayMode() === 'solo'
   const onFoot =
-    getPlayMode() === 'solo' &&
     ctx.active &&
     !ctx.rides?.car &&
     !ctx.rides?.bike &&
@@ -625,6 +633,10 @@ export function updateShopHintRings(ctx: WalkCtx, x: number, z: number, footY: n
   for (const item of ctx.shopRings) {
     // 分店落位后会按实测店门改触发点（play/branch-storefronts.ts），每帧读商铺表里的最新一份。
     const shop = getShop(item.shop.shopId) ?? item.shop
+    if (!solo && !shopOpensInAnyMode(shop)) {
+      item.ring.visible = false
+      continue
+    }
     const dist = Math.hypot(shop.triggerPos[0] - x, shop.triggerPos[2] - z)
     if (dist > shop.hintRadius) {
       item.ring.visible = false

@@ -1,6 +1,6 @@
 /**
- * 全城分店（`web/src/game/shop-branches.ts`）：三个品牌在十字街以外各开 7 家，按城区摊开（中区 2、城北 6、城南 3、
- * 城东 2、城西 2、临桂 5、东拓 1；临桂和城北每个品牌至少两家，同类店相距 ≥ 2.3 km）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
+ * 全城分店与棋牌室（`web/src/game/shop-branches.ts`）：服饰、电驴行、烟铺在十字街以外各开 7 家，另设 8 家桂柳棋牌室，
+ * 按城区均匀摊开（同类店相距 ≥ 2.2 km，临桂和城北四个品牌都有）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
  * 身后 2.5–5.5 m 有连续临街楼面、朝路 6 m 内无楼、2.6 m 内无树，离路口 ≥ 30 m，避开学校安静区 40 m。
  * `n` 是朝车行道的单位法向；店门朝向、镜头、提车位都由它推出。电驴行分店的试驾点 `ride` 在同侧车道上，朝行车方向。
  * 每家分店有一间贴着临街楼面的门店（`play/branch-storefronts.ts`），店门触发圈在店门外 1 m；电驴行分店的面板里一样能改装、
@@ -264,12 +264,102 @@ export const BRANCH_SITES: readonly BranchSite[] = [
     n: [-0.0557, -0.9984],
     facade: 5.5,
   },
+  // 8 家桂柳棋牌室：按城区均匀分布（中区 1、城北 2、城南 1、城东 1、城西 1、临桂 2，两两相距 ≥ 2.24 km）。
+  {
+    id: 'shop_binjiang_cards',
+    kind: 'cards',
+    street: '滨江路',
+    district: '中区',
+    x: -202.98,
+    y: 153.4,
+    z: -291.75,
+    n: [0.9505, 0.3109],
+    facade: 2.5,
+  },
+  {
+    id: 'shop_shengli_cards',
+    kind: 'cards',
+    street: '胜利路',
+    district: '城北',
+    x: -870.51,
+    y: 156.86,
+    z: -3217.83,
+    n: [0.9894, 0.145],
+    facade: 2.6,
+  },
+  {
+    id: 'shop_balisi_cards',
+    kind: 'cards',
+    street: '八里四路',
+    district: '城北',
+    x: 284.39,
+    y: 161.48,
+    z: -7447.2,
+    n: [-0.195, 0.9808],
+    facade: 3.7,
+  },
+  {
+    id: 'shop_shanghainan_cards',
+    kind: 'cards',
+    street: '上海南路',
+    district: '城南',
+    x: -1578.49,
+    y: 153.87,
+    z: 2071.41,
+    n: [-0.9998, -0.0223],
+    facade: 5.4,
+  },
+  {
+    id: 'shop_putuo_cards',
+    kind: 'cards',
+    street: '普陀路',
+    district: '城东',
+    x: 2004.07,
+    y: 155.95,
+    z: 129.67,
+    n: [-0.9919, 0.1268],
+    facade: 2.7,
+  },
+  {
+    id: 'shop_xishan_cards',
+    kind: 'cards',
+    street: '西山路',
+    district: '城西',
+    x: -2917.95,
+    y: 157.14,
+    z: -112.52,
+    n: [-0.0754, -0.9972],
+    facade: 4.2,
+  },
+  {
+    id: 'shop_renmin_cards',
+    kind: 'cards',
+    street: '人民路',
+    district: '临桂',
+    x: -10627.36,
+    y: 161.64,
+    z: 4287.96,
+    n: [0.5743, 0.8187],
+    facade: 3.7,
+  },
+  {
+    id: 'shop_gongyuanbei_cards',
+    kind: 'cards',
+    street: '公园北路',
+    district: '临桂',
+    x: -13412.18,
+    y: 156.45,
+    z: 3623.53,
+    n: [-0.2042, 0.9789],
+    facade: 4.3,
+  },
 ]
 
 export const BRAND_OF: Record<ShopKind, {brand: string; badge: string; words: string}> = {
   clothing: {brand: '漓尚服饰', badge: '服饰', words: '服装店买衣服换装衣橱'},
   ebike: {brand: '漓行电驴行', badge: '电摩', words: '电动车行电驴行买车试驾'},
   smoke: {brand: '桂香烟酒', badge: '香烟', words: '香烟铺烟铺买烟烟酒店'},
+  cards: {brand: '桂柳棋牌室', badge: '棋牌', words: '棋牌室打牌麻将字牌斗地主桂柳牌局茶馆'},
 }
 
 /** 分店铺面前表面离楼面的距离（m），见 `play/branch-storefronts.ts`。 */

@@ -5,7 +5,7 @@
  *  - `shop_nikoniko_apparel`: 漓尚服饰 · 微笑堂店 (Weixiaotang Plaza east/NE apron, clear of canopies & camphor trees)
  *  - `shop_shizijie_ebike`: 漓行电驴行 · 十字街总店 (Shizijie NE_ANNEX Jiefang East apron, clear of camphor trees at (88,6.5)/(108,11.2))
  *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner; docs/smoking.md)
- *  - 21 city branches (7 per brand) from `shop-branches.ts`, registered after the three flagships; each gets a runtime storefront (`play/branch-storefronts.ts`).
+ *  - 21 city branches (7 per brand) + 8 桂柳棋牌室 parlors from `shop-branches.ts`, registered after the three flagships; each gets a runtime storefront (`play/branch-storefronts.ts`).
  *
  * Enforces `quietCheck: true` on both registration and runtime proximity queries.
  * Stage 2B/2C can fine-tune coordinates via `updateShopTrigger()` without touching interaction or transaction logic.
@@ -14,7 +14,7 @@
 import {isPointInQuietZone} from './quiet-zones'
 import {BRANCH_SHOPS} from './shop-branches'
 
-export type ShopKind = 'clothing' | 'ebike' | 'smoke'
+export type ShopKind = 'clothing' | 'ebike' | 'smoke' | 'cards'
 
 export interface ShopCameraRig {
   /** Showcase center point (world meters). */
@@ -252,7 +252,7 @@ export const SMOKE_SHOP_ID = 'shop_shizijie_smoke'
 
 /** Shops whose door works in every play mode (tour included), not only on the solo / multiplayer layer. */
 export function shopOpensInAnyMode(shop: Pick<ShopTriggerDef, 'kind'>): boolean {
-  return shop.kind === 'smoke'
+  return shop.kind === 'smoke' || shop.kind === 'cards'
 }
 
 /** Allows Stage 2B/2C landmarks to update exact coordinates without changing core registry keys. */
@@ -294,7 +294,7 @@ export function nearestShopOf(kind: ShopKind, at: XZ | null = locate?.() ?? null
   return best
 }
 
-const SEARCH_WORD: Record<ShopKind, string> = {clothing: '服饰', ebike: '电驴', smoke: '香烟'}
+const SEARCH_WORD: Record<ShopKind, string> = {clothing: '服饰', ebike: '电驴', smoke: '香烟', cards: '棋牌'}
 
 export function formatShopDistance(m: number): string {
   return m < 950 ? `约 ${Math.max(10, Math.round(m / 10) * 10)} m` : `约 ${(m / 1000).toFixed(1)} km`

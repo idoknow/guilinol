@@ -54,7 +54,12 @@ export function buildInteractionContext(ctx: WalkCtx) {
     ? {
         shopId: shopHit.shop.shopId,
         brandName: shopHit.shop.brandName,
-        displayName: shopHit.shop.kind === 'smoke' ? `买烟 · ${shopHit.shop.brandName}` : shopHit.shop.displayName,
+        displayName:
+          shopHit.shop.kind === 'smoke'
+            ? `买烟 · ${shopHit.shop.brandName}`
+            : shopHit.shop.kind === 'cards'
+              ? `打牌 · ${shopHit.shop.brandName}`
+              : shopHit.shop.displayName,
         distance: shopHit.distance,
         anyMode: shopOpensInAnyMode(shopHit.shop),
       }
@@ -144,6 +149,12 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       if (!shop) return
       if (shop.kind === 'smoke') {
         void ctx.openSmokeShop()
+        return
+      }
+      if (shop.kind === 'cards') {
+        window.dispatchEvent(
+          new CustomEvent('glol:cards-open', {detail: {shopId: shop.shopId, name: shop.displayName}}),
+        )
         return
       }
       ctx.shopOverlay?.openShop(shop.shopId)
