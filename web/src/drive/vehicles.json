@@ -40,11 +40,11 @@
     "step": 0.42,
     "maxSlope": 0.7853981633974483,
     "crash": {
-      "mandatoryFallLeanRad": 0.54,
+      "mandatoryFallLeanRad": 0.7,
       "wetGripPenaltyRad": 0.08,
       "offRoadGripPenaltyRad": 0.07,
       "brakeInLeanPenaltyRad": 0.06,
-      "minEffectiveFallRad": 0.47,
+      "minEffectiveFallRad": 0.58,
       "wheelieTargetRad": 0.56,
       "wheelieRaiseRate": 4.8,
       "wheelieFallRate": 9.5,
