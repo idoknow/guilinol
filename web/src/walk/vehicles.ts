@@ -6,7 +6,7 @@ import {isExcludedParkedBike, type ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
-import {probeParkedPickupCarGround, resetReparkedCarGroundState} from './parked-car-ground'
+import {probeParkedPickupCarGround, resetReparkedCarGroundState, safeBaySpawn} from './parked-car-ground'
 import {drapeGroundRing, groundRingTopology} from './ground-ring'
 import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
@@ -1597,15 +1597,15 @@ export async function vehicles(
     const ownedBike = getState().garage.vehicles[vehicleId]
     if (!shop?.deliveryBay || !ownedBike) return false
     const bay = (restore && parkingOf(ownedBike)) || shop.deliveryBay
-    const y = env?.supportYAt?.(bay.x, bay.z, bay.y) ?? bay.y
+    const spot = safeBaySpawn(env?.sim, env?.supportYAt, bay)
     despawnPersonalMesh(ownedBike.id)
     const mesh = buildPersonalOrTestMesh(
       'personal',
       ownedBike.id,
       ownedBike.modelId,
-      bay.x,
-      y,
-      bay.z,
+      spot.x,
+      spot.y,
+      spot.z,
       bay.yaw,
       ownedBike.batteryPct,
       ownedBike.durabilityPct,
@@ -1613,7 +1613,7 @@ export async function vehicles(
       ownedBike.visual,
     )
     personalMeshes.set(ownedBike.id,mesh)
-    if (!restore) soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...bay,y}},true)
+    if (!restore) soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...spot,yaw:bay.yaw}},true)
     attachMeshToCell(mesh)
     setActiveWorldInstanceId(ownedBike.id)
     return true
