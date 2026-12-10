@@ -7,6 +7,7 @@ import {knockdown} from './knockdown'
 import {resolveTwoWheelTransition} from './ebike-state-coupling'
 import {createCarRollaway} from './car-gearbox'
 import type {WalkCtx} from './walker-ctx'
+import {CAR_DISMOUNT_LOCK, TWO_WHEEL_DISMOUNT_LOCK} from './mount-seq'
 
 export function loadRides(ctx: WalkCtx) {
   if (ctx.loading || ctx.rides || !ctx.active || !ctx.manifest.vehicles) return
@@ -28,13 +29,16 @@ export function loadRides(ctx: WalkCtx) {
               return false
             }
             const prevCarPos = new THREE.Vector3(x, carY, z)
+            // 车门挂在停下来的那辆静态车上（releaseDynamicCar 之后 mountedStaticCar 会清空）。
+            const parkedCar = ctx.mountedStaticCar ?? ctx.rides?.car ?? null
             if (!ctx.place(x, z, 'dismount', true, found)) return false
             const exitPlan = ctx.carGearbox.planDismount(ctx.rides?.pitch ?? 0)
             if (exitPlan === 'safe' || exitPlan === 'auto_off') {
               ctx.releaseDynamicCar()
             }
             ctx.facing = bikeHeading + avatar.yaw
-            ctx.driverPose.startDismount(prevCarPos, bikeHeading, ctx.active)
+            ctx.driverPose.startDismount(prevCarPos, bikeHeading, ctx.active, found, parkedCar)
+            ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
             ctx.input.clearRun()
             return true
           }
@@ -61,6 +65,8 @@ export function loadRides(ctx: WalkCtx) {
           ctx.input.syncRideHud(null, null)
           ctx.facing = bikeHeading + avatar.yaw
           ctx.ridePose.startDismount(prevFoot, prevYaw)
+          ctx.twoWheelDismount.start(prevFoot, prevYaw, bikeHeading)
+          ctx.dismountLock.start(TWO_WHEEL_DISMOUNT_LOCK)
           ctx.input.clearRun()
           return true
         },
