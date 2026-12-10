@@ -433,6 +433,7 @@ class Grade:
         self.g0 = np.where(self.dry & (seam > DRY) & ~self.frozen, seam, self.g0)
         self.original = self.raw
         self.g = self.g0.copy()
+        self.write_domain = None  # tile keys write() may change (a step's scoped run); None: every loaded tile
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
         # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
         # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
@@ -825,6 +826,8 @@ class Grade:
         graded = {}
         self.refined = set()
         for key, tile in self.tiles.items():
+            if self.write_domain is not None and key not in self.write_domain:
+                continue  # read-only context
             window = self.window(tile)
             new = self.g[window]
             old = self.original[key]
@@ -928,6 +931,11 @@ class Grade:
         sub = np.s_[::step, ::step]
         old, new = self.g_before[sub], self.g[sub]
         changed = (old != new) & self.dry[sub]
+        if self.write_domain is not None:
+            written = np.zeros_like(self.dry)
+            for key in self.write_domain:
+                written[self.window(self.tiles[key])] = True
+            changed &= written[sub]
         if not changed.any():
             return
         for key in ('heights', 'underlay'):

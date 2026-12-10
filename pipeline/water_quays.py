@@ -101,6 +101,7 @@ class Quays(Banks):
             chosen = [key for key, tile in self.tiles.items() if tile.entry['file'][:-4] in only]
             self.domain = {(x + dx * SIZE, z + dz * SIZE) for x, z in chosen for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
             self.domain &= set(self.tiles)
+            self.write_domain = self.domain  # the context ring is never written, not even its shared seam samples
         self.ceiling = {}  # global sample -> highest wall top under a bridge deck (m)
         self.near_deck = set()  # global samples within deckReach of a bridge deck: the bed there stays
 

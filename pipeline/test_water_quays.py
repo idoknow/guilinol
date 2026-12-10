@@ -49,10 +49,11 @@ def pack(path, street_x0, street_x1, deck=None, hole=None, station=None):
     (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
 
 
-def row_of_three(path):
+def row_of_three(path, seam_gap=False):
     """Tiles A (x 0..256 m), B (256..512) and C (512..768): dry ground at 150 m; a river in B from x = 276 to 508 m
     (water 145 m, bed 143 m); a north-south street in C from x = 514 to 522 m on a 150 m road control. B's east bank
-    gets a quay only because of C's street."""
+    gets a quay only because of C's street. seam_gap: C's west edge drawn 1 m lower than B's east edge (a dry seam
+    the two tiles disagree on)."""
     chunks = []
     for i, name in enumerate(('104_39', '105_39', '106_39')):
         ground = np.full((CELLS, CELLS), 1500, '<i2')
@@ -63,6 +64,8 @@ def row_of_three(path):
             water[:, 5:63] = 1450
         if i == 2:
             road = [[0, [[200, 0], [1000, 0], [1000, 25600], [200, 25600]]]]
+            if seam_gap:
+                ground[:, 0] = 1490
             streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
         body = json.dumps([[], streets], separators=(',', ':')).encode()
         blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + ground.tobytes() + water.tobytes()
@@ -233,6 +236,20 @@ class QuayTest(unittest.TestCase):
             water_quays.apply(world, {'params': {}}, {'104_39'})
             for name, data in whole.items():
                 self.assertEqual((world / f'{name}.glc').read_bytes(), data, name)
+
+    def test_a_scoped_run_never_writes_its_context_ring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            row_of_three(world, seam_gap=True)
+            before = (world / '106_39.glc').read_bytes()
+            overview = (world / 'heights.bin').read_bytes()
+            water_quays.apply(world, {'params': {}}, {'104_39'})
+            # C is context only: its seam with B would be raised to B's 150 m in a full run, never in this one
+            self.assertEqual((world / '106_39.glc').read_bytes(), before)
+            self.assertEqual(np.frombuffer((world / 'heights.bin').read_bytes(), '<i2').reshape(3, 7)[:, 4:].tolist(),
+                             np.frombuffer(overview, '<i2').reshape(3, 7)[:, 4:].tolist())
+            _, _, _, collision = tile_json.read(world / '105_39.glc')
+            self.assertTrue(len(collision) > 11 and collision[11])  # B, in the written domain, still gets its quay
 
     def test_a_straight_wall_never_crosses_a_tile_border(self):
         cross = water_quays.Quays._crosses_tile
