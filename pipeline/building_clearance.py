@@ -55,31 +55,34 @@ PROP_Y = bs.PROP_Y
 
 
 def street_paths(streets):
-    """{kind: [polygon per path]} of the carriageway (0) and sidewalk (1) paths, in tile metres. Kept per path: a
-    sunken path and a level one of the same kind are judged on their own heights (cut_for_kind)."""
+    """{kind: [(polygon, sunken) per path]} of the carriageway (0) and sidewalk (1) paths, in tile metres. Kept per
+    path: a sunken path and a level one of the same kind are judged on their own heights (cut_for_kind). `sunken` is
+    the grader's rule (road_terrain_grade Tile._street_mask): section 0 paths from index streets[11][0] on."""
+    lower = streets[11] if len(streets) > 11 and streets[11] else None
     out = defaultdict(list)
     for section in ab.PATH_SECTIONS:
-        for path in (streets[section] if section < len(streets) and streets[section] else []):
+        for number, path in enumerate(streets[section] if section < len(streets) and streets[section] else []):
             if not path or path[0] not in (0, 1) or len(path) < 2 or len(path[1]) < 3:
                 continue
             rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
             poly = make_valid(Polygon(rings[0], rings[1:]))
             if not poly.is_empty:
-                out[path[0]].append(poly)
+                out[path[0]].append((poly, bool(section == 0 and lower and number >= lower[0])))
     return dict(out)
 
 
 def cut_for_kind(poly, paths, minimum, grow, reach, base, level_of):
     """What of one street kind to cut out of a building footprint: None when the kind covers less than `minimum` m2 of
     it; otherwise the paths (buffered by `grow`) whose own street top under the building lies within `reach` m of
-    the base (level_of(overlap) -> m or None), and how many overlapping paths were left as viaducts or sunken roads."""
-    pieces = [(path, poly.intersection(path)) for path in paths]
-    pieces = [(path, overlap) for path, overlap in pieces if overlap.area > 0]
-    if not pieces or unary_union([overlap for _, overlap in pieces]).area < minimum:
+    the base (level_of(overlap, sunken) -> m or None), and how many overlapping paths were left as viaducts or sunken
+    roads. `paths` is [(polygon, sunken)] (street_paths)."""
+    pieces = [(path, sunken, poly.intersection(path)) for path, sunken in paths]
+    pieces = [piece for piece in pieces if piece[2].area > 0]
+    if not pieces or unary_union([overlap for *_, overlap in pieces]).area < minimum:
         return None, 0
     keep = []
-    for path, overlap in pieces:
-        level = level_of(overlap)
+    for path, sunken, overlap in pieces:
+        level = level_of(overlap, sunken)
         if level is None or abs(level - base) <= reach:
             keep.append(path.buffer(grow) if grow else path)
     return keep, len(pieces) - len(keep)
@@ -107,30 +110,33 @@ def largest_piece(geometry):
     return max(pieces, key=lambda g: g.area) if pieces else None
 
 
-def street_level_near(tile, mask_poly, base):
-    """Median street top (m) under a polygon, or None: rtg street level on the pixel centres it covers."""
-    minx, minz, maxx, maxz = mask_poly.bounds
-    xs = np.arange(np.floor(minx) + .5, maxx, 1.0)
-    zs = np.arange(np.floor(minz) + .5, maxz, 1.0)
-    if not len(xs) or not len(zs):
+def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
+    """Median street top (m) under a polygon, or None: rtg street level on the pixel centres it covers (a polygon too
+    thin to hold one is sampled at a point inside it). sunken=True/False: the path the polygon lies on is / is not
+    a sunken one, drawn at its lowered height plus the `kind` offset; None: read that from the tile's lowered mask."""
+    if mask_poly.is_empty or not tile.ctrl:
         return None
-    gx, gz = np.meshgrid(xs, zs)
+    minx, minz, maxx, maxz = mask_poly.bounds
+    gx, gz = np.meshgrid(np.arange(np.floor(minx) + .5, maxx, 1.0), np.arange(np.floor(minz) + .5, maxz, 1.0))
     gx, gz = gx.ravel(), gz.ravel()
     inside = np.fromiter((mask_poly.covers(Point(x, z)) for x, z in zip(gx, gz)), bool, len(gx))
-    if not inside.any() or not tile.ctrl:
-        return None
-    px, pz = gx[inside], gz[inside]
+    if inside.any():
+        px, pz = gx[inside], gz[inside]
+    else:
+        point = mask_poly.representative_point()
+        px, pz = np.array([point.x]), np.array([point.y])
     level, _ = tile.street_level(px, pz)
-    if tile.lowered is not None:
-        # a sunken path is drawn at its lowered height (street-worker.ts lowerHeight), not at the control level
-        for n in range(len(px)):
-            col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)
-            kind = tile.lowered[row, col]
-            if kind >= 0:
-                ground = tile.drawn[min(round(pz[n] / rtg.GRID), rtg.CELLS - 1),
-                                    min(round(px[n] / rtg.GRID), rtg.CELLS - 1)] / 10
-                level[n] = rtg.lower_height(px[n], pz[n], max(level[n], ground), ground, tile.lower) \
-                    + rtg.KIND_OFFSET[kind]
+    if sunken is False or (sunken is None and tile.lowered is None) or tile.lower is None:
+        return float(np.median(level))
+    # a sunken path is drawn at its lowered height (street-worker.ts lowerHeight), not at the control level
+    for n in range(len(px)):
+        col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)
+        drawn_kind = kind if sunken else tile.lowered[row, col]
+        if drawn_kind >= 0:
+            ground = tile.drawn[min(round(pz[n] / rtg.GRID), rtg.CELLS - 1),
+                                min(round(px[n] / rtg.GRID), rtg.CELLS - 1)] / 10
+            level[n] = rtg.lower_height(px[n], pz[n], max(level[n], ground), ground, tile.lower) \
+                + rtg.KIND_OFFSET[drawn_kind]
     return float(np.median(level))
 
 
@@ -208,7 +214,8 @@ def plan_tile(world, entry, hidden, p):
             if kind not in streets:
                 continue
             keep, skipped = cut_for_kind(poly, streets[kind], minimum, grow, p['levelReach'], base / 10,
-                                         lambda overlap: street_level_near(grade, overlap, base / 10))
+                                         lambda overlap, sunken: street_level_near(grade, overlap, base / 10,
+                                                                                   sunken, kind))
             report['skippedLevel'] += skipped
             cut.extend(keep or [])
         if not cut:

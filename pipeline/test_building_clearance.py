@@ -86,17 +86,33 @@ class ClearanceTest(unittest.TestCase):
         # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
         self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.0, places=3)
+        # the path's own flag wins over the shared mask: a level road crossing the sunken one stays at 150 m
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0, False), 150.0, places=3)
+        # a strip 0.2 m wide holds no 1 m pixel centre: measured at a point inside it, not left unmeasured
+        thin = clearance.street_level_near(tile, box(140, 121.1, 200, 121.3), 150.0, True, 0)
+        self.assertIsNotNone(thin)
+        self.assertLess(thin, 149.5)
+
+    def test_street_paths_carry_the_sunken_flag_of_the_grader(self):
+        ring = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]
+        streets = [[[0, ring], [1, ring], [0, ring]]] + [[]] * 10 + [[]]
+        streets[11] = [2, [], []]
+        paths = clearance.street_paths(streets)
+        self.assertEqual([sunken for _, sunken in paths[0]], [False, True])
+        self.assertEqual([sunken for _, sunken in paths[1]], [False])
+        self.assertEqual([sunken for _, sunken in clearance.street_paths(streets[:11])[0]], [False, False])
 
     def test_a_sunken_road_is_not_cut_with_a_level_road_of_the_same_kind(self):
         # a building at 150 m over a level carriageway (8 m2) and a sunken one 5 m down (2 m2): one median over both
         # passed the level check and cut both; each path is now judged on its own height
         building = box(0, 0, 10, 10)
         level, sunken = box(-5, 0, 0.8, 10), box(9.8, 0, 15, 10)
-        level_of = lambda overlap: 150.0 if overlap.bounds[0] < 5 else 145.0  # west piece level, east piece sunken
-        keep, skipped = clearance.cut_for_kind(building, [level, sunken], 2.0, 0.0, 3.0, 150.0, level_of)
+        level_of = lambda overlap, low: 145.0 if low else 150.0
+        keep, skipped = clearance.cut_for_kind(building, [(level, False), (sunken, True)], 2.0, 0.0, 3.0, 150.0,
+                                               level_of)
         self.assertEqual(skipped, 1)
         self.assertEqual([path.bounds for path in keep], [level.bounds])
-        self.assertEqual(clearance.cut_for_kind(building, [box(9.9, 0, 15, 10)], 2.0, 0.0, 3.0, 150.0, level_of),
+        self.assertEqual(clearance.cut_for_kind(building, [(box(9.9, 0, 15, 10), True)], 2.0, 0.0, 3.0, 150.0, level_of),
                          (None, 0))  # 1 m2: under the threshold
 
     def test_manifest_fields_are_top_level_only(self):
