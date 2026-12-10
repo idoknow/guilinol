@@ -10,6 +10,7 @@ import {
   type RoadDividerKind,
 } from './road-divider-profiles.ts'
 import {isShizijieDecorSuppressed, SHIZIJIE_CURB_BARRIER_POLYLINES, SHIZIJIE_ORIGIN, touchesShizijieTile} from './shizijie-zone.ts'
+import {hitsFixedShelterBay} from './traffic/bus-stop-osmanthus.ts'
 
 export const ROAD_BARRIER_STRIDE = 7
 
@@ -172,6 +173,10 @@ export function buildRoadBarriers(
     const tx = Math.cos(a), tz = -Math.sin(a)
     const nx = Math.sin(a), nz = Math.cos(a)
     const halfL = length * .5
+    // IDOK-1212: drop verge collision fragments that overlap a fixed compact shelter bay (the visual
+    // chain is already cut there), so pedestrians can walk into the shelter without an invisible wall.
+    if (origin && (kind === 5 || kind === 6 || kind === DECOR_KIND_VERGE_METAL_RAIL || kind === DECOR_KIND_VERGE_TREE_PLANTER || kind === DECOR_KIND_VERGE_SOFT_DELINEATOR) &&
+        hitsFixedShelterBay(origin[0] + cx, origin[1] + cz, halfL, tx, tz, spec.hz)) continue
     const sampleY = (x: number, z: number) => jiefangBridgeheadBaseLevel(x, z, baseLevel, origin)
     const yMid = sampleY(cx, cz)
     const yA = sampleY(cx - tx * halfL, cz - tz * halfL)
