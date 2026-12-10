@@ -13,7 +13,7 @@
  */
 import {timingSafeEqual} from 'node:crypto'
 
-const ACTIONS = new Set(['apply', 'pending', 'decide', 'request'])
+const ACTIONS = new Set(['apply', 'pending', 'decide', 'request', 'trace'])
 const MAX_BODY = 64 * 1024
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
