@@ -308,7 +308,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 
 # 公交站牌与候车亭（IDOK-399 阶段 5b）
 
-代码在 `web/src/traffic/bus-stop-layout.ts`（纯函数：解析、空间索引、选站、几何尺寸、碰撞体、站名排版、图集 LRU）和 `web/src/traffic/bus-stops.ts`（运行时：落地、合并网格、站名画布、探针），由 `traffic/index.ts` 接入。旧的 worker 方块站牌（`street-worker.ts` 里 `stops` 那一行）已删，`stops` 解构保留。
+代码在 `web/src/traffic/bus-stop-layout.ts`（纯函数：解析、空间索引、选站、几何尺寸、碰撞体、站名排版、图集 LRU）和 `web/src/traffic/bus-stops.ts`（运行时：落地、合并网格、站名画布、探针），由 `traffic/index.ts` 接入。旧的 worker 方块站牌（`street-worker.ts` 里 `stops` 那一行）已删，`stops` 解构保留。桂花装饰的纯数据/算法层在 `web/src/traffic/bus-stop-osmanthus.ts`（见下「桂花装饰」）。
 
 ## 数据
 
@@ -356,6 +356,19 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 - 站名画布 1024² 整张上传，已节流到每 0.5 秒一次，手机上首次进入密集站区可能有一次小卡顿。
 - 数据跟世界指纹走：世界重烘后不重跑 `pipeline/bus_stops.py`，站点可能偏离人行道、候车亭可能撞上新种的行道树。
 - 候车亭 58 个（5b 时 26 个）：电动车改由运行时让开后，剩下挡亭的是行道树、花坛、指路牌和护栏。
+
+## 桂花装饰（IDOK-1212，纯数据/算法层）
+
+代码入口 `web/src/traffic/bus-stop-osmanthus.ts`：不依赖 three.js / DOM，Node 里 `--import tsx` 可直接 import，单测直接打这个文件。渲染网格由美术侧另行接入（`bus-stops.ts` 消费本模块的判定与尺寸），本层只产出数据与几何。
+
+- **固定站**：`FIXED_OSMANTHUS_STOPS` 12 行、5 个站（桂林北站、乐群路口、艺术馆、解放西路、桂林站），坐标/朝向从 `bus-stops.json` 烘焙。`matchFixedOsmanthusSpec` 按「站名主名相等 + 距离 ≤ `FIXED_MATCH_RADIUS`（3.0 m）」取最近一行，合成测试行因站名不同永不命中。桂林北站两亭保留标准 4.2 × 1.5；其余候车亭行紧凑（front −0.15、depth 1.10）以塞进窄路缘带；桂林站 idx 144/145 在 `guilin_station.glb` 雨棚下保持 `pole`。`isShizijieWestSplitNote` 标注十字街(解放西路) idx 228/277 在十字街禁排多边形**外**、保留自有站牌。
+- **档位**：`classifyOsmanthusTier` → fixed(1.0) > high(0.48) > medium(0.22) > low(0.08)（`TIER_WEIGHTS`）。先关键词（`HIGH_KEYWORDS` / `MEDIUM_KEYWORDS`），再空间锚点（`HIGH_ANCHORS`）与干道走廊带（`MEDIUM_CORRIDORS`，`distToPolyline`）。
+- **确定性掷骰**：`hashStopRoll(seed, groupKey) = streamState(seed, key) / 2³²`（FNV-1a + splitmix32，复用 `sim/random.ts`），无状态、不消耗 `simRandom.draws()`，回放计数不受影响。同名站（对向站台）共享 `station:<主名>` 一次掷骰，无名站用 `stop:<key>`。
+- **会话配置**：`resolveOsmanthusConfig` 种子优先级 `?osmanthusSeed=` > `?replay=`（录制的 sim 种子）> `?perfSeed=` > `?verify`（`OSMANTHUS_VERIFY_SEED` 20261207）> 正常游玩（本地日期 YYYYMMDD 混 `osmanthusSessionNonce()` 的会话 nonce，nonce 走 sessionStorage + crypto，浏览器外回落时钟）。`?osmanthus=all|1|force|true` 全开、`off|0|false` 全关。`evaluateOsmanthusStop` 给出 `{active, tier, weight, kind, standeeAllowed}`。
+- **紧凑候车亭几何**：`bus-stop-layout.ts` 的 `BusStop` 新增可选字段 `shelterLength?/shelterDepth?/shelterFront?/shelterOffset?/shelterCompact?/osmanthusFixed?`，缺省回落到原常量（100% 向后兼容）；`shelterDimsOf(stop)` 是纯尺寸helper，`shelterFeet`/`shelterOutline`/`stopSolids` 与 `bus-shelter-clearance.ts` 的 `shelterZone` 都改读它，按 depth 缩放凳深/端板深。
+- **净空切槽**：`FIXED_SHELTER_CUTOUTS`（8 个紧凑亭，中心=杆 + side×offset·t + (front−depth/2)·n，halfAlong=length/2+`CUTOUT_ALONG_MARGIN` 0.8、halfOut=`CUTOUT_HALF_OUT` 1.2）。`road-divider-profiles.ts` 的 `emitRoadDividers` 用 `clipSegmentAroundFixedShelterBays` 在追链前把路缘分段切开（< 0.25 m 碎段丢弃），链在亭湾处断开，所有子发射器自然让开；`collectShelterBayCutoutsOnChain` 给链上合并里程区间。`road-barriers.ts` 的 `buildRoadBarriers` 用 `hitsFixedShelterBay`（亭轴上的保守 OBB 重叠）丢弃压在紧凑亭湾上的路缘碰撞碎块（kind 5/6/13/14/15），行人能走进亭下而不撞空气墙。
+
+验证：`npm run test:bus-stop-osmanthus`（`scripts/test-bus-stop-osmanthus.mjs`，已登记进 `scripts/unit.mjs` 随 `npm run test:unit` 跑）覆盖固定站命中/尺寸、多 seed 档位统计、确定性与 URL 覆盖、紧凑碰撞体与让车净空、切槽与护栏避让五块。
 
 # 车流仿真热点与秩序（IDOK-399 阶段 6）
 
