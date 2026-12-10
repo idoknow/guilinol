@@ -23,7 +23,14 @@ try {
   const shot = name=>page.screenshot({path:`${out}/${name}.png`,timeout:240000})
   const probe = ()=>page.evaluate(()=>window.viewer.taxi.probe)
   // 软件渲染只有 1–2 FPS：自己按 0.05 s 推进，画面仍由正常循环画
-  const run = (phase,seconds = 30)=>page.evaluate(([phase,seconds])=>{const t = window.viewer.taxi; let n = 0; while(t.phase!==phase&&n<seconds*20){t.tick(.05); n++} return [t.phase,n/20]},[phase,seconds])
+  // IDOK-1165：车由街面车辆核心驾驶时（probe.core）只有游戏循环推进它，手动 tick 不动车：改为等真实帧
+  const run = async(phase,seconds = 30)=>{
+    if(await page.evaluate(()=>window.viewer.taxi.probe.core)){
+      await wait(phase=>window.viewer.taxi.phase===phase,phase,Math.max(240000,seconds*20000)).catch(()=>{})
+      return page.evaluate(()=>[window.viewer.taxi.phase,0])
+    }
+    return page.evaluate(([phase,seconds])=>{const t = window.viewer.taxi; let n = 0; while(t.phase!==phase&&n<seconds*20){t.tick(.05); n++} return [t.phase,n/20]},[phase,seconds])
+  }
   const advance = seconds=>page.evaluate(seconds=>{for(let n = 0;n<seconds*20;n++) window.viewer.taxi.tick(.05)},seconds)
   // 上下车逐帧记录（IDOK-944）：人可见时每 0.05 s 水平最多挪 0.3 米、上下最多 0.2 米（不闪现），门要开到底再关上
   const trace = until=>page.evaluate(until=>{

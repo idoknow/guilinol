@@ -3,6 +3,7 @@
 // biome-ignore-all lint/suspicious/noAssignInExpressions: moved verbatim from walk/index.ts (IDOK-1128)
 // Walker control step: one frame of input, movement, vehicles and physics phases as a generator (moved from walk/index.ts, IDOK-1128).
 import * as tickPresent from './tick-present'
+import {isAssetsViewOpen, updateAssetsView} from './shop-hooks'
 import * as tickFoot from './tick-foot'
 import * as tickRide from './tick-ride'
 import type {CameraPass} from './walker-types'
@@ -21,6 +22,7 @@ import {avatar} from '../look/avatar'
 import {config as combatConfig} from '../combat/net'
 import {fixedStep} from '../game-loop'
 import {openWellAt, tunnelFloor, underpassFloor} from '../tunnels'
+import {BURIED_PAVED_DROP} from './buried-paved'
 import {confineLaunch} from './vehicle-launch'
 import {isUnsafeStairwellSpot} from '../safe-spot'
 import * as THREE from 'three'
@@ -95,17 +97,20 @@ export function* tickWalk(
   ctx.interactArbiter.sync(ctx.actionButton)
   ctx.syncGameTravelState()
   ctx.updateShopHintRings(start.x, start.z, footYNow)
+  const fishShore = nearestFishingShore(start.x, start.z)
   showFishingSlot(
     ctx.fishingOn &&
       !ctx.rides?.bike &&
       !ctx.rides?.boat &&
       !ctx.rides?.car &&
       !deepSwimHead &&
-      (hotbarSlot() === 'fishing' || nearestFishingShore(start.x, start.z).distance <= ctx.FISH_NEAR),
+      (hotbarSlot() === 'fishing' || fishShore.distance <= ctx.FISH_NEAR),
+    fishShore.inZone,
   )
   ctx.fishMarks?.tick(start.x, start.z, dt, hotbarSlot() === 'fishing', start.y)
   ctx.steles?.tick(start.x, start.z)
   ctx.spotSigns.tick(start.x, start.z)
+  ctx.branchStorefronts?.tick(start.x, start.z)
   ctx.smokeStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
@@ -118,6 +123,16 @@ export function* tickWalk(
     ctx.cancelSmoke()
     ctx.smoking?.tick(dt, ctx.cigarette.view(), false)
     selectSlot('hand')
+  }
+  if (isAssetsViewOpen(ctx)) {
+    const safeDt = Math.min(0.12, Math.max(0, dt))
+    ctx.emitStamina(ctx.stamina.step(safeDt, {onFoot: false, wantsRun: false, moving: false, walking: false}))
+    ctx.combat.hide()
+    ctx.net?.tick(dt)
+    ctx.smoking?.setFirstPerson(false)
+    ctx.smokeMeter?.hide()
+    updateAssetsView(ctx, safeDt)
+    return
   }
   if (ctx.shopOverlay?.isOpen()) {
     const safeDt = Math.min(0.12, Math.max(0, dt))
@@ -807,26 +822,36 @@ export function* tickWalk(
       if (ctx.place(ctx.safe.x, ctx.safe.z, 'rescue')) ctx.resets++
       break
     }
-    // IDOK-865: 浅层埋地（精细地形替换 overview 高度场、联机校正或 resume 落点偏低）够不着上面 3 m 的兜底，
-    // 行走物理也不会把人托出来。脚底低于地表 0.5 m、脚下没有任何可走表面、且不在隧道 / 地道 / 楼体里时，
-    // 直接原地托回地表；托不上去再退回安全点。
-    if (
-      ground &&
-      !inBore &&
-      nextFoot < ground.y - 0.5 &&
-      !ctx.sim.groundSurface(next.x, next.z, nextFoot) &&
-      !ctx.sim.insideHouse(next.x, next.z, nextFoot + 0.4) &&
-      !ctx.sim.insideLandmarkShell(next.x, nextFoot, next.z)
-    ) {
-      if (ctx.place(next.x, next.z, 'buried-recovery', true)) {
-        ctx.resets++
-        const lifted = ctx.sim.body.translation()
-        ctx.poseInterp.snap(lifted.x, lifted.y, lifted.z)
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: '检测到陷入地面，已把你托回地面', ms: 2400}}),
-        )
-      } else if (ctx.place(ctx.safe.x, ctx.safe.z, 'rescue')) ctx.resets++
-      break
+    // IDOK-865: 浅层埋地（精细地形替换 overview 高度场、联机校正或 resume 落点偏低、落点选到被草坡埋没的废铺装）
+    // 够不着上面 3 m 的兜底，行走物理也不会把人托出来。脚底低于地表 0.5 m、脚下没有可走表面或只有埋在
+    // 地表 0.15 m 以下的废铺装、且不在隧道 / 地道 / 楼体里时，直接原地托回地表；托不上去再退回安全点。
+    if (ground && !inBore && nextFoot < ground.y - 0.5) {
+      // 进入埋地分支才打脚下射线：正常行走 0 额外射线；只认 sidewalk/road 为埋地铺装，
+      // 合法 landmark/deck 下沉地板不被误托。
+      const under = ctx.sim.groundSurface(next.x, next.z, nextFoot)
+      if (
+        (!under || ((under.kind === 'sidewalk' || under.kind === 'road') && under.y < ground.y - BURIED_PAVED_DROP)) &&
+        !ctx.sim.insideHouse(next.x, next.z, nextFoot + 0.4) &&
+        !ctx.sim.insideLandmarkShell(next.x, nextFoot, next.z)
+      ) {
+        if (aboardGround) {
+          ctx.rides?.stop()
+          bikeSpeed = 0
+        }
+        if (ctx.place(next.x, next.z, 'buried-recovery', true)) {
+          ctx.resets++
+          const lifted = ctx.sim.body.translation()
+          ctx.poseInterp.snap(lifted.x, lifted.y, lifted.z)
+          window.dispatchEvent(
+            new CustomEvent('walk:toast', {detail: {text: '检测到陷入地面，已把你托回地面', ms: 2400}}),
+          )
+        } else if (ctx.place(ctx.safe.x, ctx.safe.z, 'rescue')) {
+          ctx.resets++
+          const lifted = ctx.sim.body.translation()
+          ctx.poseInterp.snap(lifted.x, lifted.y, lifted.z)
+        }
+        break
+      }
     }
     bikeSpeed = tickFoot.enterSwimFromFoot(
       ctx,

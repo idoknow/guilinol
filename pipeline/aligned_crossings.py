@@ -130,6 +130,8 @@ def apply(world, fix):
     for place in fix['places']:
         for name in place['tiles']:
             path = world/f'{name}.glc'
+            if not tile_json.in_pack(path):
+                continue
             data, start, size, collision = tile_json.read(path)
             streets = collision[1]
             decor = streets[9] if len(streets) > 9 else None

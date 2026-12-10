@@ -218,7 +218,8 @@ try {
   const d2WetNormal = measureCornerWindow(eb, {gear: 2, accelTicks: 50, holdTicks: 50, steerAmt: 0.75, wet: true, tuck: false})
   const d3WetNormal = measureCornerWindow(eb, {gear: 3, accelTicks: 70, holdTicks: 50, steerAmt: 1, wet: true, tuck: false})
   const d3OffRoadNormal = measureCornerWindow(eb, {gear: 3, accelTicks: 70, holdTicks: 50, steerAmt: 1, offRoad: true, tuck: false})
-  const d2WetTuck = measureCornerWindow(eb, {gear: 3, accelTicks: 60, holdTicks: 50, steerAmt: 1, wet: true, tuck: true})
+  const d3WetTuck = measureCornerWindow(eb, {gear: 3, accelTicks: 60, holdTicks: 50, steerAmt: 1, wet: true, tuck: true})
+  const d2WetTuck = measureCornerWindow(eb, {gear: 4, accelTicks: 80, holdTicks: 50, steerAmt: 1, wet: true, tuck: true})
   // Regression: S-gear full-lock non-tuck turn + light brake tap (0.15s) must never instant-lowside
   eb.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: true, drainEnabled: false, parkStart: false})
   ensureDrivable(eb)
@@ -266,17 +267,17 @@ try {
     `sBrakeTap=${sBrakeTapCrashed}(lean=${sBrakeTapLean}<${sBrakeTapLimit}), d3Wet=${d3WetNormal.crashed}, d3Off=${d3OffRoadNormal.crashed}`,
   )
   checkV2(
-    'wet moderate carve without crossing fatal angle stays upright; wet high-speed deep tuck triggers lowside',
-    !d2WetNormal.crashed && d2WetNormal.survivedSec >= 2.0 && d2WetTuck.crashed && d2WetTuck.crashReason === 'lowside' && d2WetTuck.gripLimitRad < highSTuck.gripLimitRad && d2WetTuck.gripLimitRad >= 0.30,
-    `wetNormal=${JSON.stringify(d2WetNormal)} wetTuck=${JSON.stringify(d2WetTuck)}`,
+    'wet moderate carve & wet D3 tuck stay upright; wet S-gear full-lock deep tuck triggers lowside',
+    !d2WetNormal.crashed && d2WetNormal.survivedSec >= 2.0 && !d3WetTuck.crashed && d2WetTuck.crashed && d2WetTuck.crashReason === 'lowside' && d2WetTuck.gripLimitRad < highSTuck.gripLimitRad && d2WetTuck.gripLimitRad >= 0.30,
+    `wetNormal=${JSON.stringify(d2WetNormal)} d3WetTuck=${JSON.stringify(d3WetTuck)} wetTuck=${JSON.stringify(d2WetTuck)}`,
   )
   checkV2(
-    'mandatory fatal lean threshold is clear (>=0.45 rad dry) and never false-crashes before reaching limit',
-    [lowD1, midD2, midD3, carveD3, highS, carveS, highSTuck, d2WetNormal, d2WetTuck, pedLow, pedMid, pedHighNoTuck, pedFatal].every(r =>
+    'mandatory fatal lean threshold is generous (>=0.66 rad dry, dry S-gear full-lock tuck stays upright) and never false-crashes before reaching limit',
+    [lowD1, midD2, midD3, carveD3, highS, carveS, highSTuck, d2WetNormal, d3WetTuck, d2WetTuck, pedLow, pedMid, pedHighNoTuck, pedFatal].every(r =>
       r.crashed
         ? (r.crashReason === 'lowside' && r.crashLean >= r.gripLimitRad * 0.98 && r.crashPrevLean < r.gripLimitRad)
         : (r.maxLean < r.gripLimitRad)
-    ) && highSTuck.crashed && highSTuck.gripLimitRad >= 0.45,
+    ) && !highSTuck.crashed && highSTuck.gripLimitRad >= 0.66,
     JSON.stringify(highSTuck),
   )
   checkV2(

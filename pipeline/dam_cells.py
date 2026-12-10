@@ -33,4 +33,4 @@ def dam_runs():
 
 
 if __name__ == '__main__':
-    Path(__file__).with_name('dam-cells.json').write_text(json.dumps(dam_runs(), separators=(',', ':')) + '\n')
+    Path(__file__).with_name('dam-cells.json').write_text(json.dumps(dam_runs(), separators=(',', ':')) + '\n', encoding='utf-8', newline='')

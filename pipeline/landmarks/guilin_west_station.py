@@ -41,7 +41,7 @@ def sign():
 
 def build(output):
     scene = trimesh.Scene()
-    footings = json.loads(Path(__file__).with_name('west_station_footings.json').read_text())
+    footings = json.loads(Path(__file__).with_name('west_station_footings.json').read_text(encoding='utf-8'))
     levels = {(east,south):level for east,south,level in footings}
     body = Polygon(list(levels))
     lettering = sign()

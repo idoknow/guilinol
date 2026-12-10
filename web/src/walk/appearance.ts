@@ -4,10 +4,11 @@ import {getState as getGameState} from '../game/state'
 import {currentAvatar, characterModel, disposeCharacterParts, styleCharacter} from './character'
 import type * as THREE from 'three'
 import {knockdown} from './knockdown'
+import {isAssetsViewOpen, refreshAssetsViewClothing} from './shop-hooks'
 import type {WalkCtx} from './walker-ctx'
 
 export function syncWalkOutfit(ctx: WalkCtx, w = getGameState().wardrobe) {
-  const inFitting = Boolean(ctx.fittingStage?.isActive())
+  const inFitting = Boolean(ctx.fittingStage?.isActive() || isAssetsViewOpen(ctx))
   ctx.outfitController.applyEquipped(
     !inFitting && ctx.trafficVolunteerActive ? ctx.TRAFFIC_VOLUNTEER_OUTFIT : w.equipped,
     {
@@ -61,6 +62,7 @@ export function installAvatarChange(ctx: WalkCtx) {
     ctx.appliedMeshKey = nextMeshKey
     ctx.syncWalkOutfit()
     if (ctx.fittingStage?.isActive()) ctx.fittingStage.refreshSubject(ctx.soleOffset)
+    if (isAssetsViewOpen(ctx)) refreshAssetsViewClothing(ctx)
     if (
       ctx.active &&
       !ctx.fittingStage?.isActive() &&

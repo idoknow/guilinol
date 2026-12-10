@@ -1,16 +1,21 @@
 // IDOK-399 — signal heads at every signalised junction in town.
 //
-// One pole per approach (see `signal-approach.ts`), all poles in one mesh and all lenses in another:
+// One pole per approach (see `signal-approach.ts`), every one with an arm that hangs the heads over the
+// road, as at every Guilin junction. All poles in one mesh and all lenses in another:
 // two draw calls for the whole city, no per-head objects, no lights. Lens colours come from
 // `citySignals` on the one `citySignalClock` and are rewritten only when a light changes.
 //
 // IDOK-1161: every head of the programme — round, left arrow, pedestrian — is listed by `list()` with
-// type, position, facing, colour and seconds left. Arrows and pedestrian lights are drawn as
-// placeholder blocks (one instanced mesh, third draw call) until their final look is designed.
+// type, position, facing, colour and seconds left.
+// IDOK-1160: arrow heads (three arrow lenses in a housing out along the arm), countdown boards on arm
+// heads and pedestrian heads (red standing / green walking figure at each crosswalk end, hung on the
+// nearest signal pole; never a post of its own) are two more instanced meshes: housings as boxes, lens faces as atlas quads
+// (`signal-glyphs.ts`). Four draw calls for the whole city.
 import * as THREE from 'three'
-import type {SignalStateFull} from '../../../lib/traffic-core/signals.mjs'
+import {SIGNAL_TIMING, type SignalStateFull} from '../../../lib/traffic-core/signals.mjs'
 import {mainDetail} from '../look/mirror-layer'
 import {SolidGrid, type Solid} from './contact'
+import {GLYPH, glyphMaterial} from './signal-glyphs'
 import {SIGNAL_LENS_HEX, citySignalClock, citySignals} from './signals'
 import {placeSignalHead, type HeadPlacement, type PlaceProgress, type SignalApproach, type SurfaceAt} from './signal-approach'
 
@@ -24,8 +29,6 @@ const HOUSING_HEX = 0x16191d
 const ARM_POLE_HEIGHT = 7.2
 const ARM_Y = 6.9
 const ARM_HEAD_Y = 6.05
-const POST_POLE_HEIGHT = 3.75
-const POST_HEAD_Y = 3.05
 const HOUSING = {width: .5, height: 1.3, depth: .24}
 const LENS_RADIUS = .14
 const LENS_SEGMENTS = 12
@@ -71,7 +74,7 @@ function buildTemplates() {
     new THREE.BoxGeometry(HOUSING.width, HOUSING.height, HOUSING.depth).translate(x, y, z)
   const lenses = (x: number, y: number, z: number) => LENS_ORDER.map((_, index) =>
     ({geometry: new THREE.CircleGeometry(LENS_RADIUS, LENS_SEGMENTS).translate(x, y + (1 - index) * LENS_GAP, z), hex: 0, onArm: true}))
-  const armFront = HOUSING.depth / 2 + .06, postFront = .09 + HOUSING.depth
+  const armFront = HOUSING.depth / 2 + .06
   return {
     arm: template([
       {geometry: new THREE.CylinderGeometry(.075, .11, ARM_POLE_HEIGHT + .5, 8).translate(0, (ARM_POLE_HEIGHT - .5) / 2, 0), hex: POLE_HEX},
@@ -80,11 +83,6 @@ function buildTemplates() {
       {geometry: housing(-1, ARM_HEAD_Y, .06), hex: HOUSING_HEX, onArm: true},
     ]),
     armLens: template(lenses(-1, ARM_HEAD_Y, armFront + .006)),
-    post: template([
-      {geometry: new THREE.CylinderGeometry(.07, .09, POST_POLE_HEIGHT + .5, 8).translate(0, (POST_POLE_HEIGHT - .5) / 2, 0), hex: POLE_HEX},
-      {geometry: housing(0, POST_HEAD_Y, .09 + HOUSING.depth / 2), hex: HOUSING_HEX},
-    ]),
-    postLens: template(lenses(0, POST_HEAD_Y, postFront + .006).map(part => ({...part, onArm: false}))),
   }
 }
 
@@ -107,11 +105,11 @@ export type SignalHeadInfo = {
   remaining: number
 }
 
-type Placeholder = {key: string, type: 'left' | 'ped', node: number, group: number, index: number, x: number, y: number, z: number, yaw: number}
+/** A programme head drawn by the extra meshes: arrow and pedestrian heads, and the countdown of a round head. */
+type Extra = {key: string, type: 'left' | 'straight' | 'right' | 'ped' | 'countdown', node: number, group: number, index: number, x: number, y: number, z: number, yaw: number,
+  /** First glyph instance and how many (3 arrow lenses, 2 pedestrian lenses, 2 digits). */
+  glyph: number, glyphs: number}
 
-const PLACEHOLDER_HEX: Record<string, number> = {
-  green: SIGNAL_LENS_HEX.green.lit, red: SIGNAL_LENS_HEX.red.lit, yellow: SIGNAL_LENS_HEX.yellow.lit, dark: 0x202326,
-}
 /** Flashing colours blink on world time, so every player sees the same blink. */
 const blink = (now: number) => now - Math.floor(now) < .5
 function lensOf(color: string | undefined, now: number): string {
@@ -125,7 +123,34 @@ function lensOf(color: string | undefined, now: number): string {
     default: return 'dark'
   }
 }
-const PED_HEAD_Y = 2.4
+/** Pedestrian head: housing centre above the pavement; its spot is a step back from the kerb and beside the crosswalk. */
+const PED_HEAD_Y = 2.55
+const PED_HOUSING = {width: .4, height: .8, depth: .2}
+const PED_LENS = .32
+const PED_BACK = .9
+const PED_SIDE = 2.5
+/** A pedestrian head hangs on the junction's nearest signal pole within this reach of its spot, metres. Without
+ * one (a pole not loaded yet, a crosswalk far from every approach) it is left out: no light stands on the ground. */
+const PED_POLE_REACH = 30
+/** Radius of the signal pole at head height; how far out the housing's back stands (clear of a housing at
+ * right angles beside it), and the vertical step when two heads on one pole face nearly the same way. */
+const POLE_RADIUS = .09
+const PED_POLE_BACK = PED_HOUSING.width / 2 + .02
+const PED_STACK = PED_HOUSING.height + .15
+/** Heads on one pole share a height when their facings are at least this far apart, radians (80°). */
+const PED_SHARE_ANGLE = 80 * Math.PI / 180
+/** Street surface kind of the carriageway (`world.ts` `buildSurfaceLookup`). */
+const SURFACE_ROAD = 0
+/** Arrow heads sit out along the arm (over the turning lanes), one housing width plus a gap apart. */
+const ARROW_STEP = .62
+const ARROW_LENS = .3
+/** Countdown board: hung on the arm between pole and round head (or under the head on a short arm). */
+const COUNTDOWN = {width: .56, height: .44, depth: .12}
+const DIGIT = {width: .2, height: .32}
+const BOARD_HEX = 0x0b0c0e
+const EXTRA_MAX_ARROWS = 3
+/** Unlit lenses are drawn a little brighter than the round heads' so the arrow and figure stay readable. */
+const OFF_GAIN = 1.7
 
 export type SignalHeadProbe = {
   total: number
@@ -139,25 +164,37 @@ export type SignalHeadProbe = {
   drawCalls: number
   /** `shown` is read back from the lens colour buffer; `truth` is the city signal source at this instant. */
   heads: {key: string, node: number, group: number, lane: number, x: number, y: number, z: number, yaw: number, arm: number, back: number, kerb: number, shown: string, truth: string | null}[]
-  /** Placeholder arrow and pedestrian heads drawn (IDOK-1161). */
+  /** Arrow, countdown and pedestrian heads drawn (IDOK-1160; 0 = the two extra meshes are hidden). */
   placeholders: number
+  /** Pedestrian heads hung on a signal pole, and those left out at a junction with a pole standing but none in
+   * reach (a junction with no pole yet is not counted: its heads come with its first pole). */
+  pedOnPole: number
+  pedSkipped: number
+  /** Per extra head: the glyph cell each lens shows and whether it is lit (read back from the instance buffers). */
+  extras: {key: string, type: string, glyphs: {cell: number, lit: boolean}[]}[]
 }
 
 export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   const templates = buildTemplates()
-  const structureVertices = Math.max(templates.arm.count, templates.post.count)
+  const structureVertices = templates.arm.count
   const group = new THREE.Group()
   group.name = 'G2 signal heads'
   const structure = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({vertexColors: true}))
   structure.name = 'signal poles'
   const lens = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({vertexColors: true}))
   lens.name = 'signal lenses'
-  const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(.32, .32, .12), new THREE.MeshBasicMaterial(), 1)
-  blocks.name = 'signal placeholders (arrows, pedestrian lights)'
-  blocks.count = 0
-  blocks.visible = false
-  blocks.frustumCulled = false
-  group.add(structure, lens, blocks)
+  const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), 1)
+  boxes.name = 'signal housings and posts (arrows, countdowns, pedestrian lights)'
+  const glyphQuad = new THREE.PlaneGeometry(1, 1)
+  glyphQuad.setAttribute('aCell', new THREE.InstancedBufferAttribute(new Float32Array(1), 1))
+  const glyphs = new THREE.InstancedMesh(glyphQuad, glyphMaterial(), 1)
+  glyphs.name = 'signal glyphs (arrows, figures, countdown digits)'
+  for (const mesh of [boxes, glyphs]) {
+    mesh.count = 0
+    mesh.visible = false
+    mesh.frustumCulled = false
+  }
+  group.add(structure, lens, boxes, glyphs)
   group.visible = false
   scene.add(group)
   mainDetail(group)
@@ -179,8 +216,14 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   let revision = 0
   /** The poles as obstacles for the player on foot and at the wheel. Street NPCs never leave their lanes and paths. */
   const poles = new SolidGrid()
-  let placeholders: Placeholder[] = []
-  let placeholderShown: string[] = []
+  let extras: Extra[] = []
+  /** Per glyph instance: last cell * 8 + colour code written, so unchanged lenses are not rewritten. */
+  let glyphShown = new Int16Array(0)
+  const glyphTint = [
+    ...(['red', 'yellow', 'green'] as const).map(name => new THREE.Color(SIGNAL_LENS_HEX[name].lit)),
+    ...(['red', 'yellow', 'green'] as const).map(name => new THREE.Color(SIGNAL_LENS_HEX[name].off).multiplyScalar(OFF_GAIN)),
+  ]
+  let pedOnPole = 0, pedSkipped = 0
   const placedGroups = new Set<number>()
   const frameStates = new Map<number, SignalStateFull | null>()
   const statePool: SignalStateFull[] = []
@@ -209,56 +252,211 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   let frameStamp = 0
 
   /** Index of the programme head serving these lanes (`round` = not the dedicated left lanes), or -1. */
-  function headIndex(approach: SignalApproach, type: 'round' | 'left') {
+  function headIndex(approach: SignalApproach, type: 'round' | 'left' | 'straight' | 'right') {
     const heads = citySignals.spec(approach.node)?.heads ?? []
     return heads.findIndex(head => head.type === type && head.lanes?.some(lane => approach.lanes.includes(lane)))
   }
 
-  function placeBlocks() {
-    const next: Placeholder[] = []
-    for (const head of heads) {
-      if (head.left < 0) continue
-      const {placement} = head
-      // Beside the housing, towards the road: the left-turn arrow.
-      const localX = (placement.arm > 0 ? -placement.arm : 0) - .55
-      const localY = placement.arm > 0 ? ARM_HEAD_Y : POST_HEAD_Y
+  function placeExtras() {
+    const next: Extra[] = []
+    const boxList: {x: number, y: number, z: number, yaw: number, w: number, h: number, d: number, hex: number}[] = []
+    let glyphCount = 0
+    const local = (placement: {x: number, y: number, z: number, yaw: number}, lx: number, ly: number, lz: number) => {
       const cos = Math.cos(placement.yaw), sin = Math.sin(placement.yaw)
-      next.push({key: `${head.approach.key}:left`, type: 'left', node: head.approach.node, group: head.approach.group, index: head.left,
-        x: placement.x + localX * cos + .3 * sin, y: placement.y + localY, z: placement.z - localX * sin + .3 * cos, yaw: placement.yaw})
+      return {x: placement.x + lx * cos + lz * sin, y: placement.y + ly, z: placement.z - lx * sin + lz * cos}
+    }
+    const box = (placement: {x: number, y: number, z: number, yaw: number}, lx: number, ly: number, lz: number, w: number, h: number, d: number, hex: number) =>
+      boxList.push({...local(placement, lx, ly, lz), yaw: placement.yaw, w, h, d, hex})
+    for (const head of heads) {
+      const {placement} = head
+      const headX = -placement.arm, headY = ARM_HEAD_Y, headZ = .06
+      const front = headZ + HOUSING.depth / 2 + .006
+      // Arrow heads, left to right as the lanes run: the left arrow furthest out over the road.
+      const arrows = (['left', 'straight', 'right'] as const)
+        .map(type => ({type, index: type === 'left' ? head.left : headIndex(head.approach, type)}))
+        .filter(arrow => arrow.index >= 0).slice(0, EXTRA_MAX_ARROWS)
+      arrows.forEach(({type, index}, order) => {
+        const lx = headX - ARROW_STEP * (arrows.length - order)
+        // The arm runs on over the arrow housing, which hangs from it like the round head.
+        box(placement, (headX + lx) / 2 - .1, ARM_Y, 0, Math.abs(lx - headX) + .2, .1, .1, POLE_HEX)
+        box(placement, lx, (ARM_Y + headY + HOUSING.height / 2) / 2, 0, .07, ARM_Y - headY - HOUSING.height / 2, .07, POLE_HEX)
+        box(placement, lx, headY, headZ, HOUSING.width, HOUSING.height, HOUSING.depth, HOUSING_HEX)
+        next.push({key: `${head.approach.key}:${type}`, type, node: head.approach.node, group: head.approach.group, index,
+          ...local(placement, lx, headY, front), yaw: placement.yaw, glyph: glyphCount, glyphs: 3})
+        glyphCount += 3
+      })
+      // Countdown on every head: beside the head towards the pole when the arm is long enough, else under it.
+      if (head.round >= 0) {
+        const beside = placement.arm >= 1.25
+        const lx = beside ? headX + HOUSING.width / 2 + .08 + COUNTDOWN.width / 2 : headX
+        const ly = beside ? headY : headY - HOUSING.height / 2 - .06 - COUNTDOWN.height / 2
+        if (beside) box(placement, lx, (ARM_Y + ly + COUNTDOWN.height / 2) / 2, 0, .06, ARM_Y - ly - COUNTDOWN.height / 2, .06, POLE_HEX)
+        box(placement, lx, ly, headZ, COUNTDOWN.width, COUNTDOWN.height, COUNTDOWN.depth, BOARD_HEX)
+        next.push({key: `${head.approach.key}:countdown`, type: 'countdown', node: head.approach.node, group: head.approach.group, index: head.round,
+          ...local(placement, lx, ly, headZ + COUNTDOWN.depth / 2 + .006), yaw: placement.yaw, glyph: glyphCount, glyphs: 2})
+        glyphCount += 2
+      }
     }
     placedGroups.clear()
+    pedOnPole = pedSkipped = 0
+    /** Facings of the pedestrian heads already hung on each vehicle head's pole, per height level. */
+    const onPole = new Map<Head, number[][]>()
+    const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
     for (const head of heads) {
       if (placedGroups.has(head.approach.group)) continue
       placedGroups.add(head.approach.group)
       const spec = citySignals.spec(head.approach.node)
       if (!spec) continue
-      const ground = head.placement.y
       for (const [index, programmeHead] of (spec.heads ?? []).entries()) {
         if (programmeHead.type !== 'ped' || programmeHead.crosswalk === undefined) continue
         const walk = spec.crosswalks?.[programmeHead.crosswalk]
         if (!walk) continue
         for (const [from, to, end] of [[walk.a, walk.b, 'a'], [walk.b, walk.a, 'b']] as const) {
-          // Standing at one end, facing the walker waiting at the other end.
+          // At one end of the crosswalk: a step back on the pavement and beside the stripes, facing the
+          // people waiting at the other end.
+          const dx = to[0] - from[0], dz = to[1] - from[1], length = Math.hypot(dx, dz) || 1
+          const ux = dx / length, uz = dz / length
+          // Either side of the stripes; take the first that is not carriageway (unloaded street: the first).
+          let x = 0, z = 0
+          for (const side of [PED_SIDE, -PED_SIDE]) {
+            x = from[0] - ux * PED_BACK - uz * side
+            z = from[1] - uz * PED_BACK + ux * side
+            const kinds = surfaceAt(x, z)
+            if (!kinds || (kinds.length && !kinds.includes(SURFACE_ROAD))) break
+          }
+          const yaw = Math.atan2(dx, dz)
+          // Hung on the junction's nearest signal pole, facing the far end. No pole in reach (not loaded yet,
+          // or a crosswalk away from every approach): no head at all — never a light standing on the ground.
+          let pole: Head | undefined, best = PED_POLE_REACH ** 2
+          for (const other of heads) {
+            if (other.approach.group !== head.approach.group) continue
+            const distance = (other.placement.x - x) ** 2 + (other.placement.z - z) ** 2
+            if (distance < best) { best = distance; pole = other }
+          }
+          if (!pole) { pedSkipped++; continue }
+          // Round the pole at one height (a corner pole serves the two crosswalks at right angles); one level
+          // up only for a head facing nearly the same way as one already there.
+          const levels = onPole.get(pole) ?? []
+          onPole.set(pole, levels)
+          let level = levels.findIndex(yaws => yaws.every(other => apart(other, yaw) >= PED_SHARE_ANGLE))
+          if (level < 0) { level = levels.length; levels.push([]) }
+          levels[level].push(yaw)
+          const mount = {x: pole.placement.x, y: pole.placement.y, z: pole.placement.z, yaw}
+          const headY = PED_HEAD_Y + level * PED_STACK
+          box(mount, 0, headY, (POLE_RADIUS + PED_POLE_BACK) / 2, .1, .1, PED_POLE_BACK - POLE_RADIUS + .02, POLE_HEX)
+          pedOnPole++
+          const back = PED_POLE_BACK - .06
+          box(mount, 0, headY, back + .06 + PED_HOUSING.depth / 2, PED_HOUSING.width, PED_HOUSING.height, PED_HOUSING.depth, HOUSING_HEX)
           next.push({key: `${head.approach.group}:ped${programmeHead.crosswalk}${end}`, type: 'ped', node: head.approach.node, group: head.approach.group, index,
-            x: from[0], y: ground + PED_HEAD_Y, z: from[1], yaw: Math.atan2(to[0] - from[0], to[1] - from[1]) + Math.PI})
+            ...local(mount, 0, headY, back + .06 + PED_HOUSING.depth + .006), yaw, glyph: glyphCount, glyphs: 2})
+          glyphCount += 2
         }
       }
     }
-    placeholders = next
-    placeholderShown = next.map(() => '')
-    if (blocks.instanceMatrix.count < next.length) {
-      const capacity = Math.max(next.length, 16)
-      blocks.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 16), 16)
-      blocks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
-    }
-    next.forEach((block, i) => {
-      turn.setFromAxisAngle(up, block.yaw)
-      matrix.compose(at.set(block.x, block.y, block.z), turn, scale)
-      blocks.setMatrixAt(i, matrix)
+    extras = next
+    // Boxes: one instance per housing, hanger and arm extension.
+    ensureCapacity(boxes, boxList.length, false)
+    boxList.forEach((part, i) => {
+      turn.setFromAxisAngle(up, part.yaw)
+      matrix.compose(at.set(part.x, part.y, part.z), turn, scale.set(part.w, part.h, part.d))
+      boxes.setMatrixAt(i, matrix)
+      boxes.setColorAt(i, tint.setHex(part.hex))
     })
-    blocks.count = next.length
-    blocks.instanceMatrix.needsUpdate = true
-    blocks.visible = next.length > 0
+    boxes.count = boxList.length
+    boxes.instanceMatrix.needsUpdate = true
+    if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true
+    // Glyph quads: lens positions inside each housing, top to bottom (digits left to right).
+    ensureCapacity(glyphs, glyphCount, true)
+    for (const extra of next) {
+      turn.setFromAxisAngle(up, extra.yaw)
+      const cos = Math.cos(extra.yaw), sin = Math.sin(extra.yaw)
+      for (let lens = 0; lens < extra.glyphs; lens++) {
+        let dx = 0, dy = 0, width = ARROW_LENS, height = ARROW_LENS
+        if (extra.type === 'countdown') { dx = (lens === 0 ? -1 : 1) * DIGIT.width * .58; width = DIGIT.width; height = DIGIT.height }
+        else if (extra.type === 'ped') { dy = (lens === 0 ? 1 : -1) * PED_HOUSING.height / 4.2; width = height = PED_LENS }
+        else dy = (1 - lens) * LENS_GAP
+        matrix.compose(at.set(extra.x + dx * cos, extra.y + dy, extra.z - dx * sin), turn, scale.set(width, height, 1))
+        glyphs.setMatrixAt(extra.glyph + lens, matrix)
+      }
+    }
+    scale.set(1, 1, 1)
+    glyphShown = new Int16Array(glyphCount).fill(-1)
+    glyphs.count = glyphCount
+    glyphs.instanceMatrix.needsUpdate = true
+    const sphere = new THREE.Sphere()
+    if (next.length) {
+      sphere.setFromPoints(next.map(extra => new THREE.Vector3(extra.x, extra.y, extra.z)))
+      sphere.radius += 6
+    }
+    for (const mesh of [boxes, glyphs]) {
+      mesh.boundingSphere = sphere.clone()
+      mesh.frustumCulled = next.length > 0
+      mesh.visible = next.length > 0
+    }
+    paintGlyphs()
+  }
+
+  /** Grows an instanced mesh's buffers (matrix, colour, and the atlas cell of glyph quads). */
+  function ensureCapacity(mesh: THREE.InstancedMesh, needed: number, cell: boolean) {
+    if (mesh.instanceMatrix.count >= needed && mesh.instanceColor) return
+    const capacity = Math.max(16, Math.ceil(needed * 1.25))
+    mesh.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 16), 16)
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage)
+    if (cell) {
+      const attribute = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1)
+      attribute.setUsage(THREE.DynamicDrawUsage)
+      mesh.geometry.setAttribute('aCell', attribute)
+    }
+  }
+
+  /** Writes cell and colour of one glyph quad if they changed. `color` 0–2 = lit red/yellow/green, 3–5 = off. */
+  function setGlyph(index: number, cell: number, color: number) {
+    const code = cell * 8 + color
+    if (glyphShown[index] === code) return false
+    glyphShown[index] = code
+    ;(glyphs.geometry.getAttribute('aCell') as THREE.InstancedBufferAttribute).setX(index, cell)
+    glyphs.setColorAt(index, glyphTint[color])
+    return true
+  }
+
+  /** Lens faces of every extra head at this instant, on world time (every player sees the same blink). */
+  function paintGlyphs() {
+    const now = citySignalClock.now
+    let changed = false
+    for (const extra of extras) {
+      const state = stateAt(extra.node)?.heads[extra.index]
+      const lensName = lensOf(state?.color, now)
+      if (extra.type === 'ped') {
+        // Red standing figure above, green walking figure below (two frames, a step every half second).
+        const walking = lensName === 'green'
+        const frame = Math.floor(now * 2) % 2 === 0 ? GLYPH.walkA : GLYPH.walkB
+        changed = setGlyph(extra.glyph, GLYPH.stand, lensName === 'red' ? 0 : 3) || changed
+        changed = setGlyph(extra.glyph + 1, walking ? frame : GLYPH.walkA, walking ? 2 : 5) || changed
+      }
+      else if (extra.type === 'countdown') {
+        // Seconds until the round head changes colour; green counts through its closing flash. Dark in night flash.
+        const color = state?.color
+        const lit = color === 'red' ? 0 : color === 'yellow' ? 1 : color === 'green' || color === 'greenFlash' ? 2 : -1
+        const seconds = state ? Math.min(99, Math.ceil(state.remaining + (color === 'green' ? SIGNAL_TIMING.greenFlash : 0))) : 0
+        if (lit < 0 || !(seconds > 0)) {
+          changed = setGlyph(extra.glyph, 8, 3) || changed
+          changed = setGlyph(extra.glyph + 1, 8, 3) || changed
+          continue
+        }
+        // A single-digit count leaves the tens place as the dim segments of an unlit "8", like a real LED board.
+        changed = setGlyph(extra.glyph, seconds >= 10 ? Math.floor(seconds / 10) : 8, seconds >= 10 ? lit : lit + 3) || changed
+        changed = setGlyph(extra.glyph + 1, seconds % 10, lit) || changed
+      }
+      else {
+        const cell = GLYPH[extra.type]
+        for (let lens = 0; lens < 3; lens++) changed = setGlyph(extra.glyph + lens, cell, LENS_ORDER[lens] === lensName ? lens : lens + 3) || changed
+      }
+    }
+    if (changed) {
+      glyphs.geometry.getAttribute('aCell').needsUpdate = true
+      if (glyphs.instanceColor) glyphs.instanceColor.needsUpdate = true
+    }
   }
 
   function allocate(capacity: number) {
@@ -308,15 +506,13 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
 
   function add(approach: SignalApproach, placement: HeadPlacement) {
     const slot = heads.length
-    const withArm = placement.arm > 0
-    const body = withArm ? templates.arm : templates.post
-    write(structure, body, structureUsed, placement, true)
-    structureUsed += body.count
-    write(lens, withArm ? templates.armLens : templates.postLens, slot * LENS_VERTICES, placement, false)
+    write(structure, templates.arm, structureUsed, placement, true)
+    structureUsed += templates.arm.count
+    write(lens, templates.armLens, slot * LENS_VERTICES, placement, false)
     heads.push({approach, placement, slot, round: headIndex(approach, 'round'), left: headIndex(approach, 'left')})
     revision++
-    placeBlocks()
-    poles.add({x: placement.x, y: placement.y, z: placement.z, yaw: placement.yaw, halfWidth: .11, halfLength: .11, height: withArm ? ARM_POLE_HEIGHT : POST_POLE_HEIGHT})
+    placeExtras()
+    poles.add({x: placement.x, y: placement.y, z: placement.z, yaw: placement.yaw, halfWidth: .11, halfLength: .11, height: ARM_POLE_HEIGHT})
     structure.geometry.setDrawRange(0, structureUsed)
     lens.geometry.setDrawRange(0, heads.length * LENS_VERTICES)
     // One sphere around every pole, so the pair of meshes is culled when the town's lights are behind the camera.
@@ -358,7 +554,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     setApproaches(next: SignalApproach[]) {
       approaches = next
       allocate(next.length)
-      placeBlocks()
+      placeExtras()
       pending = []
       for (const approach of next) {
         const known = resolved.get(approach.key)
@@ -401,22 +597,14 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
         const state = stateOf(heads[index])
         if (state !== shown[index]) paint(heads[index], state)
       }
-      let recolored = false
-      for (let index = 0; index < placeholders.length; index++) {
-        const block = placeholders[index]
-        const lensName = lensOf(stateAt(block.node)?.heads[block.index]?.color, citySignalClock.now)
-        if (lensName === placeholderShown[index]) continue
-        placeholderShown[index] = lensName
-        blocks.setColorAt(index, tint.setHex(PLACEHOLDER_HEX[lensName]))
-        recolored = true
-      }
-      if (recolored && blocks.instanceColor) blocks.instanceColor.needsUpdate = true
+      paintGlyphs()
       const visible = heads.length > 0
       if (group.visible !== visible) group.visible = visible
     },
     /** Poles near a point, for contact resolution. Hidden poles do not block anything. */
     near(x: number, z: number, visit: (solid: Solid) => void) {
-      if (group.visible) poles.near(x, z, visit)
+      if (!group.visible) return
+      poles.near(x, z, visit)
     },
     /** Every approach that has a pole standing, with where it stands. Read-only. */
     placed(visit: (approach: SignalApproach, placement: HeadPlacement) => void) {
@@ -431,16 +619,17 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
       const out: SignalHeadInfo[] = []
       for (const head of heads) {
         const {placement} = head
-        const localX = placement.arm > 0 ? -placement.arm : 0
+        const localX = -placement.arm
         const cos = Math.cos(placement.yaw), sin = Math.sin(placement.yaw)
         const state = head.round >= 0 ? stateAt(head.approach.node)?.heads[head.round] : undefined
         out.push({key: `${head.approach.key}:round`, type: 'round', node: head.approach.node, group: head.approach.group,
-          x: placement.x + localX * cos, y: placement.y + (placement.arm > 0 ? ARM_HEAD_Y : POST_HEAD_Y), z: placement.z - localX * sin, yaw: placement.yaw,
+          x: placement.x + localX * cos, y: placement.y + ARM_HEAD_Y, z: placement.z - localX * sin, yaw: placement.yaw,
           color: state?.color ?? citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now) ?? 'off', remaining: state?.remaining ?? 0})
       }
-      for (const block of placeholders) {
-        const state = stateAt(block.node)?.heads[block.index]
-        out.push({key: block.key, type: block.type, node: block.node, group: block.group, x: block.x, y: block.y, z: block.z, yaw: block.yaw,
+      for (const extra of extras) {
+        if (extra.type === 'countdown') continue
+        const state = stateAt(extra.node)?.heads[extra.index]
+        out.push({key: extra.key, type: extra.type, node: extra.node, group: extra.group, x: extra.x, y: extra.y, z: extra.z, yaw: extra.yaw,
           color: state?.color ?? 'off', remaining: state?.remaining ?? 0})
       }
       return out
@@ -461,7 +650,12 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
         unplaced: approaches.filter(approach => resolved.get(approach.key) === 'none' || !resolved.has(approach.key))
           .map(approach => ({key: approach.key, x: approach.endX, z: approach.endZ, state: resolved.has(approach.key) ? 'none' as const : 'pending' as const})),
         visible: group.visible, drawCalls: group.visible && group.parent === scene ? group.children.filter(child => child.visible).length : 0,
-        placeholders: placeholders.length,
+        placeholders: extras.length, pedOnPole, pedSkipped,
+        extras: extras.map(extra => {
+          const cells = (glyphs.geometry.getAttribute('aCell') as THREE.InstancedBufferAttribute).array as Float32Array
+          return {key: extra.key, type: extra.type, glyphs: Array.from({length: extra.glyphs}, (_, lens) =>
+            ({cell: cells[extra.glyph + lens], lit: glyphShown[extra.glyph + lens] % 8 < 3}))}
+        }),
         heads: heads.map(head => {
           // Which lens is bright in the buffer the GPU draws from — not the bookkeeping in `shown`.
           const array = lensColor!.array as Float32Array

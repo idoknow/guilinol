@@ -115,7 +115,7 @@ before(async () => {
   mockBody = createMockElement('body')
   mockBody.append = (node) => appended.push(node)
   globalThis.window = mockWindow
-  globalThis.document = {body: mockBody, activeElement: null, createElement: (t) => createMockElement(t), querySelector: () => null}
+  globalThis.document = {body: mockBody, documentElement: createMockElement('html'), activeElement: null, createElement: (t) => createMockElement(t), querySelector: () => null}
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),

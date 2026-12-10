@@ -67,13 +67,13 @@ class CuizhuUnderpassTest(unittest.TestCase):
                 'chunks': [],
                 'tunnels': tunnels,
             }
-            (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+            (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
 
             summary = cuizhu_underpass.apply(world, fix)
             self.assertIn('capped 1 tunnel chords', summary)
             self.assertIn('set ceilingCap on 3 covered bores', summary)
 
-            m_after = json.loads((world / 'manifest.json').read_text())
+            m_after = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
             by_way = {t['way']: t for t in m_after['tunnels']}
             self.assertAlmostEqual(by_way[680548455]['halfWidth'], 2.7)
             self.assertAlmostEqual(by_way[680548451]['halfWidth'], 2.2)  # cap never widens

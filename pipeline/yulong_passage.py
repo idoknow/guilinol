@@ -65,4 +65,4 @@ if __name__ == '__main__':
     open_passage(output, manifest['chunks'])
     from peak_sectors import write_distant_buildings
     manifest['distantBuildings'] = write_distant_buildings(output, manifest['chunks'])
-    file.write_text(json.dumps(manifest, separators=(',', ':'))+'\n')
+    file.write_text(json.dumps(manifest, separators=(',', ':'))+'\n', encoding='utf-8', newline='')

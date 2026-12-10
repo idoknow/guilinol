@@ -42,7 +42,6 @@ import type {
   EbikeModPreset,
   StaticBikeVisualOptions,
 } from './vehicle-model'
-import type {resolveKickstandStrict} from './kickstand'
 import type {
   createCarGearbox,
   CarGearboxPersisted,
@@ -73,6 +72,7 @@ import type {createLampClusterMaterial} from './vehicle-lights'
 import type {fishingMarks} from '../fishing/marks'
 import type {createSteles} from '../fishing/steles'
 import type {createSpotSigns} from '../play/spot-signs'
+import type {createBranchStorefronts} from '../play/branch-storefronts'
 import type {createSmokeStorefront} from '../smoke/storefront'
 import type {emotePlayback} from '../emote/playback'
 import type {createTicketHandover} from '../emote/ticket-handover'
@@ -199,7 +199,6 @@ export interface WalkCtx {
   readonly stuntMode: boolean
   readonly defaultCarGta: boolean
   carGtaOverride: boolean | undefined
-  kickstandStrict: ReturnType<typeof resolveKickstandStrict>
   readonly carGearbox: ReturnType<typeof createCarGearbox>
   readonly carPersistedGearbox: WeakMap<THREE.Object3D, CarGearboxPersisted>
   carRollaway: CarRollawaySession | null
@@ -329,6 +328,7 @@ export interface WalkCtx {
   readonly fishMarks: ReturnType<typeof fishingMarks> | undefined
   readonly steles: ReturnType<typeof createSteles> | undefined
   readonly spotSigns: ReturnType<typeof createSpotSigns>
+  readonly branchStorefronts: ReturnType<typeof createBranchStorefronts>
   readonly smokeStorefront: ReturnType<typeof createSmokeStorefront>
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean

@@ -131,7 +131,7 @@ def bridge_tiles(bounds, sample, routes=(), raised=(), plans=None, west_portal=N
     ]
     # Landmark GLBs already contain these spans. A second procedural deck would z-fight.
     replaced = set()
-    for entry in json.loads((Path(__file__).resolve().parent / 'landmarks.json').read_text()):
+    for entry in json.loads((Path(__file__).resolve().parent / 'landmarks.json').read_text(encoding='utf-8')):
         replace = entry.get('replace', [])
         if isinstance(replace, list):
             replaced.update(key for key in replace if isinstance(key, str))

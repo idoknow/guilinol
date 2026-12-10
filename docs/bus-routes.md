@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：公交线路数据来源、生成脚本、车队模拟与客户端运行
 > 代码入口：`pipeline/bus-routes/source.json`、`scripts/bake-bus-routes.mjs`、`lib/bus-fleet.mjs`、`web/src/bus/`、`web/src/traffic/bus-stop-osmanthus.ts`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-10
 
 游戏里的公交按桂林现实线路跑：线路号、站序、起终点用真实数据，只保留开放区域内的部分。
 
@@ -52,14 +52,15 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 ## 运行
 
 - 车数：按线路长度分配基准车队（全城预算 64 辆，最挤路段两个方向合计每公里不超过 4 辆；每条线至少 3 辆、间隔最长 20 分钟），再整体乘 3（IDOK-853：等车时间缩到原来的三分之一），现在全城 177 辆、每条线约 5–7.5 分钟一班（`bake-bus-routes.mjs` 的 `FLEET_BUDGET` / `MAX_PER_KM` / `FREQUENCY_FACTOR`）。
-- 车队（IDOK-853）：`lib/bus-fleet.mjs` 是唯一的模拟，联机时跑在联机服务端（5 Hz），单人离线时浏览器跑同一份。车队只看时刻表、站点、红绿灯（`lib/signal-plans.json` 全城方案，求值器 `lib/traffic-core/signals.mjs`，时钟 = 全服世界时间；车队键带方案版本，见 [红绿灯](traffic-signals.md)）、前方同向的公交车和站在车头前的玩家（最多等 6 秒）；上下车的乘客、车门口有人时多停最多 15 秒。本机的路人车流、路边停的车不进车队，所以不会再把车卡住。
-- 客户端画车（`web/src/bus/follow.ts`）：跟着权威位置走，本机车流挡在前面时最多落后 33 m / 5 s，之后直接穿过去追上；车追上停站位置后才开门。玩家 420 m 内的车逐帧画，其余只记位置（站台倒计时用）。联机时红绿灯时钟对齐全服时间，看到的灯和车队用的是同一个颜色。
+- 车队接入车辆核心（IDOK-1165）：传入路网或宿主的核心模拟时，每辆公交是核心里的一辆车（固定线路、进站打右灯靠边、出站打左灯让后车，和社会车辆互相可见），见 [服务车辆](traffic-services.md)；下面描述的折线车队只在 rt 还没加载路网时使用。
+- 车队（IDOK-853）：`lib/bus-fleet.mjs` 是唯一的模拟，跑在联机服务端（5 Hz），浏览器只插值（本机验收不连联机服时才跑同一份）。车队只看时刻表、站点、红绿灯（`lib/signal-plans.json` 全城方案，求值器 `lib/traffic-core/signals.mjs`，时钟 = 全服世界时间；车队键带方案版本，见 [红绿灯](traffic-signals.md)）、前方同向的公交车和站在车头前的玩家（最多等 6 秒）；上下车的乘客、车门口有人时多停最多 15 秒。本机的路人车流、路边停的车不进车队，所以不会再把车卡住。
+- 客户端画车（`web/src/bus/follow.ts`）：跟着权威位置走，本机车流挡在前面时最多落后 33 m / 5 s，之后直接穿过去追上；车追上停站位置后才开门。车身位姿用 `BusRoutePolyline.samplePose`：和车辆核心同一个自行车模型（`lib/traffic-core/axles.mjs`），后轴沿线路、转弯时车头外摆、车尾不扫路口内侧路沿，只由弧长 `s` 决定（见 [通用车辆核心](traffic-vehicles.md)「转弯：自行车模型」）。玩家 420 m 内的车逐帧画，其余只记位置（站台倒计时用）。联机时红绿灯时钟对齐全服时间，看到的灯和车队用的是同一个颜色。
 - 广播：服务端每 0.5 s 给每个玩家发 650 m 内的车（`t:'bus'`），每 5 s 附带全城所有车的位置；线路数据指纹（`k`）对不上的旧客户端继续用本机车队。
 - 座位：车上 14 个座位，上车在空座里随机挑；位置包带 `bu = 车序号.座位号.阶段`，旁人据此把乘客画在座位上，两人撞座时后坐下的换座。
 - 运营后台「公交运营」（`?view=bus`）：每条线的车辆分布、状态、准点、乘客，3 秒刷新。
 - 加线、改线或世界重烘焙后重跑 `node scripts/export-signal-plans.mjs <world>` 更新 `lib/signal-plans.json`（必须是完整世界）；漏跑时 `test-bus-fleet.mjs` 会报缺配时的路口，`npm run test:signal-plans` 会报版本不一致。
 - 站点候车亭与桂花装扮（`IDOK-1212`）：艺术馆、解放西路、乐群路口、桂林站、桂林北站 5 处固定站 100% 展示桂花主题装扮（前 4 处适配窄分车带采用紧凑候车亭与隔离带净空开槽，桂林站 `144/145` 保持站前雨棚下花艺站牌），其余站点按商圈/走廊/外围三档权重确定性刷新，视觉与合批参数见 [桂林公交站牌与候车亭实拍参考资料](refs/bus-stops/README.md)。
-- 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`。
+- 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。

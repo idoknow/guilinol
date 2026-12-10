@@ -390,15 +390,202 @@ scenario('起步波：头车 0.8–1.5 s，后车依次 0.5–1 s', {}, ({world,
   assert.ok(b > a && c > b, 'followers start in order')
 })
 
-scenario('车道上有障碍（玩家）就停在后面', {}, ({world, sim}) => {
+scenario('车道上有障碍（玩家）：先停在后面，等几秒后绕过去再回到本车道', {}, ({world, sim}) => {
   const v = sim.spawn({lane: world.in('W'), s: 60, v: 12, goal: world.out('E')})
-  for (let t = 0; t < 20; t += DT) sim.step(DT, {time: sim.time + DT, obstacles: [{x: -100, z: 1.5, r: 0.5}]})
-  assert.ok(v.v < 0.05, 'stopped')
+  const obstacles = [{x: -100, z: 1.5, r: 0.5}]
+  const tick = () => sim.step(DT, {time: sim.time + DT, obstacles})
+  let stoppedAt = null
+  for (let t = 0; t < 12 && stoppedAt == null; t += DT) {
+    tick()
+    if (v.v < 0.05) stoppedAt = sim.time
+  }
+  assert.ok(stoppedAt != null, 'stopped')
   const front = v.x + (v.hx * v.length) / 2
   assert.ok(front < -100 - 0.5 && front > -100 - 4, `front ${(-100 - front).toFixed(2)} m before the obstacle`)
-  sim.step(DT, {time: sim.time + DT, obstacles: []})
-  for (let t = 0; t < 5; t += DT) sim.step(DT, {time: sim.time + DT})
-  assert.ok(v.v > 1, 'drives on once clear')
+  let movedAt = null,
+    minSide = Infinity,
+    leftOn = false
+  for (let t = 0; t < 25; t += DT) {
+    tick()
+    if (movedAt == null && v.v > 0.3) movedAt = sim.time
+    if (v.indicator === 'left') leftOn = true
+    const along = Math.abs(v.x + 100)
+    if (along < v.length / 2 + 0.5) minSide = Math.min(minSide, Math.abs(v.z - 1.5) - v.width / 2 - 0.5)
+  }
+  assert.ok(movedAt - stoppedAt >= 2.5, `waits ${(movedAt - stoppedAt).toFixed(1)} s before going round`)
+  assert.ok(leftOn, 'left indicator while pulling out')
+  assert.ok(minSide > 0.2, `clearance beside the obstacle ${minSide.toFixed(2)} m`)
+  assert.ok(v.x > -60 || v.edge.id !== world.in('W'), 'got past')
+  assert.ok(Math.abs(v.lateral) < 0.01 && !v.bp?.stage, 'back in its lane')
+})
+
+scenario('绕行前先看对向：对向有来车就等它过去', {}, ({world, sim}) => {
+  const v = sim.spawn({lane: world.in('W'), s: 60, v: 12, goal: world.out('E')})
+  const obstacles = [{x: -100, z: 1.5, r: 0.5}]
+  const tick = () => sim.step(DT, {time: sim.time + DT, obstacles})
+  for (let t = 0; t < 12 && v.v > 0.05; t += DT) tick()
+  assert.ok(v.v < 0.05, 'stopped behind the obstacle')
+  // Oncoming car on the other half of the road, about 70 m away, while it is still waiting.
+  const o = sim.spawn({lane: world.out('W').lanes[0].id, s: 20, v: 12})
+  assert.ok(o)
+  let outWhileNear = false,
+    minGap = Infinity
+  for (let t = 0; t < 30; t += DT) {
+    tick()
+    const dx = o.x - v.x
+    if (!o.removed && dx < 30 && dx > -v.length && Math.abs(v.lateral) > 0.3) outWhileNear = true
+    if (!o.removed) minGap = Math.min(minGap, Math.hypot(o.x - v.x, o.z - v.z))
+  }
+  assert.equal(outWhileNear, false, 'stays in its lane while the oncoming car passes')
+  assert.ok(minGap > 2.4, `closest approach ${minGap.toFixed(2)} m`)
+  assert.ok(v.x > -60 || v.edge.id !== world.in('W'), 'goes round afterwards')
+})
+
+scenario('两车道：前车停住不走（临时停车、被拦停），后车从静止换道绕过', {lanes: 2}, ({world, sim, run}) => {
+  const kerb = world.in('W', 1)
+  const a = sim.spawn({lane: kerb, s: 100, v: 0})
+  sim.hold(a)
+  // Turning right at the junction: the kerb lane is its lane, only the blocker makes it leave it.
+  const b = sim.spawn({lane: kerb, s: 88, v: 0, goal: world.out('S')})
+  let changed = false,
+    stillAt = null
+  for (let t = 0; t < 25; t += 0.5) {
+    run(0.5)
+    if (b.v < 0.5 && b.s > 90 && stillAt == null) stillAt = sim.time
+    if (b.lc && !changed) {
+      changed = true
+      assert.ok(sim.time - stillAt >= 3, `waited ${(sim.time - stillAt).toFixed(1)} s first`)
+    }
+  }
+  assert.ok(changed, 'changed lane')
+  assert.ok(b.edge.id !== kerb || b.s > a.s, 'drove past')
+  assert.ok(a.v < 0.05, 'held car still there')
+})
+
+scenario(
+  '两车道：玩家的车斜着压在车道线上（两条道都挡一部分），公交不来回换道，从空的一侧绕过去',
+  {lanes: 2},
+  ({world, sim}) => {
+    for (const [idx, side] of [
+      [1, -1],
+      [0, 1],
+    ]) {
+      const lane = world.in('W', idx)
+      const bus = sim.spawn({lane, s: 40, v: 10, kind: 'bus', length: 12, width: 2.5, goal: world.out('E')})
+      sim.step(DT, {time: sim.time + DT})
+      const a = (35 * Math.PI) / 180
+      // Head-on, 35° askew, centre 1.6 m towards the other lane: it stands across the lane line.
+      const ob = {x: bus.x + 25, z: bus.z + side * 1.6, r: 1, half: 2.3, hx: -Math.cos(a), hz: Math.sin(a), v: 0}
+      let changes = 0,
+        wasLc = false,
+        passed = false
+      for (let t = 0; t < 40 && !passed; t += DT) {
+        sim.step(DT, {time: sim.time + DT, obstacles: [ob]})
+        if (bus.lc && !wasLc) changes++
+        wasLc = Boolean(bus.lc)
+        passed = bus.x - bus.length / 2 > ob.x + 3
+      }
+      assert.ok(passed, `lane ${idx}: got past (s ${bus.s.toFixed(1)}, ${changes} lane changes)`)
+      assert.ok(changes <= 1, `lane ${idx}: no swapping back and forth (${changes} lane changes)`)
+      sim.remove?.(bus)
+    }
+  },
+)
+
+scenario('正常排队（红灯）不绕行', {}, ({world, sim, colors, run}) => {
+  colors.ew = 'red'
+  const a = sim.spawn({lane: world.in('W'), s: 120, goal: world.out('E')})
+  const b = sim.spawn({lane: world.in('W'), s: 100, goal: world.out('E')})
+  let out = false
+  for (let t = 0; t < 40; t += 1) {
+    run(1)
+    if (a.bp?.stage || b.bp?.stage || Math.abs(b.lateral) > 0.1) out = true
+  }
+  assert.equal(out, false)
+  assert.ok(b.v < 0.05 && a.v < 0.05, 'both wait')
+})
+
+// 自行车模型转弯（lib/traffic-core/axles.mjs）：后轴轨迹在前轴轨迹内侧；公交车身不越过车道内侧边线（路沿）。
+function turnTrack(opts, goalArm, length, width) {
+  const world = crossroads(opts)
+  const sim = createVehicleSim(world.net, {seed: 3, signalColor: () => 'green'})
+  const goal = world.out(goalArm)
+  const v = sim.spawn({lane: world.in('W'), s: 150, v: 8, goal, length, width, kind: length > 8 ? 'bus' : 'car'})
+  const fronts = [],
+    rears = [],
+    body = []
+  let maxYawStep = 0,
+    prevYaw = v.yaw
+  for (let t = 0; t < 30; t += DT) {
+    sim.step(DT, {time: sim.time + DT})
+    if (Math.abs(v.x) > 25 || Math.abs(v.z) > 25) continue
+    fronts.push([v.fx, v.fz])
+    rears.push([v.rx, v.rz])
+    const h = length / 2
+    for (let a = -h; a <= h; a += 0.5)
+      for (const side of [-1, 1])
+        body.push([v.x + v.hx * a - (v.hz * side * width) / 2, v.z + v.hz * a + (v.hx * side * width) / 2])
+    maxYawStep = Math.max(maxYawStep, Math.abs(Math.atan2(Math.sin(v.yaw - prevYaw), Math.cos(v.yaw - prevYaw))))
+    prevYaw = v.yaw
+  }
+  // Driven line: approach lane → connector → exit lane.
+  const a = world.net.lanes.get(world.in('W'))
+  const conn = a.out.find(c => c.to.link === goal)
+  const line = [[a.ax, a.az], ...[...conn.poly.points].flatMap((x, i, p) => (i % 2 ? [] : [[x, p[i + 1]]]))]
+  line.push([conn.to.ax + conn.to.dx * conn.to.len, conn.to.az + conn.to.dz * conn.to.len])
+  return {v, fronts, rears, body, line, maxYawStep, moves: conn.move}
+}
+/** Signed distance (m, + right of travel) from a polyline. */
+function sideOf(pts, x, z) {
+  let best = Infinity,
+    sign = 0
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1],
+      [bx, bz] = pts[i]
+    const dx = bx - ax,
+      dz = bz - az,
+      l2 = dx * dx + dz * dz
+    if (l2 < 1e-9) continue
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2))
+    const d = Math.hypot(x - ax - dx * t, z - az - dz * t)
+    if (d < best) [best, sign] = [d, Math.sign(dx * (z - az) - dz * (x - ax))]
+  }
+  return best * sign
+}
+
+scenario('转弯：后轴走前轴内侧（右转、左转、掉头；小汽车和公交）', {}, () => {
+  for (const [label, opts, arm, length, width, minIn] of [
+    ['小汽车右转', {}, 'S', 4.6, 1.8, 0.5],
+    ['小汽车左转', {}, 'N', 4.6, 1.8, 0.35],
+    ['小汽车掉头', {crosswalks: false}, 'W', 4.6, 1.8, 1.2],
+    ['公交右转', {}, 'S', 12, 2.5, 1.8],
+    ['公交左转', {}, 'N', 12, 2.5, 1.4],
+  ]) {
+    const {fronts, rears, body, line, maxYawStep} = turnTrack(opts, arm, length, width)
+    const inner = arm === 'S' ? 1 : -1 // right turn: inside = right
+    const offs = rears.map(([x, z]) => sideOf(fronts, x, z) * inner)
+    const most = Math.max(...offs),
+      wrong = -Math.min(...offs)
+    assert.ok(most >= minIn, `${label}: rear axle ${most.toFixed(2)} m inside the front axle's track (≥ ${minIn})`)
+    assert.ok(wrong < 0.05, `${label}: rear axle never outside the front's track (${wrong.toFixed(2)} m)`)
+    assert.ok(maxYawStep < 0.12, `${label}: heading changes smoothly (max ${maxYawStep.toFixed(3)} rad / tick)`)
+    // Inner kerb = lane half-width (1.5 m) inside the driven line; buses must not sweep over it.
+    const kerb = Math.max(...body.map(([x, z]) => sideOf(line, x, z) * inner))
+    if (length > 8) assert.ok(kerb < 1.5, `${label}: body ${kerb.toFixed(2)} m inside the lane line (kerb at 1.5 m)`)
+  }
+})
+
+scenario('换道：车身平移，不打横（车道切换时后轴跟着平移）', {lanes: 2}, ({world, sim}) => {
+  const v = sim.spawn({lane: world.in('W', 1), s: 20, v: 12, goal: world.out('N')})
+  let worst = 0,
+    changed = false
+  for (let t = 0; t < 12 && v.edge.type === 'lane'; t += DT) {
+    sim.step(DT, {time: sim.time + DT})
+    if (v.lc) changed = true
+    if (v.edge.type === 'lane' && v.s > v.length + 3) worst = Math.max(worst, Math.abs(Math.atan2(v.hz, v.hx)))
+  }
+  assert.ok(changed, 'changed lanes')
+  assert.ok(worst < 0.05, `heading stays along the lane (max ${((worst * 180) / Math.PI).toFixed(1)}°)`)
 })
 
 console.log('all traffic-rule scenarios passed')

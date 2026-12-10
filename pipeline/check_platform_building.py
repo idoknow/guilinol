@@ -14,7 +14,7 @@ from features import overture_geometry
 
 
 def building_parts(world, manifest, building):
-    with (Path(RAW)/'overture_buildings.csv').open() as source:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source:
         row = next(r for r in csv.DictReader(source, delimiter='\t') if r['id'] == building)
     footprint = overture_geometry(row)
     for tile in manifest['chunks']:

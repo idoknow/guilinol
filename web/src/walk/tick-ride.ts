@@ -226,17 +226,16 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       kind: rKind,
       verifyMode: ctx.verify,
       nightLevel: env.night,
-      parkStart: initTel?.parkLocked,
     }).state
     if (initTel) {
       ctx.twoWheelOp = {
         ...ctx.twoWheelOp,
-        parkLocked: initTel.parkLocked,
-        kickstandDown: initTel.kickstandDown,
+        parkLocked: false,
+        kickstandDown: false,
         headlight: initTel.headlight,
         hazard: initTel.hazard,
       }
-      ctx.prevAudioPark = initTel.parkLocked
+      ctx.prevAudioPark = false
       ctx.prevAudioGear = initTel.gear
       ctx.prevAudioLight = initTel.headlight
       ctx.prevAudioBlink = initTel.blinkOn

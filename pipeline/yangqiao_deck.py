@@ -39,7 +39,7 @@ def _node():
     node = shutil.which('node')
     if not node:
         raise SystemExit('worker-9-yangqiao-deck needs Node >= 22.6 on PATH')
-    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True).split('.')[:2])
+    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True, encoding='utf-8').split('.')[:2])
     if (major, minor) < (22, 6):
         raise SystemExit(f'worker-9-yangqiao-deck needs Node >= 22.6, found {major}.{minor}')
     return node
@@ -52,7 +52,7 @@ def _origin(name):
 
 def apply(world, fix):
     world = Path(world)
-    baked = json.loads((world/'manifest.json').read_text()).get('bakedFixes', [])
+    baked = json.loads((world/'manifest.json').read_text(encoding='utf-8')).get('bakedFixes', [])
     if 'worker-7-bridge-decks' not in baked:
         raise SystemExit('worker-9-yangqiao-deck reads collision element 8; bake worker-7-bridge-decks first')
     payload, read = [], {}
@@ -74,7 +74,7 @@ def apply(world, fix):
                         'decor': streets[9] if len(streets) > 9 else None})
         read[name] = (path, data, start, size, collision)
     lines = ''.join(json.dumps(p, separators=(',', ':')) + '\n' for p in payload)
-    out = subprocess.run([_node(), str(RUNNER)], input=lines, capture_output=True, text=True, check=False)
+    out = subprocess.run([_node(), str(RUNNER)], input=lines, capture_output=True, text=True, check=False, encoding='utf-8')
     if out.returncode:
         raise SystemExit(f'yangqiao_deck.mjs failed:\n{out.stderr[-2000:]}')
     notes = []

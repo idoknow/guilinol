@@ -1,9 +1,9 @@
 # 全服统一时间（IDOK-502）
 
 > 状态：现行
-> 负责范围：游戏内时辰与天气的全服统一时钟：权威时间源、客户端校时、确定性映射、本地预览与兜底。
-> 代码入口：`lib/world-time.ts`、`web/src/global-time.ts`、`web/src/ui/sky.ts`、`web/src/look/time.ts`
-> 最后核对：2026-12-04
+> 负责范围：游戏内时辰与天气的全服统一时钟：权威时间源、客户端校时、确定性映射、本地预览与兜底；联机分区真实天气与时辰/天气入账核对。
+> 代码入口：`lib/world-time.ts`、`web/src/global-time.ts`、`web/src/ui/sky.ts`、`web/src/look/time.ts`、`lib/weather-regions.ts`、`lib/weather-regions.json`、`pipeline/weather_regions.py`、`server/world-weather.mjs`、`server/world-admin.mjs`、`web/src/world-weather.ts`、`web/src/achievements/world-witness.ts`、`web/src/admin-world.ts`
+> 最后核对：2026-12-08
 
 游戏内时间（时辰 + 天气）是**全服统一**的：任何两台设备在同一时刻看到的桂林天色、昼夜光照、
 路灯与夜景灯箱、建筑亮窗、水面反射完全一致。这份文档写清权威时间从哪来、客户端怎么对齐、
@@ -82,6 +82,41 @@ targetHour, targetWeather, remainingMs}`：`hour` 是这台设备此刻**渲染*
 见到 `online` 就校时，全服任意一人上下线都会让所有在线客户端一起打 `/api/health`（惊群）。所以
 监听器只在**前态不是 online、新态是 online** 的跃迁上触发，另外还有 15 秒冷却闸兜底。
 
+## 联机分区天气（服务端权威、真实天气）
+
+**联机时**天气不再是全城一种：每个区县各自用**桂林真实天气**，由服务端统一拉取、统一下发，
+同一区县的所有联机玩家看到的一样。时辰不变，仍是上面的全服时钟。单机 / 游览 / 离线照旧用确定性天气。
+
+- **区县范围**：`lib/weather-regions.json`，`pipeline/weather_regions.py` 从 OSM（Nominatim，admin_level=6）
+  取与世界范围相交的 7 个区县（秀峰、叠彩、象山、七星、雁山、临桂、灵川），裁到世界范围、投影成世界坐标、
+  简化到约 40 m。区县码是中国天气网城市码。重烘：`cd pipeline && uv run python weather_regions.py --refresh`。
+- **服务端**（`server/world-weather.mjs`）：按区县中心经纬度 + 区县码拉小米天气；某区没拿到就用中国天气网
+  区县实况（`server/weather.mjs` 的区县服务）；都没有就沿用上次（`stale`）；从没拿到过就用全服确定性天气
+  （`source:'world'`）。10 分钟刷新一次上游（后台定时器 + 有人拉接口时），并记下每个区县天气分类的变化历史
+  （保留 24 小时）供入账核对用。`WORLD_WEATHER_POLL=0` 关掉后台定时刷新。
+- **接口**：`GET /api/world/weather` → `{now, hour, world, updatedAt, regions:[{code,name,category,text,temp,
+  humidity,wind,observed,source,stale,since}]}`，公开只读。
+- **客户端**（`web/src/world-weather.ts`）：`glol:mp-status` 为 `online` / `connecting` 时每 60 秒拉一次；
+  `ui/sky.ts` 在联机的全服分支里按玩家坐标判区（1 秒一次），用所在区县的分类代替 `weatherAt()`；
+  拉不到或超过 3 个周期没更新就回到全服确定性天气。换区、换天气都走 12 秒的天气过渡。
+- **后台**：运营侧「内容与玩法 › 时间与天气」（`?view=clock`，`web/src/admin-world.ts`，
+  接口 `GET /api/admin/world`）：全服时辰（按服务端时钟走秒）、区县天气地图（点选看详情）、各区县表、
+  以及下面的核对拒绝记录。
+
+## 联机反作弊：时辰 / 天气核对
+
+依赖时辰或天气的成就（`web/src/achievements/catalog.ts` 的 `WORLD_CONDITIONS`：夜间驾驶/飞行/钓鱼/
+探索/拍照、日出日落、凌晨 2–4 点、雨景）在**联机时**涨进度，客户端会记一条见证
+（`achievements/world-witness.ts`：世界时刻 `worldNow()`、所在区县、当时天气；本机 localStorage，
+每个成就最近 8 条、30 天）。领奖时见证随结算证据 `evidence.world` 交给 `POST /api/economy/settle`
+（格式见 `lib/economy.ts` 的 `WorldWitness`，一笔最多 64 条）。
+
+服务端按**自己的**时钟和区县天气历史核对，对不上就**拒绝这一笔并留痕**（`player_ledger_rejects`，
+042 迁移后带 `detail`），不计分、不封号。拒绝码：`WORLD_HOUR`（时辰不符）、`WORLD_WEATHER`（那个区县
+那一刻没下雨）、`WORLD_SESSION`（见证不在联机会话内）、`WORLD_TIME`（见证时刻不合理）。核对规则在
+私有仓库（`server/economy-guards.mjs`，经 `server/economy.mjs` 的 `guards` 钩子载入；见 AGENTS.md
+「反作弊检测规则不进公开仓库」）。单机达成的进度没有见证，照常放行：单机本来就能本地预览时辰/天气。
+
 ## 改这里会牵动什么
 
 - `GAME_HOUR_MS` 改成 1 游戏小时 = 1 现实小时，会让一轮昼夜变 24 小时；所有夜景/黄昏截图脚本
@@ -95,6 +130,8 @@ targetHour, targetWeather, remainingMs}`：`hour` 是这台设备此刻**渲染*
 
 ```sh
 node --import tsx --test scripts/test-world-time.mjs   # 纯函数：同刻一致、跨日连续、天气分档
+npm run test:world-weather                             # 区县判定、分区天气服务的兜底链与历史（也在 test:unit 里）
+npm run test:economy-server                            # 入账核对钩子：拒绝码、detail 留痕、guard 出错按放行（需要 docker）
 npm run build && node scripts/verify-world-time.mjs    # 两台无头客户端，其中一台本机时钟偏 37 分钟
 ```
 

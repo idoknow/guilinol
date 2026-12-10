@@ -62,7 +62,7 @@ function tileSurface(world,entry,tunnels){
     if(Array.from({length:65},(_,i)=>wet[base+i*stride]).some(Boolean))continue
     for(let i=0;i<64;i++){const j=base+(i&~7)*stride;grid[base+i*stride]=grid[j]+(grid[j+8*stride]-grid[j])*(i%8)/8}
   }
-  const step=wet.some(Boolean)?4:8,s=step/4
+  const step=entry.mesh===4||wet.some(Boolean)?4:8,s=step/4
   function ground(x,z){
     const col=Math.max(0,Math.min(256/step-1,Math.floor(x/step))),row=Math.max(0,Math.min(256/step-1,Math.floor(z/step)))
     const i=(row*65+col)*s,u=x/step-col,v=z/step-row,a=grid[i],b=grid[i+s],c=grid[i+s*65],d=grid[i+s*66]

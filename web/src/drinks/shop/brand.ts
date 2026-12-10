@@ -1,7 +1,8 @@
 /**
  * IDOK-314 品牌单点源（Single Brand Source）。
  *
- * 王城旗舰店 1:1 实景门头所需的全部品牌字样、品牌色与 3D 吉祥物造型参数只允许出现在本文件；
+ * 王城旗舰店原创门头「蜜雪林城」所需的全部品牌字样、品牌色与 3D 吉祥物造型参数只允许出现在本文件；
+ * 门头、吉祥物均为原创设计，不使用任何真实连锁品牌的店名、字标或吉祥物形象；
  * `materials.ts` / `mesh.ts` / `anchors.ts` / `blueprint.ts` / `index.ts` 一律经此模块引用，
  * 由 `shop.test.mjs` 静态扫描守护（其余 shop 源文件出现品牌字样即失败）。
  *
@@ -26,9 +27,9 @@ export interface DrinksShopMascotSpec {
   readonly nameEn: string
   /** 室内东窗站姿立像冠顶高度（m，含薄圆盘底座）。 */
   readonly statueCrownTopM: number
-  /** 皇冠正视可见尖数（3）；整圈齿数 = crownPoints + 2（5 齿 U 谷波浪白冠，前中最高、左右次之、后两齿低错落）。 */
+  /** 桂花冠正视可见尖数（5）；整圈齿数 = crownPoints + 2（7 齿 U 谷波浪金冠，前中最高、两侧逐级降低）。 */
   readonly crownPoints: number
-  /** 西北转角雨棚顶 3D 半身雪王雕塑招牌（夜间仅靠自发光分档 + 雕塑定向明暗，零灯光）。 */
+  /** 西北转角雨棚顶 3D 半身吉祥物雕塑招牌（夜间仅靠自发光分档 + 雕塑定向明暗，零灯光）。 */
   readonly heroSign: {
     /** 头部最大宽度（m；宽包子头 W:H ≈ 1.15:1；半身肩腹宽 ≈ 1.13 × 头宽）。 */
     readonly headWidthM: number
@@ -46,15 +47,15 @@ export interface DrinksShopMascotSpec {
     readonly body: string
     /** 2D 徽标浅底上的极淡冷灰轮廓（深底不描）。 */
     readonly outline: string
-    /** 纯色宝蓝竖椭圆吃豆眼（无眼白 / 无描边 / 无瞳孔）与同色笑弧。 */
+    /** 墨色圆豆眼（无眼白 / 无描边 / 无瞳孔）与同色笑弧。 */
     readonly eye: string
     /** 圆钝头胡萝卜鼻。 */
     readonly nose: string
-    /** 嘴角红色水滴舌。 */
-    readonly tongue: string
-    /** 纯白亮面 5 齿波浪冠（零金色）。 */
+    /** 两颊粉色圆腮红。 */
+    readonly cheek: string
+    /** 桂花金 7 齿波浪冠。 */
     readonly crown: string
-    /** 冠齿顶白圆珠。 */
+    /** 冠齿顶橙色桂花珠。 */
     readonly crownGem: string
     readonly cape: string
     readonly waffle: string
@@ -117,9 +118,9 @@ function deepFreeze<T>(value: T): T {
 /** 王城·商厦 NW 转角旗舰店（解放东路 × 正阳步行街）1:1 实景门头品牌要素。 */
 export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
   id: 'wangcheng_flagship',
-  displayName: '蜜雪冰城',
-  nameZh: '蜜雪冰城',
-  nameEn: 'MIXUE',
+  displayName: '蜜雪林城',
+  nameZh: '蜜雪林城',
+  nameEn: 'LINCHENG',
   tagline: 'ICE CREAM & TEA',
   storeTitle: '桂林旗舰店',
   orderLabel: '点餐 · ORDER',
@@ -127,7 +128,7 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
   callScreenTitle: '叫号取餐',
   westPosters: [
     { id: 'poster_lemon', art: 'lemon_cup', title: '冰鲜柠檬水', price: '¥4', sub: '真鲜果现捣', footer: '' },
-    { id: 'poster_icecream', art: 'mascot_cone', title: '新鲜冰淇淋', price: '¥2', sub: '始于 1997', footer: '蜜雪冰城甜蜜蜜' },
+    { id: 'poster_icecream', art: 'mascot_cone', title: '新鲜冰淇淋', price: '¥2', sub: '桂林现打', footer: '蜜雪林城甜蜜蜜' },
   ],
   colors: {
     red: '#e60f1e',
@@ -138,12 +139,12 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
     gold: '#f2c14e',
   },
   mascot: {
-    nameZh: '雪王',
-    nameEn: 'Snow King',
+    nameZh: '桂冠雪宝',
+    nameEn: 'Osmanthus Snowbud',
     statueCrownTopM: 2.12,
-    crownPoints: 3,
-    // 雪王 1:1 造型基准（IDOK-732 返工）：宽包子白头 + 纯白波浪冠 + 宝蓝吃豆眼 + 橙胡萝卜鼻 + 宝蓝笑弧 + 左嘴角红舌 + 倒 V 红披风
-    // IDOK-732 精修：头宽 1.84m 配宽厚半身；背板沉为 #b80c18 品牌深红，与 #e81422 亮面正红披风拉开层次；鼻提亮为明快亮橙
+    crownPoints: 5,
+    // 原创「桂冠雪宝」：宽包子白头 + 桂花金 7 齿冠（橙桂花珠）+ 墨色圆豆眼 + 橙胡萝卜鼻 + 墨色笑弧 + 粉腮红 + 漓江青披风
+    // 头宽 1.84m 配宽厚半身；背板沉为 #b80c18 深红，与青绿披风拉开冷暖层次
     heroSign: {
       headWidthM: 1.84,
       headGlow: '#fff1e2',
@@ -154,12 +155,12 @@ export const DRINKS_SHOP_BRAND: DrinksShopBrand = deepFreeze<DrinksShopBrand>({
     colors: {
       body: '#f9fbfe',
       outline: '#c9d3e4',
-      eye: '#1446c2',
+      eye: '#272d36',
       nose: '#ff8814',
-      tongue: '#e01822',
-      crown: '#ffffff',
-      crownGem: '#ffffff',
-      cape: '#e81422',
+      cheek: '#ff8fa6',
+      crown: '#f6c33e',
+      crownGem: '#ff9a1f',
+      cape: '#17917a',
       waffle: '#e3a24a',
       waffleDark: '#b06a24',
       softServe: '#fff9f0',

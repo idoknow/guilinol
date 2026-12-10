@@ -35,7 +35,7 @@ def apply(world, fix):
     world = Path(world)
     rings = [place['geometry']['coordinates'][0] for place in fix['places']]
     boxes = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)) for r in rings]
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     removed = 0
     for chunk in manifest['chunks']:
         left, top = chunk['x'], chunk['z']

@@ -24,11 +24,7 @@ import {setPreset,pickSpawn,spawnPool} from './presets'
 import {cancelCreatorClaim} from './mp-travel'
 import {isDeepLink} from './deeplink'
 import {readLastView, consumeRestore, applyLastView} from './lastview'
-import {saveMpSpot} from './mp-spot'
-import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
-import {shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
-import {mpEnabled} from './ui/mp-pref'
 import {isNight as isOfficerNight} from './achievements/catalog'
 import {prepareMirror, renderMirror} from './look/water'
 import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
@@ -142,7 +138,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   renderer.debug.checkShaderErrors = import.meta.env.DEV || params.has('debug')
   // Declare lifecycle state BEFORE binding WebGL context listeners so an early context loss
   // during presentOpening() / the opening ring never hits TDZ or deadlocks the active opening loop.
-  let previous=0, first=0, frame=0, sum=0, samples=0
+  let previous=0, first=0, frame=0, sum=0
   // IDOK-495: `playable` is read by the weak-network holds long before animate() exists, so it lives up here.
   let playable=false, bootClosed=false, bootClosedAt=0
   // While #boot is up, landings report into its 可操作 stage instead of opening a second (.ld-veil) cover.
@@ -333,7 +329,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stream=new Stream(scene,manifest,terrain??(await scenery).base,rangeStore,camera)
   openingStream=stream
   stream.holdBackground=weakHold
-  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
+  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,cinema:setCinemaRig,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const {heli,carpool,cityBus,newcomer,taxiRide}=transit
   if(!terrain){await guarded(presentOpening());checkpoint()}
   const output = document.querySelector('output')!
@@ -374,28 +370,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(exit=false){
-    if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active||carpool.active)return
-    const indoor=szj.isIndoor()||xxg.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()
-    const pos=walker.position
-    if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
-    if(walker.isSafeToPersistSpot&&!walker.isSafeToPersistSpot())return
-    saveMpSpot({x:pos.x,z:pos.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-    pushSpot('solo',exit)
-  }
   modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
   addEventListener('glol:title-open',()=>{newcomer.abort();cancelCreatorClaim()})
   armNewcomer=()=>newcomer.arm()
   leaveLocation=(remember=true)=>{
     // IDOK-1075: switching mode ends the newcomer guide and its music.
     newcomer.abort();cancelCreatorClaim()
-    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
+    if(remember&&getPlayMode()==='tour')tourCamera.copy(camera)
     cityBus.abort()
     taxiRide.abort()
     exitIndoorForSurface()
     if(walker?.active)walker.leave()
   }
-  enterLocation=async()=>{newcomer.arm();if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
+  enterLocation=async()=>{newcomer.arm();if(getPlayMode()==='solo')await landSolo();else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
   onPlayMode(()=>{
     modeReady=(async()=>{
       await enterLocation()
@@ -506,7 +493,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
     traffic:(sample?:number)=>trafficTick?.stats(sample),
     paused:()=>paused||glGuard.lost}
-  const persistView=installPersistence({openParams,host,saveSolo,hooks:contextLoss.hooks})
+  const persistView=installPersistence({openParams,host,hooks:contextLoss.hooks})
   const telemetryState=()=>{
     const mode=tour?.map?.active?'map':paused?'menu':walker?.active?(walker.vehicle==='foot'?'walk':'drive'):'fly'
     const position=walker && (mode==='walk'||mode==='drive')?walker.position:camera.position
@@ -680,11 +667,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     render:{update(){replayHost.render(draw)}},
     ui:{update(dt){
-      sum+=dt*1000;samples++
+      sum+=dt*1000
       if(sum>=400||frame===0){
-        output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
+        // 帧率由底部读数条 .hud-stat--fps（ui/stats.ts）显示，这里只写渲染调用 / 分块 / 字节，免得两处 FPS 重复
+        output.value=`${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
         renderUi.refreshStats()
-        sum=0;samples=0
+        sum=0
       }
     }},
   })
@@ -793,7 +781,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   spawnCreatedCharacter=createAirportArrival({openParams,live,walkTo,showMode,showToast,newcomer,aptHall,arrivalDeferred:()=>arrivalDeferred,setPendingArrival:run=>{pendingArrival=run}})
   try{
     if(creatorSpawn)await spawnCreatedCharacter()
-    else if(soloStart){await landSolo(true);showMode()}
+    else if(soloStart){await landSolo();showMode()}
     if(params.has('verify')){
       const {makeStaticVerifier}=await import('./verify-static')
       staticAudit=await makeStaticVerifier(host);publishViewer()

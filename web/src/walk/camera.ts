@@ -1,7 +1,7 @@
 import {getPlayMode} from '../game/play-mode'
 import R from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
-import {look} from '../look/config'
+import {deckRoof} from './camera-roof'
 import {openWellAt,underpassFloor} from '../tunnels'
 import {walkConfig as cfg} from './config'
 import {nearbyTunnels,tunnelCeiling,type Tunnel} from '../station-tunnels'
@@ -39,8 +39,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
 
   function ceilingAt(x:number, z:number, footY:number) {
     const deck = sim.hasDeck(x,z)?sim.surface(x,z,'deck',footY+18,20):null
-    const underside=deck && footY<deck.y-.55?deck.y-(deck.thin?.6:look.bridgeDepth):Infinity
-    return Math.min(underside,tunnelCeiling(roofs,x,z,footY))-cfg.camRadius
+    return Math.min(deckRoof(deck,footY),tunnelCeiling(roofs,x,z,footY))-cfg.camRadius
   }
 
   function castClear(direction:THREE.Vector3, maxDist:number, activeFilter = filter) {

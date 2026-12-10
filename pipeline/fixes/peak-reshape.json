@@ -1,0 +1,225 @@
+{
+  "fix": "peak-reshape",
+  "class": "B",
+  "step": "peak_reshape",
+  "summary": "按 peak-profiles.json 的类曲线、方位剖面与子峰重塑 24 座程序峰的 PK02 外形，占地与拓扑不变",
+  "params": {},
+  "places": [
+    {
+      "id": "peak-3792773488",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑犁头山的外形（第 0/1 环不动）",
+      "osm": "node/3792773488",
+      "params": {
+        "peak": "犁头山"
+      }
+    },
+    {
+      "id": "peak-4553931195",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑穿山的外形（第 0/1 环不动）",
+      "osm": "node/4553931195",
+      "params": {
+        "peak": "穿山"
+      }
+    },
+    {
+      "id": "peak-4780961463",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑仙鹤峰的外形（第 0/1 环不动）",
+      "osm": "node/4780961463",
+      "params": {
+        "peak": "仙鹤峰"
+      }
+    },
+    {
+      "id": "peak-4780961464",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑四望山的外形（第 0/1 环不动）",
+      "osm": "node/4780961464",
+      "params": {
+        "peak": "四望山"
+      }
+    },
+    {
+      "id": "peak-4780961465",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑于越山的外形（第 0/1 环不动）",
+      "osm": "node/4780961465",
+      "params": {
+        "peak": "于越山"
+      }
+    },
+    {
+      "id": "peak-5981119758",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑独秀峰的外形（第 0/1 环不动）",
+      "osm": "node/5981119758",
+      "params": {
+        "peak": "独秀峰"
+      }
+    },
+    {
+      "id": "peak-6316468647",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑骆驼山的外形（第 0/1 环不动）",
+      "osm": "node/6316468647",
+      "params": {
+        "peak": "骆驼山"
+      }
+    },
+    {
+      "id": "peak-6316468650",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑普陀山的外形（第 0/1 环不动）",
+      "osm": "node/6316468650",
+      "params": {
+        "peak": "普陀山"
+      }
+    },
+    {
+      "id": "peak-6318048584",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑宝积山的外形（第 0/1 环不动）",
+      "osm": "node/6318048584",
+      "params": {
+        "peak": "宝积山"
+      }
+    },
+    {
+      "id": "peak-6327029379",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑老人山的外形（第 0/1 环不动）",
+      "osm": "node/6327029379",
+      "params": {
+        "peak": "老人山"
+      }
+    },
+    {
+      "id": "peak-6327033758",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑骝马山的外形（第 0/1 环不动）",
+      "osm": "node/6327033758",
+      "params": {
+        "peak": "骝马山"
+      }
+    },
+    {
+      "id": "peak-6329025747",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑雉山的外形（第 0/1 环不动）",
+      "osm": "node/6329025747",
+      "params": {
+        "peak": "雉山"
+      }
+    },
+    {
+      "id": "peak-6337543756",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑塔山的外形（第 0/1 环不动）",
+      "osm": "node/6337543756",
+      "params": {
+        "peak": "塔山"
+      }
+    },
+    {
+      "id": "peak-6360310148",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑铁封山的外形（第 0/1 环不动）",
+      "osm": "node/6360310148",
+      "params": {
+        "peak": "铁封山"
+      }
+    },
+    {
+      "id": "peak-6360310177",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑鹦鹉山的外形（第 0/1 环不动）",
+      "osm": "node/6360310177",
+      "params": {
+        "peak": "鹦鹉山"
+      }
+    },
+    {
+      "id": "peak-6360310205",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑教子山的外形（第 0/1 环不动）",
+      "osm": "node/6360310205",
+      "params": {
+        "peak": "教子山"
+      }
+    },
+    {
+      "id": "peak-6360310224",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑观音阁山的外形（第 0/1 环不动）",
+      "osm": "node/6360310224",
+      "params": {
+        "peak": "观音阁山"
+      }
+    },
+    {
+      "id": "peak-6360310303",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑蜈蚣山的外形（第 0/1 环不动）",
+      "osm": "node/6360310303",
+      "params": {
+        "peak": "蜈蚣山"
+      }
+    },
+    {
+      "id": "peak-6360310547",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑飞凤山的外形（第 0/1 环不动）",
+      "osm": "node/6360310547",
+      "params": {
+        "peak": "飞凤山"
+      }
+    },
+    {
+      "id": "peak-6360357979",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑月牙山的外形（第 0/1 环不动）",
+      "osm": "node/6360357979",
+      "params": {
+        "peak": "月牙山"
+      }
+    },
+    {
+      "id": "peak-6360357980",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑辅星山的外形（第 0/1 环不动）",
+      "osm": "node/6360357980",
+      "params": {
+        "peak": "辅星山"
+      }
+    },
+    {
+      "id": "peak-6440281892",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑回龙山的外形（第 0/1 环不动）",
+      "osm": "node/6440281892",
+      "params": {
+        "peak": "回龙山"
+      }
+    },
+    {
+      "id": "peak-9210228386",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑毅峰的外形（第 0/1 环不动）",
+      "osm": "node/9210228386",
+      "params": {
+        "peak": "毅峰"
+      }
+    },
+    {
+      "id": "peak-9228917275",
+      "issue": "IDOK-1217",
+      "note": "按 pipeline/peak-profiles.json 重塑南溪山的外形（第 0/1 环不动）",
+      "osm": "node/9228917275",
+      "params": {
+        "peak": "南溪山"
+      }
+    }
+  ]
+}

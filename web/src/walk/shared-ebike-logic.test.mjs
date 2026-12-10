@@ -94,7 +94,7 @@ test('shared e-bike real-life locks: 38 km/h cap, single gear D, no shifting, no
   assert.equal(profile.gears[0].maxKmh, 38)
 
   assert.equal(hasEbikeParkGear('bike', 'shared'), false)
-  assert.equal(hasEbikeParkGear('bike', 'normal'), true)
+  assert.equal(hasEbikeParkGear('bike', 'normal'), false)
   assert.equal(hasEbikeParkGear('bicycle', 'normal'), false)
 
   const bike = createBikeControl()
@@ -119,22 +119,22 @@ test('shared e-bike real-life locks: 38 km/h cap, single gear D, no shifting, no
   assert.equal(bike.gearCount, 1)
   assert.equal(bike.telemetry().gearLabel, 'D')
 
-  // State-coupling module also guarantees shared e-bikes never enter P-gear while personal e-bikes do
+  // State-coupling module guarantees neither shared nor personal e-bikes enter P-gear or kickstand lock
   const sharedMountOp = resolveTwoWheelTransition(createInitialTwoWheelOpState(), {
     type: 'mount', kind: 'bike', verifyMode: false, nightLevel: 0, parkStart: true, shared: true,
   }).state
   assert.equal(sharedMountOp.parkLocked, false)
   assert.equal(sharedMountOp.kickstandDown, false)
-  const sharedParkRej = resolveTwoWheelTransition(sharedMountOp, {
-    type: 'toggle_park', kind: 'bike', speedMs: 0, crashLocked: false, shared: true,
-  })
-  assert.equal(sharedParkRej.changed, false)
-  assert.equal(sharedParkRej.rejectedReason, 'not_supported')
   const personalMountOp = resolveTwoWheelTransition(createInitialTwoWheelOpState(), {
     type: 'mount', kind: 'bike', verifyMode: false, nightLevel: 0, parkStart: true, shared: false,
   }).state
-  assert.equal(personalMountOp.parkLocked, true)
-  assert.equal(personalMountOp.kickstandDown, true)
+  assert.equal(personalMountOp.parkLocked, false)
+  assert.equal(personalMountOp.kickstandDown, false)
+  const personalDismountOp = resolveTwoWheelTransition(personalMountOp, {
+    type: 'dismount', kind: 'bike', shared: false,
+  }).state
+  assert.equal(personalDismountOp.parkLocked, false)
+  assert.equal(personalDismountOp.kickstandDown, false)
 
   // Full throttle caps strictly at 38 km/h with zero wheelie
   let peakKmh = 0
@@ -165,17 +165,22 @@ test('shared e-bike real-life locks: 38 km/h cap, single gear D, no shifting, no
   assert.equal(ped.setHeadlight('high', true), 'off')
   assert.equal(ped.setHeadlight('low', true), 'off')
 
-  // Personal / normal e-bike keeps P-gear lock, shifts gears & cycles off -> low -> high -> off
+  // Personal / normal e-bike has no P-gear or kickstand lock: accelerates immediately, remembers gear across mount, and cycles headlights
   const personal = createBikeControl()
   personal.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: false, drainEnabled: false, parkStart: true, envHour: 12})
-  assert.equal(personal.parkLocked, true, 'personal e-bike must retain P-gear lock on mount')
+  assert.equal(personal.parkLocked, false, 'personal e-bike must start ready to ride with no P-gear lock')
+  assert.equal(personal.kickstandDown, false, 'personal e-bike must have no kickstand lock')
   personal.steer(1, 0, 0.05, true)
-  assert.equal(personal.speed, 0, 'personal e-bike throttle must stay blocked while in P-gear')
-  assert.equal(personal.setPark(false, true), false)
-  assert.equal(personal.parkLocked, false)
+  assert(personal.speed > 0, 'personal e-bike throttle must accelerate immediately after mount')
   assert.equal(personal.gearCount, 4)
   personal.setGear(4)
   assert.equal(personal.gear, 4)
+  // Remounting with remembered initialGear or keepGear preserves the rider's selected gear
+  personal.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: false, drainEnabled: false, initialGear: 4, envHour: 12})
+  assert.equal(personal.gear, 4, 'remounting with initialGear must restore previous gear')
+  personal.setGear(3)
+  personal.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: false, drainEnabled: false, keepGear: true, envHour: 12})
+  assert.equal(personal.gear, 3, 'remounting with keepGear must preserve previous gear')
   assert.equal(personal.cycleHeadlight(), 'low')
   assert.equal(personal.cycleHeadlight(), 'high')
   assert.equal(personal.cycleHeadlight(), 'off')
@@ -382,6 +387,31 @@ test('damaged shared e-bike lockout in unlock flow and interact-arbiter priority
   })
   assert.equal(withHealthy.action, 'mount_vehicle')
   assert.equal(withHealthy.label, '解锁共享电动车（¥2）')
+})
+
+test('Wangcheng drinks door yields to a rideable vehicle outside the shop, keeps [F] inside', () => {
+  const ctx = {
+    soloEnabled: false,
+    active: true,
+    modalOrOverlayBlocked: false,
+    crashed: false,
+    standingUp: false,
+    pickingUpKind: null,
+    aboardKind: null,
+    inQuietZone: false,
+    nearDownedVehicle: null,
+    nearServiceBay: null,
+    nearBoat: null,
+    nearVehicle: {kind: 'car', downed: false, distance: 3.9, ownership: 'personal'},
+  }
+  const door = {shopId: 'wangcheng_drinks_shop', brandName: '蜜雪林城', displayName: '蜜雪林城', distance: 1.2}
+  const outside = resolveInteraction({...ctx, nearShop: {...door, yieldsToVehicle: true}})
+  assert.equal(outside.action, 'mount_vehicle', 'car parked at the shop front must stay mountable')
+  const inside = resolveInteraction({...ctx, nearShop: {...door, displayName: '点单 · 蜜雪林城', distance: 0}})
+  assert.equal(inside.action, 'open_shop')
+  assert.equal(inside.label, '点单 · 蜜雪林城')
+  const noVehicle = resolveInteraction({...ctx, nearVehicle: null, nearShop: {...door, yieldsToVehicle: true}})
+  assert.equal(noVehicle.action, 'open_shop')
 })
 
 test('compensation ledger credits +¥200 persistently, enforces permanent bay claim + 10m cooldown + 2/day cap, and merges cleanly', () => {

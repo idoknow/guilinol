@@ -17,7 +17,7 @@ def frontage_limits():
     path = Path(__file__).resolve().parents[1] / 'pipeline/data/layout/dongxi-layout.geojson'
     return {feature['properties']['name']: Polygon([
         ll2xz(lat, lon) for lon, lat in feature['geometry']['coordinates'][0]
-    ]).buffer(.15, join_style='mitre') for feature in json.loads(path.read_text())['features']
+    ]).buffer(.15, join_style='mitre') for feature in json.loads(path.read_text(encoding='utf-8'))['features']
         if feature['properties']['name'] in FRONTAGES.values()}
 
 

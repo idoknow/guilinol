@@ -7,6 +7,7 @@ import type {createPhysics} from './physics'
 import {vehicleModel} from './vehicle-model'
 import {createBoatLanternRig, type BoatLanternProbe, type BoatLanternRig} from './vehicle-lights'
 import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
+import {FREE_DOCKS} from './free-docks'
 
 type Physics = Awaited<ReturnType<typeof createPhysics>>
 type Position = [number, number, number]
@@ -122,21 +123,8 @@ const SPECS: Record<FreeBoatKind, BoatSpec> = {
   },
 }
 
-const RIVER_DOCKS = new Set(['解放桥码头', '象山渔人码头', '文昌桥码头', '龙船坪码头'])
-
-// Pre-validated shore/water pairs outside auto-dock < 9 m radius with >= 7.5 m separation from auto routes.
-const PRIOR_MOORINGS: Record<string, {bank: [number, number]; mooring: [number, number]}> = {
-  '榕湖': {bank: [-1340, 326], mooring: [-1340, 320.5]},
-  '杉湖': {bank: [-842, 542], mooring: [-844, 550]},
-  '日月湾码头': {bank: [-918, 514], mooring: [-918, 521.5]},
-  '知音台码头': {bank: [-826, 636], mooring: [-832.9, 633.1]},
-  '桂湖': {bank: [-1572, -358], mooring: [-1566.7, -352.7]},
-  '木龙湖': {bank: [-344, -1570], mooring: [-344, -1574]},
-  '解放桥码头': {bank: [-164, 162], mooring: [-170.9, 159.1]},
-  '象山渔人码头': {bank: [-606, 612], mooring: [-596.5, 612]},
-  '文昌桥码头': {bank: [-1230, 1038], mooring: [-1230, 1030.5]},
-  '龙船坪码头': {bank: [-1340, 2906], mooring: [-1334, 2906]},
-}
+// Free-boat docks and their pre-validated shore/water pairs live in free-docks.ts (shared with the map pins).
+const PRIOR_MOORINGS = new Map(FREE_DOCKS.map(dock => [dock.name, dock]))
 
 // Downstream tangents for Li River (main stem) & Taohua River confluence; Four Lakes stay static (0 m/s).
 const LIJIANG_LINE: readonly [number, number][] = [
@@ -210,7 +198,7 @@ function waterFlow(x: number, z: number, out: {vx: number; vz: number}) {
   out.vx = 0; out.vz = 0
 }
 
-/** Creates runtime manager for all 10 Guilin free-boating docks, water physics, and clearance gates. */
+/** Creates runtime manager for the free-boating docks in free-docks.ts, water physics, and clearance gates. */
 export function createFreeBoats(env: BoatEnv) {
   const {group, docks, routes, sim, stream} = env
   const pierShape = new THREE.BoxGeometry(1, 1, 1)
@@ -221,8 +209,11 @@ export function createFreeBoats(env: BoatEnv) {
   group.add(lanternGroup)
   let manualLightOn: boolean | null = null
 
-  const slots: MooringSlot[] = Object.entries(docks).map(([name, dockPos]) => {
-    const kind: FreeBoatKind = RIVER_DOCKS.has(name) ? 'freeRaft' : 'rowboat'
+  const slots: MooringSlot[] = FREE_DOCKS.flatMap(free => {
+    // Docks shared with the tour boats keep the world pack's dock centre; new ones carry their own.
+    const centre = docks[free.name] ?? (free.dock && [free.dock[0], 0, free.dock[1]] as Position)
+    return centre ? [{...free, dockPos: centre}] : []
+  }).map(({name, kind, dockPos}) => {
     const spec = SPECS[kind]
     const mesh = vehicleModel(spec.modelKind)
     mesh.visible = false
@@ -541,7 +532,7 @@ export function createFreeBoats(env: BoatEnv) {
     slot.resolveRuns++
 
     const [dx,, dz] = slot.dockPos
-    const prior = PRIOR_MOORINGS[slot.name]
+    const prior = PRIOR_MOORINGS.get(slot.name)
     if (prior) {
       if (validateMooringPair(slot, prior.bank[0], prior.bank[1], prior.mooring[0], prior.mooring[1])) {
         slot.spiralPending = false

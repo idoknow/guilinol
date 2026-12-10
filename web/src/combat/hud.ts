@@ -56,7 +56,7 @@ export function hud() {
     punch,
     revive,
     tip,
-    update(f: Fighter, state: Phase, now: number, prompt: string, progress: number) {
+    update(f: Fighter, state: Phase, now: number, prompt: string, progress: number, blocked = false) {
       if (root.hidden) root.hidden = false
       if (lastHp !== f.hp) {
         const prev = lastHp,
@@ -108,7 +108,7 @@ export function hud() {
       }
       const reviveHidden = !prompt || prompt === '正在被救援'
       if (reviveHidden !== lastReviveHidden) { lastReviveHidden = reviveHidden; revive.hidden = reviveHidden }
-      const punchHidden = f.down || !!f.helping || !reviveHidden
+      const punchHidden = f.down || !!f.helping || !reviveHidden || blocked
       if (punchHidden !== lastPunchHidden) { lastPunchHidden = punchHidden; punch.hidden = punchHidden }
     },
   }

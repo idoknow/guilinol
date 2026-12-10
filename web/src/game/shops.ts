@@ -4,15 +4,17 @@
  * Declarative registry for Guilin commercial venues (IDOK-121 / IDOK-122 / IDOK-126 / IDOK-127):
  *  - `shop_nikoniko_apparel`: 漓尚服饰 · 微笑堂店 (Weixiaotang Plaza east/NE apron, clear of canopies & camphor trees)
  *  - `shop_shizijie_ebike`: 漓行电驴行 · 十字街总店 (Shizijie NE_ANNEX Jiefang East apron, clear of camphor trees at (88,6.5)/(108,11.2))
- *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner, the only place to buy cigarettes; docs/smoking.md)
+ *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner; docs/smoking.md)
+ *  - 21 city branches (7 per brand) + 8 桂柳棋牌室 parlors from `shop-branches.ts`, registered after the three flagships; each gets a runtime storefront (`play/branch-storefronts.ts`).
  *
  * Enforces `quietCheck: true` on both registration and runtime proximity queries.
  * Stage 2B/2C can fine-tune coordinates via `updateShopTrigger()` without touching interaction or transaction logic.
  */
 
 import {isPointInQuietZone} from './quiet-zones'
+import {BRANCH_SHOPS} from './shop-branches'
 
-export type ShopKind = 'clothing' | 'ebike' | 'smoke'
+export type ShopKind = 'clothing' | 'ebike' | 'smoke' | 'cards'
 
 export interface ShopCameraRig {
   /** Showcase center point (world meters). */
@@ -235,7 +237,7 @@ export function registerShop(def: ShopTriggerDef): ShopTriggerDef {
   return frozen
 }
 
-for (const shop of DEFAULT_SHOPS) registerShop(shop)
+for (const shop of [...DEFAULT_SHOPS, ...BRANCH_SHOPS]) registerShop(shop)
 
 export function getShop(shopId: string): ShopTriggerDef | undefined {
   return registry.get(shopId)
@@ -245,12 +247,12 @@ export function listShops(): readonly ShopTriggerDef[] {
   return [...registry.values()]
 }
 
-/** The one cigarette shop (香烟只在这里买，docs/smoking.md). */
+/** The flagship cigarette shop at 十字街 (its storefront is dressed at runtime in smoke/storefront.ts; 分店铺面见 play/branch-storefronts.ts). */
 export const SMOKE_SHOP_ID = 'shop_shizijie_smoke'
 
 /** Shops whose door works in every play mode (tour included), not only on the solo / multiplayer layer. */
 export function shopOpensInAnyMode(shop: Pick<ShopTriggerDef, 'kind'>): boolean {
-  return shop.kind === 'smoke'
+  return shop.kind === 'smoke' || shop.kind === 'cards'
 }
 
 /** Allows Stage 2B/2C landmarks to update exact coordinates without changing core registry keys. */
@@ -269,6 +271,42 @@ export function updateShopTrigger(
 }
 
 export const SHOP_REGISTRY: ReadonlyMap<string, ShopTriggerDef> = registry
+
+// 「去哪家店」的提示都指向玩家附近的那一家（总店和分店一视同仁），不写死十字街。位置由步行器登记（只读），
+// 没有位置时（主界面、游览飞行）提示去地图搜。
+type XZ = {x: number; z: number}
+let locate: (() => XZ | null) | null = null
+
+/** 步行器登记玩家位置的只读来源；传 null 注销。 */
+export function setShopLocator(fn: (() => XZ | null) | null): void {
+  locate = fn
+}
+
+/** 离 `at`（缺省为玩家当前位置）最近的某类店，按触发点水平距离。 */
+export function nearestShopOf(kind: ShopKind, at: XZ | null = locate?.() ?? null): {shop: ShopTriggerDef; distance: number} | null {
+  if (!at) return null
+  let best: {shop: ShopTriggerDef; distance: number} | null = null
+  for (const shop of registry.values()) {
+    if (shop.kind !== kind) continue
+    const distance = Math.hypot(shop.triggerPos[0] - at.x, shop.triggerPos[2] - at.z)
+    if (!best || distance < best.distance) best = {shop, distance}
+  }
+  return best
+}
+
+const SEARCH_WORD: Record<ShopKind, string> = {clothing: '服饰', ebike: '电驴', smoke: '香烟', cards: '棋牌'}
+
+export function formatShopDistance(m: number): string {
+  return m < 950 ? `约 ${Math.max(10, Math.round(m / 10) * 10)} m` : `约 ${(m / 1000).toFixed(1)} km`
+}
+
+/** 提示语里的去处：「附近的「漓行电驴行 · 南环路店」（约 1.2 km）」；不知道玩家在哪时给品牌名和地图搜索词。 */
+export function nearestShopPhrase(kind: ShopKind, at?: XZ | null): string {
+  const hit = nearestShopOf(kind, at === undefined ? (locate?.() ?? null) : at)
+  if (hit) return `附近的「${hit.shop.displayName}」（${formatShopDistance(hit.distance)}）`
+  const brand = [...registry.values()].find(s => s.kind === kind)?.brandName ?? ''
+  return `最近的「${brand}」（地图搜「${SEARCH_WORD[kind]}」）`
+}
 
 const MAX_SHOP_VERTICAL_DY = 1.6
 

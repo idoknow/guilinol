@@ -52,7 +52,7 @@ export async function verifyCombat(rt, ticket) {
       assert(await page.evaluate(([z, yaw]) => window.viewer.walkTo(-309, z, yaw, 'combat-test'), [z, yaw]))
       await page.waitForFunction(() => window.viewer.walk.probe().grounded)
       await page
-        .locator('.keys-card:not(.folded) .keys-head')
+        .locator('.keys-card:not([hidden]) .keys-close')
         .click({ timeout: 1000 })
         .catch(() => {})
       await page.mouse.move(360, 216)
@@ -133,7 +133,7 @@ export async function verifyCombat(rt, ticket) {
     await a.keyboard.up('g')
     await a.waitForTimeout(500)
     assert.equal(await hp(b), 100)
-    await a.keyboard.press('Enter')
+    await a.keyboard.press('KeyT')
     await a.locator('.chat-input').waitFor({ state: 'visible' })
     await a.locator('.chat-input').focus()
     // openChat 在下一帧才聚焦；低帧率下这一帧可能晚于 Escape 把焦点抢回输入框，先等它落地

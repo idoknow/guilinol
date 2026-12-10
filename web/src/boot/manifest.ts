@@ -1,4 +1,5 @@
 // 读世界清单 manifest.json（下载进度、格式校验、世界草稿与旧建筑隐藏）。IDOK-1128 从 main.ts 拆出。
+import {setSeatSource} from '../city-upgrade/seat'
 import {hideLegacyBuildings} from '../legacy-hidden'
 import {ENGINE_SHARE, OPENING_SHARE, phaseProgress, phaseStep} from '../loading-phase'
 import {captureError} from '../sentry'
@@ -6,7 +7,7 @@ import {identifyWorld, record} from '../telemetry'
 import {fetchAsset, type Manifest} from '../world'
 import {applyWorldDraft} from '../world-draft'
 import {assertWorldFormat} from '../world-format'
-import {registerWorldHashes, worldUrl} from '../world-url'
+import {fetchWorld, registerWorldHashes, worldUrl} from '../world-url'
 import {reportExpectedBytes} from '../lib/download-stats'
 
 export function createManifestReader(params: URLSearchParams, hasOpening: boolean) {
@@ -56,6 +57,7 @@ export function createManifestReader(params: URLSearchParams, hasOpening: boolea
       throw Error('Unsupported world format')
     if (params.has('worldDraft') && applyWorldDraft(manifest)) console.info('world draft: preview overlay on')
     hideLegacyBuildings(manifest)
+    setSeatSource(manifest.seat, file => fetchWorld(file))
     phaseStep('manifestReady')
     return manifest
   }

@@ -6,19 +6,22 @@
  *   区 3（左下）：小地图雷达 + 路名牌 + 聊天/名册 + 调试读数
  *   区 4（底中）：[F] 主交互键、任务字幕、按需浮现的滚轮物品栏、更新条
  *   区 5（右下）：载具速度表、景点简卡、角落流式加载签
+ *   右侧中部：侧边快捷键列表（.keys-card，可关闭，玩法指南里可重新打开）
  *
  * 触屏端（html[data-input-mode="touch"]）：
  *   保留左下摇杆、右下拇指区与右上小地图，顶部提供 ≥42px 触控入口呼出同款互动菜单与暂停菜单，
  *   底部居中提供轻触物品切换钮。
  */
 
-/* ── 桌面模式：严格执行五区归位（不受错误 pointer:coarse 媒体查询干扰） ── */
-html[data-input-mode="desktop"] .sky-ui {
+/* ── 工具按钮（.dock-more / .dock-buttons）桌面与触屏统一收起，入口统一走互动菜单 ── */
+.dock-more,
+.dock-buttons,
+.dock-head {
   display: none !important;
 }
-html[data-input-mode="desktop"] .dock-more,
-html[data-input-mode="desktop"] .dock-buttons,
-html[data-input-mode="desktop"] .dock-head {
+
+/* ── 桌面模式：严格执行五区归位（不受错误 pointer:coarse 媒体查询干扰） ── */
+html[data-input-mode="desktop"] .sky-ui {
   display: none !important;
 }
 html[data-input-mode="desktop"] .walk-ui {
@@ -31,23 +34,40 @@ html[data-input-mode="desktop"] body:not([data-hud="street"]) .dock {
   bottom: calc(14px + env(safe-area-inset-bottom)) !important;
   align-items: flex-start !important;
 }
-html[data-input-mode="desktop"] .keys-card {
-  display: none !important;
-}
+/* 侧边快捷键列表（guide.ts）：右侧中部，夹在右上余额 / 任务与右下速度表之间；关掉后由 [hidden] 隐藏 */
+/* 聊天 / 同城名册站在左下 dock 上方：dock = 小地图 150px + 路名牌 + 全屏键，共 224px（底边 14px），再留 8px */
 html[data-input-mode="desktop"] .chat-bubble,
 html[data-input-mode="desktop"] .chat-panel,
 html[data-input-mode="desktop"] .mp-roster {
   left: calc(14px + env(safe-area-inset-left)) !important;
-  bottom: calc(176px + env(safe-area-inset-bottom)) !important;
+  bottom: calc(246px + env(safe-area-inset-bottom)) !important;
 }
 html[data-input-mode="desktop"] .hud-stats {
   left: calc(168px + env(safe-area-inset-left)) !important;
   bottom: calc(14px + env(safe-area-inset-bottom)) !important;
 }
+/* 调试读数（main.ts 的 <output>，只在 body[data-debug] 显示；net.ts 的 ?debug 徽标是第二个 <output>，不动它）：
+   桌面放在左上「视野」调试键下方（区 1 只剩它一列），不再压住左下全屏键和读数条 .hud-stats，也让开底中物品栏 */
+html[data-input-mode="desktop"] body[data-debug]:not([data-hud="street"]) > output:first-of-type {
+  left: calc(10px + env(safe-area-inset-left));
+  top: calc(146px + env(safe-area-inset-top));
+  bottom: auto;
+  box-sizing: border-box;
+  max-width: 300px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 html[data-input-mode="desktop"] .spot-card {
   top: auto !important;
   bottom: calc(18px + env(safe-area-inset-bottom)) !important;
   transform: none !important;
+}
+/* 气血 / 体力匣：区 3 左下是 150px 小地图，匣子放在小地图右侧、聊天气泡上方（与旧按键卡在左下时的位置一致）；
+   聊屉 / 名册展开时由 combat.css 的避让规则接管（这里用 :where 压低优先级，让那几条照常生效） */
+:where(html[data-input-mode="desktop"]) body:not([data-hud="street"]) .cb-vitals {
+  left: calc(290px + env(safe-area-inset-left));
+  bottom: calc(44px + env(safe-area-inset-bottom));
 }
 /* 覆盖 walk.css 旧的 @media(pointer:coarse) 规则，确保桌面模式下物品栏始终居中在底中区 4 */
 html[data-input-mode="desktop"] body .hotbar {
@@ -57,18 +77,19 @@ html[data-input-mode="desktop"] body .hotbar {
   transform: translateX(-50%) !important;
 }
 
-/* ── 顶部极简触发按钮（桌面 + 触屏共用） ─────────────────────────────── */
+/* ── 顶部极简触发按钮（桌面 + 触屏共用，跟随 .hud-me 的 --hud-btn-h 保持紧凑） ── */
 .hud-me .btn-interact-menu {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: calc(var(--ui-h) - 4px);
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-r-ctl);
+  gap: 5px;
+  height: var(--hud-btn-h, 30px);
+  min-height: var(--hud-btn-h, 30px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--ui-text);
-  font: 500 var(--ui-fs-sm)/1 var(--ui-serif);
+  font: 500 13px/1 var(--ui-serif);
   letter-spacing: var(--ui-track);
   cursor: pointer;
   transition: background var(--ui-fast), transform var(--ui-press-t) var(--ui-ease-press);
@@ -83,13 +104,18 @@ html[data-input-mode="desktop"] body .hotbar {
 .hud-me .btn-interact-menu::before {
   content: "";
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
 }
+/* HUD 按钮上的键帽（统一一种）：有快捷键的常驻按钮在文字后放一枚，白字半透明小方块；触屏界面不显示。
+   用法：<kbd class="hud-key" aria-hidden="true">L</kbd>。键名跟 keymap 的 bindingLabel 走，改键后跟着变 */
+.hud-key,
 .hud-me .btn-interact-menu kbd {
+  flex: none;
+  box-sizing: border-box;
   display: inline-grid;
   place-items: center;
   min-width: var(--ui-key);
@@ -137,17 +163,112 @@ html[data-input-mode="desktop"] body .hotbar {
 }
 
 /* ── 触屏模式（由 input-mode.ts 实时驱动，不依赖静态媒体查询） ───────── */
+.hud-key[hidden],
+html[data-input-mode="touch"] .hud-key,
 html[data-input-mode="touch"] .hud-me .btn-interact-menu kbd {
   display: none;
 }
-html[data-input-mode="touch"] .hud-me .btn-interact-menu,
-html[data-input-mode="touch"] .hud-me .btn-menu {
-  min-height: var(--ui-hit);
-  min-width: var(--ui-hit);
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me {
+  --hud-btn-h: 32px;
+  left: calc(8px + env(safe-area-inset-left));
+  top: calc(8px + env(safe-area-inset-top));
+  padding: 2px;
+  gap: 1px;
+  border-radius: 9px;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-menu {
+  width: var(--hud-btn-h);
+  min-width: var(--hud-btn-h);
+  padding: 0;
+  justify-content: center;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-menu span {
+  display: none;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu {
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 12.5px;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-unstuck:not(.armed), .btn-feedback) {
+  width: var(--hud-btn-h);
+  min-width: var(--hud-btn-h);
+  padding: 0;
+  justify-content: center;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-unstuck:not(.armed), .btn-feedback) span {
+  display: none;
+}
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me {
+    --hud-btn-h: 28px;
+    top: calc(6px + env(safe-area-inset-top));
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu::before,
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-menu, .btn-guide, .btn-unstuck, .btn-feedback)::before {
+    width: 15px;
+    height: 15px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry {
+    padding: 0 7px 0 4px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry::before {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
 }
 html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]) {
   display: inline-flex;
 }
 html[data-input-mode="touch"] .hotbar.hotbar--auto.hotbar--peek {
   bottom: calc(62px + env(safe-area-inset-bottom));
+}
+
+/* ── 触屏防遮挡（实测 390×844、667×375、740×360、844×390） ─────────────────
+ * 1. 聊天展开时面板占住左上那一列，同城读数先收起（人数在聊天面板标签上也看得到）。
+ * 2. 顶栏太长时会撞到顶部正中的「¥ 接活」（横屏）或右上小地图（竖屏）：窄屏先收起「?」指南键
+ *    （菜单 →「玩法与按键」里同样能打开），横屏窄屏昵称只留头像。 */
+html[data-input-mode="touch"] body:has(.chat-dock[data-open="1"]) .hud-stats {
+  display: none !important;
+}
+@media (max-width: 430px), (max-height: 500px) and (max-width: 780px) {
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-guide {
+    display: none;
+  }
+}
+@media (max-height: 500px) and (max-width: 700px) {
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry {
+    width: var(--hud-btn-h);
+    max-width: none;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    font-size: 0;
+  }
+}
+/* 4. 最窄的横屏（≤600px 宽，如 568×320）：combat.css 让气血匣以屏幕中线 ±92px 居中，右缘会伸进右下的寻车键；
+ *    这里把血条槽缩短 44px、中线偏移改成 ±70px。聊天面板展开时一直拉到底，矮屏上气血条先让开。 */
+@media (max-width: 600px) and (max-height: 500px) {
+  html[data-input-mode="touch"] .cb-hp-track {
+    width: 44px;
+  }
+  html[data-input-mode="touch"] body:not([data-thumb-hand="left"]) .cb-vitals {
+    right: calc(50% - 70px);
+  }
+  html[data-input-mode="touch"] body[data-thumb-hand="left"] .cb-vitals {
+    left: calc(50% - 70px);
+  }
+}
+@media (max-height: 360px) {
+  html[data-input-mode="touch"] body:has(.chat-dock[data-open="1"]) .cb-vitals {
+    visibility: hidden;
+  }
 }

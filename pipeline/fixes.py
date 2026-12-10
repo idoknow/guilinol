@@ -144,7 +144,7 @@ def validate(fix, name):
 def load(name):
     """Parsed and validated fixes/<name>.json."""
     path = DIR/f'{name}.json'
-    return validate(json.loads(path.read_text()), name)
+    return validate(json.loads(path.read_text(encoding='utf-8')), name)
 
 
 def names():
@@ -195,17 +195,41 @@ def mark_baked(manifest_text, name):
 def sync_bytes(world):
     """Set each chunk's `bytes` to its file size, leaving the rest of the manifest byte-identical."""
     from block_lifts import patch_bytes
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {c['file']: c['bytes'] for c in manifest['chunks']}
     for chunk in manifest['chunks']:
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, manifest, before)
 
 
+def has_place_in_pack(fix, manifest):
+    """Conservatively skip place-only fixes whose targets are outside this pack."""
+    from common import CHUNK, ll2xz
+    chunks = manifest['chunks']
+    files = {c['file'] for c in chunks}
+    for place in fix['places']:
+        if any(f'{name}.glc' in files for name in place.get('tiles', [])):
+            return True
+        geometry = place.get('geometry')
+        if geometry is None:
+            if not place.get('tiles'):
+                return True
+            continue
+        positions = list(_positions(geometry))
+        points = ([ll2xz(p[1], p[0]) for p in positions]
+                  if fix.get('crs', 'lonlat') == 'lonlat' else [p[:2] for p in positions])
+        xs, zs = zip(*points)
+        # Keep a neighbouring tile for shoulders, spline padding and bridge landings.
+        x0, z0, x1, z1 = min(xs)-CHUNK, min(zs)-CHUNK, max(xs)+CHUNK, max(zs)+CHUNK
+        if any(c['x'] <= x1 and c['x']+CHUNK >= x0 and c['z'] <= z1 and c['z']+CHUNK >= z0 for c in chunks):
+            return True
+    return False
+
+
 def apply(world, only=None):
     world = Path(world)
     manifest_path = world/'manifest.json'
-    done = baked(manifest_path.read_text())
+    done = baked(manifest_path.read_text(encoding='utf-8'))
     for name in names():
         if only and name not in only:
             continue
@@ -213,17 +237,24 @@ def apply(world, only=None):
             print(f'{name}: already baked, skipped')
             continue
         if name in ANCHORED and not only:
-            manifest_path.write_text(mark_baked(manifest_path.read_text(), name))
+            manifest_path.write_text(mark_baked(manifest_path.read_text(encoding='utf-8'), name), encoding='utf-8', newline='')
             print(f'{name}: contained in the anchor pack, recorded')
             continue
         fix = load(name)
-        summary = importlib.import_module(fix['step']).apply(world, fix)
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if fix['class'] == 'B' and not has_place_in_pack(fix, manifest):
+            summary = 'skipped (not in pack)'
+        else:
+            summary = importlib.import_module(fix['step']).apply(world, fix)
         sync_bytes(world)
-        manifest_path.write_text(mark_baked(manifest_path.read_text(), name))
+        manifest_path.write_text(mark_baked(manifest_path.read_text(encoding='utf-8'), name), encoding='utf-8', newline='')
         print(f'{name}: {summary}')
 
 
 def main(argv=None):
+    if not sys.flags.utf8_mode:
+        print('Note: Python UTF-8 mode is off; pipeline text files use UTF-8 explicitly. '
+              'Set PYTHONUTF8=1 for other Python tools.', file=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
     sub.add_parser('check', help='validate every fixes/*.json against the format')

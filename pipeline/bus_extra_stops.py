@@ -95,7 +95,7 @@ def main() -> int:
     data["osmRows"] = len(rows)
     data["extraKeys"] = keys
     data["stops"] = rows + out
-    args.stops.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    args.stops.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8", newline='')
     print(f"OSM {len(rows)} + 补立 {len(out)}（候车亭 {sum(r[3] for r in out)}），放不下 {len(lost)}")
     for site in lost:
         print("  ×", site["key"], site["name"], site["x"], site["z"])

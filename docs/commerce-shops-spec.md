@@ -3,7 +3,7 @@
 > 状态：记录
 > 负责范围：商圈 Stage 1 定稿契约：经济定价、存档 schema、通用商店仲裁与原子扣款、商店 UI 门禁
 > 代码入口：`web/src/game/commerce.ts`、`web/src/game/save.ts`、`web/src/game/catalog.ts`、`web/src/ui/shop-overlay.ts`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-09
 
 > **文档状态**：Stage 1 正式定稿契约（按母单 `IDOK-121` 2026-11-21 统一拍板口径锁定，供 Stage 1A/1B/1C 与 Stage 2/3 并行开发）
 > **对应 Multica 任务**：总 Epic `IDOK-121` · Stage 1A `IDOK-122` · Stage 1B `IDOK-123` · Stage 1C `IDOK-124` · Stage 2 `IDOK-125 / IDOK-126 / IDOK-127` · Stage 3 `IDOK-128`
@@ -26,9 +26,9 @@
      - T2 **`¥960`**：`outfit_rider_vest`、`outfit_lijiang_shell`（拆卖上衣 `¥420` / 下装 `¥300` / 鞋 `¥260` / 头盔 `¥180` / 包 `¥220`）；
      - T3 **`¥1,680`**：`outfit_guochao_pankou`、`outfit_night_moto`（拆卖上衣 `¥780` / 下装 `¥540` / 鞋 `¥480` / 帽包 `¥320`）。
    - 3 档个人电摩：
-     - `lijiang_light`「漓江小轻骑」：**`¥1,800`**（`<= 50 km/h`）；
-     - `city_range`「城心续航摩」：**`¥3,600`**（`<= 60 km/h`，带外卖箱降洒汤 25%）；
-     - `xiangshan_gt`「象山疾风电摩」：**`¥6,800`**（改装硬顶 `<= 70 km/h` = `EBIKE_UPGRADE_MAX_KMH`）。
+     - `lijiang_light`「漓江小轻骑」：**`¥1,800`**（S 挡 `42 km/h` / 满改 `<= 50 km/h`）；
+     - `city_range`「城心续航摩」：**`¥3,600`**（S 挡 `60 km/h` / 满改 `<= 85 km/h`，带外卖箱降洒汤 25%）；
+     - `xiangshan_gt`「象山疾风电摩」：**`¥6,800`**（S 挡 `90 km/h` / 满改 `<= 120 km/h` = `EBIKE_UPGRADE_MAX_KMH`）。
    - 充修服务：免费慢充至 80%（`¥0`）、快捷快充至 100%（**`¥20`**）、整车满修耐久（**`¥80`**）、一键满电+满修按缺电与缺损折算（最高 `¥100`）。
 4. **合规与零动态光源红线**：
    - 零现实商标/车标/店招，共享电车去薄荷青改用原创青瓦灰 `#5e7680` + 象牙白 `#e8e4da` + 陶土 `#b5563d`；
@@ -39,7 +39,7 @@
 
 ## 1. 状态机、存档与云同步迁移（`web/src/game/*` & `migrations/0006_player_saves.sql`）
 
-个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 打开互动菜单选「查看电动车位置」，或点「寻车」，打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。
+个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 打开互动菜单选「查看电动车位置」，或点「寻车」，打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。想把个人车直接叫到身边，在同一菜单「我的电动车」里选「召唤」（冷却 10 秒，安静区内不可用），与车库里的「召唤提车」相同。
 
 - **`web/src/game/state.ts`**：100% 兼容 `docs/plan-2.md` 顶层 6 字段（`mode` / `vehicle` / `money` / `wanted` / `mission` / `zone`）与 `getState()` / `onState()` / `emit()` / `updateTravel()`，增量提供 `onEvent()`、`wardrobe`、`garage`、`activeShop`、`spotsFound`、`missionsDone`、`walletSeq`、`prompt`，以及只读探针 `window.viewer.game`。
 - **`web/src/game/save.ts`**：沿用 `localStorage['glol.save.v1']`（`schemaVersion: 2`），保留顶层 `{ money, owned, spotsFound, missionsDone, updatedAt }`，增量增加 `wardrobe`、`garage`、`economy`（`claimedSpotBounties`、`claimedMissionFirstClear`、`completedMissionCounts`、`missionHistory`、`txHistoryRing` 最近 64 条）与 `saveMeta`。
@@ -56,7 +56,7 @@
 
 - **`web/src/game/shops.ts`**：统一注册 `shop_nikoniko_apparel` 与 `shop_shizijie_ebike`，全部强制 `quietCheck: true` 与零光源 360° `cameraRig`。
 - **`web/src/walk/interact-arbiter.ts`**：废除 `vehicles.ts` 私有 `KeyF` 监听，严格按 7 级短路仲裁：
-  `0 模态/输入阻断 > 1 摔车/起身/扶车锁定 > 2 载具中仅下车（店门口骑车仅弱提示先下车） > 3 扶起倒地车 > 4 商店/充修工位（压制 4.2m 上车；但若有一辆**可骑**载具离玩家比店门/工位更近，仍优先上车，避免把车停在店门口后无法再上车；损坏车与他人停放车 `foreign` 不计入） > 5 上车（个人车 +0.6m 优先） > 6 船坞/码头`。
+  `0 模态/输入阻断 > 1 摔车/起身/扶车锁定 > 2 载具中仅下车（店门口骑车仅弱提示先下车） > 3 扶起倒地车 > 4 商店/充修工位（压制 4.2m 上车；但若有一辆**可骑**载具离玩家比店门/工位更近，仍优先上车，避免把车停在店门口后无法再上车；损坏车与他人停放车 `foreign` 不计入；王城「蜜雪林城」饮品店只在距外墙 ≤ 2.5 m 或店内触发，人在店外时 `yieldsToVehicle` 让触及范围内的可骑载具一律优先，进店后点单优先） > 5 上车（个人车 +0.6m 优先） > 6 船坞/码头`。
 - **`web/src/walk/input-guard.ts`**：`MODAL_OVERLAY_SELECTOR` 与 `TOUCH_UI_SELECTOR` 覆盖 `.shop-overlay` / `.wardrobe-overlay` / `.garage-overlay` / `.mission-hud`；进店设置 `data-shop-open="1"` 并调用 `clearTransientInput()` 锁输入，退店回滚未购预览并恢复街面位姿。
 - **`web/src/game/commerce.ts`**：6 步原子扣款 `executePurchase()` 与防刷发奖 `creditReward()`（重入锁 `IN_FLIGHT` + 幂等键 `IDEMPOTENT_REPLAY` + 单一真源计价 `PRICE_MISMATCH` + 已拥有 `ALREADY_OWNED` + 余额不足 `INSUFFICIENT_FUNDS` + 先写盘后提交内存态 `PERSIST_FAILED` 零脏状态）。
 - **`web/src/ui/shop-overlay.ts` & `shop-overlay.css`**：两张皮共用一套结构，颜色 / 字体 / 圆角只走 `--shop-*` 令牌，在桌面 `1280×720`、手机竖屏 `390×844`、手机横屏 `844×390` 三端满足零矩形重叠与触控热区门禁（按钮桌面 ≥ 34px、竖屏 ≥ 44px、横屏 ≥ 40px；桌面 3D 舞台 ≥ 65% 宽）。

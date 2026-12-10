@@ -9,12 +9,12 @@ from features import area, points
 from common import load_osm
 
 
-BOUNDS = json.loads(Path(__file__).with_name('vessel-bounds.json').read_text())
+BOUNDS = json.loads(Path(__file__).with_name('vessel-bounds.json').read_text(encoding='utf-8'))
 
 
 def landmark_triangles(landmarks):
     root=Path(__file__).resolve().parent
-    specs={entry['id']:entry for entry in json.loads((root/'landmarks.json').read_text())}
+    specs={entry['id']:entry for entry in json.loads((root/'landmarks.json').read_text(encoding='utf-8'))}
     bridges={f"way/{way['id']}":way for way in load_osm() if way['type']=='way' and way.get('tags',{}).get('bridge','no')!='no'}
     for entry in landmarks:
         replacements=specs[entry['id']].get('replace',[])

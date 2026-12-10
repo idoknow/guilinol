@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：全屏地图/小地图上的地标徽标清单、坐标来源与覆盖口径
 > 代码入口：`web/src/play/map-landmarks.ts`、`web/src/play/map.ts`、`scripts/test-map-landmarks.mjs`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-09
 
 地图上除了景册十景的朱印，还有一层八边形徽标（`mapLandmarks`），表示可以检索、标记导航、打车前往的地标。本文说明这一层覆盖什么、坐标从哪来、多密算合适、怎么验收。
 
@@ -24,7 +24,7 @@
 - `kind` 决定颜色（`map.ts` 的 `landmarkColor`）：`hub` 交通枢纽、`scenic` 公园景区、`civic` 城市地标、`campus` 高校院区。**颜色不表示片区**，片区看弹窗副标题里带的地名。
 - 片区：`中区`（老城核心）、`临桂`、`城西`、`城北`、`城南`、`城东`、`东拓`。
 - 显示前先过开放区：`map.ts` 的 `activeLandmarks = mapLandmarks.filter(m => built.contains(m.x, m.z))`，越界的徽标不会画出来。所有徽标必须落在生产 `region.local` 内。
-- 迷雾联动：未走过的地方不画徽标与名字（`unlocked(x,z)`），个人模式全图已开。
+- 迷雾联动：未走过的地方不画徽标与名字（`unlocked(x,z)`）。
 - 学校是安静区：`campus` 徽标的弹窗不出「打车去」按钮（`map.ts` 按 `pin.landmark?.kind === 'campus'` 隐藏），坐标落在校区门口公共街道侧而不是校园内部。
 
 ## 坐标口径
@@ -46,10 +46,11 @@
 - 任意两个徽标 **≥ 250 m**：地图上八边形最小的点击判定是 16 px，全域总览下 250 m 约 11 px，再密就会串。
 - 与景册印章 **≥ 160 m**：印章本身占 20 px，叠在一起两边都看不清。
 - 同一类设施（桥、校门、机场指廊）只标最外层的入口，不为每座建筑都加一个。
+- 与玩法徽章是同一处地方的（人民医院、两江机场二号航站楼、七星公园·花桥），由玩法点位的 `landmarkId` 顶替：街区层级（`scale ≥ 0.09`）只画玩法徽章，城区总览仍画地标和名字。见 [全城玩法地图图标](gameplay-map-pins.md)。
 
 ## 与其他系统的关系
 
-- 检索：`map.ts` 的 `input.oninput` 把 `mapLandmarks`、`spots`、`shops`、`waterDocks`、公交站、`atlas.search` 合并成结果列表，徽标命中排在道路/山峰之前。
+- 检索：`map.ts` 的 `input.oninput` 把玩法登记表（`searchGameplay`）、`mapLandmarks`、公交站、`atlas.search` 合并成结果列表，徽标命中排在道路/山峰之前；被玩法徽章顶替的地标命中后指向那个玩法点位。
 - 拍照/成就：`play/index.ts` 的 `photoLandmarkId()` 用 160 m 半径判「这张照片拍的是哪个徽标」，给地标收集类成就用。
 - 出租车：目的地取自徽标弹窗，`campus` 徽标不出租车按钮；无人机残骸与商铺走各自入口。
 

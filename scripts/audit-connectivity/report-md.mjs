@@ -7,6 +7,9 @@ const NAMES = {
   D: '水岸（高差、竖墙）',
   E: '桥头衔接',
   F: '碰撞面与路面不符（掉进地里）',
+  H: '驾驶追尾相机进到可见地面/桥面以下',
+  L: '地标铺装边缘与世界路面/地面不齐',
+  T: '离可走路面超过 6 m 的抬地平台',
 }
 const ROUTE = {
   'roadctrl-over-terrain': [
@@ -65,6 +68,12 @@ const ROUTE = {
     'fixes：同左',
   ],
   'tile-not-in-pack': ['pipeline：补出该块', '—'],
+  'ground-nodata': ['pipeline：DEM 无数据格点回填', 'fixes：zzz-ground-nodata 调和插值回填'],
+  'landmark-seam': ['地标生成器：铺装边缘贴到世界路面/地面（端头坡道、补铺）', '同左（地标与冻结无关）'],
+  'camera-below-drawn': ['客户端：相机下限取可见的桥面/路面支撑面', '同左'],
+  'street-face-over-limit': ['pipeline：坡接地面或生成设计挡墙', 'fixes：改地面坡度和结构生成规则'],
+  'grade-away-from-street': ['pipeline：按距路面距离衰减，并约束建筑墙脚', 'fixes：修改 road_terrain_grade'],
+  'water-grid-staircase': ['pipeline：按离岸距离生成浅滩和河床坡度', 'fixes：修改 water_banks'],
 }
 const fmt = v => (typeof v === 'number' ? (Math.round(v * 100) / 100).toString() : String(v))
 
@@ -92,7 +101,18 @@ export function renderMarkdown(report) {
     const len = list.reduce((s, f) => s + (f.sub === 'missing-tile' ? 0 : (f.length ?? 0)), 0)
     const max = list.reduce((m, f) => Math.max(m, f.max === 99 ? 0 : f.max), 0)
     out.push(
-      `| ${c} | ${NAMES[c]} | ${counts[c]} | ${Math.round(len)} | ${list.filter(f => f.frozen).length} | ${fmt(max)} |`,
+      `| ${c} | ${NAMES[c]} | ${counts[c] ?? 0} | ${Math.round(len)} | ${list.filter(f => f.frozen).length} | ${fmt(max)} |`,
+    )
+  }
+  if (report.shoreline) {
+    const {length, staircaseLength, ratio} = report.shoreline
+    const platforms = findings.filter(f => f.cat === 'T')
+    out.push(
+      '',
+      `水面裁剪后的岸线总长 ${fmt(length)} m，4 m 网格台阶段长 ${fmt(staircaseLength)} m，占比 ${fmt(ratio * 100)}%。人工瓦片切边不计入岸线。台阶项的最大高差记 0，严重度按台阶段长度排序。`,
+      '',
+      `T 类共 ${platforms.reduce((n, f) => n + f.cells, 0)} 个格点，格点代表面积 ${platforms.reduce((n, f) => n + f.area, 0)} m²，按块内连通区计数。`,
+      '',
     )
   }
   out.push('', '子类：', '')
@@ -135,7 +155,7 @@ export function renderMarkdown(report) {
       '',
       '## 已收口（不计入）',
       '',
-      `路缘外有落差，但路面竖直侧面（skirt、路缘立面、路堑旁侧面，都按坡面受光）从地面一直立到路面边：${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条，其中落差 ≥ 1 m ${closed.filter(f => f.max >= 1).length} 条。高架（落差 ≥ ${report.thresholds.elevated} m）不算收口。`,
+      `共 ${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条。普通竖面仅在落差 ≤ ${report.thresholds.closedFaceMax ?? 0.6} m 时收口，超过阈值计入 B face-wall；覆盖该高差的设计结构记为 closed-by-structure。`,
       '',
       '| id | 块 | x, z | 高 y | 落差 m | 长度 m | 种类 | 视角 |',
       '|---|---|---|---:|---:|---:|---:|---|',
@@ -164,18 +184,18 @@ export function renderMarkdown(report) {
   out.push(
     '## 按块热力（问题条数前 30 块）',
     '',
-    '| 块 | 冻结 | A | B | C | D | E | F | 合计 |',
-    '|---|---|---:|---:|---:|---:|---:|---:|---:|',
+    '| 块 | 冻结 | A | B | C | D | E | F | H | L | T | 合计 |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   )
   const tiles = new Map()
   for (const f of findings) {
-    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0})
+    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, H: 0, L: 0, T: 0})
     tiles.get(f.tile)[f.cat]++
   }
-  const total = t => t.A + t.B + t.C + t.D + t.E + t.F
+  const total = t => t.A + t.B + t.C + t.D + t.E + t.F + t.H + t.L + t.T
   for (const [tile, t] of [...tiles].sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0])).slice(0, 30))
     out.push(
-      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${total(t)} |`,
+      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${t.H} | ${t.L} | ${t.T} | ${total(t)} |`,
     )
   out.push('', `阈值：\`${JSON.stringify(report.thresholds)}\``, '')
   return out.join('\n')

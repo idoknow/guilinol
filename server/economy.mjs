@@ -87,7 +87,12 @@ export async function walletRefund(client, user, {key, chargeKey, now = Date.now
 /**
  * `catalog`（server/economy-catalog.mjs `economyCatalog`）：商品目录价、成就奖励、观景点表，缺省时不做这些核对。
  */
-export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now, allowDebug = false, catalog = null} = {}) {
+/**
+ * `guards`：额外的入账核对（私有仓库通过 server/economy-guards.mjs 提供，规则不进公开仓库）。
+ * 每个 guard 收到 `{user, tx, now, client}`，返回 `null` 放行，或 `{code}` 拒绝这一笔（照常记进 player_ledger_rejects）。
+ * guard 自己抛错按放行处理：核对出故障不能把正常玩家的钱卡住。
+ */
+export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now, allowDebug = false, catalog = null, guards = [], rejectDetail = false} = {}) {
   async function inTx(user, run) {
     const client = await pool.connect()
     try {
@@ -172,10 +177,23 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
         if (tx.at < opened) { results.push({key: tx.key, status: 'replay', delta: 0}); continue }
         const done = await one(client, 'SELECT delta FROM player_ledger_txns WHERE user_id=$1 AND idempotency_key=$2', [user, tx.key])
         if (done) { results.push({key: tx.key, status: 'replay', delta: Number(done.delta)}); continue }
-        const verdict = judgeTx(tx, await context(client, user, tx, now, balance))
+        let verdict = judgeTx(tx, await context(client, user, tx, now, balance))
+        if (verdict.ok) {
+          for (const guard of guards) {
+            const hit = await Promise.resolve(guard({user, tx, now, client})).catch(error => {
+              console.warn('[economy] guard 出错，按放行处理', error?.message ?? error)
+              return null
+            })
+            if (hit?.code) { verdict = {ok: false, code: String(hit.code), detail: hit.detail ?? null}; break }
+          }
+        }
         if (!verdict.ok) {
-          await client.query(`INSERT INTO player_ledger_rejects(user_id,idempotency_key,kind,delta,ref_id,code,client_at,server_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [user, tx.key, tx.kind, tx.delta, tx.refId, verdict.code, tx.at, now])
+          if (rejectDetail && verdict.detail)
+            await client.query(`INSERT INTO player_ledger_rejects(user_id,idempotency_key,kind,delta,ref_id,code,client_at,server_at,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+              [user, tx.key, tx.kind, tx.delta, tx.refId, verdict.code, tx.at, now, JSON.stringify(verdict.detail)])
+          else
+            await client.query(`INSERT INTO player_ledger_rejects(user_id,idempotency_key,kind,delta,ref_id,code,client_at,server_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+              [user, tx.key, tx.kind, tx.delta, tx.refId, verdict.code, tx.at, now])
           results.push({key: tx.key, status: 'rejected', code: verdict.code, delta: 0})
           continue
         }
@@ -264,5 +282,8 @@ export async function createEconomy(pool, options = {}) {
     const {rows} = await pool.query("SELECT to_regclass('player_wallets') IS NOT NULL AND to_regclass('player_ledger_rejects') IS NOT NULL AS ok")
     if (!rows[0]?.ok) { console.error('economy disabled: run deploy/postgres/040-economy.sql'); return null }
   } catch (error) { console.error('economy disabled: database not reachable', error.code ?? error.message); return null }
-  return economyStore(pool, {...options, missions})
+  // 042 迁移加的 detail 列：没有就照常拒绝，只是不记细节。
+  const rejectDetail = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name='player_ledger_rejects' AND column_name='detail'`)
+    .then(r => r.rows.length > 0).catch(() => false)
+  return economyStore(pool, {...options, missions, rejectDetail})
 }

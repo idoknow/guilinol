@@ -270,6 +270,34 @@ scenario('电动车遵守机动车信号：红灯停线、绿灯通过', () => {
   assert.equal(S.peds.stats.bikeRedRun, 0)
 })
 
+scenario('执勤命令：拦停平稳刹停并等候，放行后继续；喊停立即停；领罚单后慢行（IDOK-1165）', () => {
+  const S = setup()
+  const b = S.peds.spawnBike({lane: S.world.in('W'), s: 20, contra: false, turn: 'S'})
+  S.run(4)
+  assert.ok(b.v > 2, 'riding')
+  S.peds.command(b, 'pull')
+  let maxDecel = 0
+  let prev = b.v
+  S.run(8, () => {
+    maxDecel = Math.max(maxDecel, (prev - b.v) / DT)
+    prev = b.v
+  })
+  assert.ok(b.v < 0.05 && b.state === 'wait', `stood (v ${b.v.toFixed(2)}, ${b.state})`)
+  assert.ok(maxDecel <= PED_RULES.bikeBrake * 1.6, `gentle braking ${maxDecel.toFixed(1)} m/s²`)
+  const s0 = b.s
+  S.run(10)
+  assert.ok(Math.abs(b.s - s0) < 0.05, 'waits while pulled over')
+  S.peds.command(b, null)
+  S.run(4)
+  assert.ok(b.v > 1, 'rides on after release')
+  S.peds.command(b, 'hold')
+  S.run(2)
+  assert.ok(b.v < 0.05, 'hold stops it')
+  S.peds.command(b, 'slow')
+  S.run(6)
+  assert.ok(b.v > 1 && b.v <= PED_RULES.bikeSlowMs + 1e-6, `rides off slowly (${b.v.toFixed(2)} m/s)`)
+})
+
 scenario('急性子只在支路无车时横穿', () => {
   const S = setup({cls: {ew: 'residential', ns: 'residential'}})
   // Mid-block on the W arm (x = -100), north kerb → south kerb.
@@ -294,10 +322,13 @@ scenario('急性子只在支路无车时横穿', () => {
   assert.equal(S.carHits, 0)
 })
 
-scenario('逆行电动车只在路边，不进机动车道、不过路口', () => {
+scenario('逆行只在非机动车道：骑在车道旁的非机动车道上，不过路口，到头掉头', () => {
   const S = setup()
   const lane = S.world.net.lanes.get(S.world.in('W'))
+  // A cycle track 4 m to the kerb side of the lane (bike-lanes.mjs marks this on the real network).
+  Object.assign(lane, {bikeLat: 4, bikeLane: true, bikeLatBack: 3.45})
   const b = S.peds.spawnBike({lane, s: 120, contra: true})
+  assert.equal(b.contra, true)
   let minLat = Infinity,
     inJunction = false
   S.run(40, () => {
@@ -307,9 +338,32 @@ scenario('逆行电动车只在路边，不进机动车道、不过路口', () =
     }
     if (b.edge.type === 'conn') inJunction = inJunction || (b.contra && !!b.edge.junction)
   })
-  assert.ok(minLat >= 1.05, `kept to the kerb side (lateral ${minLat.toFixed(2)} m from lane centre)`)
+  assert.ok(minLat >= 3.4, `rode on the cycle track (lateral ${minLat.toFixed(2)} m from lane centre)`)
   assert.ok(!inJunction, 'no junction while riding against the flow')
   assert.equal(b.contra, false, 'turned round at the end of the lane')
+})
+
+scenario('没有非机动车道的路不逆行；禁行的路（快速路）不进', () => {
+  const S = setup()
+  const lane = S.world.net.lanes.get(S.world.in('W'))
+  const b = S.peds.spawnBike({lane, s: 120, contra: true})
+  assert.equal(b.contra, false, 'no cycle track: rides with the flow at the kerb')
+  // The south arm becomes a motorway: nobody rides into it, nobody starts on it.
+  const south = S.world.out('S')
+  south.noBikes = true
+  assert.equal(S.peds.spawnBike({lane: S.world.net.lanes.get(S.world.in('S')), s: 50}) != null, true)
+  assert.equal(S.peds.spawnBike({lane: south.lanes[0], s: 50}), null)
+  const riders = []
+  for (const arm of ['W', 'E', 'N'])
+    for (const turn of ['S', 'R', 'L']) {
+      const r = S.peds.spawnBike({lane: S.world.in(arm), s: 140, contra: false, turn})
+      if (r) riders.push(r)
+    }
+  let intoSouth = 0
+  S.run(60, () => {
+    for (const r of riders) if (r.edge.link === south) intoSouth++
+  })
+  assert.equal(intoSouth, 0, 'no rider entered the banned road')
 })
 
 if (failed) {

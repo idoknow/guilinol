@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：全部开发文档的目录和规范
 > 代码入口：`docs/`、`scripts/docs-check.mjs`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-08
 
 写文档和改文档的规则见仓库根目录 [`AGENTS.md`](../AGENTS.md)「文档规则」。新文档从 [`_template.md`](_template.md) 复制。**每个 `docs/` 下的 Markdown 文件和子目录都必须在本页登记**，`npm run docs:check` 会检查。
 
@@ -30,7 +30,7 @@
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [vehicle-models.md](vehicle-models.md) | 汽车 / 国标电动自行车 / 宽体电摩程序化车模、车辆分层材质、车流夜间地面光池 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
-| [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
+| [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
@@ -44,8 +44,11 @@
 |---|---|---|
 | [world-pack.md](world-pack.md) | 世界包怎么构建、步骤登记、版本号、改动对比与回退 | 现行 |
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
+| [peak-shapes.md](peak-shapes.md) | 具名峰实景参考、真实高度、平面尺度与分方位轮廓剖面 | 现行 |
 | [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
-| [audit-connectivity.md](audit-connectivity.md) | 全城地形/道路/水岸/桥头/碰撞衔接审计（六类问题、回归门） | 现行 |
+| [audit-connectivity.md](audit-connectivity.md) | 全城地形、街道、水岸、桥头、建筑与碰撞衔接审计及回归门 | 现行 |
+| [foundation-repair.md](foundation-repair.md) | 地基地形、街道、水岸、桥梁与建筑的修复方案及全城验收基线 | 草案 |
+| [foundation-repair/](foundation-repair/) | 地基问题的热点坐标与审计记录 | 记录 |
 | [map-landmarks.md](map-landmarks.md) | 地图徽标：地标点位清单、坐标口径、密度约束与验收 | 现行 |
 | [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
 | [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |
@@ -57,6 +60,7 @@
 | [traffic-vehicles.md](traffic-vehicles.md) | 通用车辆核心（交规驾驶、IDM、换道、让行、死锁） | 现行 |
 | [traffic-rt.md](traffic-rt.md) | 服务端城市车流（rt 托管、兴趣管理、二进制帧、离线回退、运营面板） | 现行 |
 | [traffic-pedestrians.md](traffic-pedestrians.md) | 行人与非机动车核心（行人灯三态、横道、避让不穿模、电动车两次过街） | 现行 |
+| [traffic-services.md](traffic-services.md) | 服务车辆：公交固定线路、进出站、线路匹配、出租车/执勤接入 | 现行 |
 | [bus-routes.md](bus-routes.md) | 公交线路 | 现行 |
 | [trees.md](trees.md) | 行道树与滨水树种调研及建模规范 | 现行 |
 | [schools.md](schools.md) | 学校地标 | 现行 |
@@ -84,9 +88,13 @@
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
+| [noodle-delivery.md](noodle-delivery.md) | 米粉外卖：手感、送达反馈、赏金拆项、好玩指标 | 现行 |
+| [stamina.md](stamina.md) | 跑步体力：一段式冲刺、力竭与回充数值、体力匣 HUD | 现行 |
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
+| [shops.md](shops.md) | 商铺与全城分店 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
+| [car-rental.md](car-rental.md) | 路边租车：街边汽车闯荡模式 ¥8 租用、车顶「租车 ¥8」提示 | 现行 |
 | [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |
@@ -106,6 +114,7 @@
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
+| [mcp.md](mcp.md) | MCP 服务：19 个工具、只读 SQL 约束、打码与配额 | 现行 |
 
 ## 设计规范
 
@@ -134,4 +143,4 @@
 
 ## 规划中的文档
 
-暂无。新增"地基"文档建立后直接登记到上面对应分类。
+暂无。

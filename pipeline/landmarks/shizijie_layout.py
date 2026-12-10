@@ -19,7 +19,7 @@ KIOSK_CENTER = (27.45, -1.65)
 @lru_cache(maxsize=1)
 def _load_street_layers(landmark='shizijie', radius=150):
     world = Path(__file__).resolve().parents[2] / 'public/world'
-    manifest = json.loads((world / 'manifest.json').read_text())
+    manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     origin_x, _, origin_z = next(entry['position'] for entry in manifest['landmarks'] if entry['id'] == landmark)
     layers = {k: [] for k in (0, 1, 4, 5, 6)}
     for chunk in manifest['chunks']:

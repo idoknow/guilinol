@@ -183,7 +183,7 @@ ${gfxPane('post')}
     follow.setAttribute('aria-pressed',String(geoActive))
   }
   once.onclick=()=>requestGeo(false);follow.onclick=()=>requestGeo(true);geoUI.addEventListener('change',paintGeo)
-  window.addEventListener('glol:mp-pref',paintGeo);window.addEventListener('glol:mp-status',paintGeo);paintGeo()
+  window.addEventListener('glol:play-mode',paintGeo);window.addEventListener('glol:mp-status',paintGeo);paintGeo()
   fullscreen.onchange = () => setPrefs(value => ({...value, autoFullscreen: fullscreen.checked}))
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!
@@ -521,7 +521,7 @@ export function mountSettingsEntry(host: HTMLElement) {
 export function mountViewEntry(host: HTMLElement) {
   const existing = host.querySelector<HTMLButtonElement>('.dock-view')
   if (existing) return existing
-  const entry = button(viewModeLabel(), '切换第一/第三人称（T）', 'dock-view')
+  const entry = button(viewModeLabel(), `切换第一/第三人称（${bindingLabel('view')}）`, 'dock-view')
   const sync = () => {
     entry.textContent = viewModeLabel()
     entry.dataset.view = effectiveViewMode()

@@ -153,14 +153,14 @@ def build(file):
     core = Polygon(core)
     print('core valid', core.is_valid, round(core.area), shapely.is_valid_reason(core))
     out['core'] = rounded(core.exterior.coords[:-1])
-    OUTPUT.write_text(json.dumps(out, separators=(',', ':')) + '\n')
+    OUTPUT.write_text(json.dumps(out, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
 
 
 def patch_paths(paths, origin):
     """Same surface patch as web/src/shizijie-kerb.ts, on tile-local centimetre rings."""
     if tuple(origin) != TILE:
         return paths
-    data = json.loads(OUTPUT.read_text())
+    data = json.loads(OUTPUT.read_text(encoding='utf-8'))
     shift = np.array(ORIGIN) - TILE
     envelopes = [Polygon(np.array(e) + shift) for e in data['cuts']]
     # Re-kind in place: manifest roadbeds and grade-separated ranges refer to path indices.

@@ -50,8 +50,8 @@ def _shift(a, dr, dc, fill):
 
 
 class Banks(Grade):
-    def __init__(self, world, params, only=None):
-        super().__init__(world, {**DEFAULTS, **(params or {})}, only)
+    def __init__(self, world, params, only=None, halo=1):
+        super().__init__(world, {**DEFAULTS, **(params or {})}, only, halo=halo)
         self.p = {**DEFAULTS, **(params or {})}
         self.has_tile = np.zeros(self.g.shape, bool)
         for tile in self.tiles.values():

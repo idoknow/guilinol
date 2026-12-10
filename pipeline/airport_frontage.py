@@ -259,11 +259,11 @@ def _patch_manifest_asset(world, prop, filename, old_bytes, new_bytes):
     if old_bytes == new_bytes:
         return
     manifest_path = world/'manifest.json'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     key = f'"{prop}":{{"file":"{filename}","bytes":{old_bytes}}}'
     if text.count(key) != 1:
         raise ValueError(f'Cannot locate {prop} in the manifest')
-    manifest_path.write_text(text.replace(key, f'"{prop}":{{"file":"{filename}","bytes":{new_bytes}}}'))
+    manifest_path.write_text(text.replace(key, f'"{prop}":{{"file":"{filename}","bytes":{new_bytes}}}'), encoding='utf-8', newline='')
 
 
 def clear_viaduct_trees(tiles, decks, report):
@@ -299,7 +299,7 @@ def reground_markings(world, tiles, court, report):
     if not path.exists():
         return
     old_bytes = path.stat().st_size
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding='utf-8'))
     moved = 0
     for coords in data.values():
         if not coords:
@@ -325,7 +325,7 @@ def reground_markings(world, tiles, court, report):
             continue
     if not moved:
         return
-    path.write_text(json.dumps(data, separators=(',', ':')))
+    path.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8', newline='')
     _patch_manifest_asset(world, 'airportMarkings', path.name, old_bytes, path.stat().st_size)
     report['markings'] = moved
 
@@ -336,7 +336,7 @@ def reground_props(world, tiles, court, report):
     if not path.exists():
         return
     old_bytes = path.stat().st_size
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding='utf-8'))
     moved = 0
     for row in data.get('fence', []):
         x, y, z, yaw = float(row[0]), float(row[1]), float(row[2]), float(row[3])
@@ -356,7 +356,7 @@ def reground_props(world, tiles, court, report):
             moved += 1
     if not moved:
         return
-    path.write_text(json.dumps(data, separators=(',', ':')))
+    path.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8', newline='')
     _patch_manifest_asset(world, 'airportProps', path.name, old_bytes, path.stat().st_size)
     report['props'] = moved
 
@@ -419,11 +419,11 @@ def move_vehicles(world, tiles, before, court, report):
     old = path.stat().st_size
     path.write_bytes(gzip.compress(json.dumps(data, separators=(',', ':'), ensure_ascii=False).encode(), mtime=0))
     manifest_path = world/'manifest.json'
-    text = manifest_path.read_text()
+    text = manifest_path.read_text(encoding='utf-8')
     key = f'"vehicles":{{"file":"vehicles.bin","bytes":{old}}}'
     if text.count(key) != 1:
         raise ValueError('Cannot locate vehicles in the manifest')
-    manifest_path.write_text(text.replace(key, f'"vehicles":{{"file":"vehicles.bin","bytes":{path.stat().st_size}}}'))
+    manifest_path.write_text(text.replace(key, f'"vehicles":{{"file":"vehicles.bin","bytes":{path.stat().st_size}}}'), encoding='utf-8', newline='')
     report['vehicles'] = moved
 
 
@@ -454,9 +454,10 @@ def move_parked_cars(world, tiles, before, court, report):
 
 def drawn_ground(tile, east, south, terrain=None):
     """Ground (m) as the client triangulates it (scripts/vehicle-surface.ts `ground`): 4 m cells in a tile with
-    water, 8 m otherwise, each cell split along its north-east to south-west diagonal."""
+    water or the manifest flag `mesh: 4`, 8 m otherwise, each cell split along its north-east to south-west diagonal."""
+    from road_terrain_grade import mesh_step
     grid = (tile.terrain if terrain is None else terrain).astype(np.float64)/10
-    step = 4 if (tile.water != DRY).any() else 8
+    step = mesh_step(tile.entry, tile.water != DRY)
     k = step//GRID
     col = min(max(int(np.floor(east/step)), 0), CHUNK//step - 1)
     row = min(max(int(np.floor(south/step)), 0), CHUNK//step - 1)
@@ -583,7 +584,7 @@ def _drape_final(world, fix):
     mpath = world/'airport-markings.json'
     if mpath.exists():
         old_bytes = mpath.stat().st_size
-        data = json.loads(mpath.read_text())
+        data = json.loads(mpath.read_text(encoding='utf-8'))
         coords = data.get('marking_white')
         if coords:
             pts = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
@@ -597,14 +598,14 @@ def _drape_final(world, fix):
                     coords[i*3 + 1] = ny
                     report['markings'] += 1
         if report['markings']:
-            mpath.write_text(json.dumps(data, separators=(',', ':')))
+            mpath.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8', newline='')
             _patch_manifest_asset(world, 'airportMarkings', mpath.name, old_bytes, mpath.stat().st_size)
 
     # 2. Re-drape airport perimeter fences whose end heights diverged after terrain grading.
     ppath = world/'airport-props.json'
     if ppath.exists():
         old_bytes = ppath.stat().st_size
-        data = json.loads(ppath.read_text())
+        data = json.loads(ppath.read_text(encoding='utf-8'))
         for row in data.get('fence', []):
             x, y, z, yaw = float(row[0]), float(row[1]), float(row[2]), float(row[3])
             span = float(row[6])
@@ -620,7 +621,7 @@ def _drape_final(world, fix):
                 row[7] = rise
                 report['fences'] += 1
         if report['fences']:
-            ppath.write_text(json.dumps(data, separators=(',', ':')))
+            ppath.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8', newline='')
             _patch_manifest_asset(world, 'airportProps', ppath.name, old_bytes, ppath.stat().st_size)
 
     print('zz-airport-drape', json.dumps(report))
@@ -632,7 +633,7 @@ def apply(world, fix):
     if fix.get('fix') == 'zz-airport-drape':
         return _drape_final(world, fix)
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     decks = [Deck(p, fix) for p in fix['places'] if p['params']['role'] == 'deck']
     court = Forecourt(next(p for p in fix['places'] if p['params']['role'] == 'forecourt'))
@@ -684,8 +685,8 @@ def make(world):
     from features import points
     from fixes import DIR
     path = DIR/'airport-frontage.json'
-    old = json.loads(path.read_text()) if path.exists() else None
-    manifest = json.loads((Path(world)/'manifest.json').read_text())
+    old = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    manifest = json.loads((Path(world)/'manifest.json').read_text(encoding='utf-8'))
     osm = {e['id']: e for e in load_osm() if e['type'] == 'way'}
     lines = {w: LineString(points(osm[w])) for w in WAYS}
     tiles = load_tiles(Path(world), manifest, (-25700, 6600, -25200, 7900))
@@ -767,7 +768,7 @@ def make(world):
                crs='world', params=dict(deck=167.0, grade=0.045, curve=40.0), places=places)
     if old:
         fix['params'] = old['params']
-    path.write_text(json.dumps(fix, ensure_ascii=False, indent=2) + '\n')
+    path.write_text(json.dumps(fix, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='')
     print('wrote', path)
 
 

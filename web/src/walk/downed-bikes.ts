@@ -2,7 +2,6 @@
 import {buildLampClusterGeometry, LIGHT_PALETTE} from './vehicle-lights'
 import * as THREE from 'three'
 import type {DownedBikeEntry} from './walker-types'
-import {stepTipOver, tipLift} from './kickstand'
 import type {WalkCtx} from './walker-ctx'
 
 export function makeDownedHazardGeo(_ctx: WalkCtx) {
@@ -85,7 +84,7 @@ export function findDownedNear(ctx: WalkCtx, x: number, z: number, radius = 0.95
   let best: DownedBikeEntry | null = null,
     bestD = radius
   for (const rec of ctx.downedBikes) {
-    if (rec.tip || rec.damaged) continue
+    if (rec.damaged) continue
     const d = Math.hypot(rec.x - x, rec.z - z)
     if (d < bestD) {
       bestD = d
@@ -95,53 +94,13 @@ export function findDownedNear(ctx: WalkCtx, x: number, z: number, radius = 0.95
   return best
 }
 
-export function syncAllDownedPoses(ctx: WalkCtx, dt = 0, playerX?: number, playerZ?: number) {
+export function syncAllDownedPoses(ctx: WalkCtx, _dt = 0, playerX?: number, playerZ?: number) {
   const flashOn = (performance.now() * 0.0018) % 1 < 0.5
-  const cdt = Math.min(0.12, Math.max(0, dt))
-  const pPos = ctx.sim.body.translation()
   for (const rec of ctx.downedBikes) {
     if (rec.damaged && playerX !== undefined && playerZ !== undefined) {
       if (Math.hypot(rec.x - playerX, rec.z - playerZ) > ctx.DAMAGED_BIKE_RECYCLE_DIST_M) {
         ctx.recycleDownedDamagedEntry(rec)
         continue
-      }
-    }
-    if (rec.tip && cdt > 0) {
-      const stepRes = stepTipOver(rec.tip, cdt)
-      rec.roll = -rec.side * rec.tip.roll
-      rec.lift = tipLift(rec.tip.roll, rec.tip.hop)
-      if (stepRes && typeof stepRes === 'object') {
-        ctx.ebikeAudio.playTipOverImpact(stepRes.impact)
-        const dist = Math.hypot(rec.x - pPos.x, rec.z - pPos.z)
-        if (dist < 6) ctx.bikeTipShake = Math.max(ctx.bikeTipShake, 0.12 * stepRes.impact)
-        if (stepRes.bounce === 1) {
-          if (rec.kind === 'bike' && rec.battery > 0 && !rec.hazardOverlay)
-            rec.hazardOverlay = ctx.attachDownedHazard(rec.mesh)
-          window.dispatchEvent(
-            new CustomEvent('walk:ebike-tipover', {
-              detail: {
-                phase: 'impact',
-                impact: stepRes.impact,
-                bounce: stepRes.bounce,
-                side: rec.side,
-                wallLean: !!rec.wallLean,
-              },
-            }),
-          )
-          if (!ctx.verify || ctx.kickstandStrict || ctx.stuntMode)
-            window.dispatchEvent(
-              new CustomEvent('walk:toast', {detail: {text: '电动车倒了 · 靠近按 F 扶起', ms: 2400}}),
-            )
-        }
-      }
-      if (stepRes === 'rest' || rec.tip.phase === 'rest') {
-        rec.roll = -rec.side * rec.tip.restRoll
-        rec.lift = tipLift(rec.tip.restRoll, 0)
-        rec.tip = undefined
-        rec.mesh.userData.tipping = false
-        window.dispatchEvent(
-          new CustomEvent('walk:ebike-tipover', {detail: {phase: 'rest', side: rec.side, wallLean: !!rec.wallLean}}),
-        )
       }
     }
     if (rec.hazardOverlay) rec.hazardOverlay.visible = true

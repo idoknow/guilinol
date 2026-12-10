@@ -41,28 +41,30 @@ export function mountModeUi({
     modeButton.textContent = walking ? '起飞' : '落地步行'
     modeButton.setAttribute('aria-label', walking ? '切换到飞行' : '切换到步行')
     const ride = document.body.dataset.ride
+    const view = bindingLabel('view').split(' / ')[0]
     if (walking && document.body.hasAttribute('data-aboard') && ride === 'car') {
-      hint.textContent = 'WASD 驾驶 · Space 手刹漂移 · 1-3/Q·E 切模式 · L 车灯 · F 下车 · C 视距 · V 起飞'
+      hint.textContent = `WASD 驾驶 · Space 手刹漂移 · 1-3/Q·E 切模式 · L 车灯 · F 下车 · C 视距`
     } else if (walking && document.body.hasAttribute('data-aboard') && ride === 'bike') {
       hint.textContent =
-        'WASD 骑 · 0/P 驻车 · 1-4/Q·E 挡 · Space 翘头/起 · Shift 压弯 · K 撑 · L 灯 · Z/X/B 转向 · H 喇叭 · U 定速 · G 改 · F 下车 · V 飞'
+        document.body.dataset.rideType === 'shared'
+          ? `WASD 骑 · Space 扶车 · Shift 压弯 · K 撑 · L 灯 · Z/X/B 转向 · H 喇叭 · U 定速 · F 下车`
+          : `WASD 骑 · 0/P 驻车 · 1-4/Q·E 挡 · Space 翘头/起 · Shift 压弯 · K 撑 · L 灯 · Z/X/B 转向 · H 喇叭 · U 定速 · G 改 · F 下车`
     } else if (walking && document.body.hasAttribute('data-aboard') && ride === 'bicycle') {
-      hint.textContent = 'WASD 骑行 · 1-3/Q·E 换挡 · Space 翘头/起身 · Shift 压弯 · K 边撑 · H 铃铛 · F 下车 · V 起飞'
+      hint.textContent = `WASD 骑行 · 1-3/Q·E 换挡 · Space 翘头/起身 · Shift 压弯 · K 边撑 · H 铃铛 · F 下车`
     } else if (walking && document.body.hasAttribute('data-aboard') && ride === 'boat') {
-      hint.textContent = 'WASD 划船 · F 靠岸下船 · 拖动转视角 · 滚轮远近 · V 起飞'
+      hint.textContent = `WASD 划船 · L 船灯 · F 靠岸下船 · 拖动转视角 · 滚轮远近`
     } else if (walking && !document.body.hasAttribute('data-aboard') && document.body.dataset.tdDutyActive === '1') {
       hint.textContent = `WASD 走 · ${bindingLabel('dutyWhistle')} 吹哨 · ${bindingLabel('dutyFlag')} 短按挥旗拦停 / 长按放行 · ${bindingLabel('dutyTicket')} 开单与1.5m递交 · 空格 跳 · C 视距`
     } else {
       hint.textContent = walking
-        ? `WASD 走 · Shift 跑 · X 蹲 · 空格 跳 · ${bindingLabel('emote')} 表情 · C 视距 · 滚轮远近 · V 起飞 · M 地图 · J 景册 · P 拍照`
-        : 'WASD 飞 · Q/E 升降 · Shift 加速 · V 落地步行 · M 地图 · J 景册 · P 拍照 · Esc 菜单'
+        ? `WASD 走 · Shift 跑 · X 蹲 · 空格 跳 · ${bindingLabel('emote')} 表情 · C 视距 · 滚轮远近 · ${view} 视角 · L 互动 · M 地图 · P 拍照`
+        : 'WASD 飞 · Q/E 升降 · Shift 加速 · L 互动（落地） · M 地图 · J 景册 · P 拍照 · Esc 菜单'
     }
-    if (getPlayMode() === 'solo') hint.textContent = hint.textContent?.replace(/ · V (起飞|飞)/g, '') ?? ''
   }
   onPrefs(showMode)
   new MutationObserver(() => showMode()).observe(document.body, {
     attributes: true,
-    attributeFilter: ['data-aboard', 'data-ride', 'data-td-duty-active'],
+    attributeFilter: ['data-aboard', 'data-ride', 'data-ride-type', 'data-td-duty-active'],
   })
   let toastTimer = 0
   // IDOK-495: the boot landing runs under #boot (z-index above .toast); what it says is held and played in order after.

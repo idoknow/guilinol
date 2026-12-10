@@ -179,8 +179,8 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   {id: 'mission_fail', name: '出师不利', category: 'quest', desc: '首次任务失败', points: 10, title: '出师不利', goal: 1, unit: '次', hidden: true, hint: '不是每一次都顺风顺水', progress: c('missionsFailed')},
   {id: 'mission_abandon', name: '说走就走', category: 'quest', desc: '累计放弃任务 3 次', points: 10, title: '随性跑腿', goal: 3, unit: '次', hidden: true, hint: '有些活儿，接了才知道', progress: c('missionsAbandoned')},
   {id: 'mission_reward_10k', name: '跑腿致富', category: 'quest', desc: '任务累计奖励 ≥ 10000 元', points: 30, title: '跑腿致富', goal: 10000, unit: '元', progress: c('missionReward')},
-  {id: 'drink_serve_10', name: '奶茶学徒', category: 'quest', desc: '蜜雪冰城累计出杯 10 杯', points: 15, title: '奶茶学徒', goal: 10, unit: '杯', progress: c('drinksServed')},
-  {id: 'drink_serve_100', name: '雪王搭档', category: 'quest', desc: '蜜雪冰城累计出杯 100 杯', points: 50, title: '雪王搭档', decor: '雪王头像框', decorId: 'frame-snow', goal: 100, unit: '杯', progress: c('drinksServed')},
+  {id: 'drink_serve_10', name: '奶茶学徒', category: 'quest', desc: '蜜雪林城累计出杯 10 杯', points: 15, title: '奶茶学徒', goal: 10, unit: '杯', progress: c('drinksServed')},
+  {id: 'drink_serve_100', name: '雪宝搭档', category: 'quest', desc: '蜜雪林城累计出杯 100 杯', points: 50, title: '雪宝搭档', decor: '雪宝头像框', decorId: 'frame-snow', goal: 100, unit: '杯', progress: c('drinksServed')},
   {id: 'mifen_cook_20', name: '灶台熟手', category: 'quest', desc: '米粉店完成 20 次烹饪工序', points: 20, title: '灶台熟手', goal: 20, unit: '次', progress: c('cookingStages')},
 
   // ── 增量三、十一、装扮与座驾（9） ──
@@ -282,3 +282,21 @@ export const NIGHT_START = 19 // 19:00 – 06:00 都算夜间
 export const NIGHT_END = 6
 export const isNight = (hour: number): boolean => hour >= NIGHT_START || hour < NIGHT_END
 export const isSunriseSet = (hour: number): boolean => (hour >= 5 && hour <= 7.5) || (hour >= 17.5 && hour <= 19.5)
+export const isNightOwl = (hour: number): boolean => hour >= 2 && hour < 4
+
+/**
+ * 依赖全服时辰 / 区县天气的成就。联机时达成的进度会记下「见证」（世界时刻 + 所在区县 + 天气，
+ * 见 achievements/world-witness.ts），领奖时随结算证据交给服务端，按服务端时钟和区县天气历史核对。
+ */
+export type WorldCondition = 'night' | 'sunrise' | 'owl' | 'rain'
+export const WORLD_CONDITIONS: Readonly<Record<string, WorldCondition>> = {
+  car_night: 'night', flight_night: 'night', fish_night: 'night', explore_night: 'night', photo_night: 'night',
+  photo_sunrise: 'sunrise', night_owl: 'owl', photo_rain: 'rain',
+}
+/** 时辰类条件在这个小时是否成立（rain 与时辰无关，恒为 true，天气另行核对）。 */
+export function worldHourHolds(condition: WorldCondition, hour: number): boolean {
+  if (condition === 'night') return isNight(hour)
+  if (condition === 'sunrise') return isSunriseSet(hour)
+  if (condition === 'owl') return isNightOwl(hour)
+  return true
+}

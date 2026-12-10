@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 from c_kit import ATLAS, RECTS, Builder, _font, arch_wall, banyan, box, cylinder, export_landmark, solid, tube
 
 def generate(identifier, catalog):
-    school = next(item for item in json.loads(catalog.read_text()) if item['id'] == identifier)
+    school = next(item for item in json.loads(catalog.read_text(encoding='utf-8')) if item['id'] == identifier)
     if identifier != 'wangcheng_teaching':
         raise ValueError('Only the mapped heritage teaching buildings use this generator')
     image = Image.new('RGB', (ATLAS, ATLAS), '#e6e5dc')

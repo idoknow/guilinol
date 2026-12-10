@@ -14,7 +14,7 @@ import {
  *  - Pricing locked by IDOK-121 final ruling:
  *      - New player starting funds: ¥200
  *      - Outfits: free outfit_default + 6 streetwear sets (T1 ¥480 / T2 ¥960 / T3 ¥1,680) + slot items
- *      - Personal e-bikes: lijiang_light ¥1,800 (<=50 km/h) / city_range ¥3,600 (<=60 km/h) / xiangshan_gt ¥6,800 (<=70 km/h)
+ *      - Personal e-bikes: lijiang_light ¥1,800 (S 42 / <=50 km/h) / city_range ¥3,600 (S 60 / <=85 km/h) / xiangshan_gt ¥6,800 (S 90 / <=120 km/h)
  *      - Service: slow_charge ¥0 (to 80%) / fast_charge ¥20 (to 100%) / full_repair ¥80 (durability to 100%) / full_service dynamic
  *  - Dependency-free so web/src/game/*, web/src/walk/*, web/src/ui/*, and Node unit tests can import directly.
  */
@@ -68,6 +68,8 @@ export interface OutfitItemDef {
   readonly style?: OutfitStyleTag
   /** Marks NPC-exclusive uniform pieces that must never appear in shops, player default wardrobe, or save migration. */
   readonly npcOnly?: boolean
+  /** Full-body mascot costume (a `top` that hides the whole figure, see walk/mascot-suit.ts); never in random mixes. */
+  readonly costume?: boolean
 }
 
 export interface OutfitPresetDef {
@@ -210,6 +212,9 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'bottom_night_moto', slot: 'bottom', name: '夜巡护具骑行长裤', tier: 3, price: 540, colorHex: '#22262c', accentHex: '#20d6c1', description: '石墨黑高弹骑行裤，绗缝护膝与侧缝反光条'},
   {id: 'shoes_night_moto', slot: 'shoes', name: '碳纹疾风骑行靴', tier: 3, price: 480, colorHex: '#171a1f', accentHex: '#ffc53d', description: '加硬脚踝保护疾风骑行靴'},
   {id: 'hat_night_visor', slot: 'hat', name: '夜航全覆光镜盔', tier: 3, price: 320, colorHex: '#151920', accentHex: '#20d6c1', description: '流线型防风全盔配青色镜片'},
+
+  // IDOK-1216 full-body mascot costume (walk/mascot-suit.ts): worn as the top, it covers the whole figure.
+  {id: 'top_naiwa_suit', slot: 'top', name: '奶蛙玩偶服', tier: 0, price: 0, colorHex: '#fdcd2e', accentHex: '#f2e4c6', description: '一穿就变成奶蛙：明黄圆滚滚的胖身体、奶白大肚子、鼓鼓的绿眼睛和小微笑，褐色小手和三趾大脚', costume: true, defaultOwned: true, style: 'street'},
 
   // Traffic volunteer / persuasion duty kit (compliant public-web civic guidance design)
   {id: 'top_traffic_volunteer', slot: 'top', name: '文明劝导反光背心', tier: 0, price: 0, colorHex: '#e2f524', accentHex: '#eef4f8', description: '荧光黄高反光交通劝导背心，含双银反光条与志愿袖标（原创合规志愿样式）', defaultOwned: true},
@@ -573,6 +578,22 @@ export const OUTFIT_PRESETS: readonly OutfitPresetDef[] = [
     },
   },
   {
+    id: 'outfit_naiwa_suit',
+    name: '奶蛙玩偶服',
+    tier: 0,
+    price: 0,
+    summary: '穿上就是圆滚滚的奶蛙，走、跑、骑车动作照常。',
+    tag: '玩偶 · 免费',
+    items: {
+      top: 'top_naiwa_suit',
+      bottom: 'bottom_default_pants',
+      shoes: 'shoes_default_sneaker',
+      hat: 'hat_none',
+      bag: 'bag_none',
+    },
+    defaultOwned: true,
+  },
+  {
     id: 'outfit_traffic_volunteer',
     name: '交通文明劝导志愿套',
     tier: 0,
@@ -599,7 +620,7 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     tierLabel: '1 档 · 入门通勤',
     badge: '小轻骑',
     price: 1800,
-    summary: '轻巧稳健耐摔，钻东西巷与正阳街最顺手，5~8 单稳提首台个人电摩。',
+    summary: '轻巧稳健耐摔，S 挡 42 km/h、满改 50 km/h，钻东西巷与正阳街最顺手。',
     stockGearKmh: [16, 25, 36, 42],
     hardCapKmh: 50,
     capacityScale: 1.05,
@@ -628,13 +649,13 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     tierLabel: '2 档 · 主力跑单',
     badge: '续航摩',
     price: 3600,
-    summary: '1.45× 大容量电池 + 强夜灯 + 专属外卖箱位（降洒汤 25%），跑单神器。',
+    summary: '1.55× 大容量电池 + 强夜灯 + 专属外卖箱位（降洒汤 25%），S 挡 60 km/h、满改 85 km/h，跑单神器。',
     deliverySoupBonus: 0.25,
-    stockGearKmh: [16, 25, 38, 50],
-    hardCapKmh: 60,
-    capacityScale: 1.45,
+    stockGearKmh: [18, 25, 44, 60],
+    hardCapKmh: 85,
+    capacityScale: 1.55,
     drainMul: 0.85,
-    accelScale: 1.1,
+    accelScale: 1.25,
     maxUpgrades: {motorLevel: 2, controllerLevel: 2, batteryLevel: 3},
     allowedVisuals: ['paint', 'neon', 'windshield', 'topbox', 'angelEye', 'goldShock', 'headlightTier'],
     defaultVisual: {
@@ -658,12 +679,12 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     tierLabel: '3 档 · 性能旗舰',
     badge: '疾风GT',
     price: 6800,
-    summary: '高阶性能改装底盘，开放全部灯效与外观槽位，满改极速硬顶 70 km/h。',
-    stockGearKmh: [18, 25, 42, 55],
+    summary: '高阶性能改装底盘，开放全部灯效与外观槽位，原厂 S 挡 90 km/h、满改极速 120 km/h。',
+    stockGearKmh: [20, 25, 58, 90],
     hardCapKmh: EBIKE_UPGRADE_MAX_KMH,
-    capacityScale: 1.65,
-    drainMul: 0.95,
-    accelScale: 1.22,
+    capacityScale: 1.85,
+    drainMul: 0.92,
+    accelScale: 1.55,
     maxUpgrades: {motorLevel: 3, controllerLevel: 3, batteryLevel: 3},
     allowedVisuals: ['paint', 'neon', 'ghostfire', 'windshield', 'topbox', 'angelEye', 'goldShock', 'tailWing', 'exhaust', 'headlightTier'],
     defaultVisual: {
@@ -690,12 +711,12 @@ export const PERSONAL_EBIKE_LIST: readonly PersonalEbikeModelDef[] = [
 ]
 
 export const EBIKE_UPGRADE_CATALOG: readonly EbikeUpgradeCatalogEntry[] = [
-  {id: 'motor:1', kind: 'motor', level: 1, name: '高扭轮毂电机 Lv1', price: 600, summary: '起步加速 +9%，S 挡极速 +4 km/h'},
-  {id: 'motor:2', kind: 'motor', level: 2, name: '双磁钢直驱电机 Lv2', price: 1200, summary: '起步加速 +18%，S 挡极速 +8 km/h'},
-  {id: 'motor:3', kind: 'motor', level: 3, name: '象山碳壳竞速电机 Lv3', price: 2200, summary: '起步加速 +27%，S 挡极速 +12 km/h（钳位 <=70）'},
-  {id: 'controller:1', kind: 'controller', level: 1, name: '矢量电控调校 Lv1', price: 600, summary: '中段响应 +7%，S 挡极速 +5 km/h'},
-  {id: 'controller:2', kind: 'controller', level: 2, name: '双核正弦波电控 Lv2', price: 1200, summary: '中段响应 +14%，S 挡极速 +10 km/h'},
-  {id: 'controller:3', kind: 'controller', level: 3, name: '赛道全功率电控 Lv3', price: 2200, summary: '中段响应 +21%，S 挡极速 +15 km/h（钳位 <=70）'},
+  {id: 'motor:1', kind: 'motor', level: 1, name: '高扭轮毂电机 Lv1', price: 600, summary: '起步加速 +9%，S 挡极速 +6 km/h'},
+  {id: 'motor:2', kind: 'motor', level: 2, name: '双磁钢直驱电机 Lv2', price: 1200, summary: '起步加速 +18%，S 挡极速 +12 km/h'},
+  {id: 'motor:3', kind: 'motor', level: 3, name: '象山碳壳竞速电机 Lv3', price: 2200, summary: '起步加速 +27%，S 挡极速 +18 km/h（受车型极速上限钳位）'},
+  {id: 'controller:1', kind: 'controller', level: 1, name: '矢量电控调校 Lv1', price: 600, summary: '中段响应 +7%，S 挡极速 +7 km/h'},
+  {id: 'controller:2', kind: 'controller', level: 2, name: '双核正弦波电控 Lv2', price: 1200, summary: '中段响应 +14%，S 挡极速 +14 km/h'},
+  {id: 'controller:3', kind: 'controller', level: 3, name: '赛道全功率电控 Lv3', price: 2200, summary: '中段响应 +21%，S 挡极速 +21 km/h（受车型极速上限钳位）'},
   {id: 'battery:1', kind: 'battery', level: 1, name: '长效锂电包 Lv1', price: 600, summary: '电池容量 +35%，能耗 -5%'},
   {id: 'battery:2', kind: 'battery', level: 2, name: '双仓高密锂电包 Lv2', price: 1200, summary: '电池容量 +70%，能耗 -10%'},
   {id: 'battery:3', kind: 'battery', level: 3, name: '桂城环线旗舰电芯 Lv3', price: 2200, summary: '电池容量 +105%，能耗 -15%'},
@@ -858,8 +879,8 @@ export function ownedEbikePresets(ownedVisualIds: readonly string[]): PersistedE
 }
 
 /**
- * Pure personal e-bike profile resolver (aligned with tuning.ts EBIKE_UPGRADE_MAX_KMH = 70).
- * Always double-clamps upgrades against model caps and enforces top speed <= min(modelHardCap, 70 km/h).
+ * Pure personal e-bike profile resolver (aligned with tuning.ts EBIKE_UPGRADE_MAX_KMH = 120).
+ * Always double-clamps upgrades against model caps and enforces top speed <= min(modelHardCap, 120 km/h).
  */
 export function resolvePersonalEbikeProfile(
   modelId: PersonalEbikeModelId,
@@ -869,7 +890,7 @@ export function resolvePersonalEbikeProfile(
   const upgrades = clampPersonalUpgrades(modelId, rawUpgrades)
   const [d1, d2, d3, sStock] = model.stockGearKmh
   const ceiling = Math.min(model.hardCapKmh, EBIKE_UPGRADE_MAX_KMH)
-  const extraKmh = upgrades.motorLevel * 4 + upgrades.controllerLevel * 5
+  const extraKmh = upgrades.motorLevel * 6 + upgrades.controllerLevel * 7
   const tierMaxKmh = Math.min(ceiling, sStock + extraKmh)
   const d3Extra = Math.max(0, tierMaxKmh - sStock) * 0.45
   const d3Max = Math.min(tierMaxKmh - 2, +(d3 + d3Extra).toFixed(1))
@@ -880,10 +901,10 @@ export function resolvePersonalEbikeProfile(
   const upgraded = upgrades.motorLevel > 0 || upgrades.controllerLevel > 0 || upgrades.batteryLevel > 0
 
   const gears: EbikeGearProfile[] = [
-    {id: 1, label: 'D1', hint: '经济', maxKmh: d1, accelScale: 0.56, launchTorque: 0.60, throttleExp: 1.40, leanScale: 0.72, wheelieGain: 0.26, uphillMul: 1.15, drainScale: 0.52},
-    {id: 2, label: 'D2', hint: '合规', maxKmh: Math.min(d2, EBIKE_COMPLIANT_CAP_KMH), accelScale: 0.96, launchTorque: 0.94, throttleExp: 1.12, leanScale: 0.92, wheelieGain: 0.64, uphillMul: 1.00, drainScale: 0.90},
-    {id: 3, label: 'D3', hint: '提速', maxKmh: d3Max, accelScale: 1.42, launchTorque: 1.38, throttleExp: 0.94, leanScale: 1.14, wheelieGain: 1.06, uphillMul: 0.86, drainScale: 1.65},
-    {id: 4, label: 'S', hint: '运动', maxKmh: tierMaxKmh, accelScale: 1.86, launchTorque: 1.82, throttleExp: 0.78, leanScale: 1.32, wheelieGain: 1.46, uphillMul: 0.72, drainScale: 3.10},
+    {id: 1, label: 'D1', hint: '经济', maxKmh: d1, accelScale: 0.56, launchTorque: 0.60, throttleExp: 1.40, leanScale: 0.72, wheelieGain: 0.55, uphillMul: 1.15, drainScale: 0.52},
+    {id: 2, label: 'D2', hint: '合规', maxKmh: Math.min(d2, EBIKE_COMPLIANT_CAP_KMH), accelScale: 0.96, launchTorque: 0.94, throttleExp: 1.12, leanScale: 0.92, wheelieGain: 0.92, uphillMul: 1.00, drainScale: 0.90},
+    {id: 3, label: 'D3', hint: '提速', maxKmh: d3Max, accelScale: 1.42, launchTorque: 1.38, throttleExp: 0.94, leanScale: 1.14, wheelieGain: 1.22, uphillMul: 0.86, drainScale: 1.65},
+    {id: 4, label: 'S', hint: '运动', maxKmh: tierMaxKmh, accelScale: 1.86, launchTorque: 1.82, throttleExp: 0.78, leanScale: 1.32, wheelieGain: 1.55, uphillMul: 0.72, drainScale: 3.10},
   ]
 
   return {
@@ -900,7 +921,7 @@ export function resolvePersonalEbikeProfile(
     capacityScale,
     accelMul,
     drainMul,
-    wheelieTorqueMul: 1 + upgrades.motorLevel * 0.10 + upgrades.controllerLevel * 0.08,
+    wheelieTorqueMul: 0.9 + model.accelScale * 0.2 + upgrades.motorLevel * 0.10 + upgrades.controllerLevel * 0.08,
     gears,
     upgrades: {
       motorLevel: upgrades.motorLevel,

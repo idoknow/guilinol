@@ -6,6 +6,7 @@
 import {cloneSave, getActiveSaveSnapshot, persistSaveSync, stageAchievements} from '../game/save'
 import {ECONOMY_REJECTED_EVENT, noteSettleEvidence, type RejectedTx} from '../game/economy-sync'
 import {chunkAchievementClaims} from './claim-batches'
+import {recordWorldWitness, worldWitnessesFor} from './world-witness'
 import {creditReward, executePurchase} from '../game/commerce'
 import {mpOnline} from '../ui/mp-pref'
 import {getState, onEvent} from '../game/state'
@@ -228,7 +229,7 @@ export function tick(info: TickInfo) {
   const frameStep = hasLast && info.landed ? Math.hypot(info.x - lastX, info.z - lastZ) : 0
   if (hasLast && frameStep > 0.01 && frameStep < 40) {
     if (info.vehicle === 'bike' || info.vehicle === 'bicycle') s.bikeM += frameStep
-    else if (info.vehicle === 'car') { s.carM += frameStep; if (night) s.carNightM += frameStep }
+    else if (info.vehicle === 'car') { s.carM += frameStep; if (night) { s.carNightM += frameStep; recordWorldWitness('car_night') } }
   }
   lastX = info.x
   lastZ = info.z
@@ -252,7 +253,7 @@ export function tick(info: TickInfo) {
     if (!droneWas) { s.droneFlights += 1; droneSession = 0 }
     s.droneMs += info.dt * 1000
     s.flightMs += info.dt * 1000
-    if (night) s.flightNightMs += info.dt * 1000
+    if (night) { s.flightNightMs += info.dt * 1000; recordWorldWitness('flight_night') }
     droneSession += info.dt
     s.droneSessionMs = Math.max(s.droneSessionMs, Math.round(droneSession * 1000))
     if (droneLast) {
@@ -270,7 +271,7 @@ export function tick(info: TickInfo) {
     if (!heliWas) { s.heliFlights += 1; heliSession = 0 }
     s.heliMs += info.dt * 1000
     s.flightMs += info.dt * 1000
-    if (night) s.flightNightMs += info.dt * 1000
+    if (night) { s.flightNightMs += info.dt * 1000; recordWorldWitness('flight_night') }
     heliSession += info.dt
     s.heliSessionMs = Math.max(s.heliSessionMs, Math.round(heliSession * 1000))
     if (heliLast) {
@@ -289,7 +290,7 @@ export function tick(info: TickInfo) {
   downWas = info.bikeDown
 
   // 凌晨 2–4 点在线。
-  if (hour >= 2 && hour < 4) s.nightOwl = 1
+  if (hour >= 2 && hour < 4) { s.nightOwl = 1; recordWorldWitness('night_owl') }
 
   // 探索区域/地标：步行与飞行都算（人站在哪、飞到哪里都算探索）。
   const spot = drone?.active ? drone : heli?.active ? heli : info.landed ? info : null
@@ -297,7 +298,7 @@ export function tick(info: TickInfo) {
     for (const region of EXPLORE_REGIONS) {
       if (Math.hypot(spot.x - region.x, spot.z - region.z) > region.r) continue
       if (!s.regions.includes(region.id)) s.regions.push(region.id)
-      if (night && !s.nightRegions.includes(region.id)) s.nightRegions.push(region.id)
+      if (night && !s.nightRegions.includes(region.id)) { s.nightRegions.push(region.id); recordWorldWitness('explore_night') }
     }
     for (const lm of EXPLORE_LANDMARKS) {
       if (lm.pending || s.landmarks.includes(lm.id)) continue
@@ -493,7 +494,9 @@ function ensureRewardGrants(def: AchievementDef) {
  */
 function creditAchievementCash(ids: readonly string[], refId: string, amount: number, keyBase: string, at: number) {
   const idempotencyKey = `${keyBase}:${at}`
-  noteSettleEvidence(idempotencyKey, {ids: [...ids]})
+  // 依赖时辰/天气的成就带上联机见证，服务端按自己的时钟和区县天气核对。
+  const world = worldWitnessesFor(ids)
+  noteSettleEvidence(idempotencyKey, {ids: [...ids], ...(world.length ? {world} : {})})
   return creditReward({source: 'achievement', refId, amount, idempotencyKey})
 }
 
@@ -652,7 +655,7 @@ function boot() {
     fishAwaiting = false
     fishEmptyStreak = 0
     bagWasFull = false
-    if (isNight(currentHour)) s.fishNight += 1
+    if (isNight(currentHour)) { s.fishNight += 1; recordWorldWitness('fish_night') }
     if (Number.isFinite(detail.weight) && (detail.weight ?? 0) > 0) {
       s.fishWeightG = Math.max(s.fishWeightG, Math.round((detail.weight as number) * 1000))
     }
@@ -694,9 +697,9 @@ function boot() {
   window.addEventListener('glol:photo-saved', event => {
     const info = (event as CustomEvent<PhotoInfo & {night?: boolean; rain?: boolean; sunrise?: boolean}>).detail ?? {}
     s.photos += 1
-    if (info.night) s.photoNight += 1
-    if (info.rain) s.photoRain += 1
-    if (info.sunrise) s.photoSunrise += 1
+    if (info.night) { s.photoNight += 1; recordWorldWitness('photo_night') }
+    if (info.rain) { s.photoRain += 1; recordWorldWitness('photo_rain', 'rain') }
+    if (info.sunrise) { s.photoSunrise += 1; recordWorldWitness('photo_sunrise') }
     if (info.aerial) s.photoAerial += 1
     if (info.landmark && !s.photoLandmarks.includes(info.landmark)) s.photoLandmarks.push(info.landmark)
     evaluate(true)

@@ -30,7 +30,7 @@ import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {grass?:string; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
+export interface Tile extends Asset {grass?:string; mesh?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -56,6 +56,8 @@ export interface Manifest {
   builtArea?:{type:'Polygon';coordinates:[number,number][][]}
   distantBuildings?:Asset
   landmarks?:import('./landmarks').Landmark[]
+  /** 建筑落座后随楼平移的城建升级道具表（pipeline/building_seat.py），见 city-upgrade/seat.ts。 */
+  seat?:import('./city-upgrade/seat').SeatRecord
   /** 世界包格式版本（IDOK-933）；旧包没有，按 1。见 world-format.ts。 */
   formatVersion?:number
   version:number; bbox:[number,number,number,number]; extent:[number,number,number,number]; grid:number; chunkSize:number; chunks:Tile[];
@@ -469,7 +471,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake,structureCm]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,([number[],number[]]|null)?,(YangqiaoDeckBake|null)?,(number[]|null)?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake,structureCm,quayCm]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,([number[],number[]]|null)?,(YangqiaoDeckBake|null)?,(number[]|null)?,(number[]|null)?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
@@ -479,9 +481,18 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
   // zz-edge-structures (collision element 10, cm): walls, edge beams and piers under high street edges (IDOK-1201)
   const structures = structureCm?.length ? Float32Array.from(structureCm,value=>value/100) : new Float32Array(0)
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair:deckRepair??undefined,yangqiaoBake:yangqiaoBake??undefined,structures,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  // zzz-water-quays (collision element 11, cm): stone quay walls along high urban banks (foundation repair P3-3)
+  const quays = quayCm?.length ? Float32Array.from(quayCm,value=>value/100) : new Float32Array(0)
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair:deckRepair??undefined,yangqiaoBake:yangqiaoBake??undefined,structures,quays,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
+
+/** Spacing (m) of a tile's ground mesh; pipeline/road_terrain_grade.py `mesh_step` and the connectivity audit mirror it. */
+export function groundStep(tile:{mesh?:number},water:ArrayLike<number>){
+  if(tile.mesh===4)return 4
+  for(let i=0;i<water.length;i++)if(water[i]!==-32768)return 4
+  return 8
+}
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
@@ -495,13 +506,17 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     await evictCorruptWorldAsset(tile.file)
     throw error
   }
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,structures,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,structures:edgeStructures,quays,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
+  // walls of both kinds collide alike (walk/physics.ts); the quays are drawn in stone
+  const structures = quays.length ? new Float32Array(edgeStructures.length+quays.length) : edgeStructures
+  if(quays.length){structures.set(edgeStructures);structures.set(quays,edgeStructures.length)}
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
   }
   let minY = Infinity, maxY = -Infinity
-  const step=water.some(value=>value!==-32768)?4:8, segments=256/step, stride=segments+1
+  // 4 m on tiles with water and on dry tiles the road grading refined (manifest `mesh: 4`, docs/chunk-format.md), else 8 m
+  const step=groundStep(tile,water), segments=256/step, stride=segments+1
   const edgeWet=(vertical:boolean,edge:number)=>Array.from({length:65},(_,at)=>water[vertical?at*65+edge:edge*65+at]).some(value=>value!==-32768)
   const wetEdges=[edgeWet(true,0),edgeWet(true,64),edgeWet(false,0),edgeWet(false,64)]
   const geometry = ground(256,256,step,(column,line)=>{
@@ -600,7 +615,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
   const repairedDeck = bakedDeckRepair(deck,thin,deckRepair)
   const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel,yangqiaoBake)
-  const bridge = withStructures(activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null,structures)
+  const bridge = withStructures(activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null,edgeStructures,quays)
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
     walls, facadeDetails, pond:pond?.positions ?? null, pondDepth:pond?.depths ?? null, bridge,

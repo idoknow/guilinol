@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {vehicleForbiddenAt} from './game/car-free'
+import {inBranchFrontage} from './game/shop-branches'
 import {buildingMaterial} from './look/buildings'
 import {bridgeMaterial} from './look/bridge'
 import {WATER_LAYER, waterMaterial} from './look/water'
@@ -107,14 +108,19 @@ export function isWangchengDrinksExcludedParkedBike(wx:number, wz:number):boolea
   return lx>=-6.8 && lx<=6.8 && lz>=-5.6 && lz<=6.8
 }
 
+/** 城市生成的路边电驴不摆在这些店门口：田园米粉、望城饮品、全城分店门前（game/shop-branches.ts inBranchFrontage）。 */
+export function isExcludedParkedBike(wx:number, wz:number):boolean {
+  return isTianyuanExcludedParkedBike(wx,wz)||isWangchengDrinksExcludedParkedBike(wx,wz)||inBranchFrontage(wx,wz)
+}
+
 function filterExcludedParkedBikes(parked:Float32Array):Float32Array {
   let drop = 0
-  for(let i=0;i<parked.length;i+=16) if(isTianyuanExcludedParkedBike(parked[i+12],parked[i+14])||isWangchengDrinksExcludedParkedBike(parked[i+12],parked[i+14])) drop++
+  for(let i=0;i<parked.length;i+=16) if(isExcludedParkedBike(parked[i+12],parked[i+14])) drop++
   if(!drop) return parked
   const kept = new Float32Array(parked.length - drop*16)
   let out = 0
   for(let i=0;i<parked.length;i+=16) {
-    if(isTianyuanExcludedParkedBike(parked[i+12],parked[i+14])||isWangchengDrinksExcludedParkedBike(parked[i+12],parked[i+14])) continue
+    if(isExcludedParkedBike(parked[i+12],parked[i+14])) continue
     kept.set(parked.subarray(i,i+16),out)
     out += 16
   }
@@ -558,7 +564,7 @@ export class ChunkBatcher {
         const distance=(east-x)**2+(south-z)**2
         if(distance>=best||footY!==undefined&&Math.abs(footY-height)>1.5)continue
         const id=`${tile.x}:${tile.z}:${offset/16}`
-        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isTianyuanExcludedParkedBike(east,south)||isWangchengDrinksExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
+        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
         nearest={id,x:east,y:height,z:south,yaw:Math.atan2(parked[offset+8],parked[offset+10])};best=distance
       }
     }
@@ -574,7 +580,7 @@ export class ChunkBatcher {
         const east=parked[offset+12],south=parked[offset+14]
         if((east-x)**2+(south-z)**2>reach*reach)continue
         const id=`${tile.x}:${tile.z}:${offset/16}`
-        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isTianyuanExcludedParkedBike(east,south)||isWangchengDrinksExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
+        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
         out.push({id,x:east,y:parked[offset+13],z:south})
       }
     }
@@ -587,7 +593,7 @@ export class ChunkBatcher {
     if(!Number.isInteger(index)||index<0||id!==`${east}:${south}:${index}`)return false
     for(const {tile,parked} of this.items.values()){
       if(tile.x!==east||tile.z!==south||index>=parked.length/16)continue
-      if(vehicleForbiddenAt(parked[16*index+12],parked[16*index+14])||isTianyuanExcludedParkedBike(parked[16*index+12],parked[16*index+14])||isWangchengDrinksExcludedParkedBike(parked[16*index+12],parked[16*index+14])||busShelterClearsParked(parked,index))return false
+      if(vehicleForbiddenAt(parked[16*index+12],parked[16*index+14])||isExcludedParkedBike(parked[16*index+12],parked[16*index+14])||busShelterClearsParked(parked,index))return false
       this.takenBikes.add(id);this.furnitureStale=true;return true
     }
     return false

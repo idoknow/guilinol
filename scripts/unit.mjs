@@ -12,6 +12,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 export const UNIT_TESTS = [
   'scripts/test-economy.mjs',
   'scripts/test-economy-authority.mjs',
+  'scripts/test-world-weather.mjs',
   'scripts/test-wallet.mjs',
   'scripts/test-missions-economy.ts',
   'scripts/test-mission-runner.mjs',
@@ -30,41 +31,65 @@ export const UNIT_TESTS = [
   'web/src/walk/collision-align.test.mjs',
   'web/src/walk/traffic-support.test.mjs',
   'web/src/walk/mount-support.test.mjs',
+  'web/src/walk/buried-paved.test.mjs',
   'web/src/walk/resume-height.test.mjs',
   'web/src/walk/shared-ebike-logic.test.mjs',
+  'web/src/walk/stamina.test.mjs',
+  'web/src/combat/stamina-hud.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
-  'web/src/play/map-pois.test.mjs',
-  'web/src/play/venue-pois.test.mjs',
+  'web/src/game/shop-branches.test.mjs',
   'web/src/map/atlas.test.mjs',
+  'web/src/bus/axle-pose.test.mjs',
+  'web/src/city-upgrade/seat.test.mjs',
+  'web/src/roof-cap.test.mjs',
+  'scripts/test-city-peds.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
 export const BLOCKS = {
-  '经济': ['lib/economy.ts', 'web/src/game/commerce.ts'],
-  '任务': ['web/src/game/missions.ts'],
-  '违章判定': [
+  经济: ['lib/economy.ts', 'web/src/game/commerce.ts'],
+  任务: ['web/src/game/missions.ts'],
+  违章判定: [
     'web/src/traffic-duty/types.ts',
     'web/src/traffic-duty/arbiter.ts',
     'web/src/traffic-duty/fine-terminal/engine.ts',
     'web/src/traffic-duty/handover/ledger.ts',
   ],
-  '地图玩法': ['web/src/play/gameplay-map-pins.ts'],
+  地图玩法: ['web/src/play/gameplay-map-pins.ts'],
+  落点铺装: ['web/src/walk/buried-paved.ts'],
 }
 const MIN_LINES = 80
 const MAX_SECONDS = 30
 
 const dir = mkdtempSync(join(tmpdir(), 'glol-unit-'))
 const lcovPath = join(dir, 'lcov.info')
-const include = Object.values(BLOCKS).flat().flatMap(f => ['--test-coverage-include', f])
+const include = Object.values(BLOCKS)
+  .flat()
+  .flatMap(f => ['--test-coverage-include', f])
 const started = performance.now()
-const run = spawnSync(process.execPath, [
-  '--enable-source-maps', '--import', 'tsx', '--test', '--experimental-test-coverage', ...include,
-  '--test-reporter', 'spec', '--test-reporter-destination', 'stdout',
-  '--test-reporter', 'lcov', '--test-reporter-destination', lcovPath,
-  ...UNIT_TESTS,
-], {cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit']})
+const run = spawnSync(
+  process.execPath,
+  [
+    '--enable-source-maps',
+    '--import',
+    'tsx',
+    '--test',
+    '--experimental-test-coverage',
+    ...include,
+    '--test-reporter',
+    'spec',
+    '--test-reporter-destination',
+    'stdout',
+    '--test-reporter',
+    'lcov',
+    '--test-reporter-destination',
+    lcovPath,
+    ...UNIT_TESTS,
+  ],
+  {cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit']},
+)
 const seconds = (performance.now() - started) / 1000
 
 let failed = run.status !== 0
@@ -87,16 +112,24 @@ try {
 
 console.log('\n块        行覆盖率   文件')
 for (const [block, files] of Object.entries(BLOCKS)) {
-  let found = 0, hit = 0
+  let found = 0,
+    hit = 0
   for (const f of files) {
     const c = perFile.get(f)
-    if (!c) { console.error(`  ${f} 没有被任何单测加载`); failed = true; continue }
-    found += c.found; hit += c.hit
+    if (!c) {
+      console.error(`  ${f} 没有被任何单测加载`)
+      failed = true
+      continue
+    }
+    found += c.found
+    hit += c.hit
   }
   const pct = found ? (hit / found) * 100 : 0
   const ok = pct >= MIN_LINES
   if (!ok) failed = true
-  console.log(`${ok ? '✓' : '✗'} ${block.padEnd(6, '　')} ${pct.toFixed(1).padStart(6)} %   ${files.map(f => `${f.split('/').pop()} ${perFile.get(f) ? ((perFile.get(f).hit / perFile.get(f).found) * 100).toFixed(1) : '-'}%`).join('，')}`)
+  console.log(
+    `${ok ? '✓' : '✗'} ${block.padEnd(6, '　')} ${pct.toFixed(1).padStart(6)} %   ${files.map(f => `${f.split('/').pop()} ${perFile.get(f) ? ((perFile.get(f).hit / perFile.get(f).found) * 100).toFixed(1) : '-'}%`).join('，')}`,
+  )
 }
 const fast = seconds < MAX_SECONDS
 if (!fast) failed = true

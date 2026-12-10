@@ -24,15 +24,17 @@ export function mountIndoor({
 }) {
   // 小香港、十字街共用一份宿主桥：楼梯井里按深度渐入第一人称，换场同帧 resumeAt 原姿态，不跳。
   let indoorPose: {x: number; z: number} | null = null
-  const indoorHost = (tag: 'xxg' | 'szj' | 'apt' | 'hosp', onWalk?: () => void) => {
+  const indoorHost = (tag: 'xxg' | 'szj' | 'apt' | 'hosp', onPoll?: () => void) => {
     let prev: {x: number; z: number} | null = null
     return {
       renderer,
       worldCamera: camera,
       getWalker: () => {
+        // IDOK-1214: before the on-foot check. The 十字街 surface stairwells fill the four holes cut in the paving; loaded
+        // only for walkers, anyone arriving by car, bike, taxi or in fly mode saw four bare holes beside the trees.
+        onPoll?.()
         if (live.switching || live.surfaceTransitCount > 0 || !live.walker?.active || live.walker.vehicle !== 'foot')
           return (prev = null)
-        onWalk?.()
         const p = live.walker.position,
           velocity = prev ? {x: p.x - prev.x, z: p.z - prev.z} : {x: 0, z: 0}
         prev = {x: p.x, z: p.z}
@@ -75,7 +77,7 @@ export function mountIndoor({
     {...indoorHost('xxg'), bodyFlag: 'xxgActive'},
     {eager: params.has('xxg'), veilFadeInMs: 80},
   )
-  // 十字街四个楼梯井的地面版（与 B1 同一份几何），镜头进入 400m 内再加载。
+  // 十字街四个楼梯井的地面版（与 B1 同一份几何），镜头进入 400m 内再加载（不论步行、开车还是飞行）。
   let szjStairsLoading: Promise<void> | null = null
   const ensureSzjStairs = () => {
     if (szjStairsLoading || Math.hypot(camera.position.x + 879.75, camera.position.z + 169.63) > 400) return

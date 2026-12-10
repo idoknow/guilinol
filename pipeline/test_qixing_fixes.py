@@ -40,7 +40,7 @@ def _synthetic_bridge_tile():
         'extent': [0, 0, 256, 256],
         'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': len(gz)}],
     }
-    (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+    (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     return folder
 
 
@@ -103,15 +103,15 @@ class QixingBridgeLandingsTest(unittest.TestCase):
         self.assertTrue(np.all(ys[xs == 13200] == 15640))
 
         # Path traversal guard rejects chunk paths escaping the world directory
-        bad_manifest = json.loads((folder/'manifest.json').read_text())
+        bad_manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         bad_manifest['chunks'][0]['file'] = '../outside.glc'
-        (folder/'manifest.json').write_text(json.dumps(bad_manifest))
+        (folder/'manifest.json').write_text(json.dumps(bad_manifest), encoding='utf-8', newline='')
         with self.assertRaises(ValueError):
             qixing_bridge_landings.apply(folder, fix)
 
         # Restore manifest and confirm second run is byte-identical no-op
         bad_manifest['chunks'][0]['file'] = '0_0.glc'
-        (folder/'manifest.json').write_text(json.dumps(bad_manifest))
+        (folder/'manifest.json').write_text(json.dumps(bad_manifest), encoding='utf-8', newline='')
         snap1 = {p.name: p.read_bytes() for p in folder.iterdir()}
         out2 = qixing_bridge_landings.apply(folder, fix)
         self.assertIn('already landed', out2)

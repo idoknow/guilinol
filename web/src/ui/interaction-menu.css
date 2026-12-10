@@ -1,16 +1,18 @@
-/* L 键快捷互动菜单（GTA V Interaction Menu，归属区 1 · 左上角）。
- * 不暂停 3D 画面、不锁移动；支持键盘（↑↓/Enter/Backspace/M）、鼠标与手机触屏（≥44px 列表行）。 */
+/* L 键快捷互动菜单（归属区 1 · 左上角）。
+ * 不暂停 3D 画面、不锁移动；支持键盘（↑↓ / Enter / ← / Esc）、鼠标与手机触屏（≥44px 列表行）。
+ * 首页分「我的电动车 / 常用 / 更多」三组，组标题不可选；底部说明区显示选中项的用途，
+ * 选中行与返回 / 关闭按钮带键帽（触屏下隐藏）。 */
 .im-menu {
   position: fixed;
-  left: calc(12px + env(safe-area-inset-left));
-  top: calc(60px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  top: calc(50px + env(safe-area-inset-top));
   z-index: 55;
-  width: min(296px, calc(100vw - 24px));
-  max-height: calc(100dvh - 130px);
+  width: min(286px, calc(100vw - 20px));
+  max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  border-radius: var(--ui-r-md);
+  border-radius: 10px;
   background: var(--ui-surface-float);
   color: var(--ui-text);
   border: 1px solid var(--ui-line-strong);
@@ -24,10 +26,11 @@
 }
 
 .im-head {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
   background: var(--ui-surface-2);
   border-bottom: 1px solid var(--ui-line);
 }
@@ -35,7 +38,7 @@
   margin: 0;
   flex: 1;
   min-width: 0;
-  font: 600 var(--ui-fs-md)/1.2 var(--ui-serif);
+  font: 600 13.5px/1.2 var(--ui-serif);
   letter-spacing: var(--ui-track-title);
   white-space: nowrap;
   overflow: hidden;
@@ -47,14 +50,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 30px;
-  padding: 0 8px;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 6px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-r-ctl);
+  border-radius: 6px;
   background: transparent;
   color: var(--ui-text-2);
-  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
+  font: 500 11.5px/1 var(--ui-serif);
   cursor: pointer;
+}
+.im-back {
+  padding-left: 4px;
 }
 .im-back:hover,
 .im-close:hover {
@@ -64,32 +71,75 @@
 .im-back[hidden] {
   display: none;
 }
+.im-close span {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* 键帽：标题栏按钮、底栏和选中行共用一种样式（深底白字小方块） */
+.im-cap,
+.im-key {
+  flex: none;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-fill-2);
+  color: var(--ui-text-2);
+  box-shadow: none;
+  font: 600 10px/1 var(--ui-num);
+  letter-spacing: 0.02em;
+}
+
+.im-section {
+  padding: 5px 8px 1px;
+  font: 600 10.5px/1.25 var(--ui-serif);
+  letter-spacing: 0.08em;
+  color: var(--ui-text-3);
+}
+.im-section:first-child {
+  padding-top: 2px;
+}
 
 .im-list {
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
-  padding: 6px;
+  padding: 4px;
   list-style: none;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: grid;
-  gap: 2px;
+  align-content: start;
+  gap: 1px;
 }
 .im-item {
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: var(--ui-h);
-  padding: 0 12px;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px 0 9px;
   border: 0;
-  border-radius: var(--ui-r-ctl);
+  border-radius: 7px;
   background: transparent;
   color: var(--ui-text);
-  font: 500 var(--ui-fs-sm)/1.2 var(--ui-serif);
+  font: 500 13px/1.2 var(--ui-serif);
   letter-spacing: var(--ui-track);
   text-align: left;
   cursor: pointer;
   transition: background var(--ui-fast), color var(--ui-fast);
+}
+.im-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .im-item:hover,
 .im-item[data-active="1"] {
@@ -97,6 +147,11 @@
   color: var(--ui-ink);
 }
 .im-item small {
+  flex: none;
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 500 var(--ui-fs-xs)/1 var(--ui-num);
   color: var(--ui-text-3);
   letter-spacing: 0.04em;
@@ -105,35 +160,151 @@
 .im-item[data-active="1"] small {
   color: var(--ui-ink-soft);
 }
-
-.im-foot {
-  padding: 8px 12px;
-  border-top: 1px solid var(--ui-line);
-  font: 400 11px/1.4 var(--ui-serif);
-  letter-spacing: 0.04em;
+.im-chevron {
+  flex: none;
+  width: 10px;
+  text-align: center;
+  font-size: var(--ui-fs-md);
+  line-height: 1;
   color: var(--ui-text-3);
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
 }
-.im-foot kbd {
-  padding: 1px 4px;
-  border-radius: var(--ui-r-xs);
+/* 选中行：右侧换成按键键帽（二级菜单 →，动作 Enter），提示这一下按什么 */
+.im-item .im-key {
+  display: none;
+  background: var(--ui-ink);
+  color: var(--ui-paper);
+}
+.im-item[data-active="1"] .im-key {
+  display: inline-grid;
+}
+.im-item[data-active="1"] .im-chevron {
+  display: none;
+}
+/* 主操作（召唤我的电动车）：左侧玉色竖条，未选中时也一眼能找到 */
+.im-item[data-primary="1"] {
+  box-shadow: inset 3px 0 0 var(--ui-jade-500);
+  font-weight: 600;
+}
+/* 暂不可用：置灰，右侧小字写原因（冷却秒数 / 下车后可用） */
+.im-item[data-disabled="1"] {
+  color: var(--ui-text-3);
+}
+.im-item[data-disabled="1"]:hover,
+.im-item[data-disabled="1"][data-active="1"] {
   background: var(--ui-fill);
   color: var(--ui-text-2);
-  font: 600 10px/1 var(--ui-num);
+}
+.im-item[data-disabled="1"] small,
+.im-item[data-disabled="1"]:hover small,
+.im-item[data-disabled="1"][data-active="1"] small {
+  color: var(--ui-warn);
 }
 
-/* 触屏模式：增大可点高度至 ≥44px，隐藏键盘提示底栏 */
-html[data-input-mode="touch"] .im-item {
-  min-height: 44px;
-  font-size: var(--ui-fs-md);
+/* 说明区：实时显示选中项的用途；不可用时追加原因。紧凑两行，不挤压列表 */
+.im-desc {
+  flex: none;
+  margin: 0;
+  min-height: calc(2 * 1.45em);
+  padding: 6px 10px;
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-surface-2);
+  font: 400 11.5px/1.45 var(--ui-serif);
+  letter-spacing: 0.02em;
+  color: var(--ui-text-2);
+}
+.im-desc[hidden] {
+  display: none;
+}
+.im-desc-note {
+  display: block;
+  margin-top: 3px;
+  font-weight: 600;
+  color: var(--ui-warn);
+}
+
+.im-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--ui-line);
+  font: 400 10.5px/1.35 var(--ui-serif);
+  letter-spacing: 0.04em;
+  color: var(--ui-text-3);
+}
+.im-foot span {
+  margin-left: 2px;
+}
+
+/* 触屏模式：紧凑列表 + 隐藏键盘提示与底部说明区（触屏点选即触发，把高度全部留给条目列表） */
+html[data-input-mode="touch"] .im-menu {
+  left: calc(8px + env(safe-area-inset-left));
+  top: calc(46px + env(safe-area-inset-top));
+  width: min(268px, calc(100vw - 16px));
+  max-height: calc(100dvh - 54px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+html[data-input-mode="touch"] .im-head {
+  padding: 5px 6px 5px 10px;
 }
 html[data-input-mode="touch"] .im-back,
 html[data-input-mode="touch"] .im-close {
-  min-height: var(--ui-hit);
-  min-width: var(--ui-hit);
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
 }
-html[data-input-mode="touch"] .im-foot {
+html[data-input-mode="touch"] .im-item {
+  min-height: 34px;
+  padding: 0 9px;
+  font-size: 13px;
+}
+html[data-input-mode="touch"] .im-item[data-active="1"]:not(:active) {
+  background: transparent;
+  color: var(--ui-text);
+}
+html[data-input-mode="touch"] .im-item[data-active="1"]:not(:active) small {
+  color: var(--ui-text-3);
+}
+html[data-input-mode="touch"] .im-item[data-primary="1"]:not(:active) {
+  background: var(--ui-fill);
+}
+html[data-input-mode="touch"] .im-item:active {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+}
+html[data-input-mode="touch"] .im-item:active small {
+  color: var(--ui-ink-soft);
+}
+html[data-input-mode="touch"] .im-desc,
+html[data-input-mode="touch"] .im-foot,
+html[data-input-mode="touch"] .im-cap,
+html[data-input-mode="touch"] .im-item .im-key {
   display: none;
+}
+html[data-input-mode="touch"] .im-item[data-active="1"] .im-chevron {
+  display: block;
+}
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] .im-menu {
+    top: calc(42px + env(safe-area-inset-top));
+    width: min(256px, calc(100vw - 16px));
+    max-height: calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  html[data-input-mode="touch"] .im-head {
+    padding: 4px 6px 4px 9px;
+  }
+  html[data-input-mode="touch"] .im-back,
+  html[data-input-mode="touch"] .im-close {
+    min-height: 24px;
+    min-width: 24px;
+  }
+  html[data-input-mode="touch"] .im-section {
+    padding: 4px 8px 1px;
+    font-size: 10px;
+  }
+  html[data-input-mode="touch"] .im-item {
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
 }

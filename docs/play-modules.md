@@ -37,7 +37,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 | `name` | 模块名，全局唯一；验收与记录都按它统计 |
 | `group?` | 互斥组。进入时先 `exit` 同组（含同名旧实例）再 `enter` 新模块；不同组可以并存 |
 | `resources?` | `owner`：`module` 退出时自己释放 / `shared` 复用全局缓存不释放；`renderer`：`main` 用主画布、`own` 自建 WebGLRenderer、`none` 纯 DOM；`textures` / `models` 列出占用的资源名 |
-| `runsWhileCityPaused?` | 城市不推进的帧（菜单暂停、牌局盖住全城、单人模式未落地、主画布丢上下文）是否仍调用 `update`。玩法模拟不要开 |
+| `runsWhileCityPaused?` | 城市不推进的帧（菜单暂停、牌局盖住全城、角色未落地、主画布丢上下文）是否仍调用 `update`。玩法模拟不要开 |
 | `enter?(ctx)` | 进入；抛错时管理器立即 `exit` + `dispose` |
 | `exit?()` | 退出玩法逻辑（停声音、交还控制等） |
 | `fixedUpdate?(dt)` | 固定步推进，`dt` = 1/60 s，规则同[主循环](game-loop.md) |
@@ -61,7 +61,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 ### 帧从哪里来
 
 - 城市正常推进：`main.ts` 主循环的 `gameplay` 系统先调用 `playModules.system`（排在 `traffic` 之后、`npc` 之前），每个固定步调 `fixedUpdate`，每帧调一次 `update`，再推进成就、米粉店、奶茶店等旧玩法。
-- 城市暂停（`paused`、`data-cards-open`、单人模式角色未落地）：`animate` 早退前调用 `playModules.pausedFrame(now)`。
+- 城市暂停（`paused`、`data-cards-open`、角色未落地）：`animate` 早退前调用 `playModules.pausedFrame(now)`。
 - 主画布 WebGL 上下文丢失：主循环停摆，`main.ts` 在 `onLost`（`boot/webgl-context.ts` 回调它）里起一条兜底帧只调 `pausedFrame`，`glGuard.lost` 变回 false 后自动停。牌桌、鱼类检视有自己的画布，不能跟着主画布一起停。
 
 ### 已接入的模块

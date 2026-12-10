@@ -128,6 +128,18 @@ async function devServer() {
       {
         name: 'local-preview-hmr',
         configureServer(dev) {
+          // 兼容旧链接 /id.html 与无斜杠 /id，统一规范到干净路径 /id/
+          dev.middlewares.use((req, res, next) => {
+            const raw = req.url || '/'
+            const [pathname, query = ''] = raw.split('?')
+            if (pathname === '/id' || pathname === '/id.html') {
+              res.statusCode = 302
+              res.setHeader('Location', `/id/${query ? `?${query}` : ''}`)
+              res.end()
+              return
+            }
+            next()
+          })
           // 排在 Vite 自己的 public 目录中间件前面；dist 里没有的文件交给 Vite 从 public/world 出
           dev.middlewares.use('/world', serveFiles(distWorld))
           if (sha)

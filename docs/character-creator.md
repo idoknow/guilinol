@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：注册后捏人页（体型、样貌、发型、首套穿搭）的流程、界面、存档字段和路人复用
-> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/traffic/crowd.ts`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/walk/mascot-suit.ts`、`web/src/traffic/crowd.ts`
+> 最后核对：2026-12-08
 
 Rock 2026-11-22: the default look should be simple. After registering, players enter a page where they
 customise their character. Make the people look Chinese and dress them in what young people in China
@@ -16,6 +16,21 @@ actually wear today.
 触屏端不预热整套街面人设；有行人进入视野时才按 ID 构建模板，每次最多构建一个，等待期间保留远景替身。桌面端沿用预热。
 
 验收：`node --import tsx scripts/test-street-wardrobe.mjs` 检查目录、季节、各类组合数和 50 个行人 ID 的重载结果。
+
+### 全身玩偶服（IDOK-1216）
+
+玩偶服是 `top` 槽的一件商品（目录项带 `costume: true`，配色登记在 `web/src/walk/mascot-suit.ts` 的 `MASCOT_SUITS`）。现有一件：「奶蛙玩偶服」`top_naiwa_suit`，单件和同名套装 `outfit_naiwa_suit` 都免费、开局即拥有（目录 `defaultOwned`，同时登记在 `lib/avatar.ts` 的默认拥有列表里），捏人页「角色更改」和衣柜里直接可选。
+
+- 穿上后 `withMascotSuit`（包在 `styleCharacter` 返回的穿搭控制器外层）隐藏人体（身体和描边 `setDrawRange(0, 0)`）、五官、头发、裙子、帽子和包，换成一个绑在同一套骨骼上的程序化 SkinnedMesh，走、跑、骑车、表情动作不用改。玩家、联机其他玩家、捏人页和商店试衣都走这条路径。
+- 模型按 `figure.glb` 绑定姿势建模，按身体的头骨高度等比缩放，三种体型通用；同一体型的所有穿着者共用一份几何体和材质。约 1.1 万顶点、2.2 万三角形，每人 1 次 draw。
+- 形体按需求方四视图逐行量轮廓宽度对齐（正面、侧面各高度误差在几个百分点内）。手臂按下垂姿态建模（绕肚子外弯、手收回到胯旁），再绕肩关节转回 T 姿势，骨骼把手臂放下后就回到画好的位置；腿相对髋骨向外偏 0.10–0.14 m，脚尖外八约 11°。手持物仍挂在真实手骨上，会和手套对不齐。
+- 要像角色本身，不像人穿了衣服（IDOK-1216 反馈）：不加描边（手臂和身体交接处会出现分件的线）、不画缝线和拉链，奶白肚子边缘渐变融进身体，只有手和脚是褐色。肚子和底部暗部在着色器里按静止坐标画，不用贴图；光照沿用 `characterLight`，暗部偏暖。
+- 玩偶服不参与商店和捏人页的「随机混搭」，街面 NPC 不会穿。
+- 手臂按毛绒整只摆动：前臂和手套只跟随手肘弯曲的 30%（`ELBOW_FOLLOW`），跑步时人体手肘弯 90° 也不会把前臂甩出去。穿着玩偶服时，捏人页完成时的挥手动作会跳过（手举过头顶会穿过头部）。
+
+新增一款玩偶服：在 `MASCOT_SUITS` 加配色，在 `web/src/game/catalog.ts` 加 `costume: true` 的 `top` 商品（需要的话再加套装）。
+
+验收：`node --import tsx --test web/src/walk/mascot-suit.test.mjs`（目录与价格、顶点预算、蒙皮权重、隐藏/恢复人体）。
 
 ### 1. 外观方向
 

@@ -25,6 +25,7 @@ import type {TrafficDutyController} from '../traffic-duty'
 import {dutyEmoteByKey} from '../emote/emotes'
 import {shouldPersistSpot} from '../safe-spot'
 import {CAR_SCALE} from '../drive/scale'
+import {closeAssetsView, isAssetsViewOpen, openAssetsView, renderAssetsView} from './shop-hooks'
 import type {WalkCtx} from './walker-ctx'
 import type {HoldSource} from './hold-locks'
 
@@ -157,9 +158,9 @@ export function probe(ctx: WalkCtx) {
         }
       : null,
     kickstand: {
-      down: !!ctx.ebikeState?.kickstandDown,
-      strict: ctx.kickstandStrict,
-      tipping: Array.from(ctx.downedBikes).some(r => !!r.tip),
+      down: false,
+      strict: false,
+      tipping: false,
       downedCount: ctx.downedBikes.size,
     },
     boatLight: ctx.rides?.boatLightProbe() ?? null,
@@ -267,7 +268,21 @@ export function createWalkerApi(ctx: WalkCtx) {
     emote: ctx.emote,
     blockedAt: (x: number, y: number, z: number) =>
       ctx.sim.guardTrap('walk:blockedAt', () => ctx.sim.isBlockedAt(x, y, z), false),
-    ...(ctx.verify ? {collisionStats: ctx.sim.getDiagStats, sim: ctx.sim, place: ctx.place} : {}),
+    ...(ctx.verify
+      ? {
+          collisionStats: ctx.sim.getDiagStats,
+          // IDOK-865 回归专用：只允许把当前身体垂直下压最多 4 m，构造浅层埋地等效状态；不暴露 sim / 传送。
+          qaPushDown(dy: number) {
+            if (!Number.isFinite(dy) || ctx.sim.locked || ctx.net) return
+            const drop = Math.min(4, Math.max(0, dy))
+            const p = ctx.sim.body.translation(),
+              dest = {x: p.x, y: p.y - drop, z: p.z}
+            ctx.sim.body.setTranslation(dest, true)
+            ctx.sim.body.setNextKinematicTranslation(dest)
+            ctx.sim.safeStep('qa:push-down')
+          },
+        }
+      : {}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt: (x: number, z: number) =>
       openWater(
@@ -450,6 +465,7 @@ export function createWalkerApi(ctx: WalkCtx) {
         !ctx.rides?.boat &&
         !ctx.inDeepSwim() &&
         !ctx.shopOverlay?.isOpen() &&
+        !isAssetsViewOpen(ctx) &&
         !ctx.cigarette.active &&
         !ctx.crashSession &&
         !ctx.standUpSession &&
@@ -701,16 +717,13 @@ export function createWalkerApi(ctx: WalkCtx) {
         if (ctx.crashSession) return false
         return ctx.rides?.setEbikeKickstand(on, silent) ?? false
       },
-      setKickstandStrict(on: boolean) {
-        ctx.kickstandStrict = !!on
-      },
+      setKickstandStrict(_on: boolean) {},
       tipOverStatus() {
-        const activeTip = Array.from(ctx.downedBikes).find(r => !!r.tip)
         return {
-          strict: ctx.kickstandStrict,
-          tipping: !!activeTip,
-          phase: activeTip?.tip?.phase ?? null,
-          roll: activeTip?.roll ?? null,
+          strict: false,
+          tipping: false,
+          phase: null,
+          roll: null,
           downedCount: ctx.downedBikes.size,
         }
       },
@@ -853,8 +866,13 @@ export function createWalkerApi(ctx: WalkCtx) {
       openService: (shopId: string) => ctx.shopOverlay?.openServiceBay(shopId),
       openWardrobe: () => ctx.openSafeWardrobe(),
       openGarage: () => ctx.shopOverlay?.openGarage(),
-      close: (reason?: ShopCloseReason) => ctx.shopOverlay?.close(reason),
-      isOpen: () => ctx.shopOverlay?.isOpen(),
+      openAssets: (opts?: {category?: 'clothing' | 'vehicle'; vehicleId?: string; celebrate?: boolean}) =>
+        openAssetsView(ctx, opts),
+      close: (reason?: ShopCloseReason) => {
+        closeAssetsView(ctx)
+        ctx.shopOverlay?.close(reason)
+      },
+      isOpen: () => Boolean(ctx.shopOverlay?.isOpen() || isAssetsViewOpen(ctx)),
       triggerInteract: () => ctx.interactArbiter.trigger(),
       getInteractDecision: () => ctx.interactArbiter.getLastDecision(),
       getShowroomStands: () =>
@@ -884,7 +902,8 @@ export function createWalkerApi(ctx: WalkCtx) {
           peerCount: 0,
         },
     },
-    renderFittingStage: (targetRenderer: THREE.WebGLRenderer) => Boolean(ctx.fittingStage?.render(targetRenderer)),
+    renderFittingStage: (targetRenderer: THREE.WebGLRenderer) =>
+      Boolean(renderAssetsView(ctx, targetRenderer) || ctx.fittingStage?.render(targetRenderer)),
     outfit: {
       getSnapshot: () => ctx.outfitController.getSnapshot(),
       setPreview: (equipped: EquippedOutfit | null) => ctx.outfitController.setPreview(equipped),

@@ -398,12 +398,12 @@ def main():
 
     root = Path(__file__).resolve().parent
     landmarks_dir = root.parent / 'public' / 'landmarks'
-    specs = {entry['id']: entry for entry in json.loads((root / 'landmarks.json').read_text())}
+    specs = {entry['id']: entry for entry in json.loads((root / 'landmarks.json').read_text(encoding='utf-8'))}
 
     if args.audit:
         sys.exit(run_audit(landmarks_dir, strict=not args.no_strict_budget))
 
-    seam_ids = set(json.loads((root / 'seam-surfaces.json').read_text()).get('surfaces', {}))
+    seam_ids = set(json.loads((root / 'seam-surfaces.json').read_text(encoding='utf-8')).get('surfaces', {}))
 
     if args.optimize_existing:
         targets = sorted(landmarks_dir.glob('*.glb'))
@@ -486,8 +486,8 @@ def main():
                 )
             meta_file = Path(temp) / f"{entry['id']}.meta.json"
             if meta_file.exists():
-                info.update(json.loads(meta_file.read_text()))
-            target.with_suffix('.json').write_text(json.dumps(info) + '\n')
+                info.update(json.loads(meta_file.read_text(encoding='utf-8')))
+            target.with_suffix('.json').write_text(json.dumps(info) + '\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

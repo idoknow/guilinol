@@ -3,7 +3,9 @@ import {bakedStopLines} from './junction-data.ts'
 import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
 import {CORE_PEDS_ENABLED,CorePeds} from './core-peds.ts'
 import {RtCars} from './rt-cars.ts'
+import {RtPeds} from './rt-peds.ts'
 import {rtTraffic} from './rt-feed.ts'
+import {localSimAllowed} from '../ui/mp-pref.ts'
 import type {CornerPose} from './corner-path.ts'
 import {type Solid,getActiveBusSolids} from './contact.ts'
 import type {Blocker,Frame,Span} from './overtake.ts'
@@ -69,6 +71,8 @@ export class Traffic {
   corePeds?:CorePeds
   /** IDOK-1164: street cars from rt while online (rt-cars.ts). */
   rtCars?:RtCars
+  /** Server-hosted walkers and riders: while rt hosts them the sim spawns none of its own (riders: traffic duty aside). */
+  rtPeds?:RtPeds
   private coreGraph?:Graph
   time=0
   crossed=0
@@ -820,7 +824,7 @@ export class Traffic {
               const desired=walk?pedDesired:motorDesired
               if(existing>=desired)continue
               if(walk){
-                if(!group.walk.length)continue
+                if(!group.walk.length||this.rtPeds?.active)continue
                 const walkPool=this.collectCandidates(group.walk,camera,200,true)
                 for(let count=existing,attempt=0;walkPool.candidates.length&&count<desired&&attempt<24&&budget>0&&this.actors.length<this.actorLimit;attempt++){
                   if(this.trySpawnFromPool(walkPool,'person',camera,hiddenSpawn)){count++;budget--}
@@ -841,10 +845,13 @@ export class Traffic {
                 pref.attempt=attempt
                 const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
                 if(!scooter){
-                  // IDOK-1164: online, street cars come from rt (rt-cars.ts); scooters and people stay local.
-                  if(!rtTraffic.active&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
+                  // Street cars are server-authoritative: they only come from rt (rt-cars.ts). The browser spawns its own
+                  // only on the offline local test harness (ui/mp-pref.ts). Walkers and riders come from rt too while it hosts them.
+                  if(!rtTraffic.active&&localSimAllowed()&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
                   continue
                 }
+                // Riders come from rt while it hosts them (rt-peds.ts); traffic duty keeps its own violating riders.
+                if(this.rtPeds?.bikesActive&&!this.dutyConfig.active)break
                 if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){
                   const localNm:Track[]=[]
                   for(let i=0;i<this.nearbyRealNonmotor.length;i++){
@@ -935,6 +942,8 @@ export class Traffic {
       this.rtCars??=new RtCars([...this.exits.values()].flat(),this.sampleGround)
       const core=this.coreCars
       this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))
+      this.rtPeds??=new RtPeds([...this.exits.values()].flat(),this.sampleGround)
+      this.rtPeds.step(dt,this.actors,camera,visible,actor=>actor.remote===undefined&&(actor.kind!=='scooter'||(!this.dutyConfig.active&&!actor.cited&&(actor.dutyState??'normal')==='normal')))
       // IDOK-1163: crossing walkers and riders first (they see the cars), then the cars (they see them).
       if(CORE_PEDS_ENABLED){this.corePeds??=new CorePeds(core.sim.net,this.coreGraph,[...this.exits.values()].flat(),this.sampleGround,(x,z)=>{if(this.hitsMotorLane(x,z,.4))return true;const ks=this.surfaceAt?.(x,z);return Boolean(ks&&!isSafeWalkSurface(ks))},(x,z,dx,dz)=>this.sideClearances(x,z,dx,dz).betweenMotors);this.corePeds.step(dt,this.actors,camera,core.sim.vehicles,visible,vehicle)}
       this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible,this.corePeds)

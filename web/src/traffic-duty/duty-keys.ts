@@ -899,7 +899,7 @@ function renderRowsHtml(rows: readonly GuideKeyRow[]): string {
 }
 
 /**
- * 将 `keymap.ts` 中的 Q、E、F 三个执勤键同步渲染进左下角「按键」面板 (`.keys-card`) 与 `F1` 玩法指南面板 (`.guide-sheet`)。
+ * 将 `keymap.ts` 中的 Q、E、F 三个执勤键同步渲染进右侧快捷键列表 (`.keys-card`) 与玩法指南面板 (`.guide-sheet`)。
  */
 export function syncDutyKeysIntoPanels(doc: Document, dutyActive: boolean): void {
   const keysCard = doc.querySelector<HTMLElement>('.keys-card')

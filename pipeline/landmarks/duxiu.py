@@ -80,7 +80,7 @@ def rock_shelter(model, inscription,surface, neighbour=None):
 def summit(model):
     world=Path(__file__).resolve().parents[2]/'public/world'
     if not (world/'manifest.json').exists():raise RuntimeError('Run npm run world before building Duxiu')
-    manifest=json.loads((world/'manifest.json').read_text())
+    manifest=json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     peak=next(entry for entry in manifest['peaks']['entries'] if entry['name']=='独秀峰')
     surface=landmark_surface('duxiu')
     x,_,z=peak['center']
@@ -88,7 +88,7 @@ def summit(model):
     vertices=np.frombuffer(payload,'<i2',lod['vertices']*3,lod['offset']).reshape(-1,3)/100
     vertices += np.subtract(peak['center'],[surface.x,surface.y,surface.z])
     rings=vertices[:-1].reshape(12,-1,3); tip=vertices[-1]; count=rings.shape[1]
-    pois=json.loads((ROOT/'pipeline/data/layout/wangcheng.geojson').read_text())['features']
+    pois=json.loads((ROOT/'pipeline/data/layout/wangcheng.geojson').read_text(encoding='utf-8'))['features']
     def cliff_column(name):
         poi=next(f for f in pois if f['properties']['name']==name)
         east,south=ll2xz(*reversed(poi['geometry']['coordinates']))

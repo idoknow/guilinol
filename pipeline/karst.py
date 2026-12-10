@@ -124,7 +124,7 @@ def imprint(terrain, left, top, triangles):
 
 
 def generate(original, terrain, left, top, bbox, output, wet, mountain_trees=None, area_per_tree=40, playable=None):
-    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text())
+    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))
     south,west,north,east = bbox
     entries, payload = [], bytearray(b'PK02')
     index_offsets = {}
@@ -208,7 +208,7 @@ def generate(original, terrain, left, top, bbox, output, wet, mountain_trees=Non
         if playable is None or playable.distance(Point(*ll2xz(peak['lat'],peak['lon']))) <= 350:
             plan(peak,residual_sample)
     auto_file = 'auto-peaks.json'
-    (output/auto_file).write_text(json.dumps(auto,ensure_ascii=False,separators=(',',':'))+'\n')
+    (output/auto_file).write_text(json.dumps(auto,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     suppress(original,wet,ground)
     if playable is not None:
         # Preserve the original DEM silhouette where no replacement peak mesh is emitted.

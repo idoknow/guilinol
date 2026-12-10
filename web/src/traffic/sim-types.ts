@@ -312,6 +312,8 @@ export type Actor = {
   remote?: number
   /** IDOK-1164: fixed appearance draw for rt vehicles (same model and paint on every client). */
   variantSeed?: readonly [number, number]
+  /** NPC taxi state (IDOK-1165, lib/traffic-core/taxi.mjs); undefined for other cars. */
+  taxi?: 'empty' | 'pickup' | 'occupied' | 'dropoff'
   lookAtOfficer?: boolean
   pullOverTargetDodge?: number
   pullOverTargetLocalZ?: number

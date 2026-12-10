@@ -214,13 +214,15 @@ export function bridgeGeometry(deck:Float32Array,thin:Set<number>,asphalt:number
 
 /** 挡土墙与高架边梁（zz-edge-structures，碰撞第 10 项，IDOK-1201）的混凝土：比桥侧略暖、略深，竖面靠光照分出层次。 */
 const structureColor = new THREE.Color(0x8c8a82)
+/** 护岸（zzz-water-quays，碰撞第 11 项，地基修复 P3-3）：桂林沿江沿湖常见的灰白石砌岸墙，压顶比墙面亮一档。 */
+const quayFace = new THREE.Color(0x8f897b), quayCap = new THREE.Color(0xb3ad9f)
 /**
- * Append the tile's edge structures (retaining walls, viaduct edge beams, soffits, piers: 9 floats per triangle,
- * tile-local metres) to its bridge geometry, so they share the bridge material and draw call.
+ * Append the tile's edge structures (retaining walls, viaduct edge beams, soffits, piers) and quay walls (9 floats
+ * per triangle, tile-local metres) to its bridge geometry, so they share the bridge material and draw call.
  */
-export function withStructures(bridge:THREE.BufferGeometry|null, structures:Float32Array) {
-  if(!structures.length) return bridge
-  const count = structures.length/3, base = bridge ? bridge.getAttribute('position').count : 0
+export function withStructures(bridge:THREE.BufferGeometry|null, structures:Float32Array, quays:Float32Array=new Float32Array(0)) {
+  if(!structures.length && !quays.length) return bridge
+  const count = (structures.length+quays.length)/3, base = bridge ? bridge.getAttribute('position').count : 0
   const positions = new Float32Array((base+count)*3), colors = new Float32Array(positions.length), edge = new Float32Array(base+count)
   if(bridge){
     positions.set(bridge.getAttribute('position').array as Float32Array)
@@ -229,7 +231,15 @@ export function withStructures(bridge:THREE.BufferGeometry|null, structures:Floa
     bridge.dispose()
   }
   positions.set(structures, base*3)
-  for(let at=base;at<base+count;at++) structureColor.toArray(colors, at*3)
+  positions.set(quays, (base+structures.length/3)*3)
+  for(let at=base;at<base+structures.length/3;at++) structureColor.toArray(colors, at*3)
+  for(let at=base+structures.length/3;at<base+count;at+=3){
+    // flat triangles (the coping) take the lighter stone
+    const o=at*3, ux=positions[o+3]-positions[o], uz=positions[o+5]-positions[o+2], vx=positions[o+6]-positions[o], vz=positions[o+8]-positions[o+2]
+    const ny=Math.abs(uz*vx-ux*vz), uy=positions[o+4]-positions[o+1], vy=positions[o+7]-positions[o+1]
+    const flat=ny>2*Math.hypot(uy*vz-uz*vy,ux*vy-uy*vx)
+    for(let k=0;k<3;k++)(flat?quayCap:quayFace).toArray(colors,(at+k)*3)
+  }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position',new THREE.BufferAttribute(positions,3))
   geometry.setAttribute('color',new THREE.BufferAttribute(colors,3))

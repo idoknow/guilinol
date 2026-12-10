@@ -29,7 +29,7 @@ import {
 import { DECAL, atlasUv } from './decals.ts'
 import { LED_RECT, ledUv } from './led-display.ts'
 import { LIVERY_Y0, LIVERY_Y1 } from './livery.ts'
-import { BUS_FLOOR_Y, BUS_SEATS, type BusAccent } from './types.ts'
+import { BUS_FLOOR_Y, BUS_FRONT_AXLE_Z, BUS_REAR_AXLE_Z, BUS_SEATS, type BusAccent } from './types.ts'
 
 type P2 = [number, number]
 type Span = readonly [number, number]
@@ -74,8 +74,8 @@ const DOOR_STEP = 0.3
 /** 推拉窗横框：M2 实机精修上移 0.21m 贴近窗顶梁（窗顶 2.48、顶釉 2.44），不再横切窗景上部。 */
 const TRANSOM_Y = 2.31
 
-export const FRONT_AXLE_Z = 2.38
-export const REAR_AXLE_Z = -2.6
+export const FRONT_AXLE_Z = BUS_FRONT_AXLE_Z
+export const REAR_AXLE_Z = BUS_REAR_AXLE_Z
 export const TRACK_X = 1.04
 export const WHEEL_R = 0.48
 const ARCH_R = 0.56

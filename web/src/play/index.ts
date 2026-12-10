@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {mpJoining,soloOffline} from '../ui/mp-pref'
+import {mpJoining} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -101,15 +101,16 @@ export function play(host:Host) {
   mountFullscreenEntry(bar)
   mountHotbar()
   const modeButton = document.querySelector<HTMLButtonElement>('.btn-mode')
-  // 起飞 / 落地是 main.ts 的 V 键；册页条目的键帽由 play.css ::after 读 aria-keyshortcuts 画（IDOK-542），不加子节点
-  if(modeButton){bar.prepend(modeButton); modeButton.setAttribute('aria-keyshortcuts','V')}
+  // 起飞 / 落地不占快捷键（V 是第一 / 第三人称）：电脑在 L 互动菜单「载具与出行」里，按钮本身不画键帽
+  if(modeButton){bar.prepend(modeButton); modeButton.removeAttribute('aria-keyshortcuts')}
   function button(text:string,label:string,cls:string,key?:string){const b = document.createElement('button'); b.className = cls; b.textContent = text
     b.setAttribute('aria-label',label); b.title = label; if(key) b.setAttribute('aria-keyshortcuts',key); return b}
   const refreshCount = ()=>{count.textContent = `${stamps.size}/${spots.length}`}
   refreshCount()
 
   async function travel(go:()=>Promise<unknown>) {
-    if(getPlayMode()==='tour')await go()
+    if(getPlayMode()==='tour'){await go();return}
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'联机不能传送，叫龟龟打车过去吧',ms:2600}}))
   }
   async function goTo(spot:Spot) {
     closeAll()
@@ -216,8 +217,16 @@ export function play(host:Host) {
     const hint = getKeyPHotkeyHint(admin)
     feedbackEntry.setAttribute('aria-label', hint.feedbackLabel)
     feedbackEntry.title = hint.feedbackLabel
-    if (hint.feedbackKey) feedbackEntry.setAttribute('aria-keyshortcuts', hint.feedbackKey)
-    else feedbackEntry.removeAttribute('aria-keyshortcuts')
+    // 管理员 P 直达反馈：按钮上放统一键帽（.hud-key，触屏不显示）；普通玩家没有快捷键就不放
+    let feedbackKey = feedbackEntry.querySelector<HTMLElement>('.hud-key')
+    if (hint.feedbackKey) {
+      feedbackEntry.setAttribute('aria-keyshortcuts', hint.feedbackKey)
+      if (!feedbackKey) { feedbackKey = document.createElement('kbd'); feedbackKey.className = 'hud-key'; feedbackKey.setAttribute('aria-hidden', 'true'); feedbackEntry.append(feedbackKey) }
+      feedbackKey.textContent = hint.feedbackKey
+    } else {
+      feedbackEntry.removeAttribute('aria-keyshortcuts')
+      feedbackKey?.remove()
+    }
     shutter.setAttribute('aria-label', hint.photoLabel)
     shutter.title = hint.photoLabel
     shutter.setAttribute('aria-keyshortcuts', hint.photoKey)
@@ -255,9 +264,11 @@ export function play(host:Host) {
   buttons.append(aboutEntry)
   // 放开锁不看 active：面板可能在步行模式外关闭（IDOK-1149）。
   bindRackGuard(on=>{const walker = host.walker(); if(on && !walker?.active) return; walker?.hold(on,'rack')})
-  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
+  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，走棋牌室门口或聊天邀请时按需加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
+  let cardsLoaded = false
   const loadCards = (then: (module: typeof import('../cards')) => void) => void import('../cards').then(module => {
+    cardsLoaded = true
     const net = host.walker()?.net
     module.configureCards({
       hold: on => { const walker = host.walker(); if (!on || walker?.active) walker?.hold(on, 'cards') },
@@ -271,10 +282,22 @@ export function play(host:Host) {
     then(module)
   }).catch(error => console.error('cards open failed', error))
   cardsEntry.onclick = () => loadCards(module => module.openCards())
-  // 聊天里点了牌局邀请卡片的「加入」。
+  // 棋牌室门口按 F 进店开局。
+  window.addEventListener('glol:cards-open', event => {
+    const detail = (event as CustomEvent<{shopId?: string; name?: string} | null>).detail
+    loadCards(module => module.openCards(undefined, detail?.name))
+  })
+  // 聊天里点了牌局邀请卡片的「加入」（无需到棋牌室门口，直接进房）。
   window.addEventListener('glol:cards-join', event => {
     const {roomId, game, stake} = (event as CustomEvent<{roomId: string; game: 'mahjong' | 'zipai' | 'doudizhu'; stake: number}>).detail
     loadCards(module => module.joinCardsRoom(roomId, game, stake))
+  })
+  // 收到其他玩家直接发来的牌局邀请时，没进过棋牌室也按需拉起邀请弹窗。
+  window.addEventListener('glol:cards-net', event => {
+    if (cardsLoaded) return
+    const detail = (event as CustomEvent<{k?: string} | null>).detail
+    if (detail?.k !== 'invite') return
+    loadCards(() => window.dispatchEvent(new CustomEvent('glol:cards-net', {detail})))
   })
   buttons.append(cardsEntry)
 
@@ -530,10 +553,10 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
+    // IDOK-588/629：走到哪儿开到哪儿，
     // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
     // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
-    if(!soloOffline()&&!mpJoining()) {
+    if(!mpJoining()) {
       const sky = drone.active ? drone.position() : null
       if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
     }

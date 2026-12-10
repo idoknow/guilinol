@@ -49,7 +49,7 @@ def hidden_parts(world, manifest, fix):
 def apply(world, fix):
     """Fix step for fixes/legacy-hidden.json (see pipeline/fixes.py)."""
     path = Path(world)/'manifest.json'
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     manifest = json.loads(text)
     marked = {chunk['file'] for chunk in manifest['chunks'] if 'hiddenParts' in chunk}
     hidden = {name: parts for name, parts in hidden_parts(world, manifest, fix).items() if name not in marked}
@@ -59,5 +59,5 @@ def apply(world, fix):
         if text.count(old) != 1:
             raise ValueError(f'Cannot locate {name} in the manifest')
         text = text.replace(old, old + ',"hiddenParts":' + json.dumps(parts, separators=(',', ':')))
-    path.write_text(text)
+    path.write_text(text, encoding='utf-8', newline='')
     return f'{sum(map(len, hidden.values()))} parts hidden in {len(hidden)} tiles'

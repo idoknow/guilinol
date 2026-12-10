@@ -13,11 +13,27 @@ const waterIndices = [
   '0','012345','04','38','03578','04589','19','27','4','36','0',
   '0','0','123','45678','09','3','59',
 ]
-export const waters = shoreData.map((shore,index) => ({...shore,
-  zone:shore.circle.color as keyof typeof probabilities,
-  methods:(['lijiang_xiangbi','ronghu','xiaodongjiang'].includes(shore.id)?['路亚','台钓']:['路亚']) as Method[], depth:index < 3 || index === 9 ? [2,8] : [1,4],
-  fish:species.filter((_,i)=>waterIndices[i].includes(String(index))).map(row=>row.id),
-}))
+// 后加的水域沿用同类老水域的鱼种、钓法和水深（waterIndices 只认前 10 处的单字编号）。
+const likeWater:Record<string,string> = {
+  yanhu:'mulonghu', taohuajiang_lujia:'taohuajiang', xihu:'guihu', lijiang_yushan:'lijiang_diecai',
+  lijiang_zizhou:'lijiang_xiangbi', xiaodongjiang_chuanshan:'xiaodongjiang', nanxihe:'taohuajiang',
+  xinghu:'mulonghu', lingui_wanping:'taohuajiang', lingui_huanhu:'guihu', lingui_shatang:'taohuajiang',
+  // 漓江上游（叠彩以北）随叠彩山段，下游（象鼻山以南）随象鼻山段
+  lijiang_chengbei:'lijiang_diecai', lijiang_binjiang:'lijiang_diecai', lijiang_wufu:'lijiang_diecai',
+  lijiang_anxin:'lijiang_xiangbi', lijiang_wayao:'lijiang_xiangbi', lijiang_jingping:'lijiang_xiangbi',
+  lijiang_heping:'lijiang_xiangbi', xiaodongjiang_huizhan:'xiaodongjiang',
+  taohuajiang_ludi:'taohuajiang', taohuajiang_maanshan:'taohuajiang', taohuajiang_ximen:'taohuajiang',
+  taohuajiang_daguanyuan:'taohuajiang', taohuajiang_guihua:'taohuajiang', lingui_pinggui:'taohuajiang',
+  lingui_shanshui:'taohuajiang', lingui_zhihe:'taohuajiang', lingui_xichengbei:'taohuajiang', lingui_qinglian:'taohuajiang',
+}
+export const waters = shoreData.map(shore => {
+  const base = likeWater[shore.id] ?? shore.id, index = shoreData.findIndex(row=>row.id===base)
+  return {...shore,
+    zone:shore.circle.color as keyof typeof probabilities,
+    methods:(['lijiang_xiangbi','ronghu','xiaodongjiang'].includes(base)?['路亚','台钓']:['路亚']) as Method[], depth:index < 3 || index === 9 ? [2,8] : [1,4],
+    fish:species.filter((_,i)=>waterIndices[i].includes(String(index))).map(row=>row.id),
+  }
+})
 export type Water = typeof waters[number]
 export function nearby(x:number,z:number) {
   const near=nearestFishingShore(x,z);return near.inZone?waters.find(row=>row.id===near.id):undefined

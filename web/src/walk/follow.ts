@@ -322,7 +322,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         steerInput: ctx.rides.steerInput,
         speed: ctx.rides.speed,
         pedalPhase: ctx.bicyclePedalPhase,
-        kickstandDown: !!bcTel?.kickstandDown,
+        kickstandDown: false,
         dt: cdt,
       })
       ctx.bicycleRig.seatAnchor.getWorldPosition(ctx._seatTmp)
@@ -348,7 +348,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         ctx.figure.rotation.set(ridePitch * 0.45 + totalWheelie * 0.78, visHeading, totalLean * 0.92, 'YXZ')
       }
       const idleRaw = (0.35 - Math.abs(ctx.rides.speed)) / 0.35
-      const idleT = bcTel?.kickstandDown ? 1 : THREE.MathUtils.clamp(idleRaw, 0, 1)
+      const idleT = THREE.MathUtils.clamp(idleRaw, 0, 1)
       ctx.bicycleFootWeight = THREE.MathUtils.damp(ctx.bicycleFootWeight, idleT * idleT * (3 - 2 * idleT), 10, cdt)
       const [tlPedal, slPedal] = solveBicyclePedalIK(ctx.bicyclePedalPhase)
       const [trPedal, srPedal] = solveBicyclePedalIK(ctx.bicyclePedalPhase + Math.PI)
@@ -432,7 +432,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         tucking: bcTel?.tucking ?? false,
         braking: bcTel?.braking ?? false,
         parkLocked: false,
-        kickstandDown: bcTel?.kickstandDown ?? false,
+        kickstandDown: false,
         headlight: 'off',
         hazard: false,
         turnSignal: 'off',

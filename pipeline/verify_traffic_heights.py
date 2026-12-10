@@ -46,7 +46,7 @@ def verify():
         errors.append(max([error(dist/length) for dist in range(0,math.ceil(length),2)]+[error(1)]))
         if {start['id'],end['id']} == {13956749353,2535550108}:
             fuxing.append(error((1127-start['z']-east*offset)/south))
-    for key in json.loads((roads/'parking/index.json').read_text()):
+    for key in json.loads((roads/'parking/index.json').read_text(encoding='utf-8')):
         for x,y,z,*_ in read(roads/'parking'/f'{key}.json.gz'):
             parking.append(abs(y-surface.sample(x,z,include_peaks=False)[0]))
     moderate = sum(delta>.3 for delta in errors)

@@ -36,7 +36,23 @@ export interface SettleEvidence {
   finishedAt?: number
   /** 成就奖励：这一笔领取的成就 id（单领一个、一键领取一批），服务端按成就目录核对金额和是否领过。 */
   ids?: string[]
+  /** 依赖时辰/天气的成就在联机时达成进度的见证（世界时刻、所在区县、当时天气），服务端按自己的时钟和区县天气核对。 */
+  world?: WorldWitness[]
 }
+
+export interface WorldWitness {
+  /** 成就 id（必须在这一笔的 ids 里）。 */
+  id: string
+  /** 世界时刻（客户端估算的服务端 epoch ms，global-time 的 worldNow）。 */
+  ms: number
+  /** 所在区县码（lib/weather-regions.json）。 */
+  r?: string
+  /** 当时渲染的天气。 */
+  w?: 'clear' | 'mist' | 'rain'
+}
+
+/** 一笔最多带多少条见证。 */
+export const EVIDENCE_WORLD_MAX = 64
 
 /** 一笔成就奖励最多带多少个成就 id。 */
 export const EVIDENCE_IDS_MAX = 200
@@ -69,6 +85,24 @@ export function settleSafeId(id: string, max: number): string {
   return id.replace(/[^\w.:-]/g, '_').slice(0, max)
 }
 
+const WEATHERS = ['clear', 'mist', 'rain'] as const
+const REGION_RE = /^\d{9}$/
+
+/** 见证列表；格式不对返回 null（整批按格式错误拒绝）。 */
+function parseWitnesses(raw: unknown): WorldWitness[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > EVIDENCE_WORLD_MAX) return null
+  const out: WorldWitness[] = []
+  for (const item of raw) {
+    if (!isObj(item)) return null
+    const {id, ms, r, w} = item
+    if (typeof id !== 'string' || !ID_RE.test(id) || !isInt(ms) || ms <= 0) return null
+    if (r !== undefined && (typeof r !== 'string' || !REGION_RE.test(r))) return null
+    if (w !== undefined && !WEATHERS.includes(w as never)) return null
+    out.push({id, ms, ...(r !== undefined ? {r: r as string} : {}), ...(w !== undefined ? {w: w as WorldWitness['w']} : {})})
+  }
+  return out
+}
+
 /** 解析 settle 请求体。返回交易列表，或第一处错误的原因。 */
 export function parseSettleBatch(body: unknown): {ok: true; txs: SettleTx[]} | {ok: false; reason: string} {
   if (!isObj(body) || !Array.isArray(body.txs)) return {ok: false, reason: 'not_batch'}
@@ -86,10 +120,13 @@ export function parseSettleBatch(body: unknown): {ok: true; txs: SettleTx[]} | {
     let ev: SettleEvidence | undefined
     if (evidence !== undefined) {
       if (!isObj(evidence)) return {ok: false, reason: 'evidence'}
-      const {startedAt, finishedAt, ids} = evidence
+      const {startedAt, finishedAt, ids, world} = evidence
       if ((startedAt !== undefined && !isInt(startedAt)) || (finishedAt !== undefined && !isInt(finishedAt))) return {ok: false, reason: 'evidence'}
       if (ids !== undefined && (!Array.isArray(ids) || ids.length === 0 || ids.length > EVIDENCE_IDS_MAX || !ids.every(id => typeof id === 'string' && ID_RE.test(id)))) return {ok: false, reason: 'evidence'}
-      ev = {startedAt: startedAt as number | undefined, finishedAt: finishedAt as number | undefined, ...(ids ? {ids: [...ids] as string[]} : {})}
+      const witnesses = world === undefined ? undefined : parseWitnesses(world)
+      if (witnesses === null) return {ok: false, reason: 'evidence'}
+      ev = {startedAt: startedAt as number | undefined, finishedAt: finishedAt as number | undefined, ...(ids ? {ids: [...ids] as string[]} : {}),
+        ...(witnesses ? {world: witnesses} : {})}
     }
     seen.add(key)
     txs.push({key, kind: kind as ClientKind, delta, refId, at, ...(ev ? {evidence: ev} : {})})

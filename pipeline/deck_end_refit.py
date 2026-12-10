@@ -42,7 +42,7 @@ from scipy.sparse.csgraph import connected_components
 import tile_json
 from deck_stairs import DEFAULTS as STAIRS
 from block_lifts import CELLS, CHUNK, DRY, GRID, patch_bytes
-from road_terrain_grade import lattice, triangles_at
+from road_terrain_grade import lattice, mesh_step, triangles_at
 
 FIELD = CELLS*CELLS*2
 REPAIR = 8         # collision element with [added triangles (cm), thin]
@@ -94,7 +94,7 @@ class Tile:
         # drawn ground: the underlay when the tile carries one, else section 3, on world.ts detail()'s mesh
         self.drawn = np.frombuffer(data, '<i2', CELLS*CELLS, tail if len(data) == tail + FIELD else 24)
         self.wet = self.water != DRY
-        self.step = 4 if self.wet.any() else 8
+        self.step = mesh_step(entry, self.wet)
         self.wet_edges = tuple(bool(line.any()) for line in
                                (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))
         idx, w = lattice(self)
@@ -357,7 +357,7 @@ def write_tile(tile, deck, repair):
 
 def load_tiles(world):
     """(deck tiles, lookup of every tile by origin that loads the others lazily)."""
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     tiles = []
     for entry in manifest['chunks']:
         tile = Tile(world/entry['file'], entry)
@@ -563,10 +563,10 @@ def apply(world, fix):
     """Fix step for fixes/zz-deck-end-refit.json (see pipeline/fixes.py)."""
     world = Path(world)
     p = {**DEFAULTS, **fix.get('params', {})}
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     report, changed = refit(world, p)
-    after = json.loads((world/'manifest.json').read_text())
+    after = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     for chunk in after['chunks']:   # the stairs change tiles the refit may not touch again
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)

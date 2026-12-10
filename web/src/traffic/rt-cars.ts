@@ -100,7 +100,7 @@ export class RtCars {
     }
     const t = rtTraffic.renderTime()
     for (const entity of rtTraffic.entities.values()) {
-      if (entity.kind === 'person' || !entity.samples.length) continue
+      if (entity.kind === 'person' || entity.kind === 'scooter' || !entity.samples.length) continue
       const pose = rtPose(entity, t, this.pose)
       let actor = this.bound.get(entity.id)
       const back = this.handedBack.get(entity.id)

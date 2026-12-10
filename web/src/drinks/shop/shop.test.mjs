@@ -416,10 +416,11 @@ test('IDOK-314 1:1 品牌要素集中于 brand.ts 单点源（可覆盖切换，
   const built = buildDrinksShopMesh({ candidate: 'wangcheng_mall' })
   assert.equal(built.brand, DRINKS_SHOP_BRAND)
   assert.equal(built.materials.brand, DRINKS_SHOP_BRAND)
-  assert.equal(built.brand.nameZh, '蜜雪冰城')
-  assert.equal(built.brand.nameEn, 'MIXUE')
-  assert.equal(built.brand.mascot.nameZh, '雪王')
-  assert.equal(built.brand.mascot.crownPoints, 3)
+  assert.equal(built.brand.nameZh, '蜜雪林城')
+  assert.equal(built.brand.displayName, '蜜雪林城')
+  assert.equal(built.brand.nameEn, 'LINCHENG')
+  assert.equal(built.brand.mascot.nameZh, '桂冠雪宝')
+  assert.equal(built.brand.mascot.crownPoints, 5)
   assert.equal(built.brand.mascot.statueCrownTopM, 2.12)
   assert.ok(Object.isFrozen(DRINKS_SHOP_BRAND) && Object.isFrozen(DRINKS_SHOP_BRAND.colors) && Object.isFrozen(DRINKS_SHOP_BRAND.mascot.colors))
   // 色板取色全部来自 brand.ts
@@ -432,7 +433,7 @@ test('IDOK-314 1:1 品牌要素集中于 brand.ts 单点源（可覆盖切换，
     ['mascotEye', 'eye'],
     ['mascotSmile', 'eye'],
     ['mascotNose', 'nose'],
-    ['mascotTongue', 'tongue'],
+    ['mascotCheek', 'cheek'],
     ['mascotCape', 'cape'],
     ['mascotCrown', 'crown'],
     ['mascotCrownGem', 'crownGem'],
@@ -656,22 +657,23 @@ test('日 / 夜三级 emissiveIntensity 显著提升：一级白字 > 二级暖�
     assert.ok(near(day[key], T[key].day, 1e-9) && near(night[key], T[key].night, 1e-9), `${key} tier endpoints`)
     assert.ok(dusk[key] > day[key] && dusk[key] < night[key], `${key} must interpolate`)
   }
-  // 头部五官经调色板自发光遮罩保留色相（宝蓝眼 / 橙鼻非纯白），夜间仍可读
+  // 头部五官经调色板自发光遮罩保留色相（墨色眼 / 橙鼻非纯白），夜间仍可读
   const sw = m.swatches
   assert.notEqual(sw.mascotEye.hex.toLowerCase(), sw.mascotBody.hex.toLowerCase())
-  assert.equal(sw.mascotEye.hex.toLowerCase(), '#1446c2', 'solid royal-blue pac-man eyes')
-  assert.equal(sw.mascotSmile.hex, sw.mascotEye.hex, 'smile arc shares the eye blue')
+  assert.equal(sw.mascotEye.hex.toLowerCase(), '#272d36', 'solid ink round eyes')
+  assert.equal(sw.mascotSmile.hex, sw.mascotEye.hex, 'smile arc shares the eye ink')
   assert.ok(sw.mascotEye.glow < sw.mascotBody.glow && sw.mascotSmile.glow < sw.mascotBody.glow, 'dark features stay dark at night')
-  assert.ok(sw.mascotCape.glow < sw.mascotBody.glow, 'cape stays saturated red at night')
-  // IDOK-732 返工：纯色眼（无眼白 / 描边 / 瞳孔 / 高光）、零腮红、零金冠带
-  for (const gone of ['mascotEyeWhite', 'mascotEyeOutline', 'mascotIris', 'mascotPupil', 'mascotHighlight', 'mascotMouth', 'mascotBlush', 'mascotCrownBand']) {
+  assert.ok(sw.mascotCape.glow < sw.mascotBody.glow, 'cape stays saturated at night')
+  // 原创「桂冠雪宝」：纯色圆豆眼（无眼白 / 描边 / 瞳孔 / 高光）、粉腮红、零舌头、桂花金冠
+  for (const gone of ['mascotEyeWhite', 'mascotEyeOutline', 'mascotIris', 'mascotPupil', 'mascotHighlight', 'mascotMouth', 'mascotTongue', 'mascotCrownBand']) {
     assert.equal(sw[gone], undefined, `${gone} swatch must be removed`)
   }
-  for (const gone of ['eyeWhite', 'eyeOutline', 'iris', 'pupil', 'highlight', 'mouth', 'blush', 'crownBand']) {
+  for (const gone of ['eyeWhite', 'eyeOutline', 'iris', 'pupil', 'highlight', 'mouth', 'tongue', 'crownBand']) {
     assert.equal(Object.hasOwn(DRINKS_SHOP_BRAND.mascot.colors, gone), false, `brand colour ${gone} must be removed`)
   }
-  assert.equal(DRINKS_SHOP_BRAND.mascot.colors.crown.toLowerCase(), '#ffffff', 'all-white crown (zero gold)')
-  assert.equal(DRINKS_SHOP_BRAND.mascot.colors.crownGem.toLowerCase(), '#ffffff', 'white crown balls')
+  assert.ok(sw.mascotCheek, 'blush cheeks')
+  assert.equal(DRINKS_SHOP_BRAND.mascot.colors.crown.toLowerCase(), '#f6c33e', 'osmanthus-gold crown')
+  assert.notEqual(DRINKS_SHOP_BRAND.mascot.colors.cape.toLowerCase(), DRINKS_SHOP_BRAND.colors.red.toLowerCase(), 'cape is not the storefront red')
   assert.equal(m.getNight(), 0.5)
   built.setNight(Number.NaN)
   assert.equal(m.getNight(), 0)
@@ -760,7 +762,7 @@ test('dispose() 完整释放全部几何 / 材质 / 纹理且幂等（零泄漏�
   }
 })
 
-test('drinks/shop 源码零 mifen 依赖、零 Three Light，商标字样仅允许出现在 brand.ts', () => {
+test('drinks/shop 源码零 mifen 依赖、零 Three Light，零真实品牌字样（含 brand.ts）', () => {
   const dir = new URL('.', import.meta.url).pathname
   const brandRe = /蜜雪冰城|mixue|雪王/i
   const sources = readdirSync(dir).filter(f => f.endsWith('.ts'))
@@ -769,11 +771,7 @@ test('drinks/shop 源码零 mifen 依赖、零 Three Light，商标字样仅允�
     const text = readFileSync(join(dir, file), 'utf8')
     assert.equal(/\.\.\/mifen|\/mifen\//.test(text), false, `${file} 不应引用 mifen`)
     assert.equal(/new THREE\.[A-Za-z]*Light\b/.test(text), false, `${file} 禁止新建 Three Light`)
-    if (file === 'brand.ts') {
-      assert.equal(brandRe.test(text), true, 'brand.ts 必须承载 1:1 品牌要素')
-    } else {
-      assert.equal(brandRe.test(text), false, `${file} 品牌字样必须集中在 brand.ts`)
-    }
+    assert.equal(brandRe.test(text), false, `${file} 不得出现真实品牌字样`)
   }
   for (const file of ['materials.ts', 'mesh.ts']) {
     const text = readFileSync(join(dir, file), 'utf8')

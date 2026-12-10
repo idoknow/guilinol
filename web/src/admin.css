@@ -1181,3 +1181,68 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
   .adm-eco-compact .adm-table td.adm-eco-amt:first-of-type{margin-left:auto}
   .adm-eco-compact .adm-eco-ref{display:inline;margin:0}
 }
+
+/* IDOK-1160 交通视图：路口地图、灯色标签、相位时间条、实体状态卡（admin-traffic-view.ts） */
+.adm-tr-kpis .adm-kpi b.is-good{color:var(--ui-good)}
+.adm-tr-kpis .adm-kpi b.is-bad{color:var(--ui-bad)}
+.adm-tr-kpis .adm-kpi b.is-warn{color:#9a6b12}
+.adm-tr-split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);gap:16px;align-items:start}
+.adm-tr-map{display:grid;gap:8px;min-width:0}
+.adm-tr-map svg{width:100%;height:auto;max-height:62vh;background:var(--ui-paper-2);border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-md)}
+.adm-tr-cell{fill:#2f8a76}
+.adm-tr-dot{stroke:var(--ui-paper-hi)}
+.adm-tr-dot.is-pickable{cursor:pointer}
+.adm-tr-dot.is-pickable:hover,.adm-tr-dot.is-pickable:focus{stroke:var(--ui-ink);outline:none}
+.adm-tr-dot--queue{fill:rgba(196,73,47,.22)!important;stroke:#c4492f}
+.adm-tr-dot--violation{fill:#d49a1c!important}
+.adm-tr-x{stroke:#c4492f;stroke-linecap:round;cursor:pointer}
+.adm-tr-ring{fill:none;stroke:var(--ui-ink)}
+.adm-tr-scale{stroke:var(--ui-ink-soft);stroke-width:6}
+.adm-tr-scale-text{fill:var(--ui-ink-soft);font-family:var(--num)}
+.adm-tr-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--ui-ink-soft)}
+.adm-tr-key::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;background:#9a9a92}
+.adm-tr-key--green::before{background:#2f9e6a}.adm-tr-key--yellow::before{background:#d49a1c}.adm-tr-key--red::before{background:#c4492f}
+.adm-tr-key--off::before{border-radius:2px;background:var(--ui-jade-500);opacity:.5}
+.adm-tr-key--queue::before{background:rgba(196,73,47,.22);box-shadow:inset 0 0 0 1.5px #c4492f}
+.adm-tr-key--violation::before{background:#d49a1c;width:7px;height:7px}
+.adm-tr-key--deadlock::before{content:"✕";width:auto;height:auto;background:none;color:#c4492f;font-weight:700}
+.adm-tr-stage{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12.5px;white-space:nowrap;background:var(--ui-paper-2);color:var(--ui-ink-soft)}
+.adm-tr-stage::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.adm-tr-stage--green{background:rgba(47,158,106,.13);color:#25784f}
+.adm-tr-stage--yellow{background:rgba(212,154,28,.16);color:#87600f}
+.adm-tr-stage--red{background:rgba(196,73,47,.13);color:#a23d27}
+.adm-tr-stage.is-blink::before{animation:adm-tr-blink 1s steps(2,jump-none) infinite}
+@keyframes adm-tr-blink{50%{opacity:.15}}
+@media (prefers-reduced-motion:reduce){.adm-tr-stage.is-blink::before{animation:none}}
+.adm-tr-detail{display:grid;gap:12px;min-width:0;padding:14px;border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-md);background:var(--ui-paper-hi)}
+.adm-tr-detail-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.adm-tr-detail-head b{font-size:15px}
+.adm-tr-phases{position:relative;display:flex;gap:2px;padding-bottom:20px}
+.adm-tr-phase{display:grid;gap:4px;min-width:0}
+.adm-tr-phase-strip{display:flex;height:14px;border-radius:3px;overflow:hidden}
+.adm-tr-seg{display:block;min-width:1px}
+.adm-tr-seg--green{background:#2f9e6a}
+.adm-tr-seg--flash{background:repeating-linear-gradient(90deg,#2f9e6a 0 3px,#a9dcc3 3px 6px)}
+.adm-tr-seg--yellow{background:#d49a1c}
+.adm-tr-seg--red{background:#c4492f}
+.adm-tr-phase-label{font-size:11.5px;color:var(--ui-ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adm-tr-now{position:absolute;top:-4px;height:22px;width:2px;margin-left:-1px;background:var(--ui-ink);border-radius:1px}
+.adm-tr-now::after{content:"";position:absolute;left:-4px;top:-5px;border:5px solid transparent;border-top-color:var(--ui-ink)}
+.adm-tr-entity{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px 14px;margin:0}
+.adm-tr-entity div{min-width:0}
+.adm-tr-entity dt{font-size:11.5px;color:var(--ui-ink-soft);letter-spacing:.04em}
+.adm-tr-entity dd{margin:2px 0 0;font:600 14px/1.3 var(--num);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.adm-tr-entity-box{display:grid;gap:10px}
+.adm-tr-details summary{cursor:pointer;font-size:12.5px;color:var(--ui-ink-soft)}
+.adm-tr-query{display:flex;gap:8px;flex-wrap:wrap}
+.adm-tr-query .adm-input{min-width:0;flex:1 1 140px;max-width:220px}
+.adm-table tr.adm-tr-row{cursor:pointer}
+.adm-table tr.adm-tr-row:hover td{background:var(--ui-paper-2)}
+.adm-table tr.is-selected td{background:rgba(79,127,122,.1)}
+@media (max-width:820px){
+  .adm-tr-split{grid-template-columns:minmax(0,1fr)}
+  .adm-tr-map svg{max-height:48vh}
+  .adm-tr-entity{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .adm-kpis.adm-tr-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .adm-tr-kpis .adm-kpi b{font-size:19px;white-space:normal}
+}

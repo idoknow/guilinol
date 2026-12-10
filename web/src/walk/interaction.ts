@@ -54,7 +54,12 @@ export function buildInteractionContext(ctx: WalkCtx) {
     ? {
         shopId: shopHit.shop.shopId,
         brandName: shopHit.shop.brandName,
-        displayName: shopHit.shop.kind === 'smoke' ? `买烟 · ${shopHit.shop.brandName}` : shopHit.shop.displayName,
+        displayName:
+          shopHit.shop.kind === 'smoke'
+            ? `买烟 · ${shopHit.shop.brandName}`
+            : shopHit.shop.kind === 'cards'
+              ? `打牌 · ${shopHit.shop.brandName}`
+              : shopHit.shop.displayName,
         distance: shopHit.distance,
         anyMode: shopOpensInAnyMode(shopHit.shop),
       }
@@ -69,7 +74,10 @@ export function buildInteractionContext(ctx: WalkCtx) {
               : drinksCand.insideShop
                 ? `点单 · ${drinksCand.brandName}`
                 : drinksCand.brandName,
-          distance: drinksCand.distanceM,
+          // Inside the shop the counter always wins; out on the forecourt a car / bike parked next to the shop must
+          // stay mountable (载具停在店门口上不了车), so the door yields to any rideable vehicle within reach.
+          distance: drinksCand.insideShop ? 0 : drinksCand.distanceM,
+          yieldsToVehicle: !drinksCand.insideShop,
         }
       : null
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
@@ -141,6 +149,12 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       if (!shop) return
       if (shop.kind === 'smoke') {
         void ctx.openSmokeShop()
+        return
+      }
+      if (shop.kind === 'cards') {
+        window.dispatchEvent(
+          new CustomEvent('glol:cards-open', {detail: {shopId: shop.shopId, name: shop.displayName}}),
+        )
         return
       }
       ctx.shopOverlay?.openShop(shop.shopId)
@@ -234,7 +248,7 @@ export function syncGameTravelState(ctx: WalkCtx) {
     const ownership =
       (ctx.rides.bike.userData.ownership as ActiveVehicleState['ownership'] | undefined) ??
       (ctx.rides.isShared ? 'shared' : 'personal')
-    const gearLabel = (tel?.parkLocked ? 'P' : tel?.gearLabel) as ActiveVehicleState['gearLabel'] | undefined
+    const gearLabel = tel?.gearLabel as ActiveVehicleState['gearLabel'] | undefined
     const instanceId = ctx.rides.bikeInstanceId
     const ownedDur = instanceId ? getGameState().garage.vehicles[instanceId]?.durabilityPct : undefined
     const durabilityPct = ownedDur ?? ctx.rides.bikeDurabilityPct
@@ -242,14 +256,14 @@ export function syncGameTravelState(ctx: WalkCtx) {
       kind: isBicycle ? 'bike' : 'ebike',
       id: instanceId ?? `${ctx.rides.isShared ? 'shared_ebike' : 'world_ebike'}:${ctx.rides.bike.uuid}`,
       speedKmh: tel?.kmh ?? Math.round(Math.abs(ctx.rides.speed) * 3.6),
-      gear: tel?.parkLocked ? 'N' : 'D',
+      gear: 'D',
       damage: THREE.MathUtils.clamp(1 - durabilityPct / 100, 0, 1),
       ownership,
       modelId: ctx.rides.bikeModelId ?? undefined,
       gearLabel,
       batteryPct: tel?.batteryPct ?? ctx.rides.ebikeBattery,
       durabilityPct,
-      parkLocked: tel?.parkLocked ?? false,
+      parkLocked: false,
     }
   } else if (ctx.rides?.boat) {
     mode = 'boat'

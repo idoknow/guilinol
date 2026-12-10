@@ -109,23 +109,35 @@ test('encodeWavMono16 正确写出 16-bit WAV 文件头', () => {
   assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE')
 })
 
-test('蜜雪主题曲 BGM 采用 8 小节《Oh! Susanna》经典主副歌旋律并保持 116 BPM 编曲完整', () => {
-  assert.equal(DRINK_BGM_THEME_ID, 'oh_susanna_mixue')
+test('蜜雪林城原创店歌 BGM：8 小节、116 BPM，旋律不复刻《Oh! Susanna》', () => {
+  assert.equal(DRINK_BGM_THEME_ID, 'lincheng_sweet_polka')
   assert.equal(DRINK_BGM_TEMPO_BPM, 116)
   assert.equal(DRINK_BGM_LOOP_BARS, 8)
   assert.equal(DRINK_BGM_MELODY_BARS.length, 8)
 
-  // 主歌标志性起句「你爱我，我爱你，蜜雪」：E5-G5-G5-A5-G5-E5-C5-D5
+  // 原创起句「1 3 5·6 | 5 3 2·1」：C5-E5-G5-A5-G5-E5-D5-C5
   const bar0Freqs = DRINK_BGM_MELODY_BARS[0].map(n => n.freq)
-  assert.deepEqual(bar0Freqs, [659.25, 783.99, 783.99, 880.0, 783.99, 659.25, 523.25, 587.33])
+  assert.deepEqual(bar0Freqs, [523.25, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 523.25])
+  // 不得退回《Oh! Susanna》起句 E5-G5-G5-A5-G5-E5-C5-D5 与副歌 F5-F5-A5-A5-A5
+  const susannaHook = [659.25, 783.99, 783.99, 880.0, 783.99, 659.25, 523.25, 587.33]
+  const susannaChorus = [698.46, 698.46, 880.0, 880.0, 880.0]
+  for (const bar of DRINK_BGM_MELODY_BARS) {
+    const freqs = bar.map(n => n.freq)
+    assert.notDeepEqual(freqs, susannaHook)
+    assert.notDeepEqual(freqs, susannaChorus)
+  }
   // 半终止（D5）与完满终止（C5）呼应
-  assert.equal(DRINK_BGM_MELODY_BARS[1][4].freq, 587.33)
+  assert.equal(DRINK_BGM_MELODY_BARS[1][3].freq, 587.33)
   assert.equal(DRINK_BGM_MELODY_BARS[3][4].freq, 523.25)
-  // 副歌 F 大调明亮抬升（F5-F5-A5-A5-A5）
+  // 副歌转 F 大调上扬（F5-A5-C6-A5）
   assert.deepEqual(
     DRINK_BGM_MELODY_BARS[4].map(n => n.freq),
-    [698.46, 698.46, 880.0, 880.0, 880.0],
+    [698.46, 880.0, 1046.5, 880.0],
   )
+  // 每小节音符都在小节内
+  for (const bar of DRINK_BGM_MELODY_BARS) {
+    for (const n of bar) assert.ok(n.beat >= 0 && n.beat < 4 && n.dur > 0)
+  }
   // 验证任意小节可安全调度到轻量 Mock AudioContext（零异常、含主旋律与伴奏节点）
   let oscCount = 0
   let noiseCount = 0

@@ -346,7 +346,7 @@ def run(directory):
                   tolerances=dict(bearingBand=BEARING_BAND, land=[-SINK,FLOAT], bridgeEnd=.30),
                   floatingCraft=[dict(landmark=name,center=[x,z],radius=r,draft=d,reason=why)
                                  for name, boats in CRAFT.items() for x,z,r,d,why in boats])
-    manifest = json.loads((world.directory/'manifest.json').read_text())
+    manifest = json.loads((world.directory/'manifest.json').read_text(encoding='utf-8'))
     if 'airportProps' in manifest:
         from airport_pavement import pavement_sources, load_osm
         _,sources=pavement_sources(load_osm())
@@ -363,7 +363,7 @@ def run(directory):
         failures=sum(delta>.12 for delta in checks) if checks else 1
         result['airportRunwayCrossfall']=dict(samples=len(checks),maxDelta=max(checks,default=None),failures=failures)
         result['failures']+=failures
-        rows = json.loads((world.directory/manifest['airportProps']['file']).read_text())
+        rows = json.loads((world.directory/manifest['airportProps']['file']).read_text(encoding='utf-8'))
         errors = []
         for x,y,z,yaw,_,_,span,rise in rows['fence']:
             for end in (-.5,.5):
@@ -384,7 +384,7 @@ def run(directory):
             if not -SINK <= gap <= FLOAT: errors.append([east,south,gap])
         result['airportApproachLights']=dict(posts=len(rows['approachLight']),failures=len(errors),examples=errors[:20])
         result['failures']+=len(errors)
-    (directory/'grounding.json').write_text(json.dumps(result, separators=(',',':'))+'\n')
+    (directory/'grounding.json').write_text(json.dumps(result, separators=(',',':'))+'\n', encoding='utf-8', newline='')
     return result
 
 

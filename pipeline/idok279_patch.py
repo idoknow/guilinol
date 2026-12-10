@@ -28,8 +28,8 @@ def patch(world, reports):
     summary, removed = audit(world, apply=True)
     grass = bake_grass(world)
     for name, data in [('trunks', summary), ('deletions', removed), ('paving', paving), ('additions', additions)]:
-        (reports / f'{name}.json').write_text(json.dumps(data, separators=(',', ':')))
-    (reports/'grass.json').write_text(json.dumps(grass, separators=(',', ':')))
+        (reports / f'{name}.json').write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8', newline='')
+    (reports/'grass.json').write_text(json.dumps(grass, separators=(',', ':')), encoding='utf-8', newline='')
     return removed, additions, grass
 
 
@@ -96,7 +96,7 @@ def build(archive, expected, directory):
                     raise ValueError(f'Unexpected delta: {name}')
     report = dict(input=expected, unchanged=sum(after.get(name) == value for name, value in before.items()), byType=Counter(Path(name).suffix for name in changed),
                   files=[dict(file=name, before=before.get(name), after=after.get(name)) for name in changed])
-    (directory/'checks/file-diff.json').write_text(json.dumps(report, separators=(',', ':')))
+    (directory/'checks/file-diff.json').write_text(json.dumps(report, separators=(',', ':')), encoding='utf-8', newline='')
     output = directory / 'world.tar.gz'
     pack(world, output)
     print(digest(output), output.name)

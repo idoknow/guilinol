@@ -61,7 +61,7 @@ def check(fix):
     """Validate peak-setbacks params beyond fixes.py's generic schema."""
     from fixes import FixError
 
-    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text())
+    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))
     procedural = {p['name'] for p in catalog if not p.get('model')}
     models = {p['name'] for p in catalog if p.get('model')}
     base = fix.get('params', {})
@@ -332,20 +332,20 @@ def apply(world, fix):
     """Fix step for fixes/peak-setbacks.json (see pipeline/fixes.py)."""
     world = Path(world)
     manifest_path = world/'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     peaks_meta = manifest['peaks']
     peaks_path = world/peaks_meta['file']
     data = bytearray(gzip.decompress(peaks_path.read_bytes()))
     crs = fix.get('crs', 'lonlat')
     base_params = fix.get('params', {})
 
-    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))}
     # DEM auto peaks carry their seed in the world's auto catalog, not in peaks.json.
     auto_catalog = peaks_meta.get('autoCatalog')
     if auto_catalog and (world/auto_catalog).exists():
-        for row in json.loads((world/auto_catalog).read_text()):
+        for row in json.loads((world/auto_catalog).read_text(encoding='utf-8')):
             catalog.setdefault(row['name'], row)
-    veg_cfg = json.loads(Path(__file__).with_name('vegetation.json').read_text())
+    veg_cfg = json.loads(Path(__file__).with_name('vegetation.json').read_text(encoding='utf-8'))
     entries_by_name = {e['name']: e for e in peaks_meta['entries'] if not e.get('model')}
 
     # Phase 1: move vertices of each listed peak in peaks.bin before re-imprinting tiles,
@@ -417,9 +417,9 @@ def apply(world, fix):
         if actual_bytes != peaks_meta['bytes']:
             old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
             new_meta = f'"file":"{peaks_meta["file"]}","bytes":{actual_bytes}'
-            manifest_text = manifest_path.read_text()
+            manifest_text = manifest_path.read_text(encoding='utf-8')
             if manifest_text.count(old_meta) == 1:
-                manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
+                manifest_path.write_text(manifest_text.replace(old_meta, new_meta), encoding='utf-8', newline='')
         notes = [f'{pid}: {"absent" if info is None else "already clear"}' for pid, _, info in moved_records]
         return '; '.join(notes)
 
@@ -427,7 +427,7 @@ def apply(world, fix):
     packed = gzip.compress(final_peaks, compresslevel=6, mtime=0)
     old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
     new_meta = f'"file":"{peaks_meta["file"]}","bytes":{len(packed)}'
-    manifest_text = manifest_path.read_text()
+    manifest_text = manifest_path.read_text(encoding='utf-8')
     if manifest_text.count(old_meta) != 1:
         raise ValueError('Cannot locate the peaks entry in the manifest')
 
@@ -440,6 +440,8 @@ def apply(world, fix):
     reach = box(minx - 32, minz - 32, maxx + 32, maxz + 32)
     tiles = [_Tile(world, c) for c in manifest['chunks']
              if reach.intersects(box(c['x'], c['z'], c['x'] + CHUNK, c['z'] + CHUNK))]
+    if not tiles:
+        return 'skipped (not in pack)'
     left, top = min(t.origin[0] for t in tiles), min(t.origin[1] for t in tiles)
     cols = (max(t.origin[0] for t in tiles) - left + CHUNK)//GRID + 1
     rows = (max(t.origin[1] for t in tiles) - top + CHUNK)//GRID + 1
@@ -539,7 +541,7 @@ def apply(world, fix):
     # Commit peak meshes and manifest bytes last so any earlier write failure stays retryable.
     _sync_peak_sectors(world, manifest, [rec['entry'] for rec in by_peak.values()], final_peaks)
     peaks_path.write_bytes(packed)
-    manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
+    manifest_path.write_text(manifest_text.replace(old_meta, new_meta), encoding='utf-8', newline='')
 
     parts = [f'{pid}({name}): {info["cols"]} cols' for pid, name, info in active]
     return f'{", ".join(parts)}; {int(np.count_nonzero(lowered))} cells lowered, trees -{trees_removed}/+{trees_added}, {tiles_written} tiles'
