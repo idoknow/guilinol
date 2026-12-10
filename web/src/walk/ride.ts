@@ -1837,7 +1837,7 @@ export function createBikeControl() {
       lean = T.MathUtils.damp(lean, targetLean, activeRate, cdt)
       leanRateNow = cdt > 1e-5 ? Math.abs(lean - prevLeanVal) / cdt : 0
 
-      // Explicit physical mandatory fall angle (~31 deg dry e-bike / ~27.5 deg bicycle) with fair wet/off-road/progressive-brake grip trim.
+      // Explicit physical mandatory fall angle (~40 deg dry e-bike / ~27.5 deg bicycle) with fair wet/off-road/progressive-brake grip trim.
       if (braking && Math.abs(lean) > .24 && absSpd > 2.0) {
         brakeInLeanHold = Math.min(1, brakeInLeanHold + cdt / .45)
       } else {

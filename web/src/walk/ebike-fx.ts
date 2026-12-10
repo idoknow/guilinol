@@ -237,7 +237,7 @@ export function createEbikeFxController() {
   let lowBatteryWarned = false
 
   const RECOVER_DURATION = .72
-  const LEAN_LIMIT = .56
+  const LEAN_LIMIT = .7
 
   function currentGearSpec(): EbikeGearSpec {
     return EBIKE_GEARS[T.MathUtils.clamp(gear - 1, 0, EBIKE_GEARS.length - 1)]
