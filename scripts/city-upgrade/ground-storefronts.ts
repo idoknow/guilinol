@@ -8,15 +8,23 @@
  *
  *   npx tsx scripts/city-upgrade/ground-storefronts.ts           # bake freshly built shards, once
  *   npx tsx scripts/city-upgrade/ground-storefronts.ts --check   # audit: exits 1 on buried or floating signs
+ *   WORLD_DIR=<pack> npx tsx scripts/city-upgrade/ground-storefronts.ts --seat-out
+ *
+ * --seat-out (docs/foundation-repair.md P1c, run by pipeline/storefront_reground.py after building_seat.py) grounds
+ * the shops of a released world pack without touching the shards: overrides that have no `g` yet are grounded on the
+ * pack's own (seated) ground, and every change against the repository shards, the seat lifts included, is written
+ * as the pack's seat tables (`seat/<shard>.json`, see web/src/city-upgrade/seat.ts).
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {tileFaces} from '../dingjiang-visible-surfaces'
+import {applySeat} from '../../web/src/city-upgrade/seat'
+import {type ShardData,diffShard,splitDrops,writeSeatTables} from './seat-tables'
 import {NO_SHOP,storefrontBand} from '../../web/src/city-upgrade/storefront'
 
 const WORLD=process.env.WORLD_DIR ?? 'public/world'
-const DIR='public/city-upgrade', check=process.argv.includes('--check')
+const DIR='public/city-upgrade', check=process.argv.includes('--check'), seatOut=process.argv.includes('--seat-out')
 /** Streets this close to the base keep the level shopfront. */
 const LEVEL=.6
 /** ... and walls without signs this close. */
@@ -90,7 +98,22 @@ function streetAt(tile:any,a:Pt,b:Pt,normal:Pt,t0:number,t1:number){
 
 const shardNames=fs.readdirSync(`${DIR}/shards`).sort()
 const shards=new Map<string,any>(shardNames.map(name=>[name,JSON.parse(fs.readFileSync(`${DIR}/shards/${name}`,'utf8'))]))
-if(!check && [...shards.values()].some(s=>Object.values<any>(s.overrides??{}).some(o=>o.g)))
+if(seatOut&&manifest.seat?.reground){console.log('already regrounded');process.exit(0)}
+const original=new Map<string,ShardData>(seatOut?shardNames.map(name=>[name,JSON.parse(fs.readFileSync(`${DIR}/shards/${name}`,'utf8'))]):[])
+// A world pack with seated buildings (pipeline/building_seat.py) moves their props as the client does.
+const seatDrops:Prop[]=[]
+if(manifest.seat)for(const [name,shard] of shards){
+  const file=`${WORLD}/${manifest.seat.dir}/${name}`
+  if(!fs.existsSync(file))continue
+  const table=JSON.parse(fs.readFileSync(file,'utf8'))
+  // --seat-out diffs against the shard files by index, so its drops wait for the end like its own.
+  if(seatOut){
+    const {items,rest}=splitDrops(shard,table)
+    for(const {list,item} of items)seatDrops.push({shard,list,item,x:0,z:0})
+    applySeat(shard,rest)
+  }else applySeat(shard,table)
+}
+if(!check && !seatOut && [...shards.values()].some(s=>Object.values<any>(s.overrides??{}).some(o=>o.g)))
   throw Error('Shards are already grounded; rebuild them with build_city_upgrade.py first')
 
 // Props live in the shard of their own position, so look them up city-wide.
@@ -105,7 +128,7 @@ for(const shard of shards.values())for(const list of ['fascias','eaves','acUnits
 }
 const owned=new Set<any>()
 /** Props mounted on one wall, with their position along it. */
-function onWall(a:Pt,b:Pt,normal:Pt,base:number){
+function onWall(a:Pt,b:Pt,normal:Pt,base:number,anyHeight=false){
   const dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz),ux=dx/len,uz=dz/len,found:(Prop&{t:number})[]=[]
   const seen=new Set<string>()
   for(let d=0;d<=len+4;d+=4)for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++)
@@ -118,7 +141,7 @@ function onWall(a:Pt,b:Pt,normal:Pt,base:number){
     if(facing<.999)continue
     if(prop.list==='eaves'&&Math.abs(Math.hypot(item[2]-item[0],item[3]-item[1])+2*Math.min(.4,len*.08)-len)>.1)continue
     // Parts of one building can share a wall line; each prop belongs to the base it was placed from.
-    if(!check){
+    if(!check&&!anyHeight){
       const rise=item[prop.list==='eaves'?4:1]-base
       const placed={fascias:[2.58+item[5]/2],eaves:[4.1,3.25],blades:[5.05],acUnits:[]}[prop.list]!
       if(placed.length?placed.every(y=>Math.abs(rise-y)>.04):Math.abs((rise-4.35)/3.1-Math.round((rise-4.35)/3.1))>.02)continue
@@ -136,26 +159,41 @@ const dropProp=(prop:Prop)=>{
   if(!drop.has(prop.shard))drop.set(prop.shard,new Set())
   drop.get(prop.shard)!.add(prop.item)
 }
+for(const prop of seatDrops){dropProp(prop);matched.add(prop.item);owned.add(prop.item)}
 // STREET_CACHE keeps the measured levels of one world between a bake and its check.
 const cache=process.env.STREET_CACHE
 const measured:Record<string,number[]>=cache&&fs.existsSync(cache)?JSON.parse(fs.readFileSync(cache,'utf8')):{}
 const round=(v:number)=>Math.round(v*100)/100
 
 // Tile order keeps the ground cache small.
-const work:{tile:string; index:number; ov:any}[]=[]
-for(const shard of shards.values())for(const [key,ov] of Object.entries<any>(shard.overrides??{}))
-  if(ov.s>=0){const [tile,index]=key.split(':');work.push({tile,index:Number(index),ov})}
+const work:{tile:string; index:number; ov:any; name:string; key:string}[]=[]
+for(const [name,shard] of shards)for(const [key,ov] of Object.entries<any>(shard.overrides??{}))
+  if(ov.s>=0){const [tile,index]=key.split(':');work.push({tile,index:Number(index),ov,name,key})}
 work.sort((a,b)=>a.tile<b.tile?-1:a.tile>b.tile?1:a.index-b.index)
 let parts:any[]=[], partsKey=''
-for(const {tile,index,ov} of work){
+const ungrounded=new Set<unknown>()
+for(const {tile,index,ov,name,key} of work){
   const entry=tiles.get(tile)
   if(!entry)continue
   if(partsKey!==tile){parts=readParts(entry);partsKey=tile}
   // Overrides may outlive a building dropped from the world.
   if(!parts[index]){stats.missing++;continue}
+  // Parts the pack hides (legacy-hidden, building clearance) have no walls.
+  if(entry.hiddenParts?.includes(index))continue
   const [base10,,loops,,,,,,,raised,walkPlane]=parts[index]
   if(raised||walkPlane)continue
   const base=base10/10, ring=(loops[0] as Pt[]).map(([x,z]):Pt=>[entry.x+x/100,entry.z+z/100])
+  // --seat-out grounds the shard bake's shopfronts again on the pack's ground: their props go back to the base-relative
+  // heights build_city_upgrade.py placed them at, as of the seated base, and the override starts without `g`.
+  let unground:Map<number,number[]>|undefined, lift=0
+  if(seatOut&&ov.g){
+    const before:number[][]|undefined=original.get(name)?.overrides?.[key]?.g
+    if(!before)continue
+    const pair=before.flatMap((bays,k)=>bays.slice(1).map((v,j)=>[v,ov.g[k]?.[j+1]])).find(([v])=>v!==NO_SHOP)
+    lift=pair?(pair[0]-pair[1])/10:0
+    unground=new Map(before.map(([edge,...bays])=>[edge,bays.map(v=>v/10)]))
+    ov.g=[]
+  }
   for(let edge=0;edge<ring.length;edge++){
     const a=ring[edge],b=ring[(edge+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz)
     if(len<2.4)continue
@@ -163,6 +201,16 @@ for(const {tile,index,ov} of work){
     let normal:Pt=[dz/len,-dx/len]
     const mid:Pt=[(a[0]+b[0])/2,(a[1]+b[1])/2]
     if(inRing(mid[0]+normal[0]*.3,mid[1]+normal[1]*.3,ring))normal=[-normal[0],-normal[1]]
+    const baked=unground?.get(edge)
+    if(baked)for(const prop of onWall(a,b,normal,base,true)){
+      if(ungrounded.has(prop.item))continue
+      ungrounded.add(prop.item)
+      const {item,list}=prop, bands=baked.map(level=>level===NO_SHOP/10?null:storefrontBand(level,ov.h))
+      if(list==='fascias')item[1]=round(base+2.58+item[5]/2)
+      else if(list==='blades')item[1]=round(base+5.05)
+      else if(list==='eaves')item[4]=round(item[4]-Math.max(...bands.map(band=>band?band.fasciaBottom-2.58:0))+lift)
+      else item[1]=round(item[1]+lift)
+    }
     const found=onWall(a,b,normal,base), fascias=found.filter(p=>p.list==='fascias')
     // A wall built against its neighbour has no street.
     const lx=(mid[0]+normal[0]*.8-entry.x)*100,lz=(mid[1]+normal[1]*.8-entry.z)*100
@@ -235,7 +283,7 @@ for(const {tile,index,ov} of work){
 // Signs whose wall has changed in the world since the shards were built: keep those the ground suits.
 const loose=[...shards.values()].flatMap(shard=>(shard.fascias??[]).filter((item:any)=>!matched.has(item)).map((item:any)=>({shard,item,tile:`${Math.floor(item[0]/256)*256},${Math.floor(item[2]/256)*256}`})))
 loose.sort((a,b)=>a.tile<b.tile?-1:a.tile>b.tile?1:0)
-for(const {shard,item,tile} of loose){
+if(!seatOut)for(const {shard,item,tile} of loose){
   const entry=tiles.get(tile), [x,y,z,yaw,w,h]=item
   if(!entry)continue
   const normal:Pt=[Math.sin(yaw),Math.cos(yaw)], side:Pt=[Math.cos(yaw)*w/2,-Math.sin(yaw)*w/2]
@@ -250,7 +298,16 @@ if(check){
   const total=[...shards.values()].reduce((sum,s)=>sum+(s.fascias?.length??0),0)
   console.log(`${stats.walls} shop walls, ${matched.size} of ${total} signs matched to a wall, the rest measured alone, ${problems.length} problems`,counts)
   for(const line of problems.slice(0,40))console.log('  '+line)
+  // STOREFRONT_PROBLEMS=<file> keeps the full list for triage.
+  if(process.env.STOREFRONT_PROBLEMS)fs.writeFileSync(process.env.STOREFRONT_PROBLEMS,problems.join('\n'))
   process.exit(problems.length?1:0)
+}
+if(seatOut){
+  // Every change against the repository shards, as seat tables: indices and heights are those of the shard file.
+  const tables=new Map([...shards].map(([name,shard])=>[name,diffShard(original.get(name)??{},shard,drop.get(shard))]))
+  const record=writeSeatTables(WORLD,manifest.seat??{dir:'seat',shards:[],buildings:0},tables)
+  console.log(`${[...tables.values()].filter(Boolean).length} seat tables in ${record.shards.length} shards`,stats)
+  process.exit(0)
 }
 const index=JSON.parse(fs.readFileSync(`${DIR}/index.json`,'utf8'))
 for(const [name,shard] of shards){

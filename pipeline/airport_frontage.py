@@ -454,9 +454,10 @@ def move_parked_cars(world, tiles, before, court, report):
 
 def drawn_ground(tile, east, south, terrain=None):
     """Ground (m) as the client triangulates it (scripts/vehicle-surface.ts `ground`): 4 m cells in a tile with
-    water, 8 m otherwise, each cell split along its north-east to south-west diagonal."""
+    water or the manifest flag `mesh: 4`, 8 m otherwise, each cell split along its north-east to south-west diagonal."""
+    from road_terrain_grade import mesh_step
     grid = (tile.terrain if terrain is None else terrain).astype(np.float64)/10
-    step = 4 if (tile.water != DRY).any() else 8
+    step = mesh_step(tile.entry, tile.water != DRY)
     k = step//GRID
     col = min(max(int(np.floor(east/step)), 0), CHUNK//step - 1)
     row = min(max(int(np.floor(south/step)), 0), CHUNK//step - 1)

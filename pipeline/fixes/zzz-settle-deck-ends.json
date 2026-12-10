@@ -1,0 +1,8 @@
+{
+  "fix": "zzz-settle-deck-ends",
+  "class": "A",
+  "step": "deck_end_refit",
+  "summary": "桥头二次落地（地基修复 P4）：zz-deck-end-refit 之后还有步骤改动桥端落脚的地面和路边结构（zz-edge-structures、zz-ronghu-mouth-plaza、zzz-ground-nodata），开发包上第二次运行同一规则又能接上 42 个桥端（E 类 22 → 17）。本步骤用同一个模块、同一套参数，在所有改地面、改街道、改桥面的步骤之后再跑一遍；已经接好的桥端在 minStep 内不动。排在建筑落座（zzzz-*）之前。",
+  "params": {},
+  "places": []
+}

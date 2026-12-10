@@ -25,7 +25,8 @@ floors in neighbouring tiles):
   the footprint, neighbour tiles included. Street top = station road level in a station road's core, else
   max(road control surface or station blend, drawn ground), plus the street worker's kind lift (0.045 road,
   0.195 sidewalk / walkway, 0.06 cycle track) - the level street-worker.ts draws at.
-- Overlap: m2 of the footprint (1 m raster) covered by street paths per kind.
+- Overlap: m2 of the footprint covered by street paths per kind, exact polygon intersection (audit version 4; the
+  1 m raster of version 3 counted boundary pixels on both sides, so a wall merely touching a sidewalk scored ~10 m2).
 
 Sub-categories (thresholds in THRESHOLDS):
 
@@ -58,6 +59,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation
 from shapely import Polygon, STRtree, polygons, union_all
+from shapely.validation import make_valid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import road_terrain_grade as rtg  # noqa: E402
@@ -144,6 +146,18 @@ def raster(rings):
     return np.asarray(img, dtype=bool)
 
 
+def street_polygons(streets):
+    """{kind: union polygon} of the street paths (sections PATH_SECTIONS), tile metres."""
+    out = defaultdict(list)
+    for section in PATH_SECTIONS:
+        for path in (streets[section] if section < len(streets) and streets[section] else []):
+            if not path or len(path) < 2 or len(path[1]) < 3:
+                continue
+            rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
+            out[path[0]].append(make_valid(Polygon(rings[0], rings[1:])))
+    return {kind: union_all(polys) for kind, polys in out.items()}
+
+
 class Surfaces:
     """Drawn ground and street top of one tile, 1 m pixel centres (rows = south)."""
 
@@ -160,6 +174,7 @@ class Surfaces:
         zz, xx = np.mgrid[0:SIZE, 0:SIZE] + .5
         self.ground = self.ground_at(xx.reshape(-1), zz.reshape(-1)).reshape(SIZE, SIZE)
         self.kinds = {}
+        self.streets = street_polygons(streets)
         for section in PATH_SECTIONS:
             for path in (streets[section] if section < len(streets) and streets[section] else []):
                 if path and len(path) >= 2:
@@ -262,7 +277,9 @@ def _measure(args):
             tops = tops[~np.isnan(tops)] - b
         else:
             tops = np.zeros(0)
-        overlap = {str(k): int((m & mask).sum()) for k, m in sorted(s.kinds.items()) if (m & mask).any()}
+        footprint = make_valid(Polygon([(x / 100, z / 100) for x, z in rings[0]],
+                                       [[(x / 100, z / 100) for x, z in r] for r in rings[1:] if len(r) >= 3]))
+        overlap = street_overlap(footprint, s.streets)
         outline = np.asarray(rings[0], dtype=np.float64) / 100
         out.append(dict(
             tile=tile_name(entry), part=n, key=[seed, base, roof, kind, floors],
@@ -271,6 +288,12 @@ def _measure(args):
                 float(inner.max()) if inner.size else None, float(inner.min()) if inner.size else None],
             front=tops.round(3).tolist(), overlap=overlap))
     return out, excluded
+
+
+def street_overlap(footprint, streets):
+    """Area (m²) of the footprint on each street kind, at full precision and with no small pieces dropped: a building
+    split across tiles is summed in assess() before any threshold, and report rows round and trim there."""
+    return {str(k): a for k, a in ((k, footprint.intersection(p).area) for k, p in sorted(streets.items())) if a > 0}
 
 
 def merge(parts, tiles_xy):
@@ -324,7 +347,7 @@ def assess(group):
         gmax=round(max(i[0] for i in inner), 2) if inner else None,
         frontage=int(front.size), frontMed=round(float(np.median(front)), 2) if front.size else None,
         frontMax=round(float(front.max()), 2) if front.size else None,
-        overlap=dict(sorted(overlap.items())), subs=[])
+        overlap={k: round(v, 1) for k, v in sorted(overlap.items()) if v >= .05}, subs=[])
     sev = {}
     if perimeter and (row['buriedShare'] >= T['sunkShare'] or deep >= T['deepLength']):
         sev['sunk'] = float((np.clip(fg, 0, None) * fl).sum())
@@ -390,7 +413,7 @@ def main():
                            frozen=any(frozen[tile] for tile, _ in r['parts']))
             finding['view'] = view_link(finding, build)
             findings.append(finding)
-    report = dict(auditVersion=3, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
+    report = dict(auditVersion=5, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
     baseline = None

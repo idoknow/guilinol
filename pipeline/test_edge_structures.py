@@ -11,6 +11,7 @@ class FlatGround:
 
     def __init__(self, y):
         self.y = y
+        self.x = self.z = 0  # tile origin (world m), for pier spacing across tiles
 
     def ground(self, lx, lz):
         return np.full(np.shape(lx), self.y, dtype=np.float64)
@@ -74,10 +75,21 @@ class EdgeStructures(unittest.TestCase):
         self.assertLessEqual(pier[0], 100.0 - es.DEFAULTS['bury'] + 1e-6)
 
     def test_runs_keep_only_edges_that_get_high(self):
-        s = samples([(1, 0, 0, 10, 0, 0, 1, 101.0, 100.0), (2, 0, 50, 10, 50, 0, 1, 104.0, 100.0)])
+        # a kerb-high step (0.4 m) stays a street skirt; 0.6 m and more gets a wall (docs/foundation-repair.md P2-3)
+        s = samples([(1, 0, 0, 10, 0, 0, 1, 100.4, 100.0), (2, 0, 50, 10, 50, 0, 1, 100.8, 100.0)])
         kept = es.runs(s, es.DEFAULTS)
         self.assertTrue((kept['ring'] == 2).all())
         self.assertEqual(len(kept['ring']), 20)
+
+    def test_a_low_embankment_between_two_edges_gets_walls_not_a_viaduct(self):
+        s = samples([(1, 0, 100, 100, 100, 0, 1, 101.5, 100.0), (2, 100, 90, 0, 90, 0, -1, 101.5, 100.0)])
+        tri, stats = es.build(FlatGround(100.0), s, es.DEFAULTS)
+        self.assertEqual(stats['viaduct'], 0)
+        self.assertEqual(stats['piers'], 0)
+        self.assertGreater(stats['wall'], 190)
+        lo, hi = faces_at(tri, 50, 100)
+        self.assertLessEqual(lo, 100.0 - es.DEFAULTS['bury'] + 1e-6)
+        self.assertAlmostEqual(hi, 101.5 + es.DEFAULTS['parapet'], places=6)
 
     def test_simplify_keeps_the_kink(self):
         u = np.arange(11, dtype=float)

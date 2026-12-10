@@ -12,6 +12,7 @@ import {cluster, r1, r2} from './runs.mjs'
 import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
 import {edgeRuns, platformFindings, shorelineMetrics} from './foundation-metrics.mjs'
 import {surfaceTopOf} from './surface-top.mjs'
+import {bankFindings} from './banks.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -56,6 +57,7 @@ export function decodeTile(buffer) {
     deckRepair,
     yangqiaoBake,
     structures = null,
+    quays = null,
   ] = sections
   const end = offset + imageBytes,
     tail = end + triangles * 18
@@ -76,7 +78,7 @@ export function decodeTile(buffer) {
     deck,
     deckRepair,
     yangqiaoBake,
-    structures,
+    structures: [...(structures ?? []), ...(quays ?? [])],
   }
 }
 
@@ -96,7 +98,7 @@ function groundGrid(tile, data) {
   const {underlay, water, railCuts} = data
   const sample = (col, row) => underlay[row * 65 + col] / 10
   const lerp = (a, b, t) => a + (b - a) * t
-  const step = water.some(v => v !== DRY) ? 4 : 8,
+  const step = tile.mesh === 4 || water.some(v => v !== DRY) ? 4 : 8,
     segments = 256 / step,
     stride = segments + 1
   const edgeWet = (vertical, edge) =>
@@ -466,7 +468,8 @@ export function analyzeTile(tile, buffer, ctx) {
     lm = new TriIndex(4),
     pond = new TriIndex(4),
     structIdx = new TriIndex(4)
-  // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers, cm
+  // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers; zzz-water-quays
+  // (element 11, merged when the tile is read): quay walls; cm
   const S = data.structures ?? []
   for (let i = 0; i + 8 < S.length; i += 9)
     structIdx.add(
@@ -807,115 +810,10 @@ export function analyzeTile(tile, buffer, ctx) {
   // ---- L: landmark paving edges vs the world surface next to them (surface-checks.mjs)
   if (L.length) findings.push(...landmarkSeams(env))
 
-  // ---- D: water banks ---------------------------------------------------------------------------------------
-  const W = g.water
-  const shore = []
-  for (let row = 0; row <= 64; row++)
-    for (let col = 0; col <= 64; col++) {
-      const at = row * 65 + col
-      if (W[at] === DRY) continue
-      const dryNb = [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ].filter(([dc, dr]) => {
-        const c = col + dc,
-          r = row + dr
-        return c >= 0 && r >= 0 && c <= 64 && r <= 64 && W[r * 65 + c] === DRY
-      })
-      if (!dryNb.length) continue
-      shore.push({col, row, level: W[at] / 10, dirs: dryNb})
-    }
-  const highBank = [],
-    wallBank = []
-  const banksRec = paths[2] ?? []
-  const nearBank = (x, z, m) =>
-    banksRec.some(([ax, az, bx, bz]) => {
-      const px = ax / 10,
-        pz = az / 10,
-        qx = bx / 10,
-        qz = bz / 10,
-        dx = qx - px,
-        dz = qz - pz,
-        l2 = dx * dx + dz * dz || 1
-      const t = Math.max(0, Math.min(1, ((x - px) * dx + (z - pz) * dz) / l2))
-      return (x - px - t * dx) ** 2 + (z - pz - t * dz) ** 2 <= m * m
-    })
-  for (const s of shore) {
-    const x = s.col * 4,
-      z = s.row * 4
-    if (inTunnel(x, z)) continue
-    for (const [dc, dr] of s.dirs) {
-      // the nearest drawn street within 12 m landwards
-      let street = null
-      for (let d = 1; d <= T.dReach; d += 1) {
-        const px = x + dc * d,
-          pz = z + dr * d
-        if (px < 0 || pz < 0 || px > 256 || pz > 256) break
-        const hit = top.at(px, pz, [])[0]
-        if (hit && WALK_KINDS.has(hit.tag)) {
-          // the visible top: ground poking through the street is what stands above the water there
-          street = {y: Math.max(hit.y, ground(px, pz)), d, kind: hit.tag}
-          break
-        }
-      }
-      const registered = nearBank(x + dc * 2, z + dr * 2, 6)
-      if (street && street.y - s.level > T.dHigh)
-        highBank.push({
-          x: x + dc * 2,
-          z: z + dr * 2,
-          y: street.y,
-          drop: street.y - s.level,
-          registered,
-          dist: street.d,
-          nx: dc,
-          nz: dr,
-        })
-      // a vertical step in the bank section: the visible top (street or ground) jumps > 1 m within 0.5 m, 0–8 m landwards
-      if (!registered) {
-        const topAt = (px, pz) =>
-          Math.max(
-            ground(px, pz),
-            ...top
-              .at(px, pz, [])
-              .filter(h => h.tag !== SKIRT)
-              .map(h => h.y),
-          )
-        let prev = topAt(x, z)
-        for (let d = 0.5; d <= 8; d += 0.5) {
-          const px = x + dc * d,
-            pz = z + dr * d
-          if (px < 0 || pz < 0 || px > 256 || pz > 256) break
-          const h = topAt(px, pz)
-          if (h - prev > T.dWall && prev - s.level < 1 && !lm.within(px, pz, h - 1, h + 3) && !inBuilding(px, pz)) {
-            wallBank.push({x: px, z: pz, y: h, drop: h - prev, above: h - s.level, nx: dc, nz: dr})
-            break
-          }
-          prev = h
-        }
-      }
-    }
-  }
-  const bankRuns = (sub, list, cause) => {
-    for (const run of cluster(list, 4.5)) {
-      const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
-      findings.push({
-        cat: 'D',
-        sub,
-        tile: tile.file.replace('.glc', ''),
-        x: world(w.x, w.z)[0],
-        z: world(w.x, w.z)[1],
-        y: r2(w.y),
-        max: r2(w.drop),
-        length: run.length * 4,
-        dir: [w.nx, w.nz],
-        cause: typeof cause === 'function' ? cause(w) : cause,
-      })
-    }
-  }
-  bankRuns('high-bank', highBank, w => (w.registered ? 'registered-embankment' : 'water-level-vs-street'))
-  bankRuns('vertical-wall', wallBank, 'street-edge-wall-at-water')
+  // ---- D: water banks (banks.mjs) ------------------------------------------------------------------------
+  findings.push(
+    ...bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding, tile, world, structures: structIdx}),
+  )
   const shoreline = ctx.endsOnly ? {length: 0, staircaseLength: 0} : shorelineMetrics(pond.tris, tile)
   if (!ctx.endsOnly) {
     findings.push(...shoreline.findings)
@@ -928,6 +826,7 @@ export function analyzeTile(tile, buffer, ctx) {
           ctx.blockLifts,
           ground,
           T,
+          g.water,
         ),
       )
   }

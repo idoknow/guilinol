@@ -11,6 +11,20 @@ class BuildingAuditTest(unittest.TestCase):
     def tearDown(self):
         audit.init_landmarks([])
 
+    def test_small_cross_tile_overlaps_count_before_the_road_threshold(self):
+        # 1.97 m² in one tile and 0.04 m² in the next: 2.01 m² on the carriageway, over the 2 m² line
+        from shapely.geometry import box
+        road = {0: box(0, 0, 10, 10)}
+        parts = []
+        for tile, footprint in (('104_39', box(9.015, 0, 11, 2)), ('105_39', box(9.96, 2, 10.96, 3))):
+            parts.append(dict(tile=tile, part=0, key=[1, 1500, 0, 0, 2], x=0, z=0, area=2, foot=[[0.0], [1.0]],
+                              inner=[None, None], front=[], overlap=audit.street_overlap(footprint, road)))
+        self.assertAlmostEqual(parts[1]['overlap']['0'], 0.04)
+        row = audit.assess(parts)
+        self.assertIn('on-road', row['subs'])
+        self.assertEqual(row['overlap'], {'0': 2.0})
+        self.assertEqual(audit.assess(parts[1:])['overlap'], {})  # a sliver alone is trimmed from the report row
+
     def test_landmark_coverage_preserves_courtyards_and_partial_buildings(self):
         shell = [(0, 0), (20, 0), (20, 20), (0, 20)]
         hole = [(5, 5), (15, 5), (15, 15), (5, 15)]

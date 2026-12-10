@@ -1,0 +1,8 @@
+{
+  "fix": "zzzz-3-storefront-reground",
+  "class": "A",
+  "step": "storefront_reground",
+  "summary": "落座后的店面重落地（地基修复 P1c）：建筑落座把坡地上的楼整体抬到不被埋之后，低的一侧店面会高出街面一层。在落座后的世界上用 scripts/city-upgrade/ground-storefronts.ts 的同一套规则（量每个开间门前画出的地面，开间合并、店铺地坪、招牌雨棚空调随地坪移动或放不下就去掉）重算还没有开间地坪（g）的店面，结果连同落座时的道具平移一起写回包里的 seat/<分片>.json，仓库里的城建分片不改。",
+  "params": {},
+  "places": []
+}
