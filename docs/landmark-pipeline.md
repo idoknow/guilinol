@@ -127,6 +127,7 @@ npm run test:fixes                                             # check + 格式�
 |---|---|---|---|
 | `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已删除客户端调用，烘焙于 `verge-notches` |
 | `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B＋C | 已删除客户端调用，烘焙于 `aligned-crossings`（分块部分）。`median` 开口表和 `CROSSING_DIR` 为 C：中央隔离带开口要跟着 `road-markings.ts` 在运行时画出的斑马线走，管线里没有画好的斑马线位置；斑马线生成搬进管线后再迁 |
+| `flora/planting.ts`（street worker 的 `plantStrip`） | 中央绿化带、路侧绿篱、路侧木花箱里种的花草灌木（规则，每块都跑，IDOK-1228） | C | 花坛是 worker 运行时画的分隔带几何，斑马线开口也是运行时按 `road-markings.ts` 切的，管线里没有这些花坛的位置；绿化带（kind 4）上的植株已在管线烘焙（`zzzzz-roadside-flora`）。分隔带生成搬进管线后再迁 |
 | `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路；西头匝道口人行道碎片 | B | 已删除客户端调用，烘焙于 `jiefang-stairs` |
 | `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 已删除客户端调用，烘焙于 `bridge-asphalt`、`tree-removals`（坡地树仍由客户端过滤） |
 | `ground-repair.ts` 的 `repairStreetPaths` | 人行横道 U 形缺口、被斑马线切断的路带、路口裸地、解放东路 103_38 中央隔离带（规则，每块都跑） | A | 已删除客户端调用，烘焙于 `worker-1-ground-repair`（结果写进街道列表段 21–23，worker 直接读） |

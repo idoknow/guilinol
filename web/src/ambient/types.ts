@@ -59,6 +59,10 @@ export interface AmbientSample {
   /** Footstep ground material */
   surface: FootstepSurface
   footContact?: 'left' | 'right' | 'land' | null
+  /** IDOK-1228: how deep the feet are in roadside shrubs (0 none, ~1 inside one plant, more in a dense bed) */
+  foliage?: number
+  /** IDOK-1228: horizontal speed (m/s) of the walker or bicycle pushing through them */
+  brushSpeed?: number
 }
 
 export type LayerGainMap = Record<AmbientLayerId, number>
@@ -108,6 +112,7 @@ export interface AmbientProbe {
   surface: FootstepSurface
   lastStepSurface: FootstepSurface | null
   stepCount: number
+  rustleCount: number
   birdCount: number
   cricketChirpCount: number
   avgTickMs: number

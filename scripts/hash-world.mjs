@@ -17,12 +17,13 @@ export function hashWorld(dist){
   if(manifest.hashes)return null
   const read=file=>readFileSync(join(world,file)),names=new Map(),tiles=[]
   for(const tile of manifest.chunks){
-    // One hash for the tile and its trees: they are always released together.
-    const trees=tile.file.replace('.glc','.trees')
-    const hash=digest(read(tile.file),existsSync(join(world,trees))?read(trees):'')
+    // One hash for the tile, its trees and its roadside plants (IDOK-1228): they are always released together.
+    // The plants go after a '\0', so a tile without them keeps the hash it had before.
+    const trees=tile.file.replace('.glc','.trees'),flora=tile.file.replace('.glc','.flora'),has=file=>existsSync(join(world,file))
+    const hash=digest(read(tile.file),has(trees)?read(trees):'',...(has(flora)?['\0',read(flora)]:[]))
     tiles.push(hash)
     names.set(tile.file,hash)
-    if(existsSync(join(world,trees)))names.set(trees,hash)
+    for(const file of [trees,flora])if(has(file))names.set(file,hash)
   }
   // Four bytes per chunk, in chunk order: as separate fields they added 50 KB to the compressed manifest.
   manifest.tileHashes=Buffer.from(tiles.join(''),'hex').toString('base64')
@@ -32,7 +33,7 @@ export function hashWorld(dist){
     .map(entry=>relative(world,join(entry.parentPath,entry.name)).replaceAll('\\','/')).sort()
   for(const file of files){
     // parts/ carry their own hash already; tiles outside the manifest are never requested.
-    if(file==='manifest.json'||file.startsWith('parts/')||/\.(?:glc|trees)$/.test(file))continue
+    if(file==='manifest.json'||file.startsWith('parts/')||/\.(?:glc|trees|flora)$/.test(file))continue
     const folder=file.slice(0,file.lastIndexOf('/')+1)
     if(folder){folders.set(folder,[...folders.get(folder)??[],file]);continue}
     names.set(file,manifest.hashes[file]=digest(read(file)))

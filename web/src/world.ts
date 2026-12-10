@@ -30,7 +30,7 @@ import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {grass?:string; mesh?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
+export interface Tile extends Asset {grass?:string; flora?:string; mesh?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -630,6 +630,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     furnitureMatrices:streets.furnitureMatrices,
     furnitureColors:streets.furnitureColors,
     parked:streets.parked,
+    flora:streets.flora,
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
   const groundcover = buildTileWaterfrontGroundcover(tile.x, tile.z, segments, step, water, underlay, terrainLevel, surfaceAt)

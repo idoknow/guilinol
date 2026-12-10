@@ -72,6 +72,16 @@ export interface TransientVoiceSpawner {
     onEnded: () => void,
     wetness?: number,
   ) => SpawnedVoice
+  /** IDOK-1228 roadside shrub rustle; optional so test spawners can omit it. */
+  spawnRustle?: (
+    ctx: BaseAudioContext,
+    dest: AudioNode,
+    noiseBuf: AudioBuffer,
+    now: number,
+    intensity: number,
+    rng: () => number,
+    onEnded: () => void,
+  ) => SpawnedVoice
 }
 
 function mulberry32(seed: number): () => number {
@@ -359,6 +369,8 @@ export function createAmbientEngine(
   let transientVoices = 0
   let voiceDrops = 0
   let stepCount = 0
+  let rustleCount = 0
+  let rustleAccum = 0
   let birdCount = 0
   let cricketChirpCount = 0
   let simClock = 0
@@ -753,6 +765,27 @@ export function createAmbientEngine(
       strideAccum = 0
     }
 
+    // 1b) IDOK-1228: walking or cycling through roadside shrubs rustles them (deeper foliage, louder)
+    const leaves = sample.foliage ?? 0, brush = sample.brushSpeed ?? 0
+    const spawnRustle = spawner.spawnRustle, noise = graph?.noiseBuffer
+    if (leaves > 0.12 && brush > 0.3 && spawnRustle && noise && masterInput) {
+      const gap = Math.min(1.6, 0.6 + brush * 0.1)
+      rustleAccum += brush * safeDt
+      if (rustleAccum >= gap) {
+        rustleAccum %= gap
+        if (tryReserveTransient(2)) {
+          const intensity = clamp01(leaves / 1.4) * (0.55 + 0.45 * clamp01(brush / 5))
+          const dest = masterInput
+          const ok = registerTransient(simClock, release =>
+            spawnRustle(ac, dest, noise, now, intensity, rng, release),
+          )
+          if (ok) rustleCount++
+        }
+      }
+    } else {
+      rustleAccum = 0.45
+    }
+
     // 2) Birds: randomized short calls in daytime mountains/parks (never looped!)
     if (currentGains.birds >= 0.04 && currentEnclosureGain > 0.15) {
       birdCooldown -= safeDt
@@ -825,6 +858,7 @@ export function createAmbientEngine(
       surface: currentSurface,
       lastStepSurface,
       stepCount,
+      rustleCount,
       birdCount,
       cricketChirpCount,
       avgTickMs: +avgTickMs.toFixed(4),
