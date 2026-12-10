@@ -85,6 +85,7 @@ class ClearanceTest(unittest.TestCase):
             wet_edges=(False,) * 4, drawn=np.full((CELLS, CELLS), 1500, np.int16),
             lower=[0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, 149.0, 1], [256, 128, 149.0, 1]]])
         tile.ground_at = lambda px, pz: rtg.Tile.ground_at(tile, px, pz)
+        tile.path_offset = lambda x, z, kind: rtg.Tile.path_offset(tile, x, z, kind)
         # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
         self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.045, places=3)
@@ -107,9 +108,26 @@ class ClearanceTest(unittest.TestCase):
         tile = SimpleNamespace(ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=None,
                                lower=None, step=4, wet_edges=(False,) * 4, drawn=drawn)
         tile.ground_at = lambda px, pz: rtg.Tile.ground_at(tile, px, pz)
+        tile.path_offset = lambda x, z, kind: rtg.Tile.path_offset(tile, x, z, kind)
         # a sliver centred at x = 102.2 m: the mesh reads 152.2 m there (the nearest 4 m sample said 154 m)
         level = clearance.street_level_near(tile, box(102.0, 121, 102.4, 135), 156.8, False, 0)
         self.assertAlmostEqual(level, 152.245, places=3)
+
+    def test_a_sidewalk_eases_down_toward_a_curb_cut(self):
+        from types import SimpleNamespace
+        tile = SimpleNamespace(ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=None,
+                               lower=None, step=4, wet_edges=(False,) * 4, drawn=np.full((CELLS, CELLS), 1500, np.int16),
+                               curb_segments=[(100.0, 100.0, 100.0, 140.0)])  # a curb cut along x = 100 m
+        tile.ground_at = lambda px, pz: rtg.Tile.ground_at(tile, px, pz)
+        tile.path_offset = lambda x, z, kind: rtg.Tile.path_offset(tile, x, z, kind)
+        # street-worker.ts vector(): .045 m at the cut rising to .195 m at 2 m (a sliver at x = 100.3 m: .0675 m); a
+        # carriageway keeps its .045 m
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(100.2, 110, 100.4, 130), 153.1, False, 1),
+                               150.0675, places=4)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(103, 110, 110, 130), 153.1, False, 1), 150.195,
+                               places=3)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(100.2, 110, 100.4, 130), 153.1, False, 0),
+                               150.045, places=3)
 
     def test_street_paths_carry_the_sunken_flag_of_the_grader(self):
         ring = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]

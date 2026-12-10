@@ -115,6 +115,10 @@ class Tile:
         # station roads (segment 14) with an explicit level: [ax, az, bx, bz, half width, level a, level b, ...]
         self.stations = np.asarray([seg[:7] for seg in (streets[14] if len(streets) > 14 and streets[14] else [])
                                     if len(seg) >= 7 and seg[5] is not None and seg[6] is not None], dtype=np.float64)
+        # curb cuts (section 10, cm polylines) as metre segments: the worker lowers a .195 m path toward them
+        self.curb_segments = [(a[0] / 100, a[1] / 100, b[0] / 100, b[1] / 100)
+                              for line in (streets[10] if len(streets) > 10 and streets[10] else [])
+                              for a, b in zip(line, line[1:]) if (a[0], a[1]) != (b[0], b[1])]
         # every station road segment, protected main pavement (null levels) included, as station-road-surface.ts
         self.station_segments = [seg for seg in (streets[14] if len(streets) > 14 and streets[14] else []) if len(seg) >= 7]
         self.deck_floor = self._deck_floor(self.decks) if self.ctrl and len(self.decks) else None
@@ -179,6 +183,19 @@ class Tile:
             level.flat[near[hit]] = (ya + t * (yb - ya))[hit]
             core.flat[near[hit]] = distance[hit] <= width - 4
         return level, core
+
+    def path_offset(self, x, z, kind):
+        """The height a path of `kind` is drawn above its base at one point (street-worker.ts vector): KIND_OFFSET,
+        a .195 m path eased down to .045 m within 2 m of a curb cut."""
+        offset = KIND_OFFSET[kind]
+        if offset != .195 or not getattr(self, 'curb_segments', None):
+            return offset
+        distance = 2.0
+        for ax, az, bx, bz in self.curb_segments:
+            dx, dz = bx - ax, bz - az
+            t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+            distance = min(distance, math.hypot(x - ax - t * dx, z - az - t * dz))
+        return .045 + .15 * distance / 2
 
     def ground_at(self, px, pz):
         """The tile's own drawn ground (m) at points, interpolated on its rendered mesh (world.ts detail): the

@@ -112,10 +112,11 @@ def largest_piece(geometry):
 
 def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
     """Median street top (m) under a polygon, or None, as the street worker draws it: baseLevel = max(control level,
-    ground), blended towards a station road's level across its 4 m band, plus the `kind` offset; a sunken path at its
-    lowered height (lowerHeight) plus the offset. The pixel centres the polygon covers are sampled (a
-    polygon too thin to hold one at a point inside it). sunken=True/False: the path the polygon lies on is / is not a sunken one;
-    None: read that, and the sunken path's kind, from the tile's lowered mask."""
+    ground on the rendered mesh), blended towards a station road's level across its 4 m band, plus the path offset
+    (Tile.path_offset: eased toward curb cuts); a sunken path at its lowered height (lowerHeight) plus the offset.
+    The pixel centres the polygon covers are sampled (a polygon too thin to hold one at a point inside it).
+    sunken=True/False: the path the polygon lies on is / is not a sunken one; None: read that, and the sunken path's
+    kind, from the tile's lowered mask."""
     if mask_poly.is_empty or not tile.ctrl:
         return None
     minx, minz, maxx, maxz = mask_poly.bounds
@@ -135,9 +136,9 @@ def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
         drawn = tile.drawn_base(float(px[n]), float(pz[n]), float(ground))  # street-worker.ts rawBaseLevel
         lowered_kind = kind if sunken else -1 if sunken is False or tile.lowered is None else tile.lowered[row, col]
         if lowered_kind >= 0 and tile.lower is not None:
-            out[n] = rtg.lower_height(px[n], pz[n], drawn, ground, tile.lower) + rtg.KIND_OFFSET[lowered_kind]
+            out[n] = rtg.lower_height(px[n], pz[n], drawn, ground, tile.lower) + tile.path_offset(px[n], pz[n], lowered_kind)
         else:
-            out[n] = drawn + rtg.KIND_OFFSET[kind]
+            out[n] = drawn + tile.path_offset(px[n], pz[n], kind)
     return float(np.median(out))
 
 
