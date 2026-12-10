@@ -321,10 +321,10 @@ export function mountMissionUi(
         <button type="button" class="mr-close" aria-label="收起">×</button>
       </header>
       ${body}
-      <footer>
+      <div class="mr-actions">
         <button type="button" class="mr-again">${done ? '再接这单' : '重试这单'}</button>
         <button type="button" class="mr-board">接单大厅</button>
-      </footer>`
+      </div>`
     must(result.querySelector<HTMLButtonElement>('.mr-close')).onclick = hideResult
     must(result.querySelector<HTMLButtonElement>('.mr-board')).onclick = () => { hideResult(); openBoard() }
     must(result.querySelector<HTMLButtonElement>('.mr-again')).onclick = () => {

@@ -756,7 +756,7 @@ body[data-nav-card] .gl-mission-hud {
 
 /* 送达结算卡：在任务条原位（任务结束后任务条已收起），深灰半透明圆角卡、白字；主操作「再接这单」白底黑字 */
 .gl-mission-result {
-  position: fixed; left: 50%; top: calc(52px + env(safe-area-inset-top)); transform: translateX(-50%);
+  position: fixed; left: 50%; top: calc(66px + env(safe-area-inset-top)); transform: translateX(-50%);
   z-index: 6; width: min(360px, calc(100vw - 24px)); box-sizing: border-box;
   padding: 12px 14px; border-radius: var(--ui-r-lg);
   background: var(--ui-surface-float); color: var(--ui-text); font-family: var(--ui-serif);
@@ -803,16 +803,16 @@ body[data-shop-open] .gl-mission-result { display: none; }
 .mr-goal b { color: var(--ui-text); }
 .mr-goal i { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); overflow: hidden; }
 .mr-goal em { display: block; height: 100%; border-radius: 2px; background: var(--ui-text); }
-.gl-mission-result footer { display: flex; gap: 8px; }
-.gl-mission-result footer button {
+.gl-mission-result .mr-actions { display: flex; gap: 8px; }
+.gl-mission-result .mr-actions button {
   flex: 1; min-height: 36px; border: 0; border-radius: var(--ui-r-sm);
   background: rgba(255,255,255,.12); color: var(--ui-text); font: 600 13px/1 var(--ui-serif); cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.gl-mission-result footer .mr-again { background: #fff; color: #111317; }
-.gl-mission-result footer .mr-board:hover { background: rgba(255,255,255,.2); }
-.gl-mission-result footer .mr-again:hover { background: rgba(255,255,255,.86); }
-.gl-mission-result footer button:focus-visible, .mr-close:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
+.gl-mission-result .mr-actions .mr-again { background: #fff; color: #111317; }
+.gl-mission-result .mr-actions .mr-board:hover { background: rgba(255,255,255,.2); }
+.gl-mission-result .mr-actions .mr-again:hover { background: rgba(255,255,255,.86); }
+.gl-mission-result .mr-actions button:focus-visible, .mr-close:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
 
 /* 竖屏 / 窄屏：卡片停在任务条原位（左侧中段），收成紧凑版，下沿不越过屏幕中线 */
 @media (max-width: 560px) {
@@ -824,16 +824,23 @@ body[data-shop-open] .gl-mission-result { display: none; }
   .gl-mission-result :is(.mr-stats, .mr-pay small, .mr-goal small) { display: none; }
   .mr-pay b { font-size: 22px; }
 }
-/* 触屏矮横屏：右上是小地图和工具、右下是动作键，任务条在右侧；卡片放左列（顶栏按钮下方、摇杆上方），不越过屏幕中线 */
+/* 触屏矮横屏：右上是小地图和工具、右下是动作键，任务条在右侧；卡片放左列「视野」牌下方、摇杆上方，不越过屏幕中线。
+   高度只有 ~120px：金额和两个按钮排一行，下一个目标一行。 */
 @media (max-height: 500px) {
   html[data-input-mode="touch"] .gl-mission-result {
-    left: calc(12px + env(safe-area-inset-left)); top: calc(64px + env(safe-area-inset-top)); transform: none;
-    width: min(272px, calc(50vw - 40px)); padding: 9px 11px; gap: 6px; animation-name: gl-result-in-side;
+    left: calc(12px + env(safe-area-inset-left)); top: calc(130px + env(safe-area-inset-top)); transform: none;
+    width: min(300px, calc(50vw - 40px)); padding: 9px 11px; gap: 6px 10px; animation-name: gl-result-in-side;
+    display: grid; grid-template-columns: auto 1fr; grid-template-areas: "h h" "p a" "g g"; align-items: center;
   }
+  html[data-input-mode="touch"] .gl-mission-result header { grid-area: h; }
+  html[data-input-mode="touch"] .gl-mission-result .mr-pay { grid-area: p; }
+  html[data-input-mode="touch"] .gl-mission-result .mr-actions { grid-area: a; }
+  html[data-input-mode="touch"] .gl-mission-result .mr-goal { grid-area: g; }
   html[data-input-mode="touch"] .gl-mission-result :is(.mr-stats, .mr-pay small, .mr-goal small) { display: none; }
-  html[data-input-mode="touch"] .mr-pay b { font-size: 21px; }
+  html[data-input-mode="touch"] .mr-pay b { font-size: 20px; }
+  html[data-input-mode="touch"] .gl-mission-result .mr-actions button { font-size: 12px; padding: 0 6px; }
 }
-html[data-input-mode="touch"] .gl-mission-result footer button { min-height: var(--ui-hit); }
+html[data-input-mode="touch"] .gl-mission-result .mr-actions button { min-height: var(--ui-hit); }
 @keyframes gl-result-in-side { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .gl-mission-result, .gl-mission-hud .st-meter.is-spill { animation: none; }
