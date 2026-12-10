@@ -15,6 +15,7 @@ import {vehicleForbiddenAt} from '../game/car-free'
 import {getLatestTraffic} from '../traffic/sim'
 import {mpEnabled,mpJoining} from '../ui/mp-pref'
 import {onPath,taxiDistance,taxiFare,taxiRoads,type RoadPath,type TaxiRoad,type TaxiRoads} from './roads'
+import {taxiHotkeyAction} from './hotkey'
 import {createTaxiModel,TAXI_SCALE,type TaxiModel} from './model'
 import {chargeTaxi,taxiBalance} from './payment'
 import {createTaxiSound} from './sound'
@@ -613,9 +614,12 @@ export function createTaxiRide(options:TaxiOptions) {
       if(decision&&decision.action!=='none'&&decision.priority>=1&&decision.priority<=4) return
       if(board()){event.stopImmediatePropagation(); event.preventDefault()}
     } else if(hits(event.code,'taxi')&&walker()?.active&&!isModalOrOverlayOpen()) {
+      // IDOK-1022: H 也是开汽车时的喇叭键（ui/walk.ts:349）。开汽车时不弹提示、不 preventDefault，让喇叭正常响。
+      const action = taxiHotkeyAction(document.body.dataset.ride, walker()?.vehicle)
+      if(action==='horn') return
       event.preventDefault()
-      // IDOK-1022: 骑车/乘车时按 H 不再静默忽略，提示先下车（下车受阻时残留骑行状态曾让玩家以为打车坏了）。
-      if(walker()?.vehicle==='foot') void hail()
+      // 骑车/乘车时按 H 不再静默忽略，提示先下车（下车受阻时残留骑行状态曾让玩家以为打车坏了）。
+      if(action==='hail') void hail()
       else toast('先下车再叫车')
     }
   },true)
