@@ -40,10 +40,10 @@ def append_to_list(text, name, items):
 def apply(world, fix):
     """Fix step for fixes/landmark-additions.json (see pipeline/fixes.py)."""
     path = Path(world)/'manifest.json'
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     listed = {entry['id'] for entry in json.loads(text).get('landmarks', [])}
     new = [p['params']['entry'] for p in fix['places'] if p['params']['entry']['id'] not in listed]
     if not new:
         return '0 landmarks added'
-    path.write_text(append_to_list(text, 'landmarks', [json.dumps(e, ensure_ascii=False, separators=(',', ':')) for e in new]))
+    path.write_text(append_to_list(text, 'landmarks', [json.dumps(e, ensure_ascii=False, separators=(',', ':')) for e in new]), encoding='utf-8', newline='')
     return f'{len(new)} landmarks added'

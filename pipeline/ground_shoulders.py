@@ -35,7 +35,7 @@ def _node():
     node = shutil.which('node')
     if not node:
         raise SystemExit('ground-shoulders needs Node >= 22.6 on PATH')
-    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True).split('.')[:2])
+    major, minor = map(int, subprocess.check_output([node, '-p', 'process.versions.node'], text=True, encoding='utf-8').split('.')[:2])
     if (major, minor) < (22, 6):
         raise SystemExit(f'ground-shoulders needs Node >= 22.6, found {major}.{minor}')
     return node
@@ -74,7 +74,7 @@ def apply(world, fix):
                         'trees': [[int(x), int(z), int(y)] for x, z, y in zip(xs, zs, ys)]})
         read[name] = (path, data, start, size, collision, underlay_at, trees_path, rec)
     lines = ''.join(json.dumps(p, separators=(',', ':')) + '\n' for p in payload)
-    out = subprocess.run([_node(), str(RUNNER)], input=lines, capture_output=True, text=True, check=False)
+    out = subprocess.run([_node(), str(RUNNER)], input=lines, capture_output=True, text=True, check=False, encoding='utf-8')
     if out.returncode:
         raise SystemExit(f'ground_shoulders.mjs failed:\n{out.stderr[-2000:]}')
     tiles = cells = moved = 0

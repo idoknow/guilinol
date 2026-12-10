@@ -153,7 +153,7 @@ def fit_tracks(section, coords, pieces, height, ways):
 
 
 def designs():
-    return [dict(json.loads(p.read_text()), name=p.stem) for p in sorted(SECTION_DIR.glob("*.json"))]
+    return [dict(json.loads(p.read_text(encoding='utf-8')), name=p.stem) for p in sorted(SECTION_DIR.glob("*.json"))]
 
 
 def rounded_profile(knots, start, preserve=(), lower_only=False):

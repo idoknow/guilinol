@@ -448,7 +448,7 @@ if __name__ == "__main__":
             stdout=subprocess.DEVNULL,
             check=True,
         )
-        with path.open() as f:
+        with path.open(encoding='utf-8') as f:
             report = run(args.world, f)
     print(json.dumps(report, indent=2))
     raise SystemExit(

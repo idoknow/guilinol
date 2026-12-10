@@ -1266,5 +1266,5 @@ if __name__ == '__main__':
     # Match `pipeline/pack_landmarks.py:465` (`f"{entry['id']}.meta.json"`) so repacking preserves all gameplay metadata!
     (out_dir / f'{LANDMARK_ID}.meta.json').write_text(
         json.dumps(build_metadata_extras(lm_surf), ensure_ascii=False, indent=2) + '\n',
-        encoding='utf-8',
+        encoding='utf-8', newline='',
     )

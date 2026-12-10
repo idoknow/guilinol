@@ -240,7 +240,7 @@ def section(way_id, way, surface, p, s0, s1, mouths, index):
 def plan(world, fix):
     """Peak-bore tunnel sections for every place of the fix, in data-file order."""
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     graph = json.loads(gzip.decompress((world/'roads/graph.json.gz').read_bytes()))
     nodes = {node['id']: node for node in graph['nodes']}
     out, moves = [], {}
@@ -292,12 +292,12 @@ def lower_nodes(world, moves):
 def apply(world, fix):
     """Fix step for fixes/peak-tunnels.json (see pipeline/fixes.py)."""
     path = Path(world)/'manifest.json'
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     listed = {t['way'] for t in json.loads(text).get('tunnels', []) if t.get('peakBore')}
     bores, moves = plan(world, fix)
     files = lower_nodes(world, moves)
     new = [t for t in bores if t['way'] not in listed]
     if new:
-        path.write_text(append_to_list(text, 'tunnels', [json.dumps(t, ensure_ascii=False, separators=(',', ':')) for t in new]))
+        path.write_text(append_to_list(text, 'tunnels', [json.dumps(t, ensure_ascii=False, separators=(',', ':')) for t in new]), encoding='utf-8', newline='')
     return (f'{len(new)} peak-bore sections added ({len({t["way"] for t in new})} ways), '
             f'{len(moves)} graph nodes lowered in {files} road files')

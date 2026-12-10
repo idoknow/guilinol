@@ -1,7 +1,7 @@
 import {type Env,Problem,invalid,now,sessionAccount,sessionHash,unauthorized} from './auth'
 import {validView} from './feedback-contract'
 
-// 上次退出的位置（IDOK-620）：个人模式记步行落点，游览模式记镜头，换设备也能回到原处。
+// 上次退出的位置（IDOK-620）：游览模式记镜头（联机位置由联机服记），换设备也能回到原处。
 // 联机模式不走这里：联机位置由联机服务自己记，不收客户端报的坐标。
 export const SPOT_MODES = ['solo','tour'] as const
 export type SpotMode = typeof SPOT_MODES[number]

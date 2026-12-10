@@ -27,7 +27,7 @@ def nearby(point, origin, radius):
 
 def overture(raw, origin, radius):
     count = 0
-    with (raw/'overture_buildings.csv').open() as source:
+    with (raw/'overture_buildings.csv').open(encoding='utf-8') as source:
         for row in csv.DictReader(source, delimiter='\t'):
             if any(nearby((float(lat), float(lon)), origin, radius)
                    for lon, lat in re.findall(r'([-\d.]+)\s+([-\d.]+)', row['wkt'])):
@@ -52,7 +52,7 @@ def osm(raw, origin, radius, target, http, endpoints):
 
     for path in sorted(raw.glob('osm*.json'), reverse=True):
         try:
-            with path.open() as source:
+            with path.open(encoding='utf-8') as source:
                 ingest(json.load(source)['elements'])
             if hits or target_point:
                 sources.append(path.name)

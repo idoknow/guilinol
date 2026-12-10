@@ -2,7 +2,9 @@
 // 纯数据 + 纯函数：不引 three.js、不碰 DOM，Node 单测可以直接 import。
 // 坐标是世界 x / z（米，北上，z 向南增大），优先从各玩法自己的布局文件读取；
 // 只有源文件会拉起 three.js 的（交通劝导站、walk/boat 的停靠点），在这里抄一份并注明出处。
-import {SITE as DRINKS_SITE} from '../drinks/site'
+import {resolveDrinksSite, shouldMountDrinksShop} from '../drinks/site'
+import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand'
+import {TIANYUAN_SITE} from '../mifen/site'
 import {listShops} from '../game/shops'
 import {SZJ_ORIGIN, SZJ_WELLS} from '../shizijie/frame'
 import {XXG_PORTAL_SPECS, indoorToWorld} from '../xiaoxianggang/frame'
@@ -52,6 +54,21 @@ export type GameplayIconId = GameplayCategoryId | 'owned_ebike' | 'lm_hub' | 'lm
 
 export type GameplayTier = 1 | 2 | 3
 export type GameplayPlacement = 'fixed' | 'anywhere'
+/**
+ * 大地图上怎么出现：
+ * - `badge`：玩法徽章，画布 + 右侧兴趣点列表 + 搜索 + 点选，不受迷雾影响；
+ * - `scenic`：景册打卡印，点亮（迷雾散开）后才画，带已 / 未打卡双态；
+ * - `bus`：公交图层画（站点车标 + 线路）；
+ * - `menu`：不上图，从 `L` 互动菜单进（任务的接单点只用于静态审计）；
+ * - `anywhere`：随地可玩，没有点位。
+ */
+/**
+ * 和玩家钱包的关系（只算进出服务端钱包的钱，见 lib/economy.ts）：
+ * `earn` 能赚钱（有 REWARD_RULES / 任务表登记的入账来源），`spend` 能消费（purchase / service 扣费）。
+ * 米粉店经营用的是店里自己的资金（mifen/state.ts `funds`），不进钱包，所以不标。
+ */
+export type GameplayMoney = 'earn' | 'spend'
+export type GameplayMapLayer = 'badge' | 'scenic' | 'bus' | 'menu' | 'anywhere'
 
 export interface FamilyColors {
   /** 底托（矿物色） */ fill: string
@@ -127,13 +144,20 @@ export interface GameplayCategory {
   /** 筛选条与画布短名，2–4 字 */ shortLabel: string
   tier: GameplayTier
   placement: GameplayPlacement
+  mapLayer: GameplayMapLayer
+  /** 能赚钱 / 能消费，兴趣点列表上标小图标；不标 = 与钱包无关 */
+  money?: readonly GameplayMoney[]
+  /** 连锁 / 同类多处（分店、钓点）：兴趣点列表合成一行、左右切换，这里是那一行的标题 */
+  carousel?: string
   /** 玩法代码所在目录或文件（相对仓库根） */ modulePath: string
   /** 浮卡元数据里的一句状态，2–4 字 */ actionHint: string
-  /** 只有单人模式能接（任务线） */ soloOnly?: boolean
   /** 搜索关键字 */ keywords: string
 }
 
-const cat = (c: GameplayCategory) => c
+const cat = (c: Omit<GameplayCategory, 'mapLayer'> & {mapLayer?: GameplayMapLayer}): GameplayCategory => ({
+  ...c,
+  mapLayer: c.mapLayer ?? (c.placement === 'anywhere' ? 'anywhere' : 'badge'),
+})
 export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
   cat({
     id: 'mifen',
@@ -155,6 +179,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '茶饮',
     tier: 1,
     placement: 'fixed',
+    money: ['earn', 'spend'], // 当店员入账 mission_errand:mixue_staff_shift；点单买饮品 drinks/hold/payment
     modulePath: 'web/src/drinks',
     actionHint: '茶饮打工',
     keywords: '蜜雪 林城 茶饮 奶茶 饮品 打工 点单',
@@ -167,9 +192,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '电驴',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 购车 executePurchase
+    carousel: '漓行电驴行',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买车试驾',
-    keywords: '电驴 电动车 车行 买车 试驾 充电',
+    keywords: '电驴 电动车 车行 买车 试驾 充电 分店',
   }),
   cat({
     id: 'clothing_shop',
@@ -179,9 +206,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '服饰',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 买衣服 executePurchase
+    carousel: '漓尚服饰',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '换装',
-    keywords: '服饰 服装 买衣服 换装 衣橱',
+    keywords: '服饰 服装 买衣服 换装 衣橱 分店',
   }),
   cat({
     id: 'smoke_shop',
@@ -191,9 +220,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '烟酒',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // game/shops 买烟 executePurchase
+    carousel: '桂香烟酒',
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买烟',
-    keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街',
+    keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街 分店',
   }),
   cat({
     id: 'hospital',
@@ -263,21 +294,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '牌局',
     tier: 1,
     placement: 'anywhere',
+    money: ['earn', 'spend'], // 牌局输赢 cardsTransaction
     modulePath: 'web/src/cards',
     actionHint: '随地开局',
     keywords: '牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳',
-  }),
-  cat({
-    id: 'boat_dock',
-    family: 'scenic_water',
-    iconId: 'boat_dock',
-    label: '划船码头',
-    shortLabel: '划船',
-    tier: 2,
-    placement: 'fixed',
-    modulePath: 'web/src/walk/boat.ts',
-    actionHint: '划船',
-    keywords: '码头 划船 开船 竹筏 游船 小船',
   }),
   cat({
     id: 'fishing',
@@ -287,9 +307,24 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '钓鱼',
     tier: 2,
     placement: 'fixed',
+    money: ['earn', 'spend'], // 卖鱼 fishing:sale；买鱼饵 fishing/inventory buy
+    carousel: '钓点',
     modulePath: 'web/src/fishing',
     actionHint: '钓鱼',
     keywords: '钓鱼 钓点 渔 鱼竿 垂钓',
+  }),
+  cat({
+    id: 'boat_dock',
+    family: 'scenic_water',
+    iconId: 'boat_dock',
+    label: '划船码头',
+    shortLabel: '划船',
+    tier: 2,
+    placement: 'fixed',
+    carousel: '码头',
+    modulePath: 'web/src/walk/boat.ts',
+    actionHint: '划船',
+    keywords: '码头 划船 开船 竹筏 游船 小船',
   }),
   cat({
     id: 'scenic_photo',
@@ -299,6 +334,8 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '打卡',
     tier: 2,
     placement: 'fixed',
+    mapLayer: 'scenic',
+    money: ['earn'], // 首次找到发观景点赏金 spot_bounty
     modulePath: 'web/src/play/spots.ts',
     actionHint: '拍照盖印',
     keywords: '观景点 景册 打卡 拍照 盖印',
@@ -335,6 +372,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '直升机',
     tier: 1,
     placement: 'fixed',
+    money: ['spend'], // 观光票 helicopter_tour（server/helicopter.mjs）
     modulePath: 'web/src/helicopter',
     actionHint: '低空观光',
     keywords: '直升机 停机坪 观光 低空 飞行',
@@ -359,6 +397,8 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '公交',
     tier: 3,
     placement: 'fixed',
+    mapLayer: 'bus',
+    money: ['spend'], // 乘车扣费 bus/payment（service）
     modulePath: 'web/src/bus',
     actionHint: '坐公交',
     keywords: '公交 公交站 巴士 车站',
@@ -383,6 +423,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '打车',
     tier: 1,
     placement: 'anywhere',
+    money: ['spend'], // 车费 taxi:ride（service）
     modulePath: 'web/src/taxi-ride',
     actionHint: '随地叫车',
     keywords: '打车 龟龟 出租车 叫车 的士',
@@ -395,6 +436,7 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '劝导',
     tier: 1,
     placement: 'fixed',
+    money: ['earn'], // 执勤报酬 mission_errand:traffic_duty_jiefang
     modulePath: 'web/src/traffic-duty',
     actionHint: '交通劝导',
     keywords: '交警 劝导 执勤 文明交通 指挥交通 解放桥 哨子',
@@ -407,9 +449,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '外卖',
     tier: 2,
     placement: 'fixed',
+    mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '送外卖',
-    soloOnly: true,
     keywords: '外卖 送粉 送餐 米粉外卖 任务',
   }),
   cat({
@@ -420,9 +463,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '跑腿',
     tier: 2,
     placement: 'fixed',
+    mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '跑腿',
-    soloOnly: true,
     keywords: '跑腿 快递 送货 取件 任务',
   }),
   cat({
@@ -433,9 +477,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '竞速',
     tier: 2,
     placement: 'fixed',
+    mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '竞速',
-    soloOnly: true,
     keywords: '竞速 赛车 比赛 计时 任务',
   }),
   cat({
@@ -446,9 +491,10 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '专车',
     tier: 2,
     placement: 'fixed',
+    mapLayer: 'menu',
+    money: ['earn'], // 任务报酬 MISSION_SOURCES
     modulePath: 'web/src/missions',
     actionHint: '专车接单',
-    soloOnly: true,
     keywords: '专车 出租 接单 载客 网约车 任务',
   }),
 ]
@@ -463,13 +509,12 @@ export interface GameplayPin {
   family: GameplayFamilyId
   iconId: GameplayIconId
   name: string
-  /** 画布短名，2–5 字 */ shortName: string
+  /** 画布短名，2–6 字（全名超过 6 字时画布写它） */ shortName: string
   sub: string
   x: number
   z: number
   tier: GameplayTier
   keywords: string
-  soloOnly?: boolean
   // 原生对象引用：点开后直接走 goSpot / goShop / goDock / goPoint
   spotId?: string
   shopId?: string
@@ -477,6 +522,8 @@ export interface GameplayPin {
   missionId?: string
   fishId?: string
   busId?: number
+  /** 这个点位在大地图街区层级顶替的区域地标（map-landmarks.ts 的 id）：同一处地方只画玩法徽章。 */
+  landmarkId?: string
 }
 
 export interface GameplayAnywhereEntry {
@@ -504,7 +551,6 @@ function pin(
     iconId: c.iconId,
     tier: p.tier ?? c.tier,
     keywords: `${p.name} ${p.keywords ?? ''} ${c.keywords}`.trim(),
-    ...(c.soloOnly ? {soloOnly: true} : {}),
   }
 }
 const round = (v: number) => Math.round(v * 10) / 10
@@ -529,6 +575,8 @@ const SWIM_ENTRIES: readonly {id: string; name: string; short: string; sub: stri
   {id: 'taohuajiang', name: '桃花江亲水岸', short: '桃花江', sub: '桃花江缓水 · 走进水里游泳', x: -1172, z: 1052},
   {id: 'ronghu', name: '榕湖亲水岸', short: '榕湖亲水', sub: '两江四湖 · 走进水里游泳', x: -1352, z: 280},
 ]
+/** 七星公园游园点顶替的区域地标：「七星公园·花桥」徽标就落在华夏之光广场上（相距约 2 m）。 */
+const QIXING_LANDMARK: Readonly<Record<string, string>> = {'huaxia-plaza': 'qixing-park'}
 const MISSION_CATEGORY: Record<MissionLine, GameplayCategoryId> = {
   noodle: 'mission_noodle',
   errand: 'mission_errand',
@@ -536,22 +584,38 @@ const MISSION_CATEGORY: Record<MissionLine, GameplayCategoryId> = {
   taxi: 'mission_taxi',
 }
 
-/** 现场读一遍各玩法布局，拼出全部固定点位（商铺位置可能被 patchShop 改过，地图端按 shopId 再读一次活值）。 */
-export function buildGameplayFixedPins(): GameplayPin[] {
+/**
+ * 现场读一遍各玩法布局，拼出全部固定点位。大地图（画布、兴趣点列表、搜索、点选）只读这里。
+ * `search` 是页面的 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
+ */
+export function buildGameplayFixedPins(search = ''): GameplayPin[] {
   const out: GameplayPin[] = []
   out.push(
-    pin('mifen', {id: 'mifen', name: '田源米粉店', shortName: '田源米粉', sub: '米粉打工', x: -1139.2, z: -55.5}),
-  )
-  out.push(
-    pin('drinks', {
-      id: 'drinks',
-      name: '蜜雪林城',
-      shortName: '蜜雪林城',
-      sub: `茶饮打工 · ${DRINKS_SITE.label.split(' · ')[0]}`,
-      x: round(DRINKS_SITE.worldX),
-      z: round(DRINKS_SITE.worldZ),
+    pin('mifen', {
+      id: 'mifen',
+      name: '田源米粉店',
+      shortName: '田源米粉',
+      sub: '米粉店 · 三多路',
+      x: TIANYUAN_SITE.triggerPos[0],
+      z: TIANYUAN_SITE.triggerPos[2],
+      keywords: '田源米粉 三多路 吃粉 送外卖 桂林米粉 卤菜粉 嗦粉 早餐',
     }),
   )
+  if (shouldMountDrinksShop({search})) {
+    const site = resolveDrinksSite(search),
+      brand = DRINKS_SHOP_BRAND
+    out.push(
+      pin('drinks', {
+        id: 'drinks',
+        name: brand.displayName,
+        shortName: brand.displayName.slice(0, 5),
+        sub: `奶茶店 · ${site.label}`,
+        x: site.worldX,
+        z: site.worldZ,
+        keywords: `奶茶店 饮品店 喝奶茶 做茶 ${brand.nameEn} ${brand.mascot.nameZh} 冰淇淋 柠檬水 圣代 甜筒 ${site.label} ${site.address}`,
+      }),
+    )
+  }
   for (const shop of listShops()) {
     const category =
       shop.kind === 'ebike'
@@ -567,7 +631,10 @@ export function buildGameplayFixedPins(): GameplayPin[] {
         id: shop.shopId,
         name: shop.mapMarker.label,
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
-        sub: shop.displayName,
+        // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
+        sub: shop.landmarkId.startsWith('branch:')
+          ? `${shop.landmarkId.slice(7)} · 分店`
+          : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
         shopId: shop.shopId,
@@ -584,6 +651,7 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       sub: '门诊大厅 · 步入室内',
       x: hospDoor.world.x,
       z: hospDoor.world.z,
+      landmarkId: 'renmin-hospital',
     }),
   )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
@@ -591,7 +659,7 @@ export function buildGameplayFixedPins(): GameplayPin[] {
     pin('shizijie_b1', {
       id: 'shizijie_b1',
       name: '十字街地下商业街',
-      shortName: '地下街',
+      shortName: '十字街地下街',
       sub: '东北入口 · 下行进商业街',
       x: round(SZJ_ORIGIN.x + ne.x),
       z: round(SZJ_ORIGIN.z + ne.z),
@@ -662,7 +730,7 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       pin('fishing', {
         id: `fish-${f.id}`,
         name: `${f.name} 钓点`,
-        shortName: f.name.replace('漓江·', '').slice(0, 5),
+        shortName: f.name.replace(/^(漓江|小东江)·/, '').slice(0, 6),
         sub: '走近按 4 切鱼竿',
         x: f.spot.x,
         z: f.spot.z,
@@ -676,11 +744,12 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       pin('qixing_park', {
         id: `qixing-${s.id}`,
         name: `七星公园 · ${s.name}`,
-        shortName: s.name.slice(0, 5),
+        shortName: s.name.slice(0, 6),
         sub: s.note,
         x: s.x,
         z: s.z,
         keywords: s.name,
+        landmarkId: QIXING_LANDMARK[s.id],
       }),
     )
   for (const s of spots)
@@ -698,11 +767,12 @@ export function buildGameplayFixedPins(): GameplayPin[] {
   out.push(
     pin('helicopter', {
       id: 'helicopter',
-      name: '观光直升机停机坪',
+      name: '观光直升机',
       shortName: '直升机',
-      sub: '中心广场东侧 · 低空观光',
+      sub: '中心广场停机坪 · 榕城路',
       x: helipad.x,
       z: helipad.z,
+      keywords: '停机坪 中心广场 榕城路 空中观光',
     }),
   )
   const door = HALL_DOORS[2]
@@ -714,6 +784,7 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       sub: `${door.id} 号门 · 出发大厅`,
       x: round(door.world.x),
       z: round(door.world.z),
+      landmarkId: 'liangjiang-t2',
     }),
   )
   out.push(
@@ -772,6 +843,93 @@ export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
     keywords: `${c.label} ${c.keywords}`,
   }
 })
+
+/** 画布上写的名字：全名不超过 6 字写全名，否则写短名。 */
+export const mapLabelOf = (p: {name: string; shortName: string}) => (p.name.length <= 6 ? p.name : p.shortName)
+
+export const moneyOf = (p: {category: GameplayCategoryId}): readonly GameplayMoney[] =>
+  GAMEPLAY_CATEGORY_BY_ID[p.category].money ?? []
+
+/** 合成一行时，当前这一处在行里显示的名字：分店写「凤北路店」，钓点写水域名。 */
+export function carouselLabelOf(p: Pick<GameplayPin, 'name' | 'sub' | 'shopId' | 'fishId'>): string {
+  if (p.shopId) return p.name.split('·')[1] ?? p.sub.split(' · ')[0]
+  if (p.fishId) return p.name.replace(/ 钓点$/, '')
+  return p.name
+}
+
+/**
+ * 选中的点位若属于连锁 / 同类多处类别（`carousel`），给出同类全部点位（含它自己），地图上一起高亮；否则空。
+ */
+export function carouselGroupOf(id: string | undefined, pins: readonly GameplayPin[]): GameplayPin[] {
+  const hit = id ? pins.find(p => p.id === id) : undefined
+  if (!hit || !GAMEPLAY_CATEGORY_BY_ID[hit.category].carousel) return []
+  return pins.filter(p => p.category === hit.category)
+}
+
+/**
+ * 兴趣点列表的行：同一 `carousel` 类别的点位合成一行（按离玩家由近到远排，默认显示最近的一处），其余一处一行。
+ * 只有一处的连锁类别也是普通行。
+ */
+export function poiListRows<P extends {category: GameplayCategoryId; x: number; z: number}>(
+  items: readonly P[],
+  here: {x: number; z: number},
+): {category: GameplayCategoryId; items: P[]}[] {
+  const rows: {category: GameplayCategoryId; items: P[]}[] = []
+  const byCat = new Map<GameplayCategoryId, {category: GameplayCategoryId; items: P[]}>()
+  for (const item of items) {
+    if (!GAMEPLAY_CATEGORY_BY_ID[item.category].carousel) {
+      rows.push({category: item.category, items: [item]})
+      continue
+    }
+    let row = byCat.get(item.category)
+    if (!row) {
+      row = {category: item.category, items: []}
+      byCat.set(item.category, row)
+      rows.push(row)
+    }
+    row.items.push(item)
+  }
+  const d = (p: P) => Math.hypot(p.x - here.x, p.z - here.z)
+  for (const row of byCat.values()) row.items.sort((a, b) => d(a) - d(b))
+  return rows
+}
+
+export const mapLayerOf = (p: {category: GameplayCategoryId}): GameplayMapLayer =>
+  GAMEPLAY_CATEGORY_BY_ID[p.category].mapLayer
+
+/**
+ * 大地图兴趣点（画布徽章 + 右侧列表 + 点选共用）：`badge` 层全部，`scenic` 层只取已点亮的；
+ * 按家族、再按类别登记顺序排好。`contains` 是可玩区判定，区外点位不出。
+ */
+export function mapPoiPins(
+  pins: readonly GameplayPin[],
+  opts: {contains(x: number, z: number): boolean; unlocked(x: number, z: number): boolean},
+): GameplayPin[] {
+  const famOrder = new Map(GAMEPLAY_FAMILIES.map((f, i) => [f.id, i]))
+  const catOrder = new Map(GAMEPLAY_CATEGORIES.map((c, i) => [c.id, i]))
+  return pins
+    .filter(p => {
+      const layer = mapLayerOf(p)
+      if (layer !== 'badge' && layer !== 'scenic') return false
+      if (!opts.contains(p.x, p.z)) return false
+      return layer === 'badge' || opts.unlocked(p.x, p.z)
+    })
+    .map((p, i) => ({p, i}))
+    .sort(
+      (a, b) =>
+        (famOrder.get(a.p.family) ?? 0) - (famOrder.get(b.p.family) ?? 0) ||
+        (catOrder.get(a.p.category) ?? 0) - (catOrder.get(b.p.category) ?? 0) ||
+        a.i - b.i,
+    )
+    .map(o => o.p)
+}
+
+/** 玩法徽章顶替的区域地标 id → 顶替它的点位（大地图街区层级不再画这些地标，搜索也指向点位）。 */
+export function landmarksReplacedByPins(pins: readonly GameplayPin[]): Map<string, GameplayPin> {
+  const out = new Map<string, GameplayPin>()
+  for (const p of pins) if (p.landmarkId && mapLayerOf(p) === 'badge') out.set(p.landmarkId, p)
+  return out
+}
 
 /** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，26 类一个不漏）。 */
 export const REGISTERED_GAMEPLAY_MODULES: readonly {path: string; categories: readonly GameplayCategoryId[]}[] =
@@ -927,15 +1085,18 @@ export function separateCoincidentPins<P extends {id: string; tier: number; fami
 }
 
 /** 距离文案：320m / 1.2km */
-export function formatDistance(m: number): string {
-  return m < 1000 ? `${Math.max(1, Math.round(m / 10) * 10)}m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)}km`
+/** 兴趣点列表里的距离：10 m 起步、整十米；1 km 以上一位小数，10 km 以上取整。 */
+export function formatDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters < 0) return ''
+  if (meters >= 1000) return `${(meters / 1000).toFixed(meters >= 10000 ? 0 : 1)} km`
+  return `${Math.max(10, Math.round(meters / 10) * 10)} m`
 }
 
 /** 搜索：名字、短名、关键字任一命中；随地玩法另算。 */
 export function searchGameplay(q: string, pins: readonly GameplayPin[] = GAMEPLAY_FIXED_PINS): GameplayPin[] {
-  const s = q.trim()
+  const s = q.trim().toLowerCase()
   if (!s) return []
-  return pins.filter(p => p.name.includes(s) || p.shortName.includes(s) || p.keywords.includes(s))
+  return pins.filter(p => [p.name, p.shortName, p.sub, p.keywords].some(f => f.toLowerCase().includes(s)))
 }
 export function searchAnywhere(q: string): GameplayAnywhereEntry[] {
   const s = q.trim()

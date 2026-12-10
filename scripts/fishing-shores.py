@@ -20,6 +20,17 @@ anchors = [
     ('guihu', '桂湖', -1510, -270), ('mulonghu', '木龙湖', -470, -1640),
     ('xiaodongjiang', '小东江·花桥段', 405, 350),
     ('lijiang_diecai', '漓江·叠彩山段', 130, -1470),
+    ('yanhu', '燕湖', -921, -2706),
+    ('taohuajiang_lujia', '桃花江·鲁家村段', -3101, -2071),
+    ('xihu', '西山·西湖', -2400, -440),
+    ('lijiang_yushan', '漓江·虞山段', -200, -2020),
+    ('lijiang_zizhou', '漓江·訾洲段', -495, 952),
+    ('xiaodongjiang_chuanshan', '小东江·穿山段', -52, 2792),
+    ('nanxihe', '南溪河', -2030, 3300),
+    ('xinghu', '临桂·杏湖', -14309, 6011),
+    ('lingui_wanping', '临桂·万平路河段', -14760, 5136),
+    ('lingui_huanhu', '临桂·环湖路湖段', -12692, 3892),
+    ('lingui_shatang', '临桂·沙塘大道河段', -14808, 1744),
 ]
 
 
@@ -114,9 +125,17 @@ def place_steles(banks):
     raise ValueError(f'No verified stele pair near {banks[0]}')
 
 
+# `--append`: keep the stations already in shores.json (by id) and only generate anchors that are new. The world
+# keeps moving after a shore was placed, so a full rerun can shift or reject old stations players already know.
+import sys
+target = Path('web/src/fishing/shores.json')
+kept = {row['id']: row for row in json.loads(target.read_text())} if '--append' in sys.argv else {}
 output = []
 cache = {}
 for index, (key, name, x, z) in enumerate(anchors):
+    if key in kept:
+        output.append(kept[key])
+        continue
     near = []
     for tile in manifest['chunks']:
         if abs(tile['x']+128-x) > 385 or abs(tile['z']+128-z) > 385:
@@ -124,6 +143,7 @@ for index, (key, name, x, z) in enumerate(anchors):
         if tile['file'] not in cache:
             cache[tile['file']] = list(candidates(tile))
         near.extend(cache[tile['file']])
+    assert near, f'{name}: no open shore within 385 m of the anchor'
     spot = min(near, key=lambda point: math.hypot(point['x']-x, point['z']-z))
     assert math.hypot(spot['x']-x, spot['z']-z) < 250, name
     banks = [spot]
@@ -141,4 +161,4 @@ for index, (key, name, x, z) in enumerate(anchors):
     output.append(dict(id=key, name=name, spot=spot, radius=32, banks=banks, outlines=outlines, steles=place_steles(banks),
                        circle=dict(x=spot['target'][0], z=spot['target'][2], radius=24,
                                    color=['red', 'blue', 'green'][index % 3])))
-Path('web/src/fishing/shores.json').write_text(json.dumps(output, ensure_ascii=False, indent=2)+'\n')
+target.write_text(json.dumps(output, ensure_ascii=False, indent=2)+'\n')

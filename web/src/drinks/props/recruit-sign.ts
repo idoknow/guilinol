@@ -121,7 +121,7 @@ export function createRecruitSignTexture(options: RecruitStandeeOptions = {}): T
   if (!ctx) return null
 
   const spec: RecruitStandeeSpec = { ...DEFAULT_RECRUIT_STANDEE_SPEC, ...(options.spec ?? {}) }
-  const brandName = options.brandName ?? '蜜雪冰城'
+  const brandName = options.brandName ?? '蜜雪林城'
   const headline = options.headline ?? '招聘'
   const rolesLine = options.rolesLine ?? '调饮师 · 全/兼职'
   const salaryLine = options.salaryLine ?? '单班现结 · 带薪上岗'

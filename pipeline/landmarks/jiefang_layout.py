@@ -7,7 +7,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 OSM = {int(key):np.array(points) for key,points in
-       json.loads(Path(__file__).with_name('jiefang_osm.json').read_text()).items()}
+       json.loads(Path(__file__).with_name('jiefang_osm.json').read_text(encoding='utf-8')).items()}
 RAMPS=(258909975,258909976,258909977,258909978)
 UPPER_ROADS=(258909993,259020569)
 LOWER_ROADS=(1531308427,1531308428)

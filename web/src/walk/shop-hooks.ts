@@ -1,5 +1,5 @@
 // Walker: shop hint rings, showroom bikes, shop/garage/wardrobe overlay and its camera, free test rides (moved from walk/index.ts, IDOK-1128).
-import {listShops} from '../game/shops'
+import {getShop, listShops, nearestShopPhrase} from '../game/shops'
 import * as THREE from 'three'
 import {ebikeBodyStyleFor, vehicleModel} from './vehicle-model'
 import {twoWheelModelFor} from './two-wheel-models'
@@ -147,7 +147,7 @@ export function summonPersonalWithToast(ctx: WalkCtx, vehicleId?: string) {
         : res.code === 'COOLDOWN'
           ? `召唤冷却中（剩余 ${Math.ceil((res.cooldownRemainingMs ?? 0) / 1000)} 秒）`
           : res.code === 'NO_OWNED_VEHICLE'
-            ? '车库暂空，前往十字街「漓行电驴行」选购个人电摩'
+            ? `车库暂空，前往${nearestShopPhrase('ebike')}选购个人电摩`
             : res.code === 'NOT_ON_FOOT'
               ? '请先下车到路边步行状态再召唤个人电摩'
               : res.code === 'IN_TEST_RIDE'
@@ -624,15 +624,17 @@ export function updateShopHintRings(ctx: WalkCtx, x: number, z: number, footY: n
   if (!onFoot) return
   const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.0045)
   for (const item of ctx.shopRings) {
-    const dist = Math.hypot(item.shop.triggerPos[0] - x, item.shop.triggerPos[2] - z)
-    if (dist > item.shop.hintRadius) {
+    // 分店落位后会按实测店门改触发点（play/branch-storefronts.ts），每帧读商铺表里的最新一份。
+    const shop = getShop(item.shop.shopId) ?? item.shop
+    const dist = Math.hypot(shop.triggerPos[0] - x, shop.triggerPos[2] - z)
+    if (dist > shop.hintRadius) {
       item.ring.visible = false
       continue
     }
-    const gy = ctx.supportAt(item.shop.triggerPos[0], item.shop.triggerPos[2], footY)?.y ?? item.shop.triggerPos[1]
-    const inReach = dist <= item.shop.triggerRadius
+    const gy = ctx.supportAt(shop.triggerPos[0], shop.triggerPos[2], footY)?.y ?? shop.triggerPos[1]
+    const inReach = dist <= shop.triggerRadius
     item.ring.visible = true
-    item.ring.position.set(item.shop.triggerPos[0], gy + 0.08, item.shop.triggerPos[2])
+    item.ring.position.set(shop.triggerPos[0], gy + 0.08, shop.triggerPos[2])
     item.ring.scale.setScalar(inReach ? 1 + 0.06 * wave : 1.05 + 0.08 * wave)
     item.mat.opacity = inReach ? 0.72 + 0.18 * wave : 0.28 + 0.15 * wave
   }

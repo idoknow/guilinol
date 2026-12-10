@@ -38,6 +38,8 @@ def apply(world, fix):
     for place in fix['places']:
         for name in place['tiles']:
             path = world/f'{name}.glc'
+            if not tile_json.in_pack(path):
+                continue
             data, start, size, collision = tile_json.read(path)
             col, row = (int(v) for v in name.split('_'))
             tile_x, tile_z = col*256 - 26880, row*256 - 9984

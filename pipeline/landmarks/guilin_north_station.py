@@ -73,7 +73,7 @@ def volumes(hall, front):
 
 def passage():
     """The walkable platform passage keeps its baked floor; the shell must leave its mouths open."""
-    design = json.loads((Path(__file__).resolve().parents[1]/'rail-sections/05-guilinbei.json').read_text())['indoorPassage']
+    design = json.loads((Path(__file__).resolve().parents[1]/'rail-sections/05-guilinbei.json').read_text(encoding='utf-8'))['indoorPassage']
     ways = {row['id']:row for row in load_osm() if row['type']=='way' and row['id'] in design['ways']}
     route = IndoorPassage(design,ways)
     return local(route.footprint), local(route.opening), design

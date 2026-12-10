@@ -161,6 +161,15 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && 'CSS' in
 }
 
 export const DRINKS_VOLUME_ID = 'wangcheng_drinks_shop'
+/** 在岗打工时 [F]（进吧台 / 做茶）沿用的门店中心半径（m）；顾客点单改按外墙距离（`DEFAULT_DRINKS_LOD_CONFIG.interactRadiusM`）。 */
+const STAFF_ON_DUTY_INTERACT_RADIUS_M = 16
+
+/** 门店本地平面坐标到室内外墙矩形的距离（m），站在店内为 0。 */
+export function drinksShopFootprintDistanceM(lx: number, lz: number): number {
+  const dx = Math.max(DRINKS_SHOP_INTERIOR.minX - lx, 0, lx - DRINKS_SHOP_INTERIOR.maxX)
+  const dz = Math.max(DRINKS_SHOP_INTERIOR.minZ - lz, 0, lz - DRINKS_SHOP_INTERIOR.maxZ)
+  return Math.hypot(dx, dz)
+}
 export const DRINKS_ROOT_NAME = 'wangcheng_drinks_root'
 
 /** Wangcheng Mall 1F continuous overhanging canopy underside world Y (`anchorY 152.08 + y1f - 0.53`). */
@@ -1037,7 +1046,10 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
     })
 
     const staffSnap = staff.getSnapshot()
-    const lodState = lod.update(distM, hasActivePlayerOrder(), canShowHud)
+    // 顾客 [F] 只在门口 / 店内触发（距外墙 ≤ interactRadiusM），不再按门店中心 16 m 大圆把前方广场和路边停车位都圈进来
+    const footprintM = playerLocalXZ ? drinksShopFootprintDistanceM(playerLocalXZ.x, playerLocalXZ.z) : Infinity
+    const interactDistM = staffSnap.onDuty && distM <= STAFF_ON_DUTY_INTERACT_RADIUS_M ? 0 : footprintM
+    const lodState = lod.update(distM, hasActivePlayerOrder(), canShowHud, interactDistM)
     lastNearInteract = lodState.nearInteract
     const showPickupHud = lodState.showPickupHud && !staffSnap.onDuty
 

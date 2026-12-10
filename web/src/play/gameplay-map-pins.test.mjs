@@ -12,8 +12,15 @@ import {
   GAMEPLAY_PIN_BY_ID,
   REGISTERED_GAMEPLAY_MODULES,
   buildGameplayFixedPins,
+  carouselGroupOf,
+  carouselLabelOf,
   clusterGameplayPins,
   formatDistance,
+  landmarksReplacedByPins,
+  mapLayerOf,
+  mapPoiPins,
+  moneyOf,
+  poiListRows,
   searchAnywhere,
   searchGameplay,
   separateCoincidentPins,
@@ -31,6 +38,12 @@ import {
   spriteScale,
 } from './gameplay-map-icons/index.ts'
 import {inRegion} from '../../../lib/play-region.ts'
+import {TIANYUAN_SITE} from '../mifen/site.ts'
+import {DRINKS_SITE_CANDIDATES} from '../drinks/site.ts'
+import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand.ts'
+import {helipad} from '../helicopter/site.ts'
+import {mapLandmarks} from './map-landmarks.ts'
+import {MISSION_SOURCES, REWARD_RULES} from '../../../lib/economy.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -221,13 +234,17 @@ test('每个固定玩法类别至少有 1 个有效点位、随地玩法完整�
   }
 })
 
-test('Three.js 耦合源文件的同步坐标零漂移（米粉店 / 交通劝导站 / 10 处水岸码头）', () => {
-  // 1) 米粉店坐标与 web/src/mifen/entry.ts 严格一致
-  const mifenSrc = readFileSync(join(ROOT, 'web/src/mifen/entry.ts'), 'utf8')
-  const mx = Number(mifenSrc.match(/SHOP_CENTER_X\s*=\s*(-?[\d.]+)/)?.[1])
-  const mz = Number(mifenSrc.match(/SHOP_CENTER_Z\s*=\s*(-?[\d.]+)/)?.[1])
+test('同步坐标零漂移（米粉店门口 / 茶饮店 / 直升机 / 交通劝导站 / 10 处水岸码头）', () => {
+  // 1) 米粉店、茶饮店、直升机直接读玩法自己的落位
   const mifenPin = GAMEPLAY_PIN_BY_ID.get('mifen')
-  assert.ok(mifenPin && Math.hypot(mifenPin.x - mx, mifenPin.z - mz) < 0.01, `米粉店坐标与 mifen/entry.ts 漂移`)
+  assert.equal(mifenPin.x, TIANYUAN_SITE.triggerPos[0])
+  assert.equal(mifenPin.z, TIANYUAN_SITE.triggerPos[2])
+  const drinksPin = GAMEPLAY_PIN_BY_ID.get('drinks')
+  assert.equal(drinksPin.x, DRINKS_SITE_CANDIDATES.wangcheng_mall.worldX)
+  assert.equal(drinksPin.z, DRINKS_SITE_CANDIDATES.wangcheng_mall.worldZ)
+  const heli = GAMEPLAY_PIN_BY_ID.get('helicopter')
+  assert.equal(heli.x, helipad.x)
+  assert.equal(heli.z, helipad.z)
 
   // 2) 解放桥劝导站与 web/src/traffic-duty/npc-officer.ts 严格一致
   const officerSrc = readFileSync(join(ROOT, 'web/src/traffic-duty/npc-officer.ts'), 'utf8')
@@ -316,10 +333,12 @@ test('屏幕空间聚合、距离格式化与搜索逻辑确定且无副作用',
   }
 
   // 距离格式化与搜索
-  assert.equal(formatDistance(4), '1m')
-  assert.equal(formatDistance(324), '320m')
-  assert.equal(formatDistance(1460), '1.5km')
-  assert.equal(formatDistance(15200), '15km')
+  assert.equal(formatDistance(4), '10 m')
+  assert.equal(formatDistance(124), '120 m')
+  assert.equal(formatDistance(995), '1000 m')
+  assert.equal(formatDistance(1460), '1.5 km')
+  assert.equal(formatDistance(15200), '15 km')
+  assert.equal(formatDistance(Number.NaN), '')
   assert.deepEqual(searchGameplay(''), [])
   assert.ok(searchGameplay('米粉').some(p => p.id === 'mifen'))
   assert.ok(searchGameplay('劝导').some(p => p.id === 'traffic_duty'))
@@ -329,4 +348,180 @@ test('屏幕空间聚合、距离格式化与搜索逻辑确定且无副作用',
   assert.ok(searchAnywhere('麻将').some(e => e.id === 'cards'))
   assert.ok(searchAnywhere('无人机').some(e => e.id === 'drone'))
   assert.ok(searchAnywhere('打车').some(e => e.id === 'taxi_ride'))
+})
+
+test('大地图只读登记表：除任务（接单大厅）外，每个固定玩法都上图', () => {
+  const layers = new Map(GAMEPLAY_CATEGORIES.map(c => [c.id, c.mapLayer]))
+  for (const c of GAMEPLAY_CATEGORIES) {
+    if (c.placement === 'anywhere') assert.equal(c.mapLayer, 'anywhere', `${c.id} 随地玩法不该有地图图层`)
+    else assert.notEqual(c.mapLayer, 'anywhere', `${c.id} 固定玩法必须上图`)
+  }
+  // 不上图（menu）只留给从 L 菜单「接取任务」进的四类任务；别的玩法想不上图，先在这里写明理由
+  assert.deepEqual(
+    GAMEPLAY_CATEGORIES.filter(c => c.mapLayer === 'menu').map(c => c.id),
+    ['mission_noodle', 'mission_errand', 'mission_race', 'mission_taxi'],
+  )
+  assert.equal(layers.get('bus_stop'), 'bus')
+  assert.equal(layers.get('scenic_photo'), 'scenic')
+
+  const everywhere = {contains: () => true, unlocked: () => true}
+  const onMap = mapPoiPins(GAMEPLAY_FIXED_PINS, everywhere)
+  const drawn = new Set(onMap.map(p => p.category))
+  for (const c of GAMEPLAY_CATEGORIES)
+    if (c.mapLayer === 'badge' || c.mapLayer === 'scenic')
+      assert.ok(drawn.has(c.id), `${c.id}（${c.label}）登记了却没进大地图兴趣点`)
+  assert.equal(onMap.length, GAMEPLAY_FIXED_PINS.filter(p => ['badge', 'scenic'].includes(mapLayerOf(p))).length)
+  // 兴趣点按家族、类别登记顺序排
+  const famIdx = new Map(GAMEPLAY_FAMILIES.map((f, i) => [f.id, i]))
+  for (let i = 1; i < onMap.length; i++)
+    assert.ok(famIdx.get(onMap[i - 1].family) <= famIdx.get(onMap[i].family), '兴趣点未按家族排序')
+
+  // 景册打卡印没点亮不出，玩法徽章不受迷雾影响；可玩区外都不出
+  const fogged = mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => true, unlocked: () => false})
+  assert.equal(fogged.filter(p => p.category === 'scenic_photo').length, 0)
+  assert.ok(fogged.some(p => p.category === 'hospital'))
+  assert.ok(fogged.some(p => p.category === 'swim'))
+  assert.equal(mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => false, unlocked: () => true}).length, 0)
+
+  // map.ts 不再另起点位来源
+  const mapSrc = readFileSync(join(ROOT, 'web/src/play/map.ts'), 'utf8')
+  for (const old of ['map-pois', 'venue-pois', 'fishing/shores.json'])
+    assert.ok(!mapSrc.includes(old), `map.ts 不该再直接读 ${old}，点位统一从 gameplay-map-pins 登记表来`)
+})
+
+test('茶饮店随 ?drinksSite / ?drinks=0 联动，品牌词与玩家常搜词都能搜到', () => {
+  const zy = buildGameplayFixedPins('?drinksSite=zhengyang_208').find(p => p.id === 'drinks')
+  const site = DRINKS_SITE_CANDIDATES.zhengyang_208
+  assert.equal(zy.x, site.worldX)
+  assert.equal(zy.z, site.worldZ)
+  assert.ok(zy.keywords.includes('正阳路') && zy.sub.includes(site.label))
+  assert.ok(!zy.keywords.includes('王城商厦') && !zy.sub.includes('王城商厦'))
+  const off = buildGameplayFixedPins('?drinks=0')
+  assert.ok(!off.some(p => p.id === 'drinks'))
+  assert.ok(off.some(p => p.id === 'mifen'))
+
+  const drinks = GAMEPLAY_PIN_BY_ID.get('drinks')
+  assert.equal(drinks.name, DRINKS_SHOP_BRAND.displayName)
+  for (const w of [DRINKS_SHOP_BRAND.nameEn, DRINKS_SHOP_BRAND.mascot.nameZh]) assert.ok(drinks.keywords.includes(w))
+  const badges = GAMEPLAY_FIXED_PINS.filter(p => mapLayerOf(p) === 'badge')
+  for (const q of [
+    '蜜雪林城',
+    '蜜雪',
+    '奶茶',
+    '米粉店',
+    '雪宝',
+    '冰淇淋',
+    '柠檬水',
+    'LINCHENG',
+    'lincheng',
+    '医院',
+    '升旗',
+    '小香港',
+    '地下街',
+    '游泳',
+    '劝导',
+    '机场',
+  ])
+    assert.ok(searchGameplay(q, badges).length > 0, `「${q}」应至少命中一个地图玩法`)
+  assert.deepEqual(
+    searchGameplay('奶茶', badges).map(p => p.id),
+    ['drinks'],
+    '搜「奶茶」只出茶饮店一条',
+  )
+})
+
+test('玩法徽章顶替的区域地标：id 真实存在、离点位不超过 150 m、一处地标只被顶替一次', () => {
+  const replaced = landmarksReplacedByPins(GAMEPLAY_FIXED_PINS)
+  assert.deepEqual([...replaced.keys()].sort(), ['liangjiang-t2', 'qixing-park', 'renmin-hospital'])
+  const byId = new Map(mapLandmarks.map(m => [m.id, m]))
+  for (const [id, p] of replaced) {
+    const m = byId.get(id)
+    assert.ok(m, `顶替的地标 ${id} 不存在于 map-landmarks.ts`)
+    const d = Math.hypot(m.x - p.x, m.z - p.z)
+    assert.ok(d <= 150, `${p.id} 与顶替的地标 ${id} 相距 ${d.toFixed(0)} m，不是同一处`)
+  }
+  assert.equal(GAMEPLAY_FIXED_PINS.filter(p => p.landmarkId).length, replaced.size, '一处地标只能被一个点位顶替')
+})
+
+test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，米粉店（店内资金）不标', () => {
+  const tagged = Object.fromEntries(GAMEPLAY_CATEGORIES.filter(c => c.money?.length).map(c => [c.id, [...c.money]]))
+  assert.deepEqual(tagged, {
+    drinks: ['earn', 'spend'],
+    ebike_shop: ['spend'],
+    clothing_shop: ['spend'],
+    smoke_shop: ['spend'],
+    cards: ['earn', 'spend'],
+    fishing: ['earn', 'spend'],
+    scenic_photo: ['earn'],
+    helicopter: ['spend'],
+    bus_stop: ['spend'],
+    taxi_ride: ['spend'],
+    traffic_duty: ['earn'],
+    mission_noodle: ['earn'],
+    mission_errand: ['earn'],
+    mission_race: ['earn'],
+    mission_taxi: ['earn'],
+  })
+  // 入账来源必须在服务端登记过，否则这个「能赚钱」是假的
+  const source = {
+    drinks: 'mission_errand:mixue_staff_shift',
+    cards: 'cards',
+    fishing: 'fishing',
+    scenic_photo: 'spot_bounty',
+    traffic_duty: 'mission_errand:traffic_duty_jiefang',
+  }
+  for (const c of GAMEPLAY_CATEGORIES.filter(c => c.money?.includes('earn'))) {
+    if (c.id.startsWith('mission_'))
+      assert.ok(MISSION_SOURCES.includes(c.id === 'mission_noodle' ? 'mission_delivery' : c.id))
+    else assert.ok(source[c.id] in REWARD_RULES, `${c.id} 标了能赚钱，但 REWARD_RULES 里没有 ${source[c.id]}`)
+  }
+  assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('mifen')), [])
+  assert.deepEqual(moneyOf(GAMEPLAY_PIN_BY_ID.get('hospital')), [])
+})
+
+test('兴趣点列表：分店、钓点、码头合成一行（近的在前），其余一处一行', () => {
+  const carousels = GAMEPLAY_CATEGORIES.filter(c => c.carousel).map(c => c.id)
+  assert.deepEqual(carousels, ['ebike_shop', 'clothing_shop', 'smoke_shop', 'fishing', 'boat_dock'])
+  const here = {x: -880, z: -170}
+  const pins = mapPoiPins(GAMEPLAY_FIXED_PINS, {contains: () => true, unlocked: () => true})
+  const rows = poiListRows(pins, here)
+  for (const id of carousels) {
+    const matching = rows.filter(r => r.category === id)
+    assert.equal(matching.length, 1, id)
+    const items = matching[0].items
+    assert.equal(items.length, pins.filter(p => p.category === id).length, id)
+    const d = items.map(p => Math.hypot(p.x - here.x, p.z - here.z))
+    assert.deepEqual(
+      d,
+      [...d].sort((a, b) => a - b),
+      id,
+    )
+  }
+  for (const id of ['ebike_shop', 'clothing_shop', 'smoke_shop'])
+    assert.equal(pins.filter(p => p.category === id).length, 8, id)
+  assert.ok(pins.filter(p => p.category === 'fishing').length >= 21)
+  assert.ok(pins.filter(p => p.category === 'boat_dock').length >= 2)
+  for (const r of rows) if (!GAMEPLAY_CATEGORY_BY_ID[r.category].carousel) assert.equal(r.items.length, 1)
+  // 行内名字：分店写「街道店」，钓点写水域名
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('shop_fengbei_apparel')), '凤北路店')
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('shop_shizijie_smoke')), '十字街店')
+  assert.equal(carouselLabelOf(GAMEPLAY_PIN_BY_ID.get('fish-yanhu')), '燕湖')
+})
+
+test('选中连锁店 / 钓点 / 码头时同类全部高亮，其它点位不连带', () => {
+  const group = carouselGroupOf('shop_fengbei_apparel', GAMEPLAY_FIXED_PINS)
+  assert.equal(group.length, 8)
+  assert.ok(group.every(p => p.category === 'clothing_shop'))
+  assert.ok(group.some(p => p.id === 'shop_fengbei_apparel'))
+  assert.ok(carouselGroupOf('fish-xinghu', GAMEPLAY_FIXED_PINS).length >= 21)
+  const dock = GAMEPLAY_FIXED_PINS.find(p => p.category === 'boat_dock')
+  assert.ok(carouselGroupOf(dock.id, GAMEPLAY_FIXED_PINS).length >= 2)
+  const single = GAMEPLAY_FIXED_PINS.find(p => !GAMEPLAY_CATEGORY_BY_ID[p.category].carousel)
+  assert.deepEqual(carouselGroupOf(single.id, GAMEPLAY_FIXED_PINS), [])
+  assert.deepEqual(carouselGroupOf(undefined, GAMEPLAY_FIXED_PINS), [])
+})
+
+test('山水舟渔：钓点排第一', () => {
+  const first = GAMEPLAY_CATEGORIES.find(c => c.family === 'scenic_water')
+  assert.equal(first.id, 'fishing')
 })

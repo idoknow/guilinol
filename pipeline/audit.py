@@ -27,7 +27,7 @@ from road_profile import RULES
 
 
 def read_tile_metres(root: Path) -> dict[str, float]:
-    tiles_ts = (root / 'web/src/look/tiles.ts').read_text()
+    tiles_ts = (root / 'web/src/look/tiles.ts').read_text(encoding='utf-8')
     match = re.search(r'metres:\s*\{([^}]+)\}', tiles_ts)
     if not match:
         return {'wall': 4.0, 'roof': 4.0, 'road': 6.0, 'sidewalk': 2.0, 'bank': 3.0}
@@ -122,7 +122,7 @@ def yangqiao_occupancy(root):
 
 
 def run_audit(world_dir: Path, root: Path) -> dict:
-    manifest = json.loads((world_dir / 'manifest.json').read_text())
+    manifest = json.loads((world_dir / 'manifest.json').read_text(encoding='utf-8'))
     left, top, width, depth = manifest['extent']
     bounds = Polygon(manifest['region']['local']) if manifest.get('region') else box(left, top, left + width, top + depth)
     road_bounds = bounds.buffer(-2.0)
@@ -503,7 +503,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
     # =========================================================================
     # 2. 路面不平 (unevenRoad) & road list for 路面缺口
     # =========================================================================
-    landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text())
+    landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text(encoding='utf-8'))
     # Sample the shipped top faces of the specific replacement carriageway.
     # An unrelated service road underneath keeps its terrain-based profile.
     graded_roads = {}
@@ -531,7 +531,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
     # terrain. Verify the emitted texels across its interior if vector
     # coverage is missing. Grass or bare ground still fails the audit.
     tile_files = {(t['x'],t['z']): t['file'] for t in manifest['chunks']}
-    road_color = ImageColor.getrgb(json.loads((root/'pipeline/palette.json').read_text())['road'])
+    road_color = ImageColor.getrgb(json.loads((root/'pipeline/palette.json').read_text(encoding='utf-8'))['road'])
 
     @lru_cache(maxsize=8)
     def ground_texture(origin):
@@ -780,7 +780,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
     #    bank & wall UV stretch, and roadGap.
     # =========================================================================
     texture_issues = list(gap_issues)
-    for x, z, overlap in json.loads((world_dir / 'marking-audit.json').read_text()):
+    for x, z, overlap in json.loads((world_dir / 'marking-audit.json').read_text(encoding='utf-8')):
         texture_issues.append(make_issue('markingOverlap', x, z, overlap, 'Marking overlap before tile union'))
     metres_cfg = read_tile_metres(root)
 
@@ -818,7 +818,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                                              'Bridge deck triangle has downward normal'))
 
     # 3c. Bank wall UV stretch check against current tiles.ts shader formula
-    tiles_ts_src = (root / 'web/src/look/tiles.ts').read_text()
+    tiles_ts_src = (root / 'web/src/look/tiles.ts').read_text(encoding='utf-8')
     uses_x_plus_z_bank = 'vFogWorld.x+vFogWorld.z' in tiles_ts_src.replace(' ', '')
     if uses_x_plus_z_bank:
         for ax, az, bx, bz, btop, bbot, end_top in banks:
@@ -1065,7 +1065,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     other_issues.sort(key=lambda r: r['value'], reverse=True)
 
-    approved = json.loads((root / 'pipeline/audit-allow.json').read_text())
+    approved = json.loads((root / 'pipeline/audit-allow.json').read_text(encoding='utf-8'))
     allowed = apply_landmark_exceptions(approved, bldg_issues, other_issues)
 
     def summarize(items):
@@ -1109,7 +1109,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     result = run_audit(args.world, root)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='')
     print('Pipeline audit counts:', json.dumps(result['counts'], ensure_ascii=False))
     for cat, data in result['categories'].items():
         print(f'  {cat}: {data["count"]} {data["bySubtype"]}')

@@ -587,7 +587,7 @@ export class DrinksStaffShiftSession {
       const cd = this.getCooldownRemainingSec()
       return {
         kind: 'recruit',
-        label: cd > 0 ? `休班中 · ${Math.ceil(cd / 60)}分` : '应聘 · 蜜雪冰城',
+        label: cd > 0 ? `休班中 · ${Math.ceil(cd / 60)}分` : '应聘 · 蜜雪林城',
       }
     }
     if (this.mode === 'on_duty' && this.inBackstage) {

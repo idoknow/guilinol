@@ -143,5 +143,5 @@ def write_props(output,bounds,ground):
     rows=layout(load_osm(),bounds,ground)
     if not rows: return None
     file=output/'airport-props.json'
-    file.write_text(json.dumps(rows,separators=(',',':')))
+    file.write_text(json.dumps(rows,separators=(',',':')), encoding='utf-8', newline='')
     return dict(file=file.name,bytes=file.stat().st_size)

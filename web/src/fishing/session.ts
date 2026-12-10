@@ -1,26 +1,25 @@
 import * as THREE from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {hotbarSlot,selectSlot} from '../ui/hotbar'
-import {getActiveSaveSnapshot} from '../game/save'
 import {FishingEngine,type Catch} from './engine'
-import {castRules,chargePower,resolveCast,type Point,nearestFishingShore,nearby,species,tabs,waters,xpThresholds,type Method} from './config'
-import {buy,certification,collect,consume,inventory,journal,refundFullCast,removeCatch,shop} from './inventory'
+import {castRules,chargePower,resolveCast,type Point,nearestFishingShore,nearby,species,waters,type Method} from './config'
+import {certification,collect,consume,inventory,journal,refundFullCast} from './inventory'
 import {bait} from './bait'
 import {fishThumb} from './fish-model'
 import {reportCatch} from './report'
 import {createRod,createWaterFx} from './fx'
 import {airFishPose} from '../game/air-fish'
 import {isModalOrOverlayOpen} from '../walk/input-guard'
+import {createYuliDrawer,esc,gradeClass,zoneName} from './drawer'
 import './fishing.css'
 
 type Host={canUse:()=>boolean,position:()=>Point,heading:()=>number,onLand:(x:number,z:number)=>boolean,ashore:()=>boolean,waterAt:(x:number,z:number)=>number|null,face:(angle:number)=>void,
   teleport:(x:number,z:number,angle:number)=>Promise<boolean>,hand:()=>THREE.Object3D|undefined,scene:THREE.Scene}
 const textFocus=()=>document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
 const terminal=['equip','land','snap','escape','miss','junk','empty-hook']
-const gradeClass=(grade:string)=>grade==='legendary'?'g-l':grade==='high'?'g-r':grade==='junk'?'g-j':'g-c'
-const zoneName={red:'红区 · 传说出没',blue:'蓝区 · 高级鱼',green:'绿区 · 常见鱼'} as Record<string,string>
 const coarse=()=>matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches
-const esc=(text:string)=>text.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]!)
+/** 钓鱼时一键开关「渔利」的电脑键（B = bag）。B 平时只给骑车 / 开车的双闪和无人机悬停用，钓鱼时都不在用；空中垂钓留给无人机。 */
+export const FISHING_MENU_KEY='KeyB'
 const BAG_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3-4.5 8.5-6 13-3l4-3v12l-4-3c-4.5 3-10 1.5-13-3z"/><circle cx="7.5" cy="11.2" r=".9"/></svg>'
 
 function makeFloat(){
@@ -39,7 +38,7 @@ export function createFishing(host:Host,verify:boolean){
       <button type="button" data-close class="fx-x" title="收竿（4）" aria-label="收竿">✕</button>
       <button type="button" data-method class="fx-method" aria-label="切换钓法"><span data-m="路亚">路亚</span><span data-m="台钓">台钓</span></button>
       <label class="fx-bait"><span>饵</span><select aria-label="鱼饵"></select></label>
-      <button type="button" data-menu class="fx-menu">${BAG_ICON}<span>渔利</span></button>
+      <button type="button" data-menu class="fx-menu" title="渔利（B）">${BAG_ICON}<span>渔利</span><b class="fx-count" hidden></b><kbd class="hud-key" aria-hidden="true">B</kbd></button>
     </div>
     <p class="fx-where"></p>
     <div class="fx-cue" hidden></div>
@@ -51,10 +50,9 @@ export function createFishing(host:Host,verify:boolean){
       <button type="button" class="fx-main" data-action data-cast>按住蓄力</button>
     </div>
     <div class="fx-catch" hidden></div>`
-  const drawer=document.createElement('aside');drawer.className='fx-drawer';drawer.hidden=true
-  drawer.innerHTML=`<header><div class="fd-title"><h2>渔利</h2><span class="fd-rank"></span></div><span class="fd-wallet"></span><button type="button" class="fd-x" aria-label="关闭渔利">✕</button></header>
-    <nav class="fd-tabs" aria-label="渔利分类"></nav><div class="fd-body"></div><footer class="fd-foot" hidden></footer>`
-  document.body.append(ui,drawer)
+  document.body.append(ui)
+  const yuli=createYuliDrawer({here:()=>spot()?.id,beforeOpen:()=>resetInput(),afterBuy:()=>options(),onChange:()=>syncCount(),inspect:id=>void inspect(id)})
+  const drawer=yuli.el,openDrawer=(tab?:string)=>yuli.open(tab),closeDrawer=()=>yuli.close()
   const q=<T extends HTMLElement>(sel:string,root:HTMLElement=ui)=>root.querySelector<T>(sel)!
   const baitSelect=q<HTMLSelectElement>('select'),where=q('.fx-where'),hint=q('.fx-hint'),cue=q('.fx-cue'),card=q('.fx-catch')
   const action=q<HTMLButtonElement>('[data-action]'),chargeBox=q('.fx-charge'),chargeFill=chargeBox.querySelector('i')!,chargeText=chargeBox.querySelector('b')!
@@ -91,17 +89,19 @@ export function createFishing(host:Host,verify:boolean){
   const SEG=20,coords=new THREE.BufferAttribute(new Float32Array(SEG*3),3),geometry=new THREE.BufferGeometry().setAttribute('position',coords)
   const line=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:0xe8e4d6,transparent:true,opacity:.75}));line.name='fishing-line';line.frustumCulled=false;line.visible=false;view.add(line)
   const float=makeFloat();view.add(float)
-  const tipWorld=new THREE.Vector3(),mid=new THREE.Vector3();let method:Method='路亚',origin:ReturnType<typeof nearby>,previous:'hand'|'camera'='hand',clock=0,tab='鱼饵'
+  const tipWorld=new THREE.Vector3(),mid=new THREE.Vector3();let method:Method='路亚',origin:ReturnType<typeof nearby>,previous:'hand'|'camera'='hand',clock=0
 
   function options(){
     const save=inventory(),rows=bait.filter(row=>(row.kind.startsWith('台钓')?'台钓':'路亚')===method)
     const keep=baitSelect.value
     baitSelect.replaceChildren(...rows.map(row=>{const n=save.bait[row.id]??0,o=new Option(`${row.name} ×${n}`,row.id);o.disabled=!n;return o}))
     const pick=rows.find(row=>row.id===keep&&(save.bait[row.id]??0)>0)??rows.find(row=>(save.bait[row.id]??0)>0)??rows[0];baitSelect.value=pick.id
-    ui.dataset.way=method
+    ui.dataset.way=method;syncCount()
     const rank=certification(),water=spot()
     where.textContent=water?`${water.name} · ${zoneName[water.zone]} · ${rank.rank} Lv ${rank.level}`:''
   }
+  /** 渔利按钮上的背包件数：上鱼、卖掉、丢掉后跟着变，提醒包里还有能卖的。 */
+  function syncCount(){const n=inventory().bag.length,badge=q('.fx-count');badge.hidden=!n;badge.textContent=String(n);q('[data-menu]').setAttribute('aria-label',n?`渔利 · 背包 ${n} 件可出售`:'渔利')}
   let bankCache:{x:number,z:number,angle:number,water:ReturnType<typeof nearby>}|undefined
   // 无人机把玩家吊在河面上空时，「钓者」就是飞机：位置/朝向都借 air-fish pose，
   // 岸上判定（onLand/ashore）跳过，鱼竿仍挂在玩家右手（玩家本体被吊在机腹下）。
@@ -146,13 +146,18 @@ export function createFishing(host:Host,verify:boolean){
   function showCatch(item:Catch){
     reportCatch(item)
     const row=species.find(s=>s.id===item.speciesId),fresh=row&&inventory().bag.filter(b=>b.speciesId===row.id).length===1
+    syncCount()
+    // 上岸提醒：已进渔利背包，可在渔利出售（电脑写 B 键，触屏写点按钮）；「卖鱼」直接打开渔利的背包页。
+    const sell=`<p class="fc-sell">已放进渔利背包 · ${document.documentElement.dataset.inputMode==='touch'?'点「卖鱼」':'按 <kbd class="hud-key">B</kbd>'}去渔利出售</p>`,sellBtn='<button type="button" class="fc-go" data-sell-open>卖鱼</button>'
     card.hidden=false;card.className=`fx-catch ${gradeClass(item.grade)}`
     card.innerHTML=row?`<img alt="" src="${fishThumb(row.id)}"><div><p class="fc-no">${row.number}${fresh?' · <b>新图鉴</b>':''}</p><h3>${esc(row.name)}</h3>
-      <p class="fc-meta"><span class="fc-r">${row.rarity}</span>${row.size} · ${item.weight} kg · <b>¥${item.price}</b></p></div>${['high','legendary'].includes(item.grade)?`<button type="button" data-inspect="${item.id}">检视</button>`:''}`
-      :`<div><p class="fc-no">杂物</p><h3>${esc(item.name)}</h3><p class="fc-meta">不入图鉴 · 回收 <b>¥${item.price}</b></p></div>`
-    clearTimeout(cardTimer);cardTimer=window.setTimeout(()=>{card.hidden=true},row&&['high','legendary'].includes(item.grade)?7000:4200)
+      <p class="fc-meta"><span class="fc-r">${row.rarity}</span>${row.size} · ${item.weight} kg · <b>¥${item.price}</b></p>${sell}</div><div class="fc-acts">${['high','legendary'].includes(item.grade)?`<button type="button" data-inspect="${item.id}">检视</button>`:''}${sellBtn}</div>`
+      :`<div><p class="fc-no">杂物</p><h3>${esc(item.name)}</h3><p class="fc-meta">不入图鉴 · 回收 <b>¥${item.price}</b></p>${sell}</div><div class="fc-acts">${sellBtn}</div>`
+    clearTimeout(cardTimer);cardTimer=window.setTimeout(()=>{card.hidden=true},row&&['high','legendary'].includes(item.grade)?7000:5200)
   }
-  card.addEventListener('click',event=>{const id=(event.target as HTMLElement).dataset.inspect;if(id){card.hidden=true;void inspect(id)}})
+  card.addEventListener('click',event=>{const d=(event.target as HTMLElement).closest<HTMLElement>('button')?.dataset;if(!d)return
+    if(d.inspect){card.hidden=true;void inspect(d.inspect)}
+    else if('sellOpen' in d){card.hidden=true;openDrawer('背包')}})
 
   function cast(power:number){const water=spot();if(!active()||!water||!terminal.includes(engine.stage))return false
     if(!water.methods.includes(method))return false
@@ -165,77 +170,6 @@ export function createFishing(host:Host,verify:boolean){
     tip.getWorldPosition(tipWorld);flying=true;fx.cast(tipWorld,new THREE.Vector3(target.x,target.y,target.z),()=>{flying=false});signal('camera',{target:[target.x,target.y,target.z],zoom:method==='台钓'})
     const result=engine.cast({distance:landing.distance,water,method,bait:id,line:tier('line'),rod:tier(method==='台钓'?'pole':'lure'),float:save.owned.includes('float'),drag:save.owned.includes('drag')});options();return result}
   const inspect=(id:string)=>import('./inspect').then(module=>module.inspect(id))
-
-  // —— 渔利：商店五类 + 背包 + 图鉴 + 钓鱼地图 ——
-  const tabList=[...tabs,'背包','图鉴','地图'] as string[]
-  q('.fd-tabs',drawer).innerHTML=tabList.map(name=>`<button type="button" data-tab="${name}"${['背包','图鉴','地图'].includes(name)?' class="fd-own"':''}>${name}</button>`).join('')
-  const body=q('.fd-body',drawer),foot=q('.fd-foot',drawer)
-  function openDrawer(){resetInput();drawer.hidden=false;document.body.dataset.fishMenu='1';render()}
-  function closeDrawer(){drawer.hidden=true;delete document.body.dataset.fishMenu}
-  const say=(code:string)=>({OK:'',locked:'段位不够，先去钓几条',INSUFFICIENT_FUNDS:'钱不够',ALREADY_OWNED:'已经有了',IN_FLIGHT:'',PERSIST_FAILED:'存档失败，稍后再试'} as Record<string,string>)[code]??code
-  let note=''
-  function render(){
-    const save=getActiveSaveSnapshot(),rank=certification(),next=xpThresholds[rank.level]
-    q('.fd-rank',drawer).textContent=`${rank.rank} · Lv ${rank.level}${next!==undefined?` · ${inventory().xp}/${next}`:''}`
-    q('.fd-wallet',drawer).textContent=`¥${save.money.toLocaleString('zh-CN')}`
-    drawer.querySelectorAll<HTMLElement>('[data-tab]').forEach(b=>{const on=b.dataset.tab===tab;b.classList.toggle('on',on);b.setAttribute("aria-pressed",String(on))})
-    foot.hidden=true;foot.replaceChildren()
-    const msg=note?`<p class="fd-note">${esc(note)}</p>`:'';note=''
-    if(tab==='背包')return renderBag(msg)
-    if(tab==='图鉴')return renderBook()
-    if(tab==='地图')return renderMap()
-    const rows=shop(tab)
-    if(!rows.length){body.innerHTML=`<p class="fd-empty">礼盒和特殊饵料陆续上架，敬请期待。</p>`;return}
-    body.innerHTML=msg+rows.map(item=>{
-      const owned=item.tab!=='鱼饵'&&inventory().owned.includes(item.id),stock=item.tab==='鱼饵'?inventory().bait[item.id]??0:0
-      const kind='kind' in item?String(item.kind):'tier' in item?`强度 ${item.tier} 级`:'配件'
-      const effect='biteBonus' in item?'咬口窗口加长':'redBonus' in item?'红区多撑 0.4 秒':''
-      return `<div class="fd-row${item.locked?' locked':''}"><div class="fd-main"><b>${esc(item.name)}</b><span>${kind}${effect?' · '+effect:''}${stock?` · 库存 ${stock}`:''}</span>${item.locked?`<em>🔒 ${item.unlock}</em>`:''}</div>
-        <button type="button" data-buy="${item.id}"${item.locked||owned?' disabled':''}>${owned?'已拥有':`¥${item.price}`}</button></div>`}).join('')
-  }
-  function renderBag(msg:string){
-    const bag=inventory().bag
-    if(!bag.length){body.innerHTML=msg+'<p class="fd-empty">背包空空。站到岸点抛一竿试试。</p>';return}
-    body.innerHTML=msg+bag.slice().reverse().map(item=>{const row=species.find(s=>s.id===item.speciesId),water=waters.find(w=>w.id===item.water)
-      return `<div class="fd-row fd-fish ${gradeClass(item.grade)}">${row?`<img alt="" src="${fishThumb(row.id)}">`:'<i class="fd-junk"></i>'}
-        <div class="fd-main"><b>${esc(item.name)}</b><span>${row?`<i class="fc-r">${row.rarity}</i> ${row.size} · ${item.weight} kg`:'杂物'} · ${water?.name??''} · ${item.method}</span></div>
-        <div class="fd-acts">${row&&['high','legendary'].includes(item.grade)?`<button type="button" class="ghost" data-inspect="${item.id}">检视</button>`:''}<button type="button" class="ghost" data-drop="${item.id}" aria-label="丢弃 ${esc(item.name)}">丢</button><button type="button" data-sell="${item.id}">卖 ${item.price}</button></div></div>`}).join('')
-    const total=bag.reduce((s,i)=>s+i.price,0)
-    foot.hidden=false;foot.innerHTML=`<span>共 ${bag.length} 件 · 合计 ¥${total}</span><button type="button" class="ghost" data-drop-all>批量丢弃</button><button type="button" data-sell-all>批量出售</button>`
-  }
-  const filters:{rarity?:string,size?:string,water?:string,method?:string}={}
-  function renderBook(){
-    const book=journal(filters),sel=(key:keyof typeof filters,label:string,opts:[string,string][])=>`<select data-filter="${key}" aria-label="${label}"><option value="">${label}</option>${opts.map(([v,t])=>`<option value="${v}"${filters[key]===v?' selected':''}>${t}</option>`).join('')}</select>`
-    body.innerHTML=`<div class="fd-filters">${sel('rarity','全部稀有度',[['常见','常见'],['稀有','稀有'],['典藏','典藏']])}${sel('size','全部体型',['巨型','大型','中型','小型','微型'].map(s=>[s,s]))}${sel('water','全部水域',waters.map(w=>[w.id,w.name]))}${sel('method','全部钓法',[['路亚','路亚'],['台钓','台钓']])}</div>
-      <p class="fd-count">显示 ${book.rows.length} / ${book.total} 种 · 已收集 ${book.collected}<button type="button" class="ghost" data-tab-go="地图">打开钓鱼地图</button></p>
-      <div class="fd-grid">${book.rows.map(row=>`<button type="button" class="fd-card ${gradeClass(row.grade)}${row.collected?'':' unknown'}" ${row.collected?`data-inspect-species="${row.id}"`:'disabled'}><img alt="" src="${fishThumb(row.id)}"><span>${row.number}</span><b>${row.collected?esc(row.name):'？？？'}</b><i class="fc-r">${row.rarity}</i></button>`).join('')}</div>`
-  }
-  let mapPick=''
-  function renderMap(){
-    const xs=waters.map(w=>w.circle.x),zs=waters.map(w=>w.circle.z),x0=Math.min(...xs)-160,x1=Math.max(...xs)+160,z0=Math.min(...zs)-140,z1=Math.max(...zs)+140
-    const W=320,H=Math.round(W*(z1-z0)/(x1-x0)),px=(x:number)=>((x-x0)/(x1-x0)*W).toFixed(1),pz=(z:number)=>((z-z0)/(z1-z0)*H).toFixed(1),here=spot()?.id
-    const pick=waters.find(w=>w.id===mapPick)??waters.find(w=>w.id===here)??waters[0]
-    body.innerHTML=`<svg class="fd-map" viewBox="0 0 ${W} ${H}" role="img" aria-label="钓鱼地图">${waters.map(w=>`<g class="fm-pt z-${w.zone}${w.id===pick.id?' on':''}" data-water="${w.id}"><circle cx="${px(w.circle.x)}" cy="${pz(w.circle.z)}" r="${w.id===pick.id?13:10}"/>${w.id===here?`<circle class="fm-here" cx="${px(w.circle.x)}" cy="${pz(w.circle.z)}" r="3.5"/>`:''}<text x="${px(w.circle.x)}" y="${(+pz(w.circle.z)+22).toFixed(1)}">${w.name.replace('漓江·','')}</text></g>`).join('')}</svg>
-      <p class="fd-legend"><i class="z-red"></i>红 · 传说 3%<i class="z-blue"></i>蓝 · 高级<i class="z-green"></i>绿 · 常见为主</p>
-      <div class="fd-water"><b>${pick.name}</b><span>${zoneName[pick.zone]} · 水深 ${pick.depth[0]}–${pick.depth[1]} m · ${pick.methods.join(' / ')}</span>
-      <div class="fd-chips">${pick.fish.map(id=>{const row=species.find(s=>s.id===id)!;return `<i class="${gradeClass(row.grade)}">${inventory().collected.includes(id)?row.name:'？？？'}</i>`}).join('')}</div></div>`
-  }
-  drawer.addEventListener('change',event=>{const el=event.target as HTMLSelectElement;const key=el.dataset.filter as keyof typeof filters|undefined;if(key){filters[key]=el.value||undefined;render()}})
-  drawer.addEventListener('click',event=>{
-    const el=(event.target as HTMLElement).closest<HTMLElement>('button,[data-water]');if(!el)return
-    const d=el.dataset
-    if(el.classList.contains('fd-x')){closeDrawer();return}
-    if(d.tab||d.tabGo){tab=d.tab??d.tabGo!;render();return}
-    if(d.water){mapPick=d.water;render();return}
-    if(d.buy){note=say(buy(d.buy).code);options()}
-    else if(d.sell){note=say(removeCatch([d.sell],true).code)}
-    else if(d.drop){note=say(removeCatch([d.drop],false).code)}
-    else if('sellAll' in d){note=say(removeCatch(inventory().bag.map(i=>i.id),true).code)}
-    else if('dropAll' in d){if(!confirm('丢弃背包里全部渔获？丢掉的不会返还。'))return;note=say(removeCatch(inventory().bag.map(i=>i.id),false).code)}
-    else if(d.inspect){void inspect(d.inspect);return}
-    else if(d.inspectSpecies){void inspect(d.inspectSpecies);return}
-    render()
-  })
 
   ui.addEventListener('click',event=>{const el=(event.target as HTMLElement).closest<HTMLElement>('button');if(!el)return
     if(el.hasAttribute('data-close'))selectSlot(previous)
@@ -259,7 +193,17 @@ export function createFishing(host:Host,verify:boolean){
     event.preventDefault();event.stopImmediatePropagation();if(el===action)safeSetPointerCapture(el,event.pointerId);press(String(event.pointerId))
   },true)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)window.addEventListener(type,event=>release(String(event.pointerId),type!=='pointerup'),true)
+  function menuKey(event:KeyboardEvent){
+    if(event.type!=='keydown'||event.repeat||event.altKey||event.ctrlKey||event.metaKey||textFocus())return
+    if(event.code==='Escape'&&!drawer.hidden){event.stopImmediatePropagation();event.preventDefault();closeDrawer();return}
+    if(event.code!==FISHING_MENU_KEY||!active()||air())return
+    if(!drawer.hidden){event.stopImmediatePropagation();event.preventDefault();closeDrawer();return}
+    // 角力 / 咬钩那一下不开，免得误按丢鱼；其它弹层开着也不叠
+    if(['hit','fight'].includes(engine.stage)||isModalOrOverlayOpen(document))return
+    event.stopImmediatePropagation();event.preventDefault();openDrawer()
+  }
   function key(event:KeyboardEvent){
+    menuKey(event)
     if(event.code!=='Space')return
     if(event.type==='keyup'){
       // 松键必须释放：商店/弹窗/失焦期间原来会吞掉 keyup，关店后自己收线或卡在蓄力（IDOK-533）
@@ -352,7 +296,7 @@ export function createFishing(host:Host,verify:boolean){
   }
   const teleportToSpot=async(id:string,index=0)=>{const bank=waters.find(row=>row.id===id)?.banks[index];return !!bank&&await host.teleport(bank.x,bank.z,bank.yaw)}
   Object.assign(window,{fishing:{waters,journal,profile:certification,inspect,state:()=>({stage:engine.stage,phase:chargeStart!==null?'charge':engine.stage,distance:engine.distance,stamina:engine.stamina,direction:engine.direction,tension:engine.tension,method,spot:spot()?.id,inventory:structuredClone(inventory())}),
-    ...(verify?{teleportToSpot,waterAt:host.waterAt,onLand:host.onLand,charge:(power:number)=>cast(power),forceApproach:()=>engine.approach(true),forceHit:()=>{engine.approach(true);engine.hit()},setSeed:(seed:number)=>engine.setSeed(seed),openMenu:(name?:string)=>{if(name)tab=name;openDrawer()}}:{})}})
+    ...(verify?{teleportToSpot,waterAt:host.waterAt,onLand:host.onLand,charge:(power:number)=>cast(power),forceApproach:()=>engine.approach(true),forceHit:()=>{engine.approach(true);engine.hit()},setSeed:(seed:number)=>engine.setSeed(seed),openMenu:(name?:string)=>openDrawer(name)}:{})}})
   function interruptCast(){
     if(hotbarSlot()!=='fishing')return
     if(receipt&&!terminal.includes(engine.stage))refundFullCast(receipt.baitId,receipt.key,'down')

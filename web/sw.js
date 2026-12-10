@@ -194,9 +194,8 @@ function fallbackCandidates(url) {
   const exact = [url.origin + url.pathname]
   const path = url.pathname
   if (path.startsWith('/admin')) return [...exact, '/admin/index.html', '/admin/', '/index.html']
-  // 只认 /id 与 /id.html，避免匹配 /idoknow… 之类
-  if (path === '/id' || path.startsWith('/id.')) return [...exact, '/id.html', '/index.html']
-  if (path.startsWith('/backpack')) return [...exact, '/backpack.html', '/index.html']
+  // 只认 /id、/id/ 与旧链接 /id.html，避免匹配 /idoknow… 之类
+  if (path === '/id' || path.startsWith('/id/') || path.startsWith('/id.')) return [...exact, '/id/index.html', '/id/', '/index.html']
   return [...exact, '/index.html', '/']
 }
 
@@ -532,7 +531,7 @@ self.addEventListener('fetch', (event) => {
       // 缓存键用 origin+pathname：分享链接的 ?code= 之类不会每条都占一个缓存条目
       const key = url.origin + url.pathname
       const network = fetch(request).then((response) => {
-        // 按路径存：/backpack.html 的响应不能覆盖 /index.html
+        // 按路径存：/id/ 的响应不能覆盖 /index.html
         if (response.ok && cache) cache.put(key, response.clone()).catch(() => {})
         return response
       })

@@ -72,7 +72,7 @@ def apply(world, fix):
     params = fix.get('params', {})
     floor_dm = round(params.get('floor', 50.0) * 10)
     iterations = int(params.get('iterations', 3000))
-    manifest = json.loads((world / 'manifest.json').read_text())
+    manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     fixed = []
     for entry in manifest['chunks']:
         raw = gzip.decompress((world / entry['file']).read_bytes())

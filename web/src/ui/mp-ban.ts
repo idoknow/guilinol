@@ -28,8 +28,8 @@ export type SavedMpBan={tier:MpBanTier,reason?:string,until:number|null,recordId
 const KEY='glol.lastMpBan',KEEP=24*60*60*1000
 type Look={seal:string,title:string,lede:string,reason:string,until:string,open:string,primary:'appeal'|'continue',tick:number}
 const LOOKS:Record<MpBanTier,Look>={
-  cooldown:{seal:'歇',title:'联机暂歇',lede:'单人游览不受影响。',reason:'触发联机保护',until:'恢复',open:'稍后自动恢复',primary:'continue',tick:5000},
-  ban:{seal:'封',title:'联机已暂停',lede:'单人游览、地图和反馈照常可用。',reason:'违反联机规则',until:'解封',open:'需申诉后由管理员处理',primary:'appeal',tick:30000},
+  cooldown:{seal:'歇',title:'联机暂歇',lede:'游览模式不受影响。',reason:'触发联机保护',until:'恢复',open:'稍后自动恢复',primary:'continue',tick:5000},
+  ban:{seal:'封',title:'联机已暂停',lede:'游览模式、地图和反馈照常可用。',reason:'违反联机规则',until:'解封',open:'需申诉后由管理员处理',primary:'appeal',tick:30000},
 }
 
 const pad=(n:number)=>String(n).padStart(2,'0')
@@ -87,7 +87,7 @@ export function getLastMpBan():SavedMpBan|null{
 
 let current:{dialog:HTMLDialogElement,dispose:()=>void}|undefined
 
-/** 联机受限提示：cooldown 主动作是继续单人游览，ban 主动作是带着记录号申诉。单人游览不受影响。 */
+/** 联机受限提示：cooldown 主动作是「继续游览」（关掉弹层），ban 主动作是带着记录号申诉。游览模式不受影响。 */
 export function showMpBan(ban:MpBan,onAppeal:(recordId?:string)=>void){
   current?.dispose();document.getElementById('mp-ban-notice')?.remove()
   const v=read(ban),look=v.look
@@ -152,7 +152,7 @@ export function showMpBan(ban:MpBan,onAppeal:(recordId?:string)=>void){
   const noteText=v.note||(v.recordId?'申诉会自动附上记录号。':'')
   const note=noteText?el('p','mp-ban-note',noteText):undefined
   const act=(text:string,key:string)=>{const node=el('button','mp-ban-act',text);node.type='button';node.setAttribute('data-mp-ban',key);return node}
-  const appeal=act('申诉','appeal'),later=act('继续单人游览','continue')
+  const appeal=act('申诉','appeal'),later=act('继续游览','continue')
   appeal.onclick=()=>{dialog.close();onAppeal(v.recordId||undefined)}
   later.onclick=()=>dialog.close()
   const primary=look.primary==='appeal'?appeal:later,secondary=primary===appeal?later:appeal

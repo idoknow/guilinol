@@ -21,7 +21,7 @@ from station_site import CENTER, ROOT, canopy_stations, footprints
 from uni_kit import ccw, edges, fin, quad, slab
 from world_surface import LandmarkSurface, Surface
 
-RAILWAY_STYLE = json.loads((ROOT / "pipeline/railway-style.json").read_text())
+RAILWAY_STYLE = json.loads((ROOT / "pipeline/railway-style.json").read_text(encoding='utf-8'))
 STYLE = RAILWAY_STYLE["station"]
 LEVELS = RAILWAY_STYLE["stationLevels"]
 NAME = "guilin_station"
@@ -434,7 +434,7 @@ def underpass_corridor(ways, yard):
     """Clearance corridor for underpasses crossing below the station rail yard."""
     from railways import road_radius
 
-    crossings = json.loads((ROOT / "docs/railway-crossings.json").read_text())
+    crossings = json.loads((ROOT / "docs/railway-crossings.json").read_text(encoding='utf-8'))
     search_zone = yard.buffer(30)
     expected_ids = set()
     for row in crossings:

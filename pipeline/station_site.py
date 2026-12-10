@@ -24,7 +24,7 @@ CENTER = ll2xz(*reversed(ANCHOR))
 
 
 def footprints():
-    features = json.loads((ROOT / "pipeline/data/layout/guilin-station.geojson").read_text())[
+    features = json.loads((ROOT / "pipeline/data/layout/guilin-station.geojson").read_text(encoding='utf-8'))[
         "features"
     ]
     return {
@@ -165,7 +165,7 @@ def platform_walking_area(way):
     axis = edges[i] / lengths[i]
     side = np.array([-axis[1], axis[0]])
     mid = np.asarray(platform.centroid.coords[0])
-    style = json.loads((ROOT / "pipeline/railway-style.json").read_text())["station"]
+    style = json.loads((ROOT / "pipeline/railway-style.json").read_text(encoding='utf-8'))["station"]
     def plinth(center, width):
         return Polygon([center + (dx * axis + dz * side) * width / 2
                         for dx, dz in ((-1, -1), (1, -1), (1, 1), (-1, 1))])

@@ -73,8 +73,8 @@ class Layout:
         from service_streets import CAMEL_LOOKOUT
         tree_clearings = [CAMEL_LOOKOUT]
         osm = {f"{item['type']}/{item['id']}":item for item in load_osm()}
-        peak_models = {peak['model'] for peak in json.loads((root/'peaks.json').read_text()) if peak.get('model')}
-        for entry in json.loads((root/'landmarks.json').read_text()):
+        peak_models = {peak['model'] for peak in json.loads((root/'peaks.json').read_text(encoding='utf-8')) if peak.get('model')}
+        for entry in json.loads((root/'landmarks.json').read_text(encoding='utf-8')):
             anchor = entry['anchor']
             if entry.get('expandedAirport'):
                 if anchor not in osm or (bounds is not None and not bounds.intersects(area(osm[anchor]))):
@@ -134,7 +134,7 @@ class Layout:
                 if entry.get('cutStreetFoundations'):
                     foot = _model_structure_footprint(model, x, z, entry.get('rotation', 0), collision_only=True)
                     self.street_foundations.append(foot)
-                metadata = json.loads(model.with_suffix('.json').read_text())
+                metadata = json.loads(model.with_suffix('.json').read_text(encoding='utf-8'))
                 *center, radius = metadata['sphere']
                 rounded = [round(value, 3) for value in center]
                 metadata['sphere'] = [*rounded, math.ceil((radius+math.dist(center,rounded))*1000)/1000]

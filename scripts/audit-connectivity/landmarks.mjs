@@ -1,6 +1,8 @@
 // Landmark LOD0 triangles in world metres, as placed by web/src/landmarks.ts (position, rotation.y in degrees).
 // Decoded like pipeline/glb-triangles.mjs: textures stripped, meshopt geometry decoded with three's GLTFLoader.
 import {readFileSync, existsSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {Matrix4, Vector3} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
@@ -99,4 +101,29 @@ export function tileLandmarkTris(landmarks, x, z) {
     if (keep.length) parts.push(keep)
   }
   return Float32Array.from(parts.flat())
+}
+
+// The building audit uses these same transformed LOD0 surfaces. Boxes select candidates;
+// projected triangles preserve courtyards and gaps inside a landmark's bounding box.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [world, dir] = process.argv.slice(2)
+  const manifest = JSON.parse(readFileSync(`${world}/manifest.json`, 'utf8'))
+  for (const landmark of await landmarkTriangles(manifest, dir)) {
+    const footprints = []
+    const t = landmark.tris
+    for (let i = 0; i < t.length; i += 9) {
+      const ax = t[i + 3] - t[i],
+        ay = t[i + 4] - t[i + 1],
+        az = t[i + 5] - t[i + 2]
+      const bx = t[i + 6] - t[i],
+        by = t[i + 7] - t[i + 1],
+        bz = t[i + 8] - t[i + 2]
+      const nx = ay * bz - az * by,
+        ny = az * bx - ax * bz,
+        nz = ax * by - ay * bx
+      if (Math.abs(ny) < 1e-6 || Math.abs(ny) < Math.hypot(nx, ny, nz) * 0.5) continue
+      footprints.push([t[i], t[i + 2], t[i + 3], t[i + 5], t[i + 6], t[i + 8]])
+    }
+    console.log(JSON.stringify({id: landmark.id, box: landmark.box, footprints}))
+  }
 }

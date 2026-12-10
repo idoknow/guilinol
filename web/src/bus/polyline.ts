@@ -1,5 +1,11 @@
+import { bakeAxleTrack } from '../../../lib/traffic-core/axles.mjs'
 import type { Solid } from '../traffic/contact.ts'
-import type { BakedBusRoute, BakedBusStop } from './types.ts'
+import { BUS_FRONT_AXLE_Z, BUS_REAR_AXLE_Z, type BakedBusRoute, type BakedBusStop } from './types.ts'
+
+const BUS_WHEELBASE_M = BUS_FRONT_AXLE_Z - BUS_REAR_AXLE_Z
+/** Axle-track bake block length and sample step (m); each block starts from a 30 m lead-in. */
+const AXLE_BLOCK_M = 64
+const AXLE_STEP_M = 0.5
 
 /** IDOK-780: a sideways swerve off the route line (m, positive = right); see detour.ts. */
 export interface BusDetour {
@@ -269,6 +275,67 @@ export class BusRoutePolyline {
       out.curvature = 0
     }
 
+    return out
+  }
+
+  /** Axle track along the route (lib/traffic-core/axles.mjs), baked on demand in blocks: [fx, fz, rx, rz] per 0.5 m. */
+  private readonly axleBlocks = new Map<number, Float32Array>()
+  private readonly _axle = { x: 0, y: 0, z: 0 }
+  private readonly axleLine = (arc: number, o: { x: number; z: number }): void => {
+    const sw = this.wrap(arc)
+    const idx = this.sampleRaw(sw, this._axle)
+    const bay = this.bayOffsetAt(sw)
+    o.x = this._axle.x - this.segUz[idx] * bay
+    o.z = this._axle.z + this.segUx[idx] * bay
+  }
+
+  private axleBlock(k: number): Float32Array {
+    let block = this.axleBlocks.get(k)
+    if (!block) {
+      if (this.axleBlocks.size >= 256) this.axleBlocks.clear()
+      block = bakeAxleTrack(this.axleLine, k * AXLE_BLOCK_M, AXLE_BLOCK_M / AXLE_STEP_M + 1, {
+        wheelbase: BUS_WHEELBASE_M,
+        follow: 1,
+        step: AXLE_STEP_M,
+      })
+      this.axleBlocks.set(k, block)
+    }
+    return block
+  }
+
+  /**
+   * Bus body pose at arc length `s` (body centre) with the vehicle core's bicycle model: the rear axle
+   * tracks the route line (bus bays included) and the front axle swings wide on corners, so the tail
+   * stays off the inner kerb. Same model as the server's core buses; a pure function of `s` (and the
+   * detour). y, curvature and bayOffset come from `sample`.
+   */
+  samplePose(s: number, out: PolylineSample, detour?: BusDetour): PolylineSample {
+    this.sample(s, out, detour)
+    const sf = this.wrap(s + BUS_FRONT_AXLE_Z)
+    const k = Math.floor(sf / AXLE_BLOCK_M)
+    const track = this.axleBlock(k)
+    const u = (sf - k * AXLE_BLOCK_M) / AXLE_STEP_M
+    const i0 = Math.min(Math.floor(u), track.length / 4 - 2)
+    const i1 = i0 + 1
+    const t = u - i0
+    const f = this._front
+    const r = this._rear
+    f.x = track[i0 * 4] + (track[i1 * 4] - track[i0 * 4]) * t
+    f.z = track[i0 * 4 + 1] + (track[i1 * 4 + 1] - track[i0 * 4 + 1]) * t
+    r.x = track[i0 * 4 + 2] + (track[i1 * 4 + 2] - track[i0 * 4 + 2]) * t
+    r.z = track[i0 * 4 + 3] + (track[i1 * 4 + 3] - track[i0 * 4 + 3]) * t
+    if (detour) {
+      this.swerve(sf, detour, f)
+      this.swerve(sf - BUS_WHEELBASE_M, detour, r)
+    }
+    const d = Math.hypot(f.x - r.x, f.z - r.z) || 1
+    const ux = (f.x - r.x) / d
+    const uz = (f.z - r.z) / d
+    out.x = f.x - ux * BUS_FRONT_AXLE_Z
+    out.z = f.z - uz * BUS_FRONT_AXLE_Z
+    out.ux = ux
+    out.uz = uz
+    out.yaw = Math.atan2(ux, uz)
     return out
   }
 

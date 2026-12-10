@@ -503,5 +503,5 @@ if __name__=='__main__':
     path=args.world/'manifest.json'
     manifest=json.loads(path.read_bytes())
     report=bake_world(args.world,manifest)
-    path.write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    path.write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     print(json.dumps(report,indent=2))

@@ -49,7 +49,7 @@ def overlay(base, output):
             inside = np.logical_or.reduce([intersects_xy(r,x+rows[:,0]/100,z+rows[:,1]/100) for r in rings])
             if inside.any():
                 trees.write_bytes(gzip.compress(rows[~inside].tobytes(),mtime=0))
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

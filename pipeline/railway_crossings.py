@@ -97,7 +97,7 @@ if __name__ == '__main__':
     docs = Path(__file__).resolve().parents[1] / 'docs'
     # The source PBF export omitted railway crossing nodes. Supplement only the
     # shared node IDs, using versioned evidence from the OSM nodes API.
-    evidence = json.loads(Path(__file__).with_name('railway-crossing-nodes.json').read_text())
+    evidence = json.loads(Path(__file__).with_name('railway-crossing-nodes.json').read_text(encoding='utf-8'))
     rows = inventory(load_osm(), PlayRegion().geometry, evidence)
     review=json.loads(Path(__file__).with_name('railway-review.json').read_bytes())
     for row in rows:
@@ -134,7 +134,7 @@ if __name__ == '__main__':
             conflict=conflicts.get((row['rail'],row['road'],row['lat'],row['lon']))
             if conflict:
                 row['clearanceConflict']={k:v for k,v in conflict.items() if k not in ('rail','road','lat','lon','type')}
-    (docs / 'railway-crossings.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n')
+    (docs / 'railway-crossings.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='')
     lines = ['# 可玩区路铁交点', '', '来源为 raw-expanded-20261124。每行对应一对 way 的一个相交分量。同一地点可能有多条股道或道路分段。JSON 保留双方标签。设计净空取中心线交点处的轨面、路面和梁底高程（铁路梁高 1.20 m，道路薄桥 0.60 m），单位 m。JSON 的 clearanceConflict 给出约束来源、允许高差和相反约束位置。terrain_proxy 表示下层路面尚缺独立高程证据。全宽最小净空仍待实测。', '',
              '| 铁路 way | 道路 way | 纬度 | 经度 | 共享节点及版本 | type | 验收状态 | 设计净空 m | 证据 |',
              '|---:|---:|---:|---:|---:|---|---|---:|---|']
@@ -148,4 +148,4 @@ if __name__ == '__main__':
             clearance+=f"（缺 {row['clearanceConflict']['shortfallM']:.3f}）"
         lines.append(f"| {row['rail']} | {row['road']} | {row['lat']:.7f} | {row['lon']:.7f} | "
                      f"{node} | {row['type'] or '待裁定'} | {row['status']} | {clearance} | {row['evidence']} |")
-    (docs / 'railway-crossings.md').write_text('\n'.join(lines) + '\n')
+    (docs / 'railway-crossings.md').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='')

@@ -242,7 +242,7 @@ def land_bridge(world, manifest, place, crs, base_params):
 def apply(world, fix):
     """Fix step for fixes/qixing-bridge-landings.json (see pipeline/fixes.py)."""
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     crs = fix.get('crs', 'lonlat')
     base_params = fix.get('params', {})

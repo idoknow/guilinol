@@ -659,7 +659,7 @@ def _bootstrap_surface(school_id: str):
     from features import area
     from shapely.geometry import Point
     surf = Surface()
-    entry = next(e for e in json.loads((root / 'landmarks.json').read_text()) if e['id'] == school_id)
+    entry = next(e for e in json.loads((root / 'landmarks.json').read_text(encoding='utf-8')) if e['id'] == school_id)
     anchor = entry['anchor']
     if isinstance(anchor, str):
         osm = {f"{it['type']}/{it['id']}": it for it in load_osm()}
@@ -1629,7 +1629,7 @@ def export_school_glb(school_id: str, palette: dict, signs: dict, build_fn, seed
     for rec in b0.building_audit:
         assert rec['offset_m'] <= 2.0, f"{school_id} {rec['id']} offset {rec['offset_m']} > 2m"
         assert rec['angle_diff_deg'] <= 3.0, f"{school_id} {rec['id']} angle diff {rec['angle_diff_deg']} > 3 deg"
-    (out_dir / f'{school_id}_audit.json').write_text(json.dumps(b0.building_audit, ensure_ascii=False, indent=2))
+    (out_dir / f'{school_id}_audit.json').write_text(json.dumps(b0.building_audit, ensure_ascii=False, indent=2), encoding='utf-8', newline='')
 
     blobs = bytearray()
     buffer_views = []

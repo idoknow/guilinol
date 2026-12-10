@@ -293,7 +293,7 @@ def solve_road_and_bridge_elevations(original_dm: np.ndarray, terrain_dm: np.nda
         val = int(surface_dm[r, c])
         return None if val == -32768 else val / 10.0
 
-    landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text())
+    landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text(encoding='utf-8'))
     specifications = {entry['id']: entry for entry in landmarks_cfg}
     replaced_ways = set()
     for entry in landmarks_cfg:

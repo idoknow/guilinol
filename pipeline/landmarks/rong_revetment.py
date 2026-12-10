@@ -18,7 +18,7 @@ from seam_streets import Streets
 def revetment(builder):
     surface = landmark_surface('ronghu')
     streets = Streets(surface.surface)
-    rules = json.loads((PIPELINE/'seam-surfaces.json').read_text())['exceptions']
+    rules = json.loads((PIPELINE/'seam-surfaces.json').read_text(encoding='utf-8'))['exceptions']
     origin = np.array([surface.x, surface.z])
     rotation = np.array([[surface.cos, surface.sin], [-surface.sin, surface.cos]])
     mesh = builder.parts['atlas']

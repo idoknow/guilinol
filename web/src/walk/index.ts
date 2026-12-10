@@ -5,9 +5,6 @@ import {createPhysicsFrame, type WalkPhase} from './physics-frame'
 import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
 import {showRefreshPill} from '../ui/update-check'
-import {saveMpSpot} from '../mp-spot'
-import {pushSpot,SOLO_SPOT_KEY} from '../spot-sync'
-import {safeStore} from '../lib/compat'
 import {initRapierWithMemoryProbe,tryRapierLockAutoReload} from './rapier-guard'
 import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
 import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
@@ -23,6 +20,7 @@ import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
+import {createBranchStorefronts} from '../play/branch-storefronts'
 import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
@@ -31,7 +29,6 @@ import {SmokeSession} from '../smoke/session'
 import type {smokeVisual} from '../smoke/visual'
 import {mpEnabled} from '../ui/mp-pref'
 import * as THREE from 'three'
-import {shouldPersistSpot} from '../safe-spot'
 import R from '@dimforge/rapier3d-compat'
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js'
 import type {PeaksGroup} from '../peaks'
@@ -71,8 +68,8 @@ import type {SwimSystemHandle} from '../swim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from './input-guard'
 import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopOverlayHandle} from '../ui/shop-overlay'
-import {getPlayMode} from '../game/play-mode'
 import {ownedEbikePresets} from '../game/catalog'
+import {setShopLocator} from '../game/shops'
 import {namedChild} from '../scene-named'
 import {
   getState as getGameState,
@@ -317,7 +314,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get FISH_NEAR(){return FISH_NEAR};
     get fishMarks(){return fishMarks};
     get steles(){return steles};
-    get spotSigns(){return spotSigns};
+    get spotSigns(){return spotSigns};get branchStorefronts(){return branchStorefronts};
     get smokeStorefront(){return smokeStorefront};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
@@ -737,6 +734,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const fishMarks=fishingOn?fishingMarks(scene):undefined
   const steles=fishingOn?createSteles(scene,sim.syncObstacleVolume):undefined
   const spotSigns=createSpotSigns(scene,sim.syncObstacleVolume)
+  // 全城分店铺面（play/branch-storefronts.ts）：贴着临街楼面的单开间门店。supportAt 在后面才建好，只在 tick 里调用；
+  // 楼面位置用物理里的楼体射线量（只认 building / landmark）。
+  // 行道树、栏杆挡在前面时从它后面 0.6 m 接着打。
+  const branchWallProbe=(x:number,y:number,z:number,dx:number,dz:number,max:number)=>{
+    for(let skipped=0,i=0;i<4&&skipped<max;i++){
+      const hit=sim.raycastObstacle(x+dx*skipped,y,z+dz*skipped,dx,0,dz,max-skipped)
+      if(!hit)return undefined
+      if(hit.kind==='building'||hit.kind==='landmark')return {distance:skipped+hit.distance,normal:hit.normal}
+      skipped+=hit.distance+.6
+    }
+    return undefined
+  }
+  const branchStorefronts=createBranchStorefronts(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y,branchWallProbe)
+  if(verify)Object.assign(window,{branchStorefronts,branchWallProbe,branchRay:(x:number,y:number,z:number,dx:number,dz:number,max:number)=>sim.raycastObstacle(x,y,z,dx,0,dz,max)})
+  // 「去附近的电驴行 / 烟酒铺」这类提示按玩家当前位置找最近一家（game/shops.ts nearestShopPhrase）。
+  setShopLocator(()=>{const p=sim.body.translation();return {x:p.x,z:p.z}})
   // 十字街「桂香烟酒」：香烟只在这里买（docs/smoking.md）。
   const smokeStorefront=smokeEnabled()?createSmokeStorefront(scene,sim.syncObstacleVolume):undefined
   fishingHooks.installFishingSlot(ctx)
@@ -852,10 +865,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     external=null
     rides?.stop()
     // Persist last verified safe pose (never trap-frame pose) before optional reload.
-    if(getPlayMode()==='solo'&&safe.lengthSq()>0&&Number.isFinite(safe.x)&&Number.isFinite(safe.z)&&shouldPersistSpot({x:safe.x,z:safe.z,isIndoor:false})){
-      saveMpSpot({x:safe.x,z:safe.z,yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-      pushSpot('solo',true)
-    }
     const canReload=tryRapierLockAutoReload(typeof sessionStorage!=='undefined'?sessionStorage:null)
     const lockPayload:Record<string,unknown>={reloaded:canReload,...sim.getDiagStats()}
     if(lockPayload.wasmBytes===null||(typeof lockPayload.wasmBytes==='number'&&lockPayload.wasmBytes<0))delete lockPayload.wasmBytes
@@ -949,7 +958,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function resetPoseSpeed(){return multiplayer.resetPoseSpeed(ctx)}
   function poseSpeed(){return multiplayer.poseSpeed(ctx)}
   function attachMp(){return multiplayer.attachMp(ctx)}
-  addEventListener('glol:mp-pref',()=>{if(mpEnabled())attachMp();else disconnect()})
   addEventListener('glol:mp-reconnect',()=>{if(!net)attachMp()})
   function joinStatus(joining:boolean,halted=false){return multiplayer.joinStatus(ctx,joining,halted)}
   function disconnect(){return multiplayer.disconnect(ctx)}

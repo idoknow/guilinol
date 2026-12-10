@@ -1,15 +1,11 @@
 // biome-ignore-all lint/style/noNonNullAssertion: moved verbatim from main.ts (IDOK-1128)
 // 复位按钮与快捷键（IDOK-234 / IDOK-1036）和联机「捞人」求助（长按复位）。IDOK-1128 从 main.ts 拆出。
 import {registerPageUI} from '../capture-page'
-import {getPlayMode} from '../game/play-mode'
 import {plazaSpawn} from '../helicopter/site'
 import {bindingLabel} from '../input/keymap'
-import {safeStore} from '../lib/compat'
-import {saveMpSpot} from '../mp-spot'
 import {UNSTUCK_RANGE_M} from '../mp-travel'
 import {requestRescueNow} from '../net'
 import {findStairwellHazard} from '../safe-spot'
-import {pushSpot, SOLO_SPOT_KEY} from '../spot-sync'
 import {mpEnabled} from '../ui/mp-pref'
 import {onPrefs} from '../ui/prefs'
 import {hideRescueAsk, showRescueAsk} from '../ui/rescue-ask'
@@ -99,21 +95,11 @@ export function mountUnstuck(ctx: {
         )
         return
       }
-      if (getPlayMode() === 'solo' && !mpEnabled() && live.walker?.active) {
-        saveMpSpot(
-          {x: live.walker.position.x, z: live.walker.position.z, yaw: live.walker.yaw},
-          safeStore,
-          Date.now(),
-          SOLO_SPOT_KEY,
-        )
-        pushSpot('solo', true)
-      }
     } finally {
       live.surfaceTransitCount = Math.max(0, live.surfaceTransitCount - 1)
     }
   }
-  // 捞人：复位救不回来时给一条出路。只在联机模式弹——单机回存档点就够，
-  // 而且复原位置这件事必须由服务端执行。
+  // 捞人：复位救不回来时给一条出路；复原位置这件事必须由服务端执行。
   const rescueTrigger = createRescueTrigger(() => {
     if (!mpEnabled()) return false
     if (!live.walker?.active) return false

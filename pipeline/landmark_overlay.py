@@ -13,11 +13,11 @@ from features import area, points, load_osm
 
 def main():
     osm={f"{item['type']}/{item['id']}":item for item in load_osm()}
-    entries={item['id']:item for item in json.loads((ROOT/'public/world/manifest.json').read_text())['landmarks']}
+    entries={item['id']:item for item in json.loads((ROOT/'public/world/manifest.json').read_text(encoding='utf-8'))['landmarks']}
     roads=[points(item) for item in osm.values() if item.get('tags',{}).get('highway') and item['type']=='way']
     out=Path('captures/landmark-overlay');out.mkdir(exist_ok=True,parents=True)
     font=ImageFont.truetype('NotoSansCJK-Regular.ttc',20)
-    for spec in json.loads((ROOT/'pipeline/landmarks.json').read_text()):
+    for spec in json.loads((ROOT/'pipeline/landmarks.json').read_text(encoding='utf-8')):
         key=spec['id']
         if key not in ('zhuangyuan_gallery','xiaoyao_tower','glmu_dongcheng','glut_primary','tianjiabing','chenshan_primary','lijiang_primary','longyin_primary'):continue
         ref=area(osm[spec.get('schematicCampus',spec['anchor'])]);center=ref.centroid

@@ -118,7 +118,7 @@ def run_audit(world, mode, p):
         if p.get('tiles'):
             cmd += ['--tiles', ','.join(p['tiles'])]
         subprocess.run(cmd, cwd=root, check=True)
-        return json.loads(out.read_text())
+        return json.loads(out.read_text(encoding='utf-8'))
 
 
 def high_edges(world, p):
@@ -299,7 +299,7 @@ def build(tile, s, p, placed=None, others=None):
 
 def run(world, p, names=None):
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     totals = dict(tiles=0, wall=0.0, viaduct=0.0, piers=0, triangles=0)
     edges = high_edges(world, {**p, 'tiles': sorted(names) if names else None})
     changed, placed = [], []
@@ -362,10 +362,10 @@ def apply(world, fix):
     """Fix step for fixes/zz-edge-structures.json (see pipeline/fixes.py)."""
     world = Path(world)
     p = {**DEFAULTS, **fix.get('params', {})}
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     totals, changed = run(world, p)
-    after = json.loads((world/'manifest.json').read_text())
+    after = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     for chunk in after['chunks']:
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)

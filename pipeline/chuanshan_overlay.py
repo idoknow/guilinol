@@ -25,7 +25,7 @@ def overlay(world, output):
             **json.loads(model.with_suffix('.json').read_bytes())))
     if output.resolve()==(world/'manifest.json').resolve():
         raise ValueError('Output must be separate from input')
-    output.write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
+    output.write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

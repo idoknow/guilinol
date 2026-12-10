@@ -337,7 +337,7 @@ export function skyClock(params:URLSearchParams, getPlayer?: () => {x:number; z:
   onWorldClock(state => {source = state.source; refresh()})
 
   function setAuto(on:boolean) {
-    // Solo 单人模式下界面不显示时辰面板（IDOK-154）；时间仍然来自全服时钟。
+    // solo 玩法层（联机）下界面不显示时辰面板（IDOK-154）；时间仍然来自全服时钟。
     // 但 IDOK-真实世界：桂林真实时间/天气是「个人预览」选项，solo 下也应可用，因此强制显示面板。
     const showReal = prefs().realWorld.realTime || prefs().realWorld.realWeather
     panel.hidden = on && !showReal

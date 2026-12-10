@@ -29,7 +29,7 @@ def frontage(model):
     pipeline = Path(__file__).resolve().parents[1]
     sys.path.insert(0,str(pipeline))
     from common import ll2xz
-    landmarks = {entry['id']:entry for entry in json.loads((pipeline/'landmarks.json').read_text())}
+    landmarks = {entry['id']:entry for entry in json.loads((pipeline/'landmarks.json').read_text(encoding='utf-8'))}
     origin = np.array(ll2xz(*reversed(landmarks['dongxixiang']['anchor'])))
     replaced = Polygon([np.array(ll2xz(*reversed(point)))-origin for point in landmarks['wangcheng_market']['replace']['polygon']])
     path=[(21.67,-121.76),(13.12,-58.68),(0,0),(37.8,7.3),(47.2,9.8)]

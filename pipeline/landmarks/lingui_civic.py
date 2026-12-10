@@ -34,7 +34,7 @@ def road_clearance(terrain, outline):
 
 
 def build(directory):
-    rings = json.loads(Path(__file__).with_name('lingui_civic_plan.json').read_text())
+    rings = json.loads(Path(__file__).with_name('lingui_civic_plan.json').read_text(encoding='utf-8'))
     outline = Polygon(rings['1005884437'], [rings['1005884438'], rings['1005884439']])
     terrain = Surface()
     outline = outline.difference(road_clearance(terrain, outline))

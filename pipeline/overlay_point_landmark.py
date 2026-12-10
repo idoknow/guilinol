@@ -23,7 +23,7 @@ def overlay(source, output, landmark_id):
         bytes=model.stat().st_size, collision=spec['collision'], position=[east,round(Surface(source,manifest).sample(east,south)[0],2),south],
         **json.loads(model.with_suffix('.json').read_bytes())))
     output.mkdir(exist_ok=False)
-    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n', encoding='utf-8', newline='')
 
 
 if __name__=='__main__':

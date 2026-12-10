@@ -14,7 +14,7 @@
 // [ax, ay, az, bx, by, bz, f, nx, nz, water, landings, side] (end edge in tile-local cm, the sample at fraction f along
 // it, outward normal, water level beyond or null, every walkable height 0.3 m beyond in m, the ground last; side = 1 for
 // a side edge category E skips). pipeline/deck_end_refit.py lands the ends, and sides lying just above a street, on them.
-import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
+import {readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
 import {execSync} from 'node:child_process'
@@ -46,6 +46,7 @@ export const THRESHOLDS = {
   edgeCover: 0.45, // a street surface this far below the edge still counts as the continuation
   elevated: 3, // B/C: a drop this tall is an elevated way drawn as a street ribbon
   bDrop: 0.4, // B: street top above the terrain 0.5–1 m outside
+  closedFaceMax: 0.6, // B: taller ordinary street faces remain face-wall findings
   cGap: 0.15, // C: open gap under an unskirted minor path edge
   reverse: 0.1, // C: terrain above the drawn street
   reverseMinCells: 2, // C: at least this many 1 m cells
@@ -61,13 +62,44 @@ export const THRESHOLDS = {
   aSeam: 0.05, // A: ground crack across a tile border
   aStreetSeam: 0.1, // A: street step across a tile border
   groundFloor: 50, // A: ground below this height (m) is a no-data cell drawn as a pit
-  closedMax: 1.5, // B/C: a lit vertical face closes a drop only up to this height
-  gSeam: 0.3, // G: landmark paving edge vs the world surface next to it
-  gGround: 0.6, // G: a landmark surface within this height of the world surface under it is paving laid over the world
+  lSeam: 0.3, // L: landmark paving edge vs the world surface next to it
+  lGround: 0.6, // L: a landmark surface within this height of the world surface under it is paving laid over the world
   hFloor: 0.05, // H: chase camera this far below the drawn surface over it
+  platformLift: 0.3, // T: grade rise in metres
+  platformDistance: 6, // T: distance to any walkable path polygon, including neighbouring tiles
+  platformBankReach: 6, // same registered-bank corridor as D
 }
 
 const manifest = JSON.parse(readFileSync(`${worldDir}/manifest.json`, 'utf8'))
+const blockLifts = []
+if (!edgesFile && !endsFile) {
+  const fixesDir = new URL('../pipeline/fixes/', import.meta.url)
+  for (const file of readdirSync(fixesDir)
+    .filter(name => name.endsWith('.json'))
+    .sort()) {
+    const fix = JSON.parse(readFileSync(new URL(file, fixesDir), 'utf8'))
+    if (fix.step !== 'block_lifts' || !manifest.bakedFixes?.includes(fix.fix)) continue
+    for (const place of fix.places ?? []) {
+      const geometry = place.geometry
+      const polygons =
+        geometry?.type === 'Polygon'
+          ? [geometry.coordinates]
+          : geometry?.type === 'MultiPolygon'
+            ? geometry.coordinates
+            : []
+      for (const polygon of polygons)
+        blockLifts.push(
+          polygon.map(ring =>
+            ring.map(([x, z]) =>
+              fix.crs === 'world'
+                ? [x, z]
+                : [(x - 110.3) * 111320 * Math.cos((25.28 * Math.PI) / 180), (25.28 - z) * 110574],
+            ),
+          ),
+        )
+    }
+  }
+}
 const chunkKey = c => `${c.x},${c.z}`
 const byOrigin = new Map(manifest.chunks.map(c => [chunkKey(c), c]))
 let chunks = manifest.chunks
@@ -149,6 +181,7 @@ await new Promise((resolve, reject) => {
         edgesOnly: !!edgesFile,
         edgesMin,
         endsOnly: !!endsFile,
+        blockLifts,
       },
       resourceLimits: {maxOldGenerationSizeMb: 640},
     })
@@ -322,10 +355,18 @@ function viewLink(f) {
 }
 for (const f of findings) {
   const m = f.max === 99 ? 3 : f.max
-  f.severity = Math.round((f.cat === 'A' ? (f.area ?? 0) : m * Math.sqrt(Math.max(1, f.length))) * 100) / 100
+  const score =
+    f.sub === 'bank-staircase'
+      ? f.length
+      : f.cat === 'T'
+        ? m * Math.sqrt(f.area)
+        : f.cat === 'A'
+          ? (f.area ?? 0)
+          : m * Math.sqrt(Math.max(1, f.length))
+  f.severity = Math.round(score * 100) / 100
   f.view = viewLink(f)
 }
-const CATS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+const CATS = ['A', 'B', 'C', 'D', 'E', 'F', 'H', 'L', 'T']
 // closed edges (a lit vertical face stands from the ground to the street edge) are listed apart and not counted
 const closed = []
 for (let i = findings.length - 1; i >= 0; i--) if (findings[i].closed) closed.push(...findings.splice(i, 1))
@@ -347,13 +388,25 @@ for (const r of [...results.values()].sort((a, b) => a.file.localeCompare(b.file
   for (const k in r.excluded ?? {}) excluded[k] += r.excluded[k]
 }
 const counts = Object.fromEntries(CATS.map(c => [c, findings.filter(f => f.cat === c).length]))
+const shoreline = {length: 0, staircaseLength: 0}
+for (const c of chunks) {
+  const measured = results.get(c.file)?.shoreline
+  if (!measured) continue
+  shoreline.length += measured.length
+  shoreline.staircaseLength += measured.staircaseLength
+}
+shoreline.ratio = shoreline.length ? shoreline.staircaseLength / shoreline.length : 0
+shoreline.length = Math.round(shoreline.length * 100) / 100
+shoreline.staircaseLength = Math.round(shoreline.staircaseLength * 100) / 100
 const report = {
+  auditVersion: 3,
   world: worldDir.split('/').slice(-2).join('/'),
   bakedFixes: manifest.bakedFixes ?? [],
   tiles: chunks.length,
   landmarks: landmarks.length,
   thresholds: THRESHOLDS,
   counts,
+  shoreline,
   closedCount: closed.length,
   excluded,
   errors,
@@ -370,21 +423,50 @@ console.error(
 const baselinePath = opt('--baseline')
 let exit = errors.length ? 2 : 0
 if (baselinePath) {
-  const base = JSON.parse(readFileSync(baselinePath, 'utf8')).counts
+  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
+  if (
+    baseline.auditVersion !== report.auditVersion ||
+    JSON.stringify(baseline.thresholds) !== JSON.stringify(THRESHOLDS)
+  ) {
+    console.error('[baseline] audit version or thresholds differ; re-audit the baseline pack with these rules')
+    process.exit(2)
+  }
+  const base = baseline.counts
   const worse = CATS.filter(c => counts[c] > (base[c] ?? 0))
   for (const c of CATS)
     console.error(`[baseline] ${c}: ${base[c] ?? 0} → ${counts[c]}${worse.includes(c) ? '  ✗ more than baseline' : ''}`)
-  if (worse.length) exit = 1
+  if (worse.length) exit = Math.max(exit, 1)
   // per cause as well: a fix that moves findings between causes must not grow any of them
   const byCause = list => list.reduce((m, f) => ((m[f.cause] = (m[f.cause] ?? 0) + 1), m), {})
-  const baseFindings = JSON.parse(readFileSync(baselinePath, 'utf8')).findings ?? []
+  const baseFindings = baseline.findings ?? []
   const was = byCause(baseFindings.filter(f => !f.closed)),
     now = byCause(findings)
   for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort())
     if ((now[k] ?? 0) > (was[k] ?? 0)) {
       console.error(`[baseline] cause ${k}: ${was[k] ?? 0} → ${now[k]}  ✗ more than baseline`)
-      exit = 1
+      exit = Math.max(exit, 1)
     }
-  console.error(`[baseline] closed: ${baseFindings.filter(f => f.closed).length} → ${closed.length}`)
+  const bySub = list =>
+    list.reduce((counts, finding) => {
+      const sub = `${finding.cat}/${finding.sub}`
+      counts[sub] = (counts[sub] ?? 0) + 1
+      return counts
+    }, {})
+  const oldSubs = bySub(baseFindings),
+    newSubs = bySub(findings)
+  for (const [sub, count] of Object.entries(newSubs))
+    if (count > (oldSubs[sub] ?? 0)) {
+      console.error(`[baseline] sub ${sub}: ${oldSubs[sub] ?? 0} → ${count}  ✗ more than baseline`)
+      exit = Math.max(exit, 1)
+    }
+  // the gate is the staircase length itself; the ratio moves whenever the shoreline denominator does (a bank fix that
+  // shortens the shoreline by a few metres raises it without adding any staircase), so it is printed, not gated
+  const stairs = shoreline.staircaseLength > baseline.shoreline.staircaseLength + 0.005
+  console.error(
+    `[baseline] shoreline staircase: ${baseline.shoreline.staircaseLength} m → ${shoreline.staircaseLength} m` +
+      ` (ratio ${baseline.shoreline.ratio} → ${shoreline.ratio})${stairs ? '  ✗ more than baseline' : ''}`,
+  )
+  if (stairs) exit = Math.max(exit, 1)
+  console.error(`[baseline] closed: ${baseline.closedCount ?? 0} → ${closed.length}`)
 }
 process.exit(exit)

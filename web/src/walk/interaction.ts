@@ -69,7 +69,10 @@ export function buildInteractionContext(ctx: WalkCtx) {
               : drinksCand.insideShop
                 ? `点单 · ${drinksCand.brandName}`
                 : drinksCand.brandName,
-          distance: drinksCand.distanceM,
+          // Inside the shop the counter always wins; out on the forecourt a car / bike parked next to the shop must
+          // stay mountable (载具停在店门口上不了车), so the door yields to any rideable vehicle within reach.
+          distance: drinksCand.insideShop ? 0 : drinksCand.distanceM,
+          yieldsToVehicle: !drinksCand.insideShop,
         }
       : null
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})

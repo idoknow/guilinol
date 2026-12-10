@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
-> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`
-> 最后核对：2026-12-07
+> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`、`.github/workflows/foundation.yml`
+> 最后核对：2026-12-09
 
 本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
 
@@ -29,6 +29,7 @@
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
+| 地基审计（`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`） | `npm run test:foundation`；CI `foundation / test` 只在改动 `pipeline/`、审计脚本、`pyproject.toml`、`uv.lock`、`package.json` 或工作流文件本身时运行。改审计口径再按 [全城衔接审计](audit-connectivity.md) 在全城包上跑基线对比 |
 | 新物体、特效、加载 | 本地 `npm run perf:route` 对比；合并后看次日 10:00 的 `route-perf` 报告 |
 
 ## 纯逻辑单测
@@ -41,8 +42,11 @@
 | 任务 | `web/src/game/missions.ts`（`MissionRunnerEngine`：接单、计时、洒汤、超时、完成、失败、放弃） | `scripts/test-mission-runner.mjs`、`scripts/test-missions-economy.ts` |
 | 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
-| 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法与定制 24×24 SVG 图标守卫、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
+| 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法唯一点位登记表与定制 24×24 SVG 图标守卫、固定玩法必须上大地图、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
+| 全城分店（附加单测） | `web/src/game/shop-branches.ts`（每品牌 7 家、同类间距、安静区、店门朝向、提车位与试驾点、铺面落点与进店触发点），见 [商铺与全城分店](shops.md) | `web/src/game/shop-branches.test.mjs` |
 | 行走与车辆支撑（附加单测） | `web/src/walk/support.ts` 的取层竞争（人行道斜裙、立交、隧道、公交桥面、射线预算、桥头车行道高于桥模型踏步、水面按胜出层豁免），以及 `walk/ride.ts`、`walk/car.ts` 的上下车落点探针 | `web/src/walk/traffic-support.test.mjs`、`web/src/walk/mount-support.test.mjs`、`web/src/walk/collision-align.test.mjs` |
+| 公交车身位姿（附加单测） | `web/src/bus/polyline.ts` 的 `samplePose`（自行车模型：后轴沿线路、车头外摆、朝向连续、直路即线路） | `web/src/bus/axle-pose.test.mjs` |
+| 服务端行人（附加单测） | `lib/traffic-core/sidewalks.mjs`、`city-peds.mjs`（人行道网连通且不压车行道、自由走动、停留掉头过街、回收）与 `wire.mjs` 行人航位推算，见 [行人与非机动车核心](traffic-pedestrians.md#服务端行人) | `scripts/test-city-peds.mjs` |
 
 门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。
 
@@ -72,6 +76,8 @@
 npm run lint                      # 对比 origin/main，检查已提交和未提交的改动文件
 node scripts/check-style.mjs --base <ref> [文件...]   # 指定 base 或文件
 ```
+
+Windows 路径使用 `fileURLToPath` 解析，支持带空格的仓库目录。检查器通过 Node 启动 Biome 的包入口，并统一诊断路径分隔符，确保 Windows 与 CI 比较同一批文件。
 
 CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。被拆分或整体改写的旧文件，拆完顺手 `npm run format -- <文件>`。
 

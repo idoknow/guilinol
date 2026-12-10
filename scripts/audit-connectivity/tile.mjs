@@ -10,6 +10,8 @@ import {readFileSync} from 'node:fs'
 import {TriIndex} from './tri-index.mjs'
 import {cluster, r1, r2} from './runs.mjs'
 import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
+import {edgeRuns, platformFindings, shorelineMetrics} from './foundation-metrics.mjs'
+import {surfaceTopOf} from './surface-top.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -616,6 +618,7 @@ export function analyzeTile(tile, buffer, ctx) {
     if (inBuilding(x, z)) return 'building'
     return null
   }
+  const surfaceTop = surfaceTopOf(top, deckIdx, ground) // not a median tree's crown
   let ringId = 0
   for (const {
     p: [kind, ...rings],
@@ -652,15 +655,14 @@ export function analyzeTile(tile, buffer, ctx) {
             x = ax + (bx - ax) * t,
             z = az + (bz - az) * t
           if (x < 0.6 || z < 0.6 || x > 255.4 || z > 255.4) continue
-          let inside = top.at(x - nx * 0.15, z - nz * 0.15, [])[0],
-            outsideTop = top.at(x + nx * 0.15, z + nz * 0.15, [])[0]
+          let inside = surfaceTop(x - nx * 0.15, z - nz * 0.15)
+          const outsideTop = surfaceTop(x + nx * 0.15, z + nz * 0.15)
           if (!inside || (outsideTop && (!inside || outsideTop.y > inside.y - 0.02))) {
             // orientation unknown: flip
-            const flipIn = top.at(x + nx * 0.15, z + nz * 0.15, [])[0]
-            if (flipIn) {
+            if (outsideTop) {
               nx = -nx
               nz = -nz
-              inside = flipIn
+              inside = outsideTop
             }
           }
           if (!inside || (!WALK_KINDS.has(inside.tag) && inside.tag !== 2 && inside.tag !== 7)) continue
@@ -704,16 +706,16 @@ export function analyzeTile(tile, buffer, ctx) {
             sample.ring = ringId
             sample.along = start + len * t
           }
-          // closed: lit vertical street faces (skirt, kerb face, rail-cut side) stand from the ground to the edge, so
-          // the drop reads as a retaining face, not a hole. Elevated ways stay defects (they need a deck and piers).
+          // Only ordinary kerb-height faces close a gap; taller faces need a designed structure.
           const cat = !roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt ? 'C' : 'B'
           if (drop <= (cat === 'C' ? T.cGap : T.bDrop)) continue
           // a structure (retaining wall or viaduct edge beam, zz-edge-structures) closes any drop: its face covers the
           // edge from the ground, or from at least a metre below the street when it is a viaduct's beam
           sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
-          // a lit face only closes a low drop; a face taller than closedMax is still a cliff beside the street
-          sample.faced = drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
-          sample.closed = (sample.faced && drop < T.closedMax) || sample.structure
+          sample.faceWall =
+            !sample.structure && drop > T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          sample.closed =
+            (drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
           edgeSamples[cat].push(sample)
         }
       }
@@ -751,15 +753,12 @@ export function analyzeTile(tile, buffer, ctx) {
           reverse.push({x, z, y: hit.y, drop: gy - hit.y, kind: hit.tag})
       }
     }
-  // closed samples are clustered together with the open ones, so closing part of a run never splits it into more
-  // findings; a run counts as closed only when every sample along it is closed, else its open part is reported.
+  // Closed samples connect runs. Mixed runs report their open gaps and high faces separately.
   for (const cat of ['B', 'C'])
-    for (const run of cluster(edgeSamples[cat], 1.6)) {
-      const open = run.filter(s => !s.closed),
-        list = open.length ? open : run
+    for (const {samples: list, closed, faceWall} of edgeRuns(edgeSamples[cat])) {
       const w = list.reduce((a, b) => (b.drop > a.drop ? b : a))
       findings.push({
-        cat,
+        cat: faceWall ? 'B' : cat,
         tile: tile.file.replace('.glc', ''),
         x: world(w.x, w.z)[0],
         z: world(w.x, w.z)[1],
@@ -767,10 +766,10 @@ export function analyzeTile(tile, buffer, ctx) {
         max: r2(w.drop),
         length: r1(list.length * T.edgeStep),
         dir: [r2(w.nx), r2(w.nz)],
-        sub: !open.length
+        sub: closed
           ? 'cliff-closed'
-          : open.every(s => s.faced)
-            ? 'cliff-faced'
+          : faceWall
+            ? 'face-wall'
             : cat === 'C'
               ? 'edge-gap'
               : w.skirt
@@ -778,14 +777,14 @@ export function analyzeTile(tile, buffer, ctx) {
                 : 'cliff-open',
         kind: w.kind,
         ...(cat === 'B' ? {roadbed: w.roadbed} : {}),
-        cause: open.length
-          ? open.every(s => s.faced)
-            ? 'faced-drop-over-closed-max'
+        cause: !closed
+          ? faceWall
+            ? 'street-face-over-limit'
             : attributeLift(w.x, w.z, w.y, w.drop)
-          : run.some(s => s.structure)
+          : list.some(s => s.structure)
             ? 'closed-by-structure'
             : 'closed-by-face',
-        ...(open.length ? {} : {closed: true}),
+        ...(closed ? {closed: true} : {}),
       })
     }
   for (const run of cluster(reverse, 1.5)) {
@@ -805,7 +804,7 @@ export function analyzeTile(tile, buffer, ctx) {
     })
   }
 
-  // ---- G: landmark paving edges vs the world surface next to them (surface-checks.mjs)
+  // ---- L: landmark paving edges vs the world surface next to them (surface-checks.mjs)
   if (L.length) findings.push(...landmarkSeams(env))
 
   // ---- D: water banks ---------------------------------------------------------------------------------------
@@ -917,6 +916,21 @@ export function analyzeTile(tile, buffer, ctx) {
   }
   bankRuns('high-bank', highBank, w => (w.registered ? 'registered-embankment' : 'water-level-vs-street'))
   bankRuns('vertical-wall', wallBank, 'street-edge-wall-at-water')
+  const shoreline = ctx.endsOnly ? {length: 0, staircaseLength: 0} : shorelineMetrics(pond.tris, tile)
+  if (!ctx.endsOnly) {
+    findings.push(...shoreline.findings)
+    if (ctx.grade)
+      findings.push(
+        ...platformFindings(
+          tile,
+          ctx.grade,
+          [{x: tile.x, z: tile.z, streets: paths}, ...ctx.neighbourSurfaces()],
+          ctx.blockLifts,
+          ground,
+          T,
+        ),
+      )
+  }
 
   // ---- E: bridge deck ends -----------------------------------------------------------------------------------
   if (deck.length) {
@@ -1481,5 +1495,6 @@ export function analyzeTile(tile, buffer, ctx) {
     excluded,
     probe,
     stats: {streetTris: P.length / 9, deckTris: deck.length / 9, landmarkTris: L.length / 9},
+    shoreline: {length: shoreline.length, staircaseLength: shoreline.staircaseLength},
   }
 }

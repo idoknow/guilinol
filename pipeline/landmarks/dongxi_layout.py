@@ -19,9 +19,9 @@ from common import ll2xz, load_osm
 from features import points
 from road_profile import pair_carriageways, profile
 
-LAYOUT = json.loads((ROOT / 'pipeline/data/layout/dongxi-layout.geojson').read_text())['features']
-INFILL = json.loads((ROOT / 'pipeline/data/layout/dongxi-infill.geojson').read_text())['features']
-MARKET = next(entry for entry in json.loads((ROOT / 'pipeline/landmarks.json').read_text())
+LAYOUT = json.loads((ROOT / 'pipeline/data/layout/dongxi-layout.geojson').read_text(encoding='utf-8'))['features']
+INFILL = json.loads((ROOT / 'pipeline/data/layout/dongxi-infill.geojson').read_text(encoding='utf-8'))['features']
+MARKET = next(entry for entry in json.loads((ROOT / 'pipeline/landmarks.json').read_text(encoding='utf-8'))
               if entry['id'] == 'wangcheng_market')
 ORIGIN = np.array(ll2xz(*reversed(MARKET['anchor'])))
 
