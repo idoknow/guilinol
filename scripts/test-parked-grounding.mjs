@@ -392,13 +392,21 @@ test('P1-3: drivable pickup car re-parking resets stale bakedY and increments pi
 // IDOK-1016 — delivery bay / persisted parking spawn must not land inside a wall.
 import {safeBaySpawn} from '../web/src/walk/parked-car-ground.ts'
 
-function fakeSim({blocked, spawn}) {
+function fakeSim({blocked, spawn, loaded = true}) {
+  const calls = {sync: [], find: []}
   return {
-    sync() {},
-    insideHouse: () => blocked,
-    wet: () => false,
+    calls,
+    sync(x, z, frame) { calls.sync.push([x, z, frame]) },
+    insideHouse: () => loaded && blocked,
+    wet: () => !loaded, // physics.ts wet() reads an unloaded tile as wet
     freeCapsule: (x, _y, z) => !blocked || (spawn && x === spawn.x && z === spawn.z),
-    findWalkableSpawn: () => spawn ?? null,
+    // Model the real search: override=true only validates the origin (blocked here) → null;
+    // override=false searches nearby → spawn. An unloaded tile is missing-tile → null either way.
+    findWalkableSpawn(x, z, override = false) {
+      calls.find.push([x, z, override])
+      if (!loaded || override) return null
+      return spawn ?? null
+    },
   }
 }
 
@@ -427,4 +435,24 @@ test('safeBaySpawn: candidate taller than 1.2 m above bay is rejected', () => {
 test('safeBaySpawn: without sim only snaps to ground', () => {
   const out = safeBaySpawn(undefined, () => 11, {x: 3, y: 10, z: 4})
   assert.deepEqual(out, {x: 3, y: 11, z: 4})
+})
+
+test('safeBaySpawn: searches nearby with override=false (override=true would only check the blocked origin)', () => {
+  const sim = fakeSim({blocked: true, spawn: {x: 8, y: 10.85, z: 9}})
+  safeBaySpawn(sim, () => 10.5, {x: 3, y: 10, z: 4})
+  assert.equal(sim.calls.find.length, 1)
+  assert.deepEqual(sim.calls.find[0], [3, 4, false])
+})
+
+test('safeBaySpawn: never re-centres collision (no sim.sync) so restore cannot move collision off the player', () => {
+  const sim = fakeSim({blocked: true, spawn: {x: 8, y: 10.85, z: 9}})
+  safeBaySpawn(sim, () => 10.5, {x: 3, y: 10, z: 4})
+  assert.equal(sim.calls.sync.length, 0)
+})
+
+test('safeBaySpawn: far persisted bay outside the loaded collision area keeps original and does not sync', () => {
+  const sim = fakeSim({blocked: false, spawn: {x: 8, y: 10.85, z: 9}, loaded: false})
+  const out = safeBaySpawn(sim, () => 10.5, {x: 300, y: 10, z: 400})
+  assert.deepEqual(out, {x: 300, y: 10.5, z: 400})
+  assert.equal(sim.calls.sync.length, 0)
 })

@@ -63,11 +63,10 @@ export function probeParkedPickupCarGround(
 
 /** Structural subset of the physics sim needed to validate a spawn spot (keeps this module DOM/WebGL-free). */
 export type SpawnSim = {
-  sync(x: number, z: number, load: boolean): void
   insideHouse(x: number, z: number): boolean
   wet(x: number, z: number): boolean
   freeCapsule(x: number, y: number, z: number): boolean
-  findWalkableSpawn(x: number, z: number, load: boolean): {x: number; y: number; z: number} | null
+  findWalkableSpawn(x: number, z: number, override?: boolean): {x: number; y: number; z: number} | null
 }
 
 /**
@@ -81,14 +80,13 @@ export function safeBaySpawn(
 ): {x: number; y: number; z: number} {
   let bx = bay.x, bz = bay.z
   let y = supportYAt?.(bx, bz, bay.y) ?? bay.y
-  if (sim) {
-    sim.sync(bx, bz, true)
-    if (sim.insideHouse(bx, bz) || sim.wet(bx, bz) || !sim.freeCapsule(bx, y + 0.9, bz)) {
-      const spawn = sim.findWalkableSpawn(bx, bz, true)
-      if (spawn) {
-        const gy = supportYAt?.(spawn.x, spawn.z, bay.y) ?? (spawn.y - 0.85)
-        if (Math.abs(gy - bay.y) <= 1.2 && sim.freeCapsule(spawn.x, gy + 0.9, spawn.z)) { bx = spawn.x; bz = spawn.z; y = gy }
-      }
+  // 不 sim.sync(bay)：restore 的远处停车位会把碰撞挪离玩家（nearby() 在 tick 内、玩家物理之前运行）。
+  // 只查玩家周围已加载的碰撞；远 bay tile 未加载时 wet()=true 且 findWalkableSpawn 因 missing-tile 返回 null，保留原点贴地。
+  if (sim && (sim.insideHouse(bx, bz) || sim.wet(bx, bz) || !sim.freeCapsule(bx, y + 0.9, bz))) {
+    const spawn = sim.findWalkableSpawn(bx, bz) // override=false 才向附近搜索；true 只校验原点，bay 在墙里时找不到新位置
+    if (spawn) {
+      const gy = supportYAt?.(spawn.x, spawn.z, bay.y) ?? (spawn.y - 0.85)
+      if (Math.abs(gy - bay.y) <= 1.2 && sim.freeCapsule(spawn.x, gy + 0.9, spawn.z)) { bx = spawn.x; bz = spawn.z; y = gy }
     }
   }
   return {x: bx, y, z: bz}
