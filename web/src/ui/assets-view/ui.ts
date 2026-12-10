@@ -22,6 +22,7 @@ import {
 import {getState, type OwnedPersonalEbike} from '../../game/state'
 import type {FittingTabId} from '../../walk/fitting-stage'
 import type {AssetsCategory, AssetsViewPreset} from './stage'
+import {nearestShopPhrase} from '../../game/shops'
 
 export interface AssetsUiHooks {
   onSelectCategory(category: AssetsCategory): boolean
@@ -502,7 +503,7 @@ export function createAssetsUi(hooks: AssetsUiHooks): AssetsUiHandle {
 
       const hint = document.createElement('p')
       hint.className = 'av-detail-note'
-      hint.textContent = `已收集 ${s.wardrobe.ownedItemIds.length} 件单品、${s.wardrobe.ownedPresetIds.length} 套套装；前往东西巷或微笑堂服装店可购入更多款式。`
+      hint.textContent = `已收集 ${s.wardrobe.ownedItemIds.length} 件单品、${s.wardrobe.ownedPresetIds.length} 套套装；前往${nearestShopPhrase('clothing')}可购入更多款式。`
       body.append(hint)
 
       wrap.append(body)
@@ -701,7 +702,7 @@ export function createAssetsUi(hooks: AssetsUiHooks): AssetsUiHandle {
 
       const note = document.createElement('p')
       note.className = 'av-detail-note'
-      note.textContent = '需要快充、维修保养或购买更多动力/外观改装件，可前往十字街「漓行电驴行」办理。'
+      note.textContent = `需要快充、维修保养或购买更多动力/外观改装件，可前往${nearestShopPhrase('ebike')}办理。`
       body.append(note)
 
       wrap.append(body)
@@ -841,7 +842,7 @@ export function createAssetsUi(hooks: AssetsUiHooks): AssetsUiHandle {
     if (!vehicles.length) {
       const empty = document.createElement('div')
       empty.className = 'av-empty'
-      empty.textContent = '车库暂空，前往十字街「漓行电驴行」选购你的第一辆个人电动车。'
+      empty.textContent = `车库暂空，前往${nearestShopPhrase('ebike')}选购你的第一辆个人电动车。`
       listEl.append(empty)
     } else {
       for (const v of vehicles) {

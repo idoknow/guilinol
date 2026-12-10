@@ -20,7 +20,7 @@ import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
-import {createBranchSigns} from '../play/branch-signs'
+import {createBranchStorefronts} from '../play/branch-storefronts'
 import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
@@ -69,6 +69,7 @@ import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from './input-guard'
 import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopOverlayHandle} from '../ui/shop-overlay'
 import {ownedEbikePresets} from '../game/catalog'
+import {setShopLocator} from '../game/shops'
 import {namedChild} from '../scene-named'
 import {
   getState as getGameState,
@@ -313,7 +314,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get FISH_NEAR(){return FISH_NEAR};
     get fishMarks(){return fishMarks};
     get steles(){return steles};
-    get spotSigns(){return spotSigns};get branchSigns(){return branchSigns};
+    get spotSigns(){return spotSigns};get branchStorefronts(){return branchStorefronts};
     get smokeStorefront(){return smokeStorefront};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
@@ -733,8 +734,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const fishMarks=fishingOn?fishingMarks(scene):undefined
   const steles=fishingOn?createSteles(scene,sim.syncObstacleVolume):undefined
   const spotSigns=createSpotSigns(scene,sim.syncObstacleVolume)
-  // 全城分店门口的立式灯箱（game/shop-branches.ts）；supportAt 在后面才建好，只在 tick 里调用。
-  const branchSigns=createBranchSigns(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y)
+  // 全城分店铺面（play/branch-storefronts.ts）：贴着临街楼面的单开间门店。supportAt 在后面才建好，只在 tick 里调用；
+  // 楼面位置用物理里的楼体射线量（只认 building / landmark）。
+  // 行道树、栏杆挡在前面时从它后面 0.6 m 接着打。
+  const branchWallProbe=(x:number,y:number,z:number,dx:number,dz:number,max:number)=>{
+    for(let skipped=0,i=0;i<4&&skipped<max;i++){
+      const hit=sim.raycastObstacle(x+dx*skipped,y,z+dz*skipped,dx,0,dz,max-skipped)
+      if(!hit)return undefined
+      if(hit.kind==='building'||hit.kind==='landmark')return {distance:skipped+hit.distance,normal:hit.normal}
+      skipped+=hit.distance+.6
+    }
+    return undefined
+  }
+  const branchStorefronts=createBranchStorefronts(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y,branchWallProbe)
+  if(verify)Object.assign(window,{branchStorefronts,branchWallProbe,branchRay:(x:number,y:number,z:number,dx:number,dz:number,max:number)=>sim.raycastObstacle(x,y,z,dx,0,dz,max)})
+  // 「去附近的电驴行 / 烟酒铺」这类提示按玩家当前位置找最近一家（game/shops.ts nearestShopPhrase）。
+  setShopLocator(()=>{const p=sim.body.translation();return {x:p.x,z:p.z}})
   // 十字街「桂香烟酒」：香烟只在这里买（docs/smoking.md）。
   const smokeStorefront=smokeEnabled()?createSmokeStorefront(scene,sim.syncObstacleVolume):undefined
   fishingHooks.installFishingSlot(ctx)

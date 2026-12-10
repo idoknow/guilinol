@@ -3,7 +3,8 @@
  * 城东 2、城西 2、临桂 5、东拓 1；临桂和城北每个品牌至少两家，同类店相距 ≥ 2.3 km）。点位是烘焙路网里核验过的人行道中线（`lanes[].npcWalks`），
  * 身后 2.5–5.5 m 有连续临街楼面、朝路 6 m 内无楼、2.6 m 内无树，离路口 ≥ 30 m，避开学校安静区 40 m。
  * `n` 是朝车行道的单位法向；店门朝向、镜头、提车位都由它推出。电驴行分店的试驾点 `ride` 在同侧车道上，朝行车方向。
- * 分店只有一块立式灯箱招牌（`play/branch-signs.ts`），不摆展车、没有充修工位（充电维修回十字街总店）。
+ * 每家分店有一间贴着临街楼面的门店（`play/branch-storefronts.ts`），店门触发圈在店门外 1 m；电驴行分店的面板里一样能改装、
+ * 充电维修（总店多一个门口充修工位和展车）。
  */
 import type {ShopKind, ShopTriggerDef} from './shops'
 
@@ -19,7 +20,7 @@ export interface BranchSite {
   z: number
   /** 朝车行道的单位法向 (x, z)。 */
   n: readonly [number, number]
-  /** 身后临街楼面离点位的距离（m），招牌立在楼前。 */
+  /** 身后临街楼面离点位的距离（m），铺面贴着它往外凸 `STOREFRONT_FRONT`。 */
   facade: number
   ride?: {x: number; y: number; z: number; yaw: number}
 }
@@ -271,6 +272,37 @@ export const BRAND_OF: Record<ShopKind, {brand: string; badge: string; words: st
   smoke: {brand: '桂香烟酒', badge: '香烟', words: '香烟铺烟铺买烟烟酒店'},
 }
 
+/** 分店铺面前表面离楼面的距离（m），见 `play/branch-storefronts.ts`。 */
+export const STOREFRONT_FRONT = 1.45
+/** 进店触发点在店门外这么远（m）。 */
+export const DOOR_GAP = 1.0
+
+/** 进店触发点：从人行道点位往楼面退到店门外 `DOOR_GAP`（点位本来就离楼近时不动）。 */
+export function branchDoorPoint(s: Pick<BranchSite, 'x' | 'z' | 'n' | 'facade'>): {
+  x: number
+  z: number
+  shift: number
+} {
+  const shift = Math.max(0, s.facade - STOREFRONT_FRONT - DOOR_GAP)
+  return {x: r2(s.x - s.n[0] * shift), z: r2(s.z - s.n[1] * shift), shift}
+}
+
+/**
+ * 点 (x, z) 是否在某家分店门前：沿街离店中线 4.6 m 以内（店身半宽 3.2 m + 1.4 m），法向从楼面后 1 m 到人行道点位外 1.5 m。
+ * 路边停放的共享电驴 / 单车不摆在这里，免得挡店门、在门口抢走「进店」的互动键。
+ */
+export function inBranchFrontage(x: number, z: number): boolean {
+  for (const s of BRANCH_SITES) {
+    const dx = x - s.x,
+      dz = z - s.z
+    if (dx * dx + dz * dz > 100) continue
+    const across = dx * s.n[0] + dz * s.n[1],
+      along = -dx * s.n[1] + dz * s.n[0]
+    if (Math.abs(along) < 4.6 && across > -s.facade - 1 && across < 1.5) return true
+  }
+  return false
+}
+
 const r2 = (v: number) => Math.round(v * 100) / 100
 const r4 = (v: number) => Math.round(v * 10000) / 10000
 
@@ -285,18 +317,19 @@ export function branchShop(s: BranchSite): ShopTriggerDef {
   const outYaw = Math.atan2(nx, nz)
   const bike = s.kind === 'ebike'
   const stage = bike ? 0.6 : 0.3
+  const door = branchDoorPoint(s)
   const def: ShopTriggerDef = {
     shopId: s.id,
     kind: s.kind,
     displayName: `${brand} · ${s.street}店`,
     brandName: brand,
     landmarkId: `branch:${s.district}`,
-    triggerPos: [s.x, s.y, s.z],
+    triggerPos: [door.x, s.y, door.z],
     triggerRadius: 2.2,
     hintRadius: 18,
     facingYaw: r4(Math.atan2(-nx, -nz)),
     cameraRig: {
-      stagePos: [r2(s.x + nx * stage), s.y, r2(s.z + nz * stage)],
+      stagePos: [r2(door.x + nx * stage), s.y, r2(door.z + nz * stage)],
       stageYaw: r4(bike ? outYaw - 0.6 : outYaw),
       orbitRadius: bike ? 3.2 : 2.4,
       minRadius: bike ? 2.2 : 1.8,

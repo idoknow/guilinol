@@ -8,6 +8,7 @@ import {getPlayMode} from '../game/play-mode'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {editCharacter} from './account'
 import {prefs, setPrefs} from './prefs'
+import {nearestShopPhrase} from '../game/shops'
 
 /** 互动菜单里「我的电动车」一栏的数据来源：步行时由步行系统（walk/shop-hooks.ts）登记，离开步行时撤销。 */
 export interface GarageMenuVehicle {
@@ -89,7 +90,7 @@ function vehicleEntries(): MenuEntry[] {
       {label: '我的电动车', section: true},
       {
         label: '打开车库',
-        desc: '进入专属 3D 资产展厅查看个人车辆；还没有个人电动车时，可先去十字街「漓行电驴行」选购。',
+        desc: `进入专属 3D 资产展厅查看个人车辆；还没有个人电动车时，可先去${nearestShopPhrase('ebike')}选购。`,
         run: () => provider.openGarage(),
       },
     ]

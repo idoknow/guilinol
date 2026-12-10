@@ -16,6 +16,7 @@ import {isFirstPerson} from './view-mode'
 import type {VehicleRideControlInput} from '../ui/vehicle-controls'
 import type {StaminaTier, StaminaSnapshot} from './stamina'
 import type {WalkCtx} from './walker-ctx'
+import {nearestShopPhrase} from '../game/shops'
 
 export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
   if (ctx.standUpSession) {
@@ -239,7 +240,7 @@ export function presentBikeRide(
         if (ctx.ebikeFx.vehicleType === 'shared') {
           window.dispatchEvent(
             new CustomEvent('walk:toast', {
-              detail: {text: '共享电动车不支持改装，去十字街车行购置专属电摩吧', ms: 2400},
+              detail: {text: `共享电动车不支持改装，去${nearestShopPhrase('ebike')}购置专属电摩吧`, ms: 2600},
             }),
           )
         } else {
@@ -251,7 +252,7 @@ export function presentBikeRide(
                 detail: {
                   text:
                     ctx.rides.bikeOwnership === 'personal'
-                      ? '这辆车还没有外观套装，去十字街车行购买后可按 G 切换'
+                      ? `这辆车还没有外观套装，去${nearestShopPhrase('ebike')}购买后可按 G 切换`
                       : '只有自己的电摩能切换已购外观套装',
                   ms: 2400,
                 },
@@ -275,7 +276,10 @@ export function presentBikeRide(
         ctx.sharedWheelieHintAt = performance.now()
         window.dispatchEvent(
           new CustomEvent('walk:toast', {
-            detail: {text: `共享电动车限速 ${EBIKE_SHARED_MAX_KMH} km/h 且禁止翘头，去十字街买个人电摩吧`, ms: 2200},
+            detail: {
+              text: `共享电动车限速 ${EBIKE_SHARED_MAX_KMH} km/h 且禁止翘头，去${nearestShopPhrase('ebike')}买个人电摩吧`,
+              ms: 2600,
+            },
           }),
         )
       }

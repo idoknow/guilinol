@@ -46,7 +46,7 @@ import {
   setAutoHelmetOnRide,
   type CatalogItemType,
 } from '../game/commerce'
-import {getShop, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
+import {getShop, nearestShopPhrase, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
 import {emit, getState, onState, setActiveShop, type GameState} from '../game/state'
 
 export type ShopOverlayMode = 'smoke' | 'shop' | 'service' | 'wardrobe' | 'garage'
@@ -1047,7 +1047,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       empty.className = 'shop-card-desc'
       empty.textContent =
         mode === 'garage'
-          ? '车库暂空，前往十字街「漓行电驴行」选购个人电摩。'
+          ? `车库暂空，前往${nearestShopPhrase('ebike')}选购个人电摩。`
           : allCards.length
             ? '这个风格暂时没有这类单品，换个风格看看。'
             : '当前分类暂无可选项。'
