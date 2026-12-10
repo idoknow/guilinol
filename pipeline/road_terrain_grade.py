@@ -62,7 +62,7 @@ WALK_KINDS = {0, 1, 4, 5, 6}
 PATH_SECTIONS = (0, 20, 21, 25, 26)
 KEEP_MARGIN = 2  # m around streets drawn at another level
 FINE = 4  # m; the `mesh` value of refined dry tiles in the manifest
-DEFAULTS = {'fineMesh': True, 'pressDepth': 0.05, 'pressMax': 1.5, 'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'treeBand': 1.0, 'iterations': 40}
+DEFAULTS = {'embankReach': 0, 'embankDeck': 20, 'embankOnly': False, 'fineMesh': True, 'pressDepth': 0.05, 'pressMax': 1.5, 'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'treeBand': 1.0, 'iterations': 40}
 
 
 def _bspline_weights(t):
@@ -540,10 +540,18 @@ class Grade:
 
     def mark_plateau(self):
         """Street pixels at grade: street level less than `elevated` m above the highest old drawn ground within
-        `gradeSearch` m. A street that high above all the ground around it is a flyover drawn without structure."""
+        `gradeSearch` m. A street that high above all the ground around it is a flyover drawn without structure,
+        except within `embankReach` m of water and more than `embankDeck` m from a bridge deck: a riverside street
+        above a low bank stands on a flood embankment the terrain data lacks (foundation repair P3-4), so it is graded."""
         reach = round(self.p['gradeSearch'])
         zz, xx = np.mgrid[0:SIZE, 0:SIZE]
         cx, cz = (xx + 0.5).reshape(-1), (zz + 0.5).reshape(-1)
+        embank = self.p.get('embankReach', 0)
+        if embank:
+            wet = np.zeros((self.rows, self.cols), bool)
+            for tile in self.tiles.values():
+                wet[self.window(tile)] |= tile.wet
+            to_water = distance_transform_edt(~wet) * GRID if wet.any() else None
         for tile in self.tiles.values():
             if tile.mask is None:
                 continue
@@ -554,6 +562,16 @@ class Grade:
             zs, xs = np.nonzero(tile.mask)
             level = tile.street_level(xs + 0.5, zs + 0.5)[0]
             at_grade = level - ground[zs, xs] < self.p['elevated']
+            embanked = np.zeros_like(at_grade)
+            if embank and to_water is not None and not at_grade.all():
+                r0, c0 = (tile.z - self.top) // GRID, (tile.x - self.left) // GRID
+                shore = to_water[r0 + np.rint((zs + 0.5) / GRID).astype(int), c0 + np.rint((xs + 0.5) / GRID).astype(int)] <= embank
+                gap = round(self.p['embankDeck'])
+                decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=gap, fill=1e9)
+                bridged = (minimum_filter(decks, size=2 * gap + 1)[gap:gap + SIZE, gap:gap + SIZE] < 1e8)[zs, xs]
+                embanked = shore & ~bridged & ~at_grade & (level - ground[zs, xs] < self.p['maxLift'])
+            # embankOnly (zzz-shore-embank on a graded pack): only the embankments are graded this time
+            at_grade = embanked if self.p.get('embankOnly') else at_grade | embanked
             plateau = np.zeros_like(tile.mask)
             plateau[zs[at_grade], xs[at_grade]] = True
             if tile.keepout is not None:

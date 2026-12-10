@@ -15,15 +15,16 @@ CELLS = 65
 DRY = -32768
 
 
-def pack(path, street_x0, street_x1, deck=None, hole=None, station=None):
+def pack(path, street_x0, street_x1, deck=None, hole=None, station=None, river=True):
     """One tile: a river west of x = 96 m (water 145 m, bed 143 m), a bank at 150 m east of it, and a north-south
     street from street_x0 to street_x1 m on a flat road control at 150 m. deck = (z0, z1, y): a flat bridge deck
     from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8). station: a
-    station road segment (streets section 14)."""
+    station road segment (streets section 14). river=False: no river, dry ground at 150 m everywhere."""
     ground = np.full((CELLS, CELLS), 1500, '<i2')
     water = np.full((CELLS, CELLS), DRY, '<i2')
-    ground[:, :24] = 1430  # samples 0..23 (x < 96 m) are river bed
-    water[:, :24] = 1450
+    if river:
+        ground[:, :24] = 1430  # samples 0..23 (x < 96 m) are river bed
+        water[:, :24] = 1450
     road = [[0, [[street_x0 * 100, 0], [street_x1 * 100, 0], [street_x1 * 100, 25600], [street_x0 * 100, 25600]]]]
     if hole:  # (x0, x1, z0, z1) m: an opening in the street
         x0, x1, z0, z1 = (v * 100 for v in hole)
@@ -257,6 +258,27 @@ class QuayTest(unittest.TestCase):
         self.assertTrue(cross(np.array([250.0, 0.0]), np.array([260.0, 0.0])))
         self.assertTrue(cross(np.array([-4.0, 10.0]), np.array([4.0, 10.0])))
         self.assertFalse(cross(np.array([512.0, 10.0]), np.array([600.0, 10.0])))
+
+    def test_the_client_cut_channel_gets_its_quay_and_keeps_its_bed(self):
+        # the 阳桥 channel is cut into the ground by the client only (openYangqiaoChannel): two sample columns at
+        # x = 88 and 92 m cut to 143 m, under the channel water at 145 m, beside a street at x 100-106 m
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 100, 106, river=False)
+            channel = world / 'channel.json'
+            cuts = [[x, z, 1430] for x in (88, 92) for z in range(0, 257, 4)]
+            channel.write_text(json.dumps({'waterDm': 1450, 'cuts': cuts}), encoding='utf-8')
+            saved = water_quays.CHANNEL, water_quays.CHANNEL_TILES
+            try:
+                water_quays.CHANNEL, water_quays.CHANNEL_TILES = channel, {(0, 0)}
+                water_quays.apply(world, {'params': {}})
+            finally:
+                water_quays.CHANNEL, water_quays.CHANNEL_TILES = saved
+            ground, quays = read(world)
+            self.assertIsNotNone(quays)
+            self.assertAlmostEqual(quays[:, :, 0].max(), 96, places=2)  # on the channel's east bank
+            self.assertAlmostEqual(quays[:, :, 1].min(), 143.5, places=2)  # the channel water - 1.5 m
+            self.assertTrue((ground == 1500).all())  # nothing of the channel is written: its bed is the client's
 
     def test_no_quay_far_from_any_street(self):
         with tempfile.TemporaryDirectory() as tmp:

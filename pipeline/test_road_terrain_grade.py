@@ -14,10 +14,10 @@ import road_terrain_grade as rtg
 CELLS = 65
 
 
-def pack(path, ground_dm, streets, rail_cuts=()):
-    """A one-tile dry pack at the origin with the given 65 x 65 ground (dm) and street list."""
+def pack(path, ground_dm, streets, rail_cuts=(), water_dm=None):
+    """A one-tile pack at the origin with the given 65 x 65 ground (dm) and street list, dry unless water_dm."""
     terrain = np.asarray(ground_dm, '<i2').tobytes()
-    water = np.full((CELLS, CELLS), -32768, '<i2').tobytes()
+    water = (np.full((CELLS, CELLS), -32768, '<i2') if water_dm is None else np.asarray(water_dm, '<i2')).tobytes()
     body = json.dumps([[], streets, [], [], [], [], list(rail_cuts)], separators=(',', ':')).encode()
     blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + terrain + water + body, mtime=0)
     (path / '104_39.glc').write_bytes(blob)
@@ -152,6 +152,37 @@ class PressTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             grid, _ = self.sunken(Path(tmp), 147.0)
             self.assertTrue((grid == 1500).all())
+
+
+class ShoreEmbankTest(unittest.TestCase):
+    def test_a_riverside_street_over_a_low_bank_gets_an_embankment_and_an_inland_one_stays_a_flyover(self):
+        import shore_embank
+        # a river west of x = 96 m (water 144 m, bed 142 m), the bank at 145 m; two 6 m streets on a 151.5 m road
+        # control, 6.5 m over the bank: one at x 100-106 m beside the river, one at x 200-206 m, 104 m inland
+        ground = np.full((CELLS, CELLS), 1450)
+        water = np.full((CELLS, CELLS), -32768)
+        ground[:, :24], water[:, :24] = 1420, 1440
+        roads = [[0, [[x0, 0], [x0 + 600, 0], [x0 + 600, 25600], [x0, 25600]]] for x0 in (10000, 20000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            pack(path, ground, [[[0, *roads[0][1:], *roads[1][1:]]], [], [], None, [], [151500, [0] * 35 * 35]],
+                 water_dm=water)
+            rtg.apply(path, {'params': {}})
+            graded, _ = drawn(path, 4)
+            self.assertTrue((graded == ground).all())  # z-road-terrain-grade: both are flyovers, nothing rises
+            self.assertIn('samples raised', shore_embank.apply(path, {'params': {'embankReach': 12, 'embankDeck': 20}}))
+            grid, _ = drawn(path, 4)
+            # the samples beside and under the riverside street rise to it: the bank edge to the 151.5 m street,
+            # the samples under it to its 151.49 m ceiling
+            self.assertTrue((grid[1:-1, 24:27] >= 1510).all(), grid[32, 22:30])
+            self.assertTrue((grid <= 1515).all())
+            self.assertTrue((grid[:, 25:27] <= 1514).all())
+            self.assertTrue((grid[:, :24] == 1420).all())  # the water stays
+            self.assertTrue((grid[:, 40:] == 1450).all())  # the inland street stays a flyover (IDOK-1171)
+            lift = np.frombuffer(gzip.decompress((path / '104_39.grade').read_bytes()), np.uint8).reshape(CELLS, CELLS)
+            self.assertTrue((lift[1:-1, 25] >= 60).all())
+            # a second run finds the embankment at grade
+            self.assertIn('nothing to do', shore_embank.apply(path, {'params': {'embankReach': 12, 'embankDeck': 20}}))
 
 
 class RegradeTest(unittest.TestCase):

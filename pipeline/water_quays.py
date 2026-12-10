@@ -43,6 +43,8 @@ Rule:
 - The triangles go into collision element 11 (chunk-local cm, 9 integers per triangle, y absolute cm), separate
   from zz-edge-structures' element 10, which world step 0005 recomputes. The client draws them in stone and gives
   them the same collider as element 10 (web/src/world.ts, web/src/look/bridge.ts, web/src/walk/physics.ts).
+- The 阳桥 channel (tiles 100_40 / 101_40) is cut by the client only (`openYangqiaoChannel`): its cut samples below
+  the channel water count as water here, so its banks get quays too; the channel and its bed are not written.
 
 Idempotent: the crest test only reads dry samples and the water grid; lowered wet samples never rise again, and the
 same walls come out of the same ground (a second run changes no byte).
@@ -65,6 +67,8 @@ from road_terrain_grade import CELLS, DRY, GRID, PATH_SECTIONS, SIZE, WALK_KINDS
 from water_banks import Banks
 
 QUAYS = 11  # collision element with the quay triangles (cm)
+CHANNEL = Path(__file__).resolve().parent / 'data/landmarks/yangqiao-channel.json'
+CHANNEL_TILES = {(-1280, 256), (-1024, 256)}  # the tiles the client cuts the 阳桥 channel into
 DEFAULTS = {
     'fineMesh': False,    # never re-mesh a dry tile here (z-road-terrain-grade did)
     'minHeight': 1.5,     # m crest above the water that gets a quay
@@ -104,6 +108,24 @@ class Quays(Banks):
             self.write_domain = self.domain  # the context ring is never written, not even its shared seam samples
         self.ceiling = {}  # global sample -> highest wall top under a bridge deck (m)
         self.near_deck = set()  # global samples within deckReach of a bridge deck: the bed there stays
+        self._open_channel()
+
+    def _open_channel(self):
+        """The 阳桥 river channel is cut into tiles 100_40 / 101_40 by the client (`openYangqiaoChannel`, a C-class
+        runtime fix: the street worker samples the ground before the cut). Its water is real to the player, so the
+        quays see it too: the cut samples below the channel water become wet here. Their bed is the client's to
+        lower, so it stays (kept out of the bed trench like a deck end). Nothing about the channel is written."""
+        channel = json.loads(CHANNEL.read_bytes())
+        for (x, z), tile in self.tiles.items():
+            if (x, z) not in CHANNEL_TILES:
+                continue
+            water = tile.water.copy()
+            for east, south, level in channel['cuts']:
+                col, row = (east - x) // GRID, (south - z) // GRID
+                if 0 <= col < CELLS and 0 <= row < CELLS and min(int(tile.drawn[row, col]), level) < channel['waterDm']:
+                    water[row, col] = channel['waterDm']
+                    self.near_deck.add(int(self.flat(tile)[row * CELLS + col]))
+            tile.water, tile.wet = water, water != DRY
 
     def _crest_tests(self, tile):
         """Per sample of a wet tile: within streetReach of a drawn street. The lowest bridge deck within 2 m less

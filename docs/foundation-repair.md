@@ -33,7 +33,7 @@
      | A 块缝 | 69 | 14 | 地面裂缝 11（多在开发包最外圈）、路面台阶 3 |
      | B 路面高于地形 | 43 | 49 | `terrain-step` 35、`roadctrl-over-terrain` 14 |
      | C 小路悬空/穿地 | 38 | 23 | `street-below-terrain` 12 |
-     | D 水岸 | 835 | 121 | 高岸 78（多为临水小路悬空，见 P2-4）、竖墙 41；口径见第 1 节第 7 项与 P3 |
+     | D 水岸 | 835 | 112 | 无路天然陡岸、墙未盖满、紧贴桥面、坡上湖岸，见 P3；口径见第 1 节第 7 项与 P3 |
      | E 桥头 | 22 | 17 | 冻结区未落地 17 |
      | F 掉进地里 | 7 | 5 | 各 1–2 处 |
      | T 抬地平台 | 3,673 | 1,105 | 铁路路堑块（仍为 8 m 网格）和无控制网格块 |
@@ -472,7 +472,15 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
   - 河床：墙前加深，使岸顶三角形露出水面的部分 ≤ 0.5 m。
   - 开发包：约 21.5 km 墙、20,340 个三角形、115 块。桥头护岸使 D 从 287 降到 175，其余各类不变（同一底包、同一口径）。
   - 压路岸坡和沿街护岸：开发包墙长 22.8 km、22,266 个三角形。审计同时修正：拉直的护岸斜切过岸线格点时、路面伸到水面上时，原来找不到墙。同一新口径下 D 从 160 降到 121（口径修正本身让旧包从 175 降到 160），B 49 → 48，L 433 → 434（块 100_40 约 x −1174、z 269，一处 7 m 地标边缝，未核对），其余不变。
-  - 剩余 D 121：竖墙 41；高岸 78，其中最多的是路面比岸边地面高出约 6 m 的临水小路（如块 104_39 约 x −36、z 12），属于 P2-4 小路贴地，护岸修不了；其余为路面压岸太多、岸格点几何（块边缘、半岛）等个别情况。
+  - 当时剩余 D 121，其中最多的是比岸地高约 6 m 的临水小路（块 104_39），已由 P3-4 填堤处理。
+  - 阳桥河道：块 100_40、101_40 的河道只在客户端挖开（`openYangqiaoChannel`，C 类），护岸步骤原来看不到那里有水。现在 `water_quays.py` 读 `pipeline/data/landmarks/yangqiao-channel.json`，把切口后低于河道水位的格点当作水面立墙；河道本身和那里的河床都不写（河床由客户端挖，按桥头处理）。
+- **P3-4 临水路面填堤**（`zzz-shore-embank`，`pipeline/shore_embank.py`）：
+  - 问题：`z-road-terrain-grade` 把比 4 m 内所有地面高出 3 m 以上的路面当作没有桥墩的高架，不抬地。江边这类路大多站在 DEM 里没有的防洪堤上，例如解放桥西岸的临江小路（块 104_39，约 x −60…0、z −100…40）比 145 m 的岸地高 6 m，整条路像一张纸悬在岸上，护岸立在 9 m 外。
+  - 规则：离水 `embankReach`（12 m）内、离桥面 `embankDeck`（20 m）以外、高出地面不到 `maxLift`（9 m）的路面像素也算贴地，按 `z-road-terrain-grade` 的同一参数和 `skip` 地点把旁边的地面抬到路面（路面不动）。只抬这些新算作贴地的路旁地面：其他路不重抬，因为 `zz-deck-end-refit` 等后续步骤可能有意压低过路边地面，整包重抬不是幂等的（开发包上会重抬 683 个格点）。抬高量累加进各块 `.grade`；重跑不改任何东西。
+  - 临水一侧的新高岸由之后的 `zzz-water-quays` 立护岸。
+  - 内陆一侧仍是一块 4 m 三角形的陡坡（堤身），没有做成梯形堤或挡墙。
+- 开发包从头重放（同第 1 节流程，含 `zz-edge-structures` 重算）：阳桥河道护岸和临水填堤加入后 D 121 → 112（河道 119 → 112，填堤让解放桥西岸小路一带审计记录的开放格点从 20 个降到 7 个，但那里仍是同样的 3 条岸段），护岸 22.97 km；`zzz-shore-embank` 改 11 块、36 个格点（最高 8.5 m）。其余各类与上一轮相同（A 14、B 48、C 23、E 17、F 5、T 1,105、L 434）。
+- 剩余 D 112（按开放格点归因）：无路的天然陡岸约 42 个格点（离路超过 15 m，护岸不管）、有墙但没盖满整段约 36、紧贴桥面墙放不下约 23、路面在坡上且离水 10 m 以上的湖岸（如块 97_40 约 x −1748、z 280，多为草坡，是否算问题待定）约 40。
 - 审计同步：D 的竖墙只算水面以上部分，有结构竖面覆盖的岸段记 `closed-by-structure`；T 不再把湿格点（`z-water-banks` 垫缓的坡脚）算作平台。
 - **仍需执行者**：
   - 浏览器截图核对护岸观感和石材颜色（本分支无法运行游戏）；
@@ -525,7 +533,7 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
