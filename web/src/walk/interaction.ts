@@ -181,7 +181,14 @@ export function makeInteractArbiter(ctx: WalkCtx) {
     onVehicleOrBoatInteract() {
       // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
       if ((ctx.wasBike && !ctx.rides?.bike) || (ctx.wasCar && !ctx.rides?.car)) return
-      // 上下车动画（含关门、跨上）播完之前不接新的 F，免得门半开又被重开或人瞬移（IDOK-1227）。
+      // 车在走就先给红字（入座后边关门边起步时也要提示），再看动画锁（IDOK-1227）。
+      if ((ctx.rides?.car || ctx.rides?.bike) && !canDismount(vehicleSpeed(ctx))) {
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: DISMOUNT_MOVING_HINT, ms: 1800, tone: 'warn'}}),
+        )
+        return
+      }
+      // 上下车动画（含关门、跨上）播完之前不接新的 F，免得门半开又被重开或人瞬移。
       if (
         ctx.driverPose.busy ||
         ctx.dismountLock.busy ||
@@ -189,12 +196,6 @@ export function makeInteractArbiter(ctx: WalkCtx) {
         (ctx.rides?.bike && !ctx.ridePose.mounted)
       )
         return
-      if ((ctx.rides?.car || ctx.rides?.bike) && !canDismount(vehicleSpeed(ctx))) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: DISMOUNT_MOVING_HINT, ms: 1800, tone: 'warn'}}),
-        )
-        return
-      }
       if (ctx.rides?.car || ctx.rides?.bike) {
         const pNow = ctx.sim.body.translation()
         ctx.poseInterp.snap(pNow.x, pNow.y, pNow.z, ctx.rides.heading)
