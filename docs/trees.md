@@ -250,6 +250,6 @@
 
 ### 验收
 
-- 画面：`node captures/idok1228/shots.mjs <输出目录> http://127.0.0.1:<端口>/ <机位.json>`（默认真 GPU 无头，`SWIFT=1` 改 SwiftShader），中山中路 (-976, 150) 低机位、(-990, 190) 高机位。
+- 画面：`npm run dev` 后跑 `node scripts/flora-shots.mjs <输出目录> http://127.0.0.1:5173/`（默认真 GPU 无头，`SWIFT=1` 改 SwiftShader；可加第三个参数传机位 JSON），默认拍中山中路 (-976, 150) 低机位、(-990, 190) 高机位、(-972, 78) 路侧近景。
 - 管线：`cd pipeline && uv run --locked python fixes.py check && uv run --locked python -m unittest test_roadside_flora`。
 - 客户端：`node --import tsx --test web/src/flora/flora.test.mjs`（已加入 `npm run test:unit`）；穿过音效 `node --import tsx --test web/src/ambient/ambient.test.mjs`。
