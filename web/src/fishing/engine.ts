@@ -68,8 +68,8 @@ export class FishingEngine {
     else if(this.stage==='fight'){
       this.turn-=dt;this.surge-=dt
       const grit=gradeGrit[this.fish!.grade as keyof typeof gradeGrit]??1
-      if(this.turn<=0){this.surge=(.6+.6*this.random())*Math.sqrt(grit);this.turn=(1.5+2.5*this.random())/Math.sqrt(grit);this.direction=this.random()<.5?-1:1}
-      const surge=this.surge>0,easy=setup.method==='台钓'&&sizes.indexOf(this.fish!.size)<=2
+      if(this.turn<=0){const s=(.6+.6*this.random())*Math.sqrt(grit);this.turn=(1.5+2.5*this.random())/Math.sqrt(grit);const d=this.random()<.5?-1:1;if(this.stamina>0){this.surge=s;this.direction=d}}
+      const surge=this.surge>0&&this.stamina>0,easy=setup.method==='台钓'&&sizes.indexOf(this.fish!.size)<=2
       const load=this.force/tackle[setup.rod-1].force, strength=(easy?.5:1)*(.3+load)*(.2+.8*this.stamina)*grit
       this.tension=Math.min(1,Math.max(0,this.tension+dt*((this.reel?.20:-.45)+(surge?(this.reel?.55:.12)*strength:0))))
       if(this.reel){if(surge)this.distance+=dt*2*strength;else if(this.tension<.85)this.distance-=dt*(3+.35*setup.rod)}
