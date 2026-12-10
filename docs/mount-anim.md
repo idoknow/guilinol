@@ -40,6 +40,7 @@
 ### 展示侧（`update`，只读快照）
 
 - 汽车：`driver-pose.ts` 的 `poseCarMount` / `poseCarDismount` 写人物位置、朝向和关节；拉门、关门时用 `helicopter/arms.ts` 的 IK 把手伸到门把手上。
+- 坐姿高度：每次上/下车开始时量一次人物头顶（头部挂点上的头发、帽子）和驾驶座正上方车顶外壳的高度（一条竖直射线打车身网格），`fitCarSink` 定下这次的坐姿下沉：默认人物原点在车底下 0.4 m，头顶离车顶不足 0.05 m 就再往下沉，最多 0.65 m。本机和远端重演都用它，矮车顶也不会让头发冒出车顶。
 - 车门：`car-door.ts` 的 `openCarDoor(mesh, side, unit)` 只在动画期间挂上：把车壳上的前门切下来挂到铰链上（最大 1.08 rad），补上门内板、车厢（地板、仪表台、方向盘、座椅），结束后还原车壳。上车挂玩家开的动态车，下车挂停下的静态车（溜车时挂动态车）。切好的几何按车壳缓存，换车漆时重切。
 - 两轮：`two-wheel-pose.ts` 的 `poseTwoWheelMount`（电驴在 `ebike-fx.ts`、自行车在 `follow.ts` 调用）和 `createTwoWheelDismount`。
 

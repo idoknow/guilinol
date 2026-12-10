@@ -24,6 +24,8 @@ export interface CarFrame {
   y: number
   z: number
   heading: number
+  /** 坐进座椅时人物原点相对车底下沉多少（负数），按车顶高度算（fitSeatSink）；缺省 SEAT_SINK。 */
+  sink?: number
 }
 type P2 = readonly [number, number]
 type XYZ = {x: number; y: number; z: number}
@@ -36,6 +38,10 @@ const SEAT: P2 = [-0.36, -0.1] // 驾驶座（左舵，固定在左边）
 const PASSENGER: P2 = [0.36, -0.1]
 /** 坐进座椅时脚底（人物原点）相对车底下沉多少：坐垫顶 0.45 m，髋关节高约 0.92 m。 */
 const SEAT_SINK = -0.4
+/** 车顶矮、头会冒出车顶时最多再沉到这里（髋陷进坐垫，只有开着门那一下看得到）。 */
+const SEAT_SINK_MIN = -0.65
+/** 头顶（头发、帽子）离车顶外壳至少留这么多；车顶壳约 6 cm 厚，头顶藏在壳里，车外看不出来。 */
+const ROOF_GAP = 0.05
 const HALF_LEN = 2.05,
   HALF_W = 1.05
 
@@ -59,6 +65,49 @@ function toLocal(car: CarFrame, p: XYZ): [number, number] {
 }
 /** 车身坐标里的朝向 (dx, dz) → 人物 rotation.y */
 const localYaw = (car: CarFrame, dx: number, dz: number) => car.heading + Math.atan2(-dx, -dz)
+const sinkOf = (car: CarFrame) => car.sink ?? SEAT_SINK
+
+const roofRay = new T.Raycaster(),
+  roofHits: T.Intersection[] = [],
+  roofFrom = new T.Vector3(),
+  down = new T.Vector3(0, -1, 0),
+  headBox = new T.Box3(),
+  headAt = new T.Vector3()
+
+/** 驾驶座正上方车顶外壳离车底多高（一条竖直射线打车身网格）；没打到返回 null。 */
+function roofOverSeat(body: T.Mesh, car: CarFrame): number | null {
+  body.updateWorldMatrix(true, false)
+  const p = toWorld(car, SEAT[0], SEAT[1], roofFrom)
+  roofRay.set(p.setY(car.y + 4), down)
+  roofHits.length = 0
+  body.raycast(roofRay, roofHits)
+  let top = -Infinity
+  for (const hit of roofHits) top = Math.max(top, hit.point.y)
+  return Number.isFinite(top) ? top - car.y : null
+}
+
+/** 人物原点到头顶（头部挂点上的头发、帽子）的高度，按人物现在的姿势量。 */
+export function headTopAbove(figure: T.Object3D): number {
+  const anchor = figure.getObjectByName('attach_head') ?? figure.getObjectByName('head')
+  if (!anchor) return 1.8
+  anchor.updateWorldMatrix(true, true)
+  headBox.setFromObject(anchor)
+  const top = headBox.isEmpty() ? anchor.getWorldPosition(headAt).y + 0.2 : headBox.max.y
+  return top - figure.getWorldPosition(headAt).y
+}
+
+/** 坐姿下沉量：默认 SEAT_SINK；车顶装不下头就再往下沉（最多 SEAT_SINK_MIN），头顶不冒出车顶。 */
+export function fitSeatSink(roof: number | null, headTop: number): number {
+  if (roof === null) return SEAT_SINK
+  return Math.max(SEAT_SINK_MIN, Math.min(SEAT_SINK, roof - ROOF_GAP - headTop))
+}
+
+/** 第一次拿到车身网格时按车顶定下这次上/下车的坐姿下沉，之后不再变（免得人上下跳）。射线没打到就下一帧再量。 */
+export function fitCarSink(car: CarFrame, body: T.Mesh | null | undefined, headTop: number) {
+  if (car.sink !== undefined || !body) return
+  const roof = roofOverSeat(body, car)
+  if (roof !== null) car.sink = fitSeatSink(roof, headTop)
+}
 
 /** 上车路线：从按下 F 的位置走到车门外站位；人在车头或车尾正前方时先绕到车角。 */
 export interface CarMountPlan {
@@ -222,7 +271,7 @@ export function poseCarMount(
     const x = u < 0.45 ? lerp(side * (STAND[0] + OPEN_BACK[0]), gx, a) : lerp(gx, target[0], b)
     const z = u < 0.45 ? lerp(STAND[1] + OPEN_BACK[1], gz, a) : lerp(gz, target[1], b)
     const p = toWorld(car, x, z, tmpB)
-    figure.position.set(p.x, car.y + SEAT_SINK * smooth((u - 0.3) / 0.6), p.z)
+    figure.position.set(p.x, car.y + sinkOf(car) * smooth((u - 0.3) / 0.6), p.z)
     // 转身：面朝车门 → 侧身（背朝车内）→ 面朝车头
     const sideways = localYaw(car, side, 0.25)
     const yawA = faceDoor + shortestAngle(faceDoor, sideways) * a
@@ -233,7 +282,7 @@ export function poseCarMount(
   // close：坐好，伸手把门拉上；右门上车的再挪到驾驶座。
   const slide = side > 0 ? smooth((s.u - 0.55) / 0.45) : 0
   const p = toWorld(car, side > 0 ? lerp(PASSENGER[0], SEAT[0], slide) : SEAT[0], SEAT[1], tmpB)
-  figure.position.set(p.x, car.y + SEAT_SINK, p.z)
+  figure.position.set(p.x, car.y + sinkOf(car), p.z)
   figure.rotation.y = car.heading
   setJoints(figure, joints, seatedJoints())
   if (s.u < 0.6) reach(arms, side, door)
@@ -259,7 +308,7 @@ export function poseCarDismount(
   if (s.phase === 'open') {
     const slide = side > 0 ? smooth(s.u / 0.5) : 0
     const p = toWorld(car, lerp(SEAT[0], PASSENGER[0], slide), SEAT[1], tmpB)
-    figure.position.set(p.x, car.y + SEAT_SINK, p.z)
+    figure.position.set(p.x, car.y + sinkOf(car), p.z)
     figure.rotation.y = car.heading
     setJoints(figure, joints, seatedJoints(0.08 * smooth(s.u)))
     reach(arms, side, door)
@@ -275,7 +324,7 @@ export function poseCarDismount(
   const p = toWorld(car, lerp(from[0], gx, a), lerp(from[1], gz, a), tmpB)
   const x = lerp(p.x, foot.x, b),
     z = lerp(p.z, foot.z, b)
-  figure.position.set(x, lerp(car.y + SEAT_SINK * (1 - smooth((u - 0.2) / 0.55)), foot.y, b), z)
+  figure.position.set(x, lerp(car.y + sinkOf(car) * (1 - smooth((u - 0.2) / 0.55)), foot.y, b), z)
   const out = localYaw(car, side, -0.35)
   const yawA = car.heading + shortestAngle(car.heading, out) * a
   figure.rotation.y = yawA + shortestAngle(yawA, footYaw) * b
@@ -333,7 +382,8 @@ export function createDriverPose(figure: T.Group, dynamicBody: () => T.Mesh | nu
     dismountElapsed = Infinity,
     dismountSideNow: DoorSide = -1,
     staticCar: T.Mesh | null = null,
-    camArmOffset = 0
+    camArmOffset = 0,
+    headTop = 1.8
 
   const mountTotal = () => (plan ? carMountTotal(plan.approach) : 0)
   const mounting = () => !!plan && mountElapsed < mountTotal()
@@ -359,6 +409,8 @@ export function createDriverPose(figure: T.Group, dynamicBody: () => T.Mesh | nu
     startMount(footPos: XYZ, yaw: number, car: CarFrame) {
       plan = planCarMount(car, footPos, yaw)
       arms = passengerArms(figure)
+      headTop = headTopAbove(figure)
+      carNow.sink = undefined
       mountElapsed = 0
       dismountElapsed = Infinity
       door.close()
@@ -373,6 +425,10 @@ export function createDriverPose(figure: T.Group, dynamicBody: () => T.Mesh | nu
       dismountElapsed = 0
       handedBack = false
       arms = passengerArms(figure)
+      // 人在车里藏着、骨架是站姿（clearAvatarPose），这时量头高；车顶按要挂门的那辆车量。
+      headTop = headTopAbove(figure)
+      dismountCar.sink = undefined
+      fitCarSink(dismountCar, dynamicBody() ?? staticCar, headTop)
       plan = null
       mountElapsed = Infinity
       door.close()
@@ -413,6 +469,7 @@ export function createDriverPose(figure: T.Group, dynamicBody: () => T.Mesh | nu
       if (plan && mountElapsed < mountTotal()) {
         const body = dynamicBody()
         const rig = door.use(body ? {mesh: body, unit: 1} : null, plan.side)
+        fitCarSink(carNow, body, headTop)
         figure.visible = active
         if (!poseCarMount(figure, joints, arms, plan, mountElapsed, carNow, rig)) return
       }
@@ -431,6 +488,7 @@ export function createDriverPose(figure: T.Group, dynamicBody: () => T.Mesh | nu
       const body = dynamicBody()
       const host = body ? {mesh: body, unit: 1} : staticCar ? {mesh: staticCar, unit: CAR_SCALE} : null
       const rig = door.use(host, dismountSideNow)
+      fitCarSink(dismountCar, host?.mesh, headTop)
       footNow.copy(currentFootPos)
       let done = true
       if (handedBack) rig?.set(carDismountPhase(dismountElapsed).door)

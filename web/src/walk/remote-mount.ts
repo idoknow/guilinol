@@ -10,6 +10,8 @@ import type {DoorSide} from './car-door'
 import {
   createDoorSlot,
   dismountSide,
+  fitCarSink,
+  headTopAbove,
   planCarMount,
   poseCarDismount,
   poseCarMount,
@@ -68,7 +70,8 @@ export function createRemoteMount() {
     arms: ReturnType<typeof passengerArms> | null = null,
     bikeKind = '',
     footYaw = 0,
-    seatYaw = 0
+    seatYaw = 0,
+    headTop = 1.8
   const foot = new T.Vector3(),
     seat = new T.Vector3(),
     tmp = new T.Vector3()
@@ -128,6 +131,9 @@ export function createRemoteMount() {
       // 编排函数从根节点找骨架（批量写关节）；伸手 IK 按骨骼名找，每次开始重建。
       root.userData.avatarRig ??= rig
       arms = passengerArms(root)
+      // 坐姿下沉按这辆车的车顶和这个人的头高重新量（pose 里第一次拿到车身时定）。
+      headTop = headTopAbove(root)
+      car.sink = undefined
     }
   }
 
@@ -138,7 +144,9 @@ export function createRemoteMount() {
     const host = {mesh: vehicle, unit: STATIC_CAR_UNIT}
     if (mode === 'carIn' && plan && craft && arms) {
       if (elapsed >= carMountTotal(plan.approach)) return ''
-      poseCarMount(root, rig.joints, arms, plan, elapsed, frameOf(settled(craft, f.latest)), door.use(host, side))
+      const frame = frameOf(settled(craft, f.latest))
+      fitCarSink(frame, vehicle, headTop)
+      poseCarMount(root, rig.joints, arms, plan, elapsed, frame, door.use(host, side))
       return 'person'
     }
     if (mode === 'carOut' || mode === 'carTail') {
@@ -150,17 +158,9 @@ export function createRemoteMount() {
       }
       if (!arms) return ''
       tmp.copy(root.position)
-      const out = poseCarDismount(
-        root,
-        rig.joints,
-        arms,
-        side,
-        elapsed,
-        frameOf(lastCraft),
-        tmp,
-        f.latest.yaw,
-        door.use(host, side),
-      )
+      const frame = frameOf(lastCraft)
+      fitCarSink(frame, vehicle, headTop)
+      const out = poseCarDismount(root, rig.joints, arms, side, elapsed, frame, tmp, f.latest.yaw, door.use(host, side))
       if (!out) return 'person'
       mode = 'carTail'
       return 'vehicle'
