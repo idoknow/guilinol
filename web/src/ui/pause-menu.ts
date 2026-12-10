@@ -197,7 +197,8 @@ function ensureMounted() {
     }
     closePauseMenu(true)
     if (act === 'map') clickDom('.minimap')
-    else if (act === 'book') clickDom('.dock-buttons .btn-book, [data-act="book"]:not(.pm-link)')
+    else if (act === 'book')
+      clickDom('.dock-buttons .dock-book, .dock-buttons .btn-book, [data-act="book"]:not(.pm-link)')
     else if (act === 'guide') openGuide('keys')
     // 管理后台另开标签页，游戏这边的连接和进度不断
     else if (act === 'admin') window.open('/admin/', '_blank', 'noopener')
