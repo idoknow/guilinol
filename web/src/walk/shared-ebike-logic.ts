@@ -50,9 +50,9 @@ export function isSharedEbikeGearLocked(kind: TwoWheelRideKind, vehicleType: Ebi
   return isSharedEbike(kind, vehicleType)
 }
 
-/** Personal / normal e-bikes retain P-gear park lock; shared e-bikes & bicycles have no P-gear (twist-and-go). */
-export function hasEbikeParkGear(kind: TwoWheelRideKind, vehicleType: EbikeVehicleType): boolean {
-  return kind === 'bike' && vehicleType !== 'shared'
+/** E-bikes and bicycles have no P-gear park lock (twist-and-go immediately on mount). */
+export function hasEbikeParkGear(_kind: TwoWheelRideKind, _vehicleType: EbikeVehicleType): boolean {
+  return false
 }
 
 /** Shared e-bikes and shared bicycles cannot switch between low beam and high beam. */

@@ -1,40 +1,28 @@
-import {brandOf,rules} from '../smoke/data'
 /**
- * Universal Shop / Wardrobe / Service UI Skeleton (`web/src/ui/shop-overlay.ts`).
+ * 商店抽屉（服装店 / 电驴行 / 烟铺，加上随身衣橱、个人车库、充修工位）：左边 360° 展台，右边一块深色圆角抽屉。
  *
- * Strictly aligned with:
- *  - docs/style.md Phase 2 桂林街头 (asphalt black, osmanthus gold, Lijiang jade, alert red, tabular-nums)
- *  - docs/commerce-shops-spec.md §2.3 & §2.4 (atomic purchase, in-flight button disable, already-owned -> equip/select,
- *    preview rollback on close, 360° drag orbit + zoom forwarding, 1280x720 / 390x844 / 844x390 zero-overlap).
- *  - IDOK-674 R2 自由穿搭试衣台: clothing shop and pocket wardrobe keep one cross-slot try-on draft (`previewDraft`), so a
- *    top picked under 上衣 stays on while trousers are tried under 下装. The stage-foot bar shows the draft and offers
- *    随机混搭 / 还原 / 穿上这套; the drawer gets a one-row style filter; outfit cards show a fabric + two-tone craft swatch
- *    read from TOP_CRAFT / BOTTOM_CRAFT with short style / cut tags instead of the long description.
+ * 抽屉自上而下：店名 + 余额 + 离开键 → 状态条（我的车 / 随身烟盒）→ 页签 → 风格筛选（服装）→ 提示行 → 货架 → 底部主操作。
+ * 货架读法在 `shop/cards.ts`，卡片画法在 `shop/card-view.ts`，服装工艺色卡在 `shop/outfit-craft.ts`；这里管开关、
+ * 预览、试搭与买卖（原子购买、购买中禁用、已拥有改为穿戴 / 选用、关店回滚预览，见 docs/commerce-shops-spec.md §2.3–2.4）。
+ * 自由试衣台（IDOK-674 R2）：服装店和衣橱共用一份跨槽位试搭 `previewDraft`，展台底部试搭条给随机混搭 / 还原 / 穿上这套。
  */
 
+import './shop/outfit-craft.css'
 import './shop-overlay.css'
+import {getActiveSaveSnapshot} from '../game/save'
+import {brandOf} from '../smoke/data'
 import {
-  BOTTOM_CRAFT,
   DEFAULT_EQUIPPED_OUTFIT,
-  EBIKE_SERVICE_CATALOG,
-  EBIKE_UPGRADE_CATALOG,
   EBIKE_VISUAL_CATALOG,
-  isEbikeVisualApplied,
   OUTFIT_ITEMS,
   OUTFIT_ITEMS_BY_ID,
   OUTFIT_PRESETS,
-  PERSONAL_EBIKE_LIST,
   PERSONAL_EBIKE_MODELS,
-  TOP_CRAFT,
-  calcFullServiceCost,
-  type BottomCraft,
   type EquippedOutfit,
-  type GarmentFabric,
   type OutfitItemDef,
   type OutfitSlot,
   type PersistedEbikeVisual,
   type PersonalEbikeModelId,
-  type TopCraft,
 } from '../game/catalog'
 import {
   equipOutfit,
@@ -44,10 +32,26 @@ import {
   quotePurchasePrice,
   selectActivePersonalVehicle,
   setAutoHelmetOnRide,
-  type CatalogItemType,
 } from '../game/commerce'
 import {getShop, nearestShopPhrase, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
 import {emit, getState, onState, setActiveShop, type GameState} from '../game/state'
+import {buildCards, isOutfitShelf, type RenderCard, type ShelfQuery} from './shop/cards'
+import {cardElement, contextHtml, sectionElement} from './shop/card-view'
+import {
+  craftSwatchHtml,
+  fmtMoney,
+  lumaOf,
+  OUTFIT_SLOTS,
+  OUTFIT_STYLES,
+  type OutfitStyleId,
+  outfitStyleOf,
+  pickRandom,
+  SLOT_LABELS,
+  type StyleFilter,
+  sameOutfit,
+} from './shop/outfit-craft'
+
+export {outfitStyleOf, type OutfitStyleId} from './shop/outfit-craft'
 
 export type ShopOverlayMode = 'smoke' | 'shop' | 'service' | 'wardrobe' | 'garage'
 export type ShopCloseReason = 'user' | 'esc' | 'fly' | 'teleport' | 'testride'
@@ -66,30 +70,6 @@ export interface ShopOverlayHooks {
   onSummonVehicle?: (vehicleId?: string) => void
 }
 
-interface RenderCard {
-  key: string
-  itemType: CatalogItemType
-  itemId: string
-  name: string
-  desc: string
-  price: number
-  owned: boolean
-  active: boolean
-  swatchHex?: string
-  specs?: {label: string; valueText: string; ratio: number}[]
-  testRideModelId?: PersonalEbikeModelId
-  targetVehicleId?: string
-  disabledReason?: string
-  /** Outfit cards only: style bucket (`null` = 百搭 such as 不戴头饰, shown under every filter). */
-  styleId?: OutfitStyleId | null
-  /** Outfit cards only: short style / fabric / cut tags rendered instead of `desc`. */
-  tags?: string[]
-  /** Outfit cards only: craft swatch markup. */
-  craftHtml?: string
-  /** Outfit cards only: part of the try-on draft but not what is worn right now. */
-  inDraft?: boolean
-}
-
 export interface ShopOverlayHandle {
   root: HTMLElement
   openShop: (shopId: string, initialTab?: string) => boolean
@@ -103,233 +83,31 @@ export interface ShopOverlayHandle {
   dispose: () => void
 }
 
-const SLOT_LABELS: Record<OutfitSlot, string> = {
-  top: '上衣',
-  bottom: '下装',
-  shoes: '鞋履',
-  hat: '头饰',
-  bag: '背饰',
+const SERVICE_VERB: Readonly<Record<string, string>> = {
+  slow_charge: '免费充电',
+  fast_charge: '快充',
+  full_repair: '维修',
+  full_service: '充电 + 维修',
 }
 
-function fmtMoney(n: number): string {
-  return `¥${Math.max(0, Math.trunc(n)).toLocaleString('zh-CN')}`
-}
-
-const OUTFIT_SLOTS: readonly OutfitSlot[] = ['top', 'bottom', 'shoes', 'hat', 'bag']
-
-const sameOutfit = (a: Readonly<EquippedOutfit>, b: Readonly<EquippedOutfit>): boolean =>
-  OUTFIT_SLOTS.every(slot => a[slot] === b[slot])
-
-// ---------- 风格筛选：按单品 id 家族 / 初始造型归类，新单品照命名约定自动入桶，兜底读面料 ----------
-
-export type OutfitStyleId = 'street' | 'casual' | 'retro' | 'tech' | 'guochao' | 'commute' | 'sport'
-type StyleFilter = 'all' | OutfitStyleId
-
-const OUTFIT_STYLES: readonly {id: OutfitStyleId; label: string}[] = [
-  {id: 'street', label: '街头'},
-  {id: 'casual', label: '休闲'},
-  {id: 'retro', label: '复古'},
-  {id: 'tech', label: '机能'},
-  {id: 'guochao', label: '国潮'},
-  {id: 'commute', label: '通勤'},
-  {id: 'sport', label: '运动'},
-]
-const STYLE_LABEL = Object.fromEntries(OUTFIT_STYLES.map(st => [st.id, st.label])) as Record<OutfitStyleId, string>
-
-/** `<slot>_<family>_<name>` families. */
-const STYLE_BY_FAMILY: Readonly<Record<string, OutfitStyleId>> = {
-  default: 'casual', guilin: 'street', linen: 'casual', rider: 'tech', lijiang: 'tech', night: 'tech',
-  guochao: 'guochao', traffic: 'commute',
-}
-/** `<slot>_starter_<look>` pieces from lib/avatar looks. */
-const STYLE_BY_LOOK: Readonly<Record<string, OutfitStyleId>> = {
-  sport: 'street', outdoor: 'casual', chinese: 'tech', office: 'commute', campus: 'sport', hoodie: 'street',
-  shell: 'tech', denim: 'retro', plaid: 'retro', knit: 'retro', track: 'sport',
-}
-
-function craftOf(id: string): TopCraft | BottomCraft | undefined {
-  return TOP_CRAFT[id] ?? BOTTOM_CRAFT[id]
-}
-
-/**
- * Shop label + CSS pattern slug per R1 fabric id. Only the key mirrors the catalog enum; the DOM, the CSS and the copy
- * use the neutral slug / Chinese name (the heavy nylon weave shows as 高强尼龙 / `nylon`).
- */
-const FABRIC_INFO: Readonly<Record<GarmentFabric, {label: string; pattern: string}>> = {
-  jersey: {label: '棉针织', pattern: 'jersey'},
-  fleece: {label: '抓绒', pattern: 'fleece'},
-  linen: {label: '亚麻', pattern: 'linen'},
-  twill: {label: '斜纹', pattern: 'twill'},
-  denim: {label: '牛仔', pattern: 'denim'},
-  rib: {label: '罗纹', pattern: 'rib'},
-  corduroy: {label: '灯芯绒', pattern: 'corduroy'},
-  ripstop: {label: '防撕格', pattern: 'ripstop'},
-  ballistic: {label: '高强尼龙', pattern: 'nylon'},
-  suiting: {label: '精纺呢', pattern: 'suiting'},
-  crepe: {label: '垂感绉', pattern: 'crepe'},
-  softshell: {label: '软壳', pattern: 'softshell'},
-  // R4-Final: the R3 fabrics get their own swatch weaves (no borrowed linen / ripstop / crepe patterns)
-  canvas: {label: '帆布', pattern: 'canvas'},
-  check: {label: '格纹呢', pattern: 'check'},
-  pique: {label: '珠地', pattern: 'pique'},
-}
-const fabricPattern = (craft: TopCraft | BottomCraft | undefined): string => (craft ? FABRIC_INFO[craft.fabric].pattern : 'plain')
-
-function styleFromCraft(craft: TopCraft | BottomCraft | undefined): OutfitStyleId {
-  if (!craft) return 'casual'
-  if ('motif' in craft && (craft.motif === 'cloud' || craft.placket === 'pankou')) return 'guochao'
-  const pattern = fabricPattern(craft)
-  if (pattern === 'nylon' || pattern === 'ripstop' || pattern === 'softshell') return 'tech'
-  if (pattern === 'denim' || pattern === 'corduroy') return 'retro'
-  if (pattern === 'suiting') return 'commute'
-  if (pattern === 'fleece') return 'street'
-  return 'casual'
-}
-
-/** Style bucket of a shop item; `null` for the bare 不戴头饰 / 不背包 options that go with everything. */
-export function outfitStyleOf(item: OutfitItemDef): OutfitStyleId | null {
-  if (item.style && item.style in STYLE_LABEL) return item.style as OutfitStyleId
-  if (item.id.endsWith('_none')) return null
-  const [, family = '', look = ''] = item.id.split('_')
-  if (family === 'starter' && STYLE_BY_LOOK[look]) return STYLE_BY_LOOK[look]
-  if (STYLE_BY_FAMILY[family]) return STYLE_BY_FAMILY[family]
-  return styleFromCraft(craftOf(item.id))
-}
-
-// ---------- 工艺色卡：主色 + 撞色角 + 明线，面料纹样走 CSS data-fabric ----------
-
-/** Resolves a craft tone spec ('#rrggbb' or '~k' = base x k) against the piece's base colour. */
-function toneHex(spec: string | undefined, base: string): string {
-  if (!spec) return base
-  if (spec.startsWith('#')) return spec
-  const k = Number(spec.slice(1))
-  if (!spec.startsWith('~') || !Number.isFinite(k)) return base
-  const n = parseInt(base.slice(1), 16)
-  const ch = (shift: number) => Math.max(0, Math.min(255, Math.round(((n >> shift) & 255) * k)))
-  return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`
-}
-
-function lumaOf(hex: string): number {
-  const n = parseInt(hex.slice(1), 16)
-  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255
-}
-
-function topCraftTags(c: TopCraft): string[] {
-  const cut =
-    c.layer === 'vest' ? '叠穿马甲'
-    : c.layer === 'shirt' ? '叠穿'
-    : c.shoulder === 'armor' ? '护肩'
-    : c.neck === 'varsity' ? '棒球领'
-    : c.placket === 'cross' ? '斜襟'
-    : c.placket === 'halfzip' ? '半拉链'
-    : c.neck === 'polo' ? 'Polo领'
-    : c.neck === 'boat' ? '船领'
-    : c.shoulder === 'sleevePanel' ? '拼色袖'
-    : c.placket === 'snaps' ? '按扣'
-    : c.neck === 'mandarin' ? '立领'
-    : c.neck === 'funnel' ? '高领'
-    : c.neck === 'camp' ? '开领'
-    : c.shoulder === 'drop' ? '落肩'
-    : c.shoulder === 'raglan' ? '插肩'
-    : c.shoulder === 'yokePanel' ? '拼色肩'
-    : c.placket === 'openButtons' ? '开衫'
-    : c.placket === 'zip' ? '拉链衫'
-    : c.placket === 'buttons' ? '门襟扣'
-    : c.neck === 'rib' ? '圆领' : ''
-  const detail =
-    c.placket === 'pankou' || c.placket === 'cross' ? '盘扣'
-    : c.motif === 'patch' ? '毛绒贴布'
-    : c.motif === 'graphic' ? '印花'
-    : c.stripes === 'breton' ? '海魂条'
-    : c.stripes === 'tipping' ? '罗纹条'
-    : c.pocket === 'utility' ? '多袋'
-    : c.pocket === 'welt' ? '嵌线袋'
-    : c.motif === 'cloud' ? '云纹'
-    : c.motif === 'emblem' ? '绣标'
-    : c.motif === 'karst' ? '山水印'
-    : c.motif === 'cable' ? '绞花'
-    : c.motif === 'badge' ? '徽章'
-    : c.stripes === 'vestband' || c.stripes === 'geo' ? '反光条'
-    : c.stripes === 'sleeve2' || c.stripes === 'side' ? '撞色条'
-    : c.pocket === 'kangaroo' ? '袋鼠兜'
-    : c.pocket === 'cargo' ? '工装袋'
-    : c.pocket === 'zipchest' ? '拉链胸袋'
-    : c.pocket === 'flaps' ? '盖袋'
-    : c.pocket === 'chest' ? '胸袋' : ''
-  return [FABRIC_INFO[c.fabric].label, cut, detail].filter(Boolean)
-}
-
-function bottomCraftTags(c: BottomCraft): string[] {
-  const fit =
-    c.length === 'short' ? '短裤'
-    : c.length === 'knee' ? '五分'
-    : c.length === 'crop' ? '九分'
-    : (c.cut?.flare ?? 0) >= 0.15 ? '阔腿'
-    : c.hem === 'rib' || c.hem === 'elastic' ? '束脚'
-    : c.front === 'pleats' ? '双褶'
-    : c.front === 'crease' ? '烫线'
-    : (c.cut?.taper ?? 0) >= 0.03 ? '锥形' : '直筒'
-  const detail =
-    c.knee === 'armor' ? '护膝'
-    : c.knee === 'accordion' ? '风琴褶'
-    : c.hem === 'selvedge' ? '赤耳'
-    : c.hem === 'fray' ? '毛边'
-    : c.hem === 'split' ? '开衩'
-    : c.front === 'sash' ? '系带'
-    : c.pocket === 'slantzip' ? '拉链袋'
-    : c.pocket === 'welt' ? '嵌线袋'
-    : c.side === 'reflect' || c.side === 'pipingReflect' ? '反光条'
-    : c.pocket === 'cargo' || c.pocket === 'cargoFront' ? '工装袋'
-    : c.pocket === 'zip' ? '拉链袋'
-    : c.pocket === 'jeans' ? '五袋'
-    : c.side === 'piping' ? '侧嵌条'
-    : c.side === 'stripe2' ? '双侧条'
-    : c.block !== 'none' ? '拼色'
-    : c.knee === 'darts' ? '膝省'
-    : c.knee === 'panel' ? '拼膝'
-    : c.knee === 'fade' ? '磨白'
-    : c.hem === 'turnup' ? '卷边'
-    : c.drape >= 0.5 ? '垂坠' : ''
-  return [FABRIC_INFO[c.fabric].label, fit, detail].filter(Boolean)
-}
-
-/** Style tag first, then fabric / cut / one standout detail. */
-function outfitItemTags(item: OutfitItemDef, styleId: OutfitStyleId | null): string[] {
-  const head = styleId ? STYLE_LABEL[styleId] : '百搭'
-  const top = TOP_CRAFT[item.id]
-  if (top) return [head, ...topCraftTags(top)]
-  const bottom = BOTTOM_CRAFT[item.id]
-  if (bottom) return [head, ...bottomCraftTags(bottom)]
-  return [head]
-}
-
-/** R4-Final: one-character part name drawn faintly inside an empty slot swatch (帽 / 包 read without the chip name). */
-const SLOT_GLYPHS: Readonly<Record<OutfitSlot, string>> = {top: '衣', bottom: '裤', shoes: '鞋', hat: '帽', bag: '包'}
-
-function craftSwatchHtml(item: OutfitItemDef | undefined, extraClass = '', slot?: OutfitSlot): string {
-  if (!item || item.id.endsWith('_none')) {
-    const glyph = SLOT_GLYPHS[(slot ?? item?.slot) as OutfitSlot] ?? ''
-    return `<span class="shop-craft${extraClass}" data-fabric="none"${glyph ? ` data-glyph="${glyph}"` : ''} aria-hidden="true"></span>`
+/** 主按钮写清楚「点了会发生什么 + 多少钱」。 */
+function buyLabel(card: RenderCard): string {
+  const price = card.price > 0 ? ` · ${fmtMoney(card.price)}` : ''
+  switch (card.itemType) {
+    case 'ebike_upgrade':
+      return `安装${price}`
+    case 'ebike_visual':
+      return `购买并装上${price}`
+    case 'ebike_service':
+      return `${SERVICE_VERB[card.itemId] ?? '确认'}${price}`
+    case 'outfit_item':
+    case 'outfit_preset':
+      return card.price > 0 ? `购买并穿上${price}` : '免费领取并穿上'
+    case 'cigarette_pack':
+      return `买一包${price}`
+    default:
+      return card.price > 0 ? `购买${price}` : '免费领取'
   }
-  const craft = craftOf(item.id)
-  const base = item.colorHex
-  const accent = item.accentHex ?? toneHex(craft?.detail ?? '~.72', base)
-  const stitch = toneHex(craft?.stitch ?? '~1.25', base)
-  return `<span class="shop-craft${extraClass}" data-fabric="${fabricPattern(craft)}" style="--craft-base:${base};--craft-accent:${accent};--craft-stitch:${stitch}" aria-hidden="true"></span>`
-}
-
-/** Set swatch: top / bottom / shoes bands with the top piece's fabric and accent. */
-function presetSwatchHtml(items: Readonly<EquippedOutfit>): string {
-  const top = OUTFIT_ITEMS_BY_ID[items.top]
-  const bottom = OUTFIT_ITEMS_BY_ID[items.bottom]
-  const shoes = OUTFIT_ITEMS_BY_ID[items.shoes]
-  const base = top?.colorHex ?? '#888888'
-  const accent = top?.accentHex ?? toneHex(craftOf(items.top)?.detail ?? '~.72', base)
-  return `<span class="shop-craft shop-craft--set" data-fabric="${fabricPattern(craftOf(items.top))}" style="--craft-base:${base};--craft-accent:${accent};--craft-stitch:${toneHex(craftOf(items.top)?.stitch ?? '~1.25', base)};--set-bottom:${bottom?.colorHex ?? base};--set-shoes:${shoes?.colorHex ?? base}" aria-hidden="true"></span>`
-}
-
-function pickRandom<T>(list: readonly T[]): T {
-  return list[Math.floor(Math.random() * list.length)] // rng:ui
 }
 
 export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandle {
@@ -341,7 +119,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   root.innerHTML = `
     <div class="shop-stage" aria-label="360度展示台">
       <div class="shop-stage-top">
-        <span class="shop-orbit-pill"><span class="shop-orbit-desktop">↔ 拖动 360° 预览 · 滚轮/双指缩放</span><span class="shop-orbit-touch">↔ 拖动 360°· 双指缩放</span></span>
+        <span class="shop-orbit-pill"><span class="shop-orbit-desktop">拖动旋转 · 滚轮缩放</span><span class="shop-orbit-touch">拖动旋转 · 双指缩放</span></span>
         <div class="shop-stage-views" role="group" aria-label="试衣视角" hidden>
           <button type="button" class="shop-view-btn shop-view-flip" aria-pressed="false">看背面</button>
           <button type="button" class="shop-view-btn shop-view-reset">复位</button>
@@ -365,23 +143,24 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           <span class="shop-badge"></span>
           <h2 class="shop-title"></h2>
         </div>
-        <div class="shop-wallet">
-          <small>桂林币余额</small>
+        <div class="shop-wallet" title="桂林币余额">
+          <small>余额</small>
           <span class="shop-wallet-val">¥0</span>
         </div>
+        <button type="button" class="shop-close shop-act-close" aria-label="离开（Esc）" title="离开（Esc）"></button>
       </div>
+      <div class="shop-context" hidden></div>
       <div class="shop-tabs" role="tablist"></div>
       <div class="shop-style-filter" role="toolbar" aria-label="风格筛选" hidden></div>
       <div class="shop-wardrobe-opts" hidden>
         <button type="button" class="shop-edit-character">修改外形</button><span class="shop-wardrobe-summary"></span>
         <button type="button" class="shop-helmet-toggle" aria-pressed="true">骑行自动头盔：开</button>
       </div>
-      <div class="shop-status-msg" hidden></div>
+      <div class="shop-status-msg" role="status" hidden></div>
       <div class="shop-list" role="listbox"></div>
       <div class="shop-footer">
         <button type="button" class="shop-btn shop-btn--secondary shop-act-secondary" hidden></button>
         <button type="button" class="shop-btn shop-btn--primary shop-act-primary"></button>
-        <button type="button" class="shop-btn shop-btn--close shop-act-close">离开</button>
       </div>
     </aside>
   `
@@ -396,7 +175,11 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   const titleEl = root.querySelector<HTMLElement>('.shop-title')!
   const walletValEl = root.querySelector<HTMLElement>('.shop-wallet-val')!
   const tabsEl = root.querySelector<HTMLElement>('.shop-tabs')!
-  root.querySelector<HTMLButtonElement>('.shop-edit-character')!.onclick=async()=>{close();await (await import('./account')).editCharacter()}
+  const contextEl = root.querySelector<HTMLElement>('.shop-context')!
+  root.querySelector<HTMLButtonElement>('.shop-edit-character')!.onclick = async () => {
+    close()
+    await (await import('./account')).editCharacter()
+  }
   const wardrobeOptsEl = root.querySelector<HTMLElement>('.shop-wardrobe-opts')!
   const wardrobeSummaryEl = root.querySelector<HTMLElement>('.shop-wardrobe-summary')!
   const helmetToggleBtn = root.querySelector<HTMLButtonElement>('.shop-helmet-toggle')!
@@ -414,7 +197,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
   let open = false
   let mode: ShopOverlayMode = 'shop'
-  let currentShop: ShopTriggerDef | null = null, smokeShop: ShopTriggerDef | null = null
+  let currentShop: ShopTriggerDef | null = null,
+    smokeShop: ShopTriggerDef | null = null
   let activeTab = 'presets'
   let selectedKey: string | null = null
   let previewSnapshot: EquippedOutfit | null = null
@@ -423,11 +207,14 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   packStage.className = 'pack-stage'
   const packPreview = document.createElement('div')
   packPreview.className = 'pack-preview'
-  for (let i=0;i<6;i++) packPreview.append(document.createElement('span'))
+  for (let i = 0; i < 6; i++) packPreview.append(document.createElement('span'))
   packStage.append(packPreview)
   stageEl.append(packStage)
-  let packYaw = -18, packPitch = -10
-  const orientPack = () => {packPreview.style.transform = `rotateX(${packPitch}deg) rotateY(${packYaw}deg)`}
+  let packYaw = -18,
+    packPitch = -10
+  const orientPack = () => {
+    packPreview.style.transform = `rotateX(${packPitch}deg) rotateY(${packYaw}deg)`
+  }
   orientPack()
   let clickSessionNonce = Date.now()
   let busyPurchasing = false
@@ -458,7 +245,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     statusMsgEl.hidden = !msg
   }
 
-  const isOutfitMode = () => mode === 'wardrobe' || (mode !== 'smoke' && currentShop?.kind === 'clothing')
+  const isOutfitMode = () => isOutfitShelf({mode, shopKind: currentShop?.kind})
 
   /** Card key of the draft's piece for the active tab (the matching set on 整套 / 已购套装). */
   function draftKeyForTab(): string | null {
@@ -495,7 +282,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     const base = OUTFIT_ITEMS.filter(
       item =>
         item.slot === slot &&
-        !item.id.endsWith('_none') && !item.costume &&
+        !item.id.endsWith('_none') &&
+        !item.costume &&
         (mode !== 'wardrobe' || owned.has(item.id)) &&
         // 劝导反光背心这类志愿装只在「通勤」筛选下参与随机
         (styleFilter === 'commute' || !item.id.includes('_traffic_')),
@@ -530,7 +318,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     revealSelected = true
     pushDraftPreview()
     emit({type: 'shop:preview', shopId: currentShop?.shopId ?? mode, itemType: 'outfit', itemId: next.top})
-    setStatus(`随机混搭：${OUTFIT_ITEMS_BY_ID[next.top]?.name ?? ''} × ${OUTFIT_ITEMS_BY_ID[next.bottom]?.name ?? ''}`, 'ok')
+    setStatus(
+      `随机混搭：${OUTFIT_ITEMS_BY_ID[next.top]?.name ?? ''} × ${OUTFIT_ITEMS_BY_ID[next.bottom]?.name ?? ''}`,
+      'ok',
+    )
     render()
   }
 
@@ -562,7 +353,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       if (styleFilter !== 'all' && firstStyle !== null && firstStyle !== styleFilter) styleFilter = 'all'
       selectedKey = `outfit_item:${first.item.id}`
       revealSelected = true
-      setStatus(`还有 ${unowned.length} 件未购（${unowned.map(c => c.item.name).join('、')}），买下后即可一键穿上`, 'warn')
+      setStatus(
+        `还有 ${unowned.length} 件未购（${unowned.map(c => c.item.name).join('、')}），买下后即可一键穿上`,
+        'warn',
+      )
       render()
       return
     }
@@ -643,7 +437,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       const item = OUTFIT_ITEMS_BY_ID[previewDraft[slot]]
       const state = stateOf(slot)
       const name = item?.name ?? SLOT_LABELS[slot]
-      const note = state === 'unowned' ? ` · 未购 ${fmtMoney(item?.price ?? 0)}` : state === 'draft' ? ' · 试搭中' : ' · 穿着中'
+      const note =
+        state === 'unowned' ? ` · 未购 ${fmtMoney(item?.price ?? 0)}` : state === 'draft' ? ' · 试搭中' : ' · 穿着中'
       return `<span class="shop-outfit-chip" data-slot="${slot}" data-state="${state}" data-item-id="${item?.id ?? ''}" title="${SLOT_LABELS[slot]} · ${name}${note}">${craftSwatchHtml(item, ' shop-craft--mini', slot)}<span class="shop-outfit-chip-name">${name}</span></span>`
     }).join('')
     const total = unowned.reduce((sum, c) => sum + c.item.price, 0)
@@ -674,10 +469,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   }
 
   function tabsForMode(): {id: string; label: string}[] {
-    if (mode === 'smoke') return [{id:'packs',label:'香烟'}]
-    if (mode === 'wardrobe') {
+    if (mode === 'smoke') return [{id: 'packs', label: '香烟'}]
+    if (isOutfitMode()) {
       return [
-        {id: 'presets', label: '已购套装'},
+        {id: 'presets', label: mode === 'wardrobe' ? '我的套装' : '整套'},
         {id: 'top', label: '上衣'},
         {id: 'bottom', label: '下装'},
         {id: 'shoes', label: '鞋履'},
@@ -687,224 +482,27 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     }
     if (mode === 'garage') {
       return [
-        {id: 'models', label: '我的车库'},
-        {id: 'service', label: '车况状态'},
+        {id: 'models', label: '我的车'},
+        {id: 'service', label: '车况'},
       ]
     }
-    if (mode === 'service') {
-      return [{id: 'service', label: '充电 / 保养'}]
-    }
-    if (currentShop?.kind === 'clothing') {
-      return [
-        {id: 'presets', label: '整套穿搭'},
-        {id: 'top', label: '上衣'},
-        {id: 'bottom', label: '下装'},
-        {id: 'shoes', label: '鞋履'},
-        {id: 'hat', label: '头饰'},
-        {id: 'bag', label: '背饰'},
-      ]
-    }
+    if (mode === 'service') return [{id: 'service', label: '充电维修'}]
     return [
-      {id: 'models', label: '整车选购'},
-      {id: 'upgrades', label: '动力改装'},
-      {id: 'visuals', label: '外观涂装'},
-      {id: 'service', label: '充修保养'},
+      {id: 'models', label: '选车'},
+      {id: 'upgrades', label: '改动力'},
+      {id: 'visuals', label: '改外观'},
+      {id: 'service', label: '充电维修'},
     ]
   }
 
-  function buildCards(s: Readonly<GameState>): RenderCard[] {
-    if (mode === 'smoke') return rules.brands.map(({id,price}) => {
-      const b = brandOf(id)
-      return {key:id,itemId:id,itemType:'cigarette_pack',name:b.name,desc:b.series+' · 每包 20 支',price,owned:false,active:false,swatchHex:b.pack}
-    })
-    const ownedItems = new Set(s.wardrobe.ownedItemIds)
-    const ownedPresets = new Set(s.wardrobe.ownedPresetIds)
-    const ownedVehicles = Object.values(s.garage.vehicles)
-    const activeVeh = s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : ownedVehicles[0]
-
-    if (mode === 'wardrobe' || currentShop?.kind === 'clothing') {
-      if (activeTab === 'presets') {
-        const source =
-          mode === 'wardrobe'
-            ? OUTFIT_PRESETS.filter(
-                p => ownedPresets.has(p.id) || Object.values(p.items).every(id => ownedItems.has(id)),
-              )
-            : OUTFIT_PRESETS
-        return source.map((preset): RenderCard => {
-          const allOwned = ownedPresets.has(preset.id) || Object.values(preset.items).every(id => ownedItems.has(id))
-          const isActive = (Object.entries(preset.items) as [OutfitSlot, string][]).every(
-            ([slot, id]) => s.wardrobe.equipped[slot] === id,
-          )
-          const topItem = OUTFIT_ITEMS_BY_ID[preset.items.top]
-          const styleId = topItem ? outfitStyleOf(topItem) : null
-          const head = styleId ? STYLE_LABEL[styleId] : '百搭'
-          const pieces = OUTFIT_SLOTS.filter(slot => !preset.items[slot].endsWith('_none')).length
-          return {
-            key: `outfit_preset:${preset.id}`,
-            itemType: 'outfit_preset',
-            itemId: preset.id,
-            name: preset.name,
-            desc: `${preset.tag} · ${preset.summary}`,
-            price: preset.price,
-            owned: allOwned,
-            active: isActive,
-            swatchHex: topItem?.colorHex,
-            styleId,
-            tags: [head, ...preset.tag.split(' · ').filter(word => word && word !== head), `${pieces} 件`],
-            craftHtml: presetSwatchHtml(preset.items),
-            inDraft: !isActive && sameOutfit(preset.items, previewDraft),
-          }
-        })
-      }
-      const slot = activeTab as OutfitSlot
-      const items = OUTFIT_ITEMS.filter(item => item.slot === slot && (mode !== 'wardrobe' || ownedItems.has(item.id)))
-      return items.map((item): RenderCard => {
-        const styleId = outfitStyleOf(item)
-        const active = s.wardrobe.equipped[item.slot] === item.id
-        return {
-          key: `outfit_item:${item.id}`,
-          itemType: 'outfit_item',
-          itemId: item.id,
-          name: item.name,
-          desc: `${SLOT_LABELS[item.slot]} · ${item.description}`,
-          price: item.price,
-          owned: ownedItems.has(item.id),
-          active,
-          swatchHex: item.colorHex,
-          styleId,
-          tags: outfitItemTags(item, styleId),
-          craftHtml: craftSwatchHtml(item),
-          inDraft: !active && previewDraft[item.slot] === item.id,
-        }
-      })
+  function shelfQuery(): ShelfQuery {
+    return {
+      mode,
+      shopKind: currentShop?.kind,
+      tab: activeTab,
+      draft: previewDraft,
+      packs: mode === 'smoke' ? getActiveSaveSnapshot().packs.length : 0,
     }
-
-    if (activeTab === 'models') {
-      const models = mode === 'garage'
-        ? PERSONAL_EBIKE_LIST.filter(m => ownedVehicles.some(v => v.modelId === m.modelId))
-        : PERSONAL_EBIKE_LIST
-      return models.map(m => {
-        const ownedInstance = ownedVehicles.find(v => v.modelId === m.modelId)
-        const isPrimary = !!ownedInstance && s.garage.activeVehicleId === ownedInstance.id
-        const hex = `#${(m.defaultVisual.paintColor ?? 0x3b6f78).toString(16).padStart(6, '0')}`
-        return {
-          key: `ebike_model:${m.modelId}`,
-          itemType: 'ebike_model',
-          itemId: m.modelId,
-          name: m.name,
-          desc: `${m.tierLabel} · ${m.summary}`,
-          price: m.price,
-          owned: !!ownedInstance,
-          active: isPrimary,
-          swatchHex: hex,
-          testRideModelId: mode === 'shop' ? m.modelId : undefined,
-          targetVehicleId: ownedInstance?.id,
-          specs: [
-            {label: '极速 (S/满改)', valueText: `${m.stockGearKmh[3]}/${m.hardCapKmh} km/h`, ratio: Math.min(1, m.hardCapKmh / 120)},
-            {label: '起步扭矩', valueText: `${Math.round(m.accelScale * 100)}%`, ratio: Math.min(1, m.accelScale / 1.6)},
-            {
-              label: '压弯极限',
-              valueText: m.modelId === 'xiangshan_gt' ? '高阶运动倾角' : m.modelId === 'city_range' ? '稳态巡航倾角' : '轻巧通勤倾角',
-              ratio: m.modelId === 'xiangshan_gt' ? 0.96 : m.modelId === 'city_range' ? 0.78 : 0.64,
-            },
-            {label: '电池续航', valueText: `${m.capacityScale.toFixed(2)}× · 耗电${Math.round(m.drainMul * 100)}%`, ratio: Math.min(1, m.capacityScale / 1.95)},
-            {
-              label: '夜灯光束',
-              valueText: (m.defaultVisual.headlightTier ?? 0) >= 1 ? '双透镜远近光' : '省电暖白灯',
-              ratio: m.modelId === 'xiangshan_gt' ? 1 : (m.defaultVisual.headlightTier ?? 0) >= 1 ? 0.76 : 0.45,
-            },
-            {
-              label: '可改槽位',
-              valueText: `${m.allowedVisuals.length}外观 · Lv${m.maxUpgrades.motorLevel}/${m.maxUpgrades.controllerLevel}/${m.maxUpgrades.batteryLevel}`,
-              ratio: Math.min(1, m.allowedVisuals.length / 10),
-            },
-          ],
-        }
-      })
-    }
-
-    if (activeTab === 'upgrades') {
-      return EBIKE_UPGRADE_CATALOG.map(upg => {
-        const modelDef = activeVeh ? PERSONAL_EBIKE_MODELS[activeVeh.modelId] : null
-        const field = upg.kind === 'motor' ? 'motorLevel' : upg.kind === 'controller' ? 'controllerLevel' : 'batteryLevel'
-        const curLv = activeVeh ? activeVeh.upgrades[field] : 0
-        const maxLv = modelDef ? modelDef.maxUpgrades[field] : 0
-        const disabledReason = !activeVeh
-          ? '请先购入个人电摩'
-          : upg.level > maxLv
-            ? `当前车型上限 Lv${maxLv}`
-            : undefined
-        return {
-          key: `ebike_upgrade:${upg.id}`,
-          itemType: 'ebike_upgrade',
-          itemId: upg.id,
-          name: upg.name,
-          desc: disabledReason ? `${disabledReason} · ${upg.summary}` : upg.summary,
-          price: upg.price,
-          owned: !!activeVeh && curLv >= upg.level,
-          active: !!activeVeh && curLv === upg.level,
-          targetVehicleId: activeVeh?.id,
-          disabledReason,
-        }
-      })
-    }
-
-    if (activeTab === 'visuals') {
-      return EBIKE_VISUAL_CATALOG.map(vis => {
-        const modelDef = activeVeh ? PERSONAL_EBIKE_MODELS[activeVeh.modelId] : null
-        const allowed = !!modelDef && modelDef.allowedVisuals.includes(vis.slotKey)
-        const applied = !!activeVeh && isEbikeVisualApplied(activeVeh.visual, vis.id)
-        // IDOK-1115：已拥有按这辆车的购买记录，不按当前外观（否则换装后会被重复收费）。
-        const owned = !!activeVeh && activeVeh.ownedVisualIds.includes(vis.id)
-        const disabledReason = !activeVeh ? '请先购入个人电摩' : !allowed ? '当前车型不支持该外观槽位' : undefined
-        const colorNum = vis.patch.paintColor ?? vis.patch.underglowColor ?? vis.patch.angelEyeColor
-        const swatchHex = colorNum !== undefined ? `#${colorNum.toString(16).padStart(6, '0')}` : undefined
-        return {
-          key: `ebike_visual:${vis.id}`,
-          itemType: 'ebike_visual',
-          itemId: vis.id,
-          name: vis.name,
-          desc: disabledReason ? `${disabledReason} · ${vis.summary}` : vis.summary,
-          price: vis.price,
-          owned,
-          active: owned && applied,
-          swatchHex,
-          targetVehicleId: activeVeh?.id,
-          disabledReason,
-        }
-      })
-    }
-
-    // service tab
-    return Object.values(EBIKE_SERVICE_CATALOG).map(svc => {
-      const price = activeVeh
-        ? (svc.fixedPrice ?? calcFullServiceCost(activeVeh.batteryPct, activeVeh.durabilityPct))
-        : (svc.fixedPrice ?? 0)
-      const isFull =
-        !activeVeh
-          ? false
-          : svc.id === 'slow_charge'
-            ? activeVeh.batteryPct >= 80
-            : svc.id === 'fast_charge'
-              ? activeVeh.batteryPct >= 100
-              : svc.id === 'full_repair'
-                ? activeVeh.durabilityPct >= 100
-                : activeVeh.batteryPct >= 100 && activeVeh.durabilityPct >= 100
-      return {
-        key: `ebike_service:${svc.id}`,
-        itemType: 'ebike_service',
-        itemId: svc.id,
-        name: svc.name,
-        desc: activeVeh
-          ? `当前电量 ${Math.round(activeVeh.batteryPct)}% · 耐久 ${Math.round(activeVeh.durabilityPct)}% · ${svc.summary}`
-          : `需先购入个人电摩 · ${svc.summary}`,
-        price,
-        owned: isFull,
-        active: isFull,
-        targetVehicleId: activeVeh?.id,
-        disabledReason: !activeVeh ? '尚无个人电摩可充修' : isFull ? '当前状态已满无需处理' : undefined,
-      }
-    })
   }
 
   function applyPreview(card: RenderCard): void {
@@ -934,8 +532,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       emit({type: 'shop:preview', shopId, itemType: 'ebike', itemId: card.itemId})
     } else if (card.itemType === 'ebike_visual' || card.itemType === 'ebike_upgrade') {
       const ownedVehicles = Object.values(s.garage.vehicles)
-      const activeVeh = (card.targetVehicleId ? s.garage.vehicles[card.targetVehicleId] : undefined)
-        ?? (s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : ownedVehicles[0])
+      const activeVeh =
+        (card.targetVehicleId ? s.garage.vehicles[card.targetVehicleId] : undefined) ??
+        (s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : ownedVehicles[0])
       const baseModelId: PersonalEbikeModelId = activeVeh?.modelId ?? 'xiangshan_gt'
       const baseVisual: PersistedEbikeVisual = activeVeh
         ? {...activeVeh.visual}
@@ -949,8 +548,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       emit({type: 'shop:preview', shopId, itemType: 'ebike_mod', itemId: card.itemId})
     } else if (card.itemType === 'ebike_service') {
       const ownedVehicles = Object.values(s.garage.vehicles)
-      const activeVeh = (card.targetVehicleId ? s.garage.vehicles[card.targetVehicleId] : undefined)
-        ?? (s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : ownedVehicles[0])
+      const activeVeh =
+        (card.targetVehicleId ? s.garage.vehicles[card.targetVehicleId] : undefined) ??
+        (s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : ownedVehicles[0])
       if (activeVeh) hooks.onPreviewEbike?.({modelId: activeVeh.modelId, visual: {...activeVeh.visual}})
       previewingLabel = ''
     } else {
@@ -963,21 +563,17 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   function render(): void {
     if (!open) return
     const s = getState()
+    const shop = mode === 'smoke' ? smokeShop : currentShop
     badgeEl.textContent =
       mode === 'wardrobe'
-        ? '随身衣橱'
+        ? '随身'
         : mode === 'garage'
-          ? '个人车库'
+          ? '车库'
           : mode === 'service'
             ? '充修工位'
-            : currentShop?.mapMarker.badge ?? '商圈'
+            : (shop?.mapMarker.badge ?? '商圈')
     titleEl.textContent =
-      mode === 'wardrobe'
-        ? '随身衣橱'
-        : mode === 'garage'
-          ? '个人电动车库'
-          : currentShop?.displayName ?? '桂林商圈'
-    if (mode === 'smoke') {badgeEl.textContent = !smokeShop || smokeShop.shopId === SMOKE_SHOP_ID ? '十字街 · 南方大厦' : smokeShop.displayName.split(' · ')[1] ?? '分店'; titleEl.textContent = smokeShop?.brandName ?? '香烟铺'}
+      mode === 'wardrobe' ? '我的衣橱' : mode === 'garage' ? '我的电摩车库' : (shop?.displayName ?? '桂林商圈')
     walletValEl.textContent = fmtMoney(s.money)
 
     const tabs = tabsForMode()
@@ -994,16 +590,15 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       helmetToggleBtn.onclick = () => {
         const next = !getState().wardrobe.autoHelmetOnRide
         setAutoHelmetOnRide(next)
-        setStatus(
-          next ? '已开启骑电驴自动佩戴安全头盔（下车恢复原造型）' : '已关闭骑电驴自动头盔联动',
-          'ok',
-        )
+        setStatus(next ? '已开启骑电驴自动佩戴安全头盔（下车恢复原造型）' : '已关闭骑电驴自动头盔联动', 'ok')
         render()
       }
     } else {
       helmetToggleBtn.onclick = null
     }
     tabsEl.innerHTML = ''
+    tabsEl.hidden = tabs.length < 2
+    tabsEl.style.setProperty('--tabs', String(tabs.length))
     for (const tab of tabs) {
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -1013,6 +608,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       btn.setAttribute('aria-selected', String(tab.id === activeTab))
       btn.textContent = tab.label
       btn.onclick = () => {
+        if (activeTab === tab.id) return
         activeTab = tab.id
         if (isOutfitMode()) {
           if (activeTab === 'bag') facingBack = true
@@ -1029,7 +625,11 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       tabsEl.append(btn)
     }
 
-    const allCards = buildCards(s)
+    const query = shelfQuery()
+    const ctx = contextHtml(query, s)
+    contextEl.hidden = !ctx
+    contextEl.innerHTML = ctx
+    const allCards = buildCards(query, s)
     renderStyleFilter(allCards)
     renderOutfitBar(s)
     const cards =
@@ -1042,67 +642,25 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
     const keepScroll = listEl.scrollTop
     listEl.innerHTML = ''
+    listEl.dataset.layout = cards.length && cards.every(c => c.thumbHtml) ? 'tiles' : 'rows'
     if (!cards.length) {
       const empty = document.createElement('p')
-      empty.className = 'shop-card-desc'
+      empty.className = 'shop-empty'
       empty.textContent =
         mode === 'garage'
-          ? `车库暂空，前往${nearestShopPhrase('ebike')}选购个人电摩。`
+          ? `车库还是空的，去${nearestShopPhrase('ebike')}挑一辆个人电摩吧。`
           : allCards.length
             ? '这个风格暂时没有这类单品，换个风格看看。'
-            : '当前分类暂无可选项。'
+            : '这里暂时没有可选的东西。'
       listEl.append(empty)
     }
+    let section: string | undefined
     for (const card of cards) {
-      const el = document.createElement('button')
-      el.type = 'button'
-      el.className = `shop-card${card.tags ? ' shop-card--outfit' : ''}${card.key === selectedKey ? ' selected' : ''}${card.inDraft ? ' in-draft' : ''}`
-      el.dataset.itemKey = card.key
-      el.setAttribute('role', 'option')
-      el.setAttribute('aria-selected', String(card.key === selectedKey))
-      const priceClass = card.owned ? ' owned' : s.money < card.price ? ' insufficient' : ''
-      const priceText = card.owned ? (card.active ? '已启用' : '已拥有') : card.price === 0 ? '免费' : fmtMoney(card.price)
-      if (card.tags) {
-        // 服装卡：工艺色卡 + 名称 / 价 + 风格·面料·剪裁签；长说明收进悬停提示
-        el.dataset.style = card.styleId ?? 'any'
-        el.title = card.desc
-        el.innerHTML = `${card.craftHtml ?? ''}<span class="shop-card-body"><span class="shop-card-top"><span class="shop-card-name-row"><span class="shop-card-name">${card.name}</span>${card.inDraft ? '<i class="shop-card-mark">试搭</i>' : ''}</span><span class="shop-card-price${priceClass}">${priceText}</span></span><span class="shop-card-tags">${card.tags
-          .map((tag, i) => `<i class="shop-tag${i === 0 ? ' shop-tag--style' : ''}">${tag}</i>`)
-          .join('')}</span></span>`
-        el.onclick = () => {
-          selectedKey = card.key
-          setStatus('')
-          applyPreview(card)
-          render()
-        }
-        listEl.append(el)
-        continue
+      if (card.section && card.section !== section) {
+        section = card.section
+        listEl.append(sectionElement(card.section, card.sectionMeta))
       }
-      const swatchHtml = card.swatchHex ? `<span class="shop-swatch" style="background:${card.swatchHex}"></span>` : ''
-      const specsHtml = card.specs
-        ? `<div class="shop-specs">${card.specs
-            .map(
-              sp =>
-                `<div class="shop-spec"><span>${sp.label} · ${sp.valueText}</span><span class="shop-spec-bar"><i style="width:${Math.round(Math.max(0.05, Math.min(1, sp.ratio)) * 100)}%"></i></span></div>`,
-            )
-            .join('')}</div>`
-        : ''
-      el.innerHTML = `
-        <div class="shop-card-top">
-          <div class="shop-card-name-row">${swatchHtml}<span class="shop-card-name">${card.name}</span></div>
-          <span class="shop-card-price${priceClass}">${priceText}</span>
-        </div>
-        <p class="shop-card-desc">${card.desc}</p>
-        ${specsHtml}
-      `
-      if(card.itemType==='cigarette_pack'){
-        const thumb=el.querySelector<HTMLElement>('.shop-swatch')!
-        const b=brandOf(card.itemId)
-        thumb.classList.add('pack-thumb')
-        thumb.style.background='linear-gradient('+b.lid+' 22%, '+b.pack+' 22%)'
-        thumb.textContent=b.faceTexture?'':b.name
-        if(b.faceTexture){thumb.style.backgroundImage=`url("${b.faceTexture}")`;thumb.style.backgroundSize='100% 100%'}
-      }
+      const el = cardElement(card, card.key === selectedKey, s.money)
       el.onclick = () => {
         selectedKey = card.key
         setStatus('')
@@ -1127,7 +685,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           const gap = parseFloat(getComputedStyle(listEl).rowGap) || 0
           const maxScroll = listEl.scrollHeight - view
           let target = 0
-          for (const c of Array.from(listEl.querySelectorAll<HTMLElement>('.shop-card'))) {
+          for (const c of Array.from(listEl.querySelectorAll<HTMLElement>('.shop-card, .shop-section'))) {
             // ceil: a sub-pixel stop must hide the previous row entirely rather than leave a 1 px line of it
             const stop = Math.ceil(c.getBoundingClientRect().top - base - gap)
             if (stop > maxScroll) break
@@ -1147,10 +705,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       packPreview.style.setProperty('--pack', b.pack)
       packPreview.style.setProperty('--lid', b.lid)
       // 正反两面印同一张包装（真烟盒也是两面同图），侧面和顶底用包装主色。
-      for(const face of Array.from(packPreview.children).slice(0,2) as HTMLElement[]){
-        face.textContent=b.faceTexture?'':b.name
-        face.style.backgroundImage=b.faceTexture?`url("${b.faceTexture}")`:''
-        face.style.backgroundSize='100% 100%'
+      for (const face of Array.from(packPreview.children).slice(0, 2) as HTMLElement[]) {
+        face.textContent = b.faceTexture ? '' : b.name
+        face.style.backgroundImage = b.faceTexture ? `url("${b.faceTexture}")` : ''
+        face.style.backgroundSize = '100% 100%'
       }
     }
     const isDefaultOutfit = (Object.keys(DEFAULT_EQUIPPED_OUTFIT) as OutfitSlot[]).every(
@@ -1178,7 +736,12 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       secondaryBtn.textContent = '恢复默认'
       secondaryBtn.disabled = busyPurchasing || isDefaultOutfit
       secondaryBtn.onclick = resetToDefaultOutfit
-    } else if (activeCard.itemType === 'ebike_model' && activeCard.owned && activeCard.targetVehicleId && hooks.onSummonVehicle) {
+    } else if (
+      activeCard.itemType === 'ebike_model' &&
+      activeCard.owned &&
+      activeCard.targetVehicleId &&
+      hooks.onSummonVehicle
+    ) {
       secondaryBtn.hidden = false
       secondaryBtn.textContent = '召唤提车'
       secondaryBtn.disabled = busyPurchasing
@@ -1206,7 +769,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     // Primary action: already owned -> equip/select; insufficient -> warning; affordable -> atomic buy
     primaryBtn.disabled = busyPurchasing || !!activeCard.disabledReason
     if (activeCard.disabledReason) {
-      primaryBtn.className = 'shop-btn shop-btn--warn shop-act-primary'
+      primaryBtn.className = `shop-btn ${activeCard.owned ? 'shop-btn--equip' : 'shop-btn--warn'} shop-act-primary`
       primaryBtn.textContent = activeCard.disabledReason
       primaryBtn.onclick = null
     } else if (activeCard.owned) {
@@ -1230,17 +793,16 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           }
         }
       } else if (activeCard.itemType === 'ebike_model' && activeCard.targetVehicleId) {
-        primaryBtn.textContent = activeCard.active ? '当前主力车' : '设为常用车'
+        primaryBtn.textContent = activeCard.active ? '已是常用车' : '设为常用车'
         primaryBtn.disabled = activeCard.active
         primaryBtn.onclick = () => {
           if (selectActivePersonalVehicle(activeCard.targetVehicleId!)) {
-            setStatus(`已设为主力座驾：${activeCard.name}`, 'ok')
+            setStatus(`已设为常用车：${activeCard.name}，召唤时会叫它来`, 'ok')
             render()
           }
         }
       } else if (activeCard.itemType === 'ebike_visual' && activeCard.targetVehicleId) {
-        // 占位文案，视觉之后统一调。
-        primaryBtn.textContent = activeCard.active ? '使用中' : '已拥有 · 装上'
+        primaryBtn.textContent = activeCard.active ? '正在使用' : '装上（已买过，不收费）'
         primaryBtn.disabled = busyPurchasing || activeCard.active
         primaryBtn.onclick = () => {
           if (busyPurchasing) return
@@ -1269,7 +831,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           }
         }
       } else {
-        primaryBtn.textContent = '已装备'
+        primaryBtn.textContent =
+          activeCard.itemType === 'ebike_upgrade' ? (activeCard.ownedLabel ?? '已安装') : '已拥有'
         primaryBtn.disabled = true
         primaryBtn.onclick = null
       }
@@ -1277,14 +840,13 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       const deficit = activeCard.price - s.money
       primaryBtn.className = 'shop-btn shop-btn--warn shop-act-primary'
       primaryBtn.disabled = false
-      primaryBtn.textContent = `余额不足 · 差 ${fmtMoney(deficit)}`
+      primaryBtn.textContent = `余额不足 · 还差 ${fmtMoney(deficit)}`
       primaryBtn.onclick = () => {
         setStatus(`还差 ${fmtMoney(deficit)}，去接桂林米粉外卖或打卡观景点赚桂林币吧！`, 'warn')
       }
     } else {
       primaryBtn.className = 'shop-btn shop-btn--primary shop-act-primary'
-      primaryBtn.textContent =
-        activeCard.price === 0 ? `免费确认 · ${activeCard.name}` : `购买 · ${fmtMoney(activeCard.price)}`
+      primaryBtn.textContent = buyLabel(activeCard)
       primaryBtn.onclick = () => {
         if (busyPurchasing) return
         busyPurchasing = true
@@ -1305,20 +867,29 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
             previewSnapshot = committed
             if (activeCard.itemType === 'outfit_preset' || activeCard.itemType === 'outfit_item') {
               // Bought pieces are worn now; anything else still being tried on stays on the figure.
-              previewDraft = activeCard.itemType === 'outfit_preset' ? {...committed} : withDraftPiece(activeCard.itemId)
+              previewDraft =
+                activeCard.itemType === 'outfit_preset' ? {...committed} : withDraftPiece(activeCard.itemId)
               pushDraftPreview()
             } else {
               previewingLabel = ''
               previewBannerEl.hidden = true
               hooks.onPreviewRollback?.(committed)
             }
-            setStatus(`成交！已扣除 ${fmtMoney(res.charged)}，当前余额 ${fmtMoney(res.balanceAfter)}`, 'ok')
+            setStatus(
+              activeCard.itemType === 'cigarette_pack'
+                ? `买好了一包${activeCard.name}，花了 ${fmtMoney(res.charged)}，已放进随身烟盒`
+                : `买好了：${activeCard.name}，花了 ${fmtMoney(res.charged)}，余额 ${fmtMoney(res.balanceAfter)}`,
+              'ok',
+            )
           } else if (res.code === 'ALREADY_OWNED') {
             setStatus('您已拥有该项，已为您切换为可用状态。', 'ok')
           } else if (res.code === 'INSUFFICIENT_FUNDS') {
             setStatus(`余额不足，还差 ${fmtMoney(res.deficit ?? 0)}。`, 'warn')
           } else if (res.code === 'ALREADY_FULL') {
-            setStatus(mode==='smoke'?'已持有 3 包香烟。':'电量与耐久已满，无需重复养护。', 'ok')
+            setStatus(
+              mode === 'smoke' ? '随身烟盒已经装满 3 包了，抽完一包再来。' : '电量和车况都满了，不用再处理。',
+              'ok',
+            )
           } else {
             setStatus(`操作未完成（${res.code}）`, 'warn')
           }
@@ -1335,7 +906,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     mode = nextMode
     packStage.hidden = mode !== 'smoke'
     currentShop = shop
-    activeTab = initialTab ?? (nextMode === 'service' ? 'service' : shop?.kind === 'ebike' || nextMode === 'garage' ? 'models' : 'presets')
+    activeTab =
+      initialTab ??
+      (nextMode === 'service' ? 'service' : shop?.kind === 'ebike' || nextMode === 'garage' ? 'models' : 'presets')
     previewSnapshot = {...getState().wardrobe.equipped}
     previewDraft = {...previewSnapshot}
     styleFilter = 'all'
@@ -1346,6 +919,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     setStatus('')
     open = true
 
+    root.dataset.mode = nextMode
+    root.dataset.kind = shop?.kind ?? nextMode
     root.classList.toggle('wardrobe-overlay', nextMode === 'wardrobe')
     root.classList.toggle('garage-overlay', nextMode === 'garage')
     root.classList.toggle('shop-overlay--fitting', isOutfitMode())
@@ -1363,9 +938,13 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     render()
     if (shop?.kind === 'ebike' || nextMode === 'garage' || nextMode === 'service') {
       const s = getState()
-      const owned = s.garage.activeVehicleId ? s.garage.vehicles[s.garage.activeVehicleId] : Object.values(s.garage.vehicles)[0]
+      const owned = s.garage.activeVehicleId
+        ? s.garage.vehicles[s.garage.activeVehicleId]
+        : Object.values(s.garage.vehicles)[0]
       const initModelId: PersonalEbikeModelId = owned?.modelId ?? 'lijiang_light'
-      const initVisual: PersistedEbikeVisual = owned ? {...owned.visual} : {...PERSONAL_EBIKE_MODELS[initModelId].defaultVisual}
+      const initVisual: PersistedEbikeVisual = owned
+        ? {...owned.visual}
+        : {...PERSONAL_EBIKE_MODELS[initModelId].defaultVisual}
       hooks.onPreviewEbike?.({modelId: initModelId, visual: initVisual})
     }
     return true
@@ -1376,6 +955,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     const closedShopId = currentShop?.shopId ?? mode
     open = false
     root.classList.remove('show', 'wardrobe-overlay', 'garage-overlay', 'shop-overlay--fitting')
+    delete root.dataset.mode
+    delete root.dataset.kind
     stageViewsEl.hidden = true
     delete document.body.dataset.shopOpen
 
@@ -1426,7 +1007,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     event.stopPropagation()
     // The draft bar & stage view controls live on the stage: capturing their pointer would swallow button clicks.
     if (event.target instanceof Element && event.target.closest('.shop-outfit-bar, .shop-stage-views')) return
-    try { stageEl.setPointerCapture(event.pointerId) } catch {}
+    try {
+      stageEl.setPointerCapture(event.pointerId)
+    } catch {}
     stagePointers.set(event.pointerId, {x: event.clientX, y: event.clientY})
     if (stagePointers.size === 2) stagePinch = pinchDist()
   })
@@ -1446,8 +1029,11 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     prev.x = event.clientX
     prev.y = event.clientY
     if (stagePointers.size === 1) {
-      if (mode === 'smoke') {packYaw += dx*.8; packPitch=Math.max(-80,Math.min(80,packPitch-dy*.5));orientPack()}
-      else hooks.onOrbitDrag?.(dx, dy)
+      if (mode === 'smoke') {
+        packYaw += dx * 0.8
+        packPitch = Math.max(-80, Math.min(80, packPitch - dy * 0.5))
+        orientPack()
+      } else hooks.onOrbitDrag?.(dx, dy)
     } else if (stagePointers.size === 2) {
       const next = pinchDist()
       if (stagePinch > 0 && next > 0) hooks.onOrbitZoom?.((stagePinch - next) * 1.4)
@@ -1502,8 +1088,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       return openInternal('service', shop, 'service')
     },
     openSmoke(message, shopId) {
-      smokeShop = getShop(shopId ?? SMOKE_SHOP_ID) ?? null; const opened=openInternal('smoke',null,'packs')
-      if(message)setStatus(message,'warn')
+      smokeShop = getShop(shopId ?? SMOKE_SHOP_ID) ?? null
+      const opened = openInternal('smoke', null, 'packs')
+      if (message) setStatus(message, 'warn')
       return opened
     },
     openWardrobe() {

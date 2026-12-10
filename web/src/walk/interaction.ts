@@ -237,7 +237,7 @@ export function syncGameTravelState(ctx: WalkCtx) {
     const ownership =
       (ctx.rides.bike.userData.ownership as ActiveVehicleState['ownership'] | undefined) ??
       (ctx.rides.isShared ? 'shared' : 'personal')
-    const gearLabel = (tel?.parkLocked ? 'P' : tel?.gearLabel) as ActiveVehicleState['gearLabel'] | undefined
+    const gearLabel = tel?.gearLabel as ActiveVehicleState['gearLabel'] | undefined
     const instanceId = ctx.rides.bikeInstanceId
     const ownedDur = instanceId ? getGameState().garage.vehicles[instanceId]?.durabilityPct : undefined
     const durabilityPct = ownedDur ?? ctx.rides.bikeDurabilityPct
@@ -245,14 +245,14 @@ export function syncGameTravelState(ctx: WalkCtx) {
       kind: isBicycle ? 'bike' : 'ebike',
       id: instanceId ?? `${ctx.rides.isShared ? 'shared_ebike' : 'world_ebike'}:${ctx.rides.bike.uuid}`,
       speedKmh: tel?.kmh ?? Math.round(Math.abs(ctx.rides.speed) * 3.6),
-      gear: tel?.parkLocked ? 'N' : 'D',
+      gear: 'D',
       damage: THREE.MathUtils.clamp(1 - durabilityPct / 100, 0, 1),
       ownership,
       modelId: ctx.rides.bikeModelId ?? undefined,
       gearLabel,
       batteryPct: tel?.batteryPct ?? ctx.rides.ebikeBattery,
       durabilityPct,
-      parkLocked: tel?.parkLocked ?? false,
+      parkLocked: false,
     }
   } else if (ctx.rides?.boat) {
     mode = 'boat'

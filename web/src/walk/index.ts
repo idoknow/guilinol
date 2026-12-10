@@ -93,9 +93,6 @@ import {
 } from './vehicle-model'
 import {createLampClusterMaterial} from './vehicle-lights'
 import {
-  resolveKickstandStrict,
-} from './kickstand'
-import {
   createCarGearbox,
   resolveCarStrict,
   type CarGearSelector,
@@ -220,7 +217,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get stuntMode(){return stuntMode};
     get defaultCarGta(){return defaultCarGta};
     get carGtaOverride(){return carGtaOverride};set carGtaOverride(v){carGtaOverride=v};
-    get kickstandStrict(){return kickstandStrict};set kickstandStrict(v){kickstandStrict=v};
     get carGearbox(){return carGearbox};
     get carPersistedGearbox(){return carPersistedGearbox};
     get carRollaway(){return carRollaway};set carRollaway(v){carRollaway=v};
@@ -566,7 +562,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const gtaCarParam=searchParams?.get('gtacar')==='1'
   const defaultCarGta=!verify||gtaCarParam
   let carGtaOverride:boolean|undefined=undefined
-  let kickstandStrict=resolveKickstandStrict({verify,param:searchParams?.get('kickstandStrict')??null})
   const carGearbox=createCarGearbox({
     strict:resolveCarStrict({verify,param:searchParams?.get('carStrict')??null}),
     assist:{autoIgnite:touchUi(),autoDrive:touchUi()},

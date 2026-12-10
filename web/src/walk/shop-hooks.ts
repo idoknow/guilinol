@@ -3,7 +3,7 @@ import {getShop, listShops, nearestShopPhrase} from '../game/shops'
 import * as THREE from 'three'
 import {ebikeBodyStyleFor, vehicleModel} from './vehicle-model'
 import {twoWheelModelFor} from './two-wheel-models'
-import {KICKSTAND_REST_ROLL_RAD, createInitialTwoWheelOpState} from './ebike-state-coupling'
+import {createInitialTwoWheelOpState} from './ebike-state-coupling'
 import {getState as getGameState, onEvent as onGameEvent} from '../game/state'
 import {knockdown} from './knockdown'
 import {clearAvatarPose} from './avatar-rig'
@@ -74,7 +74,7 @@ export function makeShowroomBikes(ctx: WalkCtx) {
       const mesh = vehicleModel('bike', idx, {visual})
       mesh.name = `showroom-${stand.modelId}`
       mesh.position.set(stand.pos[0], stand.pos[1] + stand.plinthHeight, stand.pos[2])
-      mesh.rotation.set(0, stand.yaw, KICKSTAND_REST_ROLL_RAD, 'YXZ')
+      mesh.rotation.set(0, stand.yaw, 0, 'YXZ')
       mesh.userData.showroomStand = stand.id
       mesh.userData.modelId = stand.modelId
       mesh.userData.paintColor = visual.paintColor
@@ -230,7 +230,6 @@ export function syncShopShowcaseBike(ctx: WalkCtx) {
     wheelie: 0,
     steerInput: 0,
     speed: 0,
-    kickstandDown: true,
     headlight: env.night > 0.35 ? 'low' : 'off',
     night: env.night,
     dt: 0,

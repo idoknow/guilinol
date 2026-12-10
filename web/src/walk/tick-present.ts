@@ -69,16 +69,9 @@ export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
       ctx.twoWheelOp = completed
       ctx.removeDownedHazard(rec)
       ctx.ebikeAudio.playPickupComplete()
-      if (!ctx.verify || ctx.kickstandStrict || ctx.stuntMode) {
-        const upMsg = rec.kind === 'bike' ? '电动车已扶起，侧撑已放好' : '单车已扶起'
-        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: upMsg, ms: 1600}}))
-      }
-      const restRoll = computeParkedRoll(false, 0, rec.kind === 'bike' && completed.kickstandDown)
+      const restRoll = computeParkedRoll(false, 0, false)
       if (ctx.rides) {
-        ctx.rides.relocateParkedBike(rec.mesh, rx, ry, rz, rec.yaw, restRoll, {
-          parkLocked: completed.parkLocked,
-          kickstandDown: completed.kickstandDown,
-        })
+        ctx.rides.relocateParkedBike(rec.mesh, rx, ry, rz, rec.yaw, restRoll)
       } else {
         rec.mesh.userData.downed = false
         rec.mesh.position.set(rx, ry, rz)
@@ -89,7 +82,7 @@ export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
         window.dispatchEvent(
           new CustomEvent('walk:toast', {
             detail: {
-              text: `${rec.kind === 'bicycle' ? '单车' : '电动车'}已扶正立好边撑，按 F 上车`,
+              text: `${rec.kind === 'bicycle' ? '单车' : '电动车'}已扶正，按 F 上车`,
               ms: 2000,
             },
           }),
@@ -287,16 +280,12 @@ export function presentBikeRide(
       if (rawTel) {
         ctx.twoWheelOp = {
           ...ctx.twoWheelOp,
-          parkLocked: rawTel.parkLocked,
-          kickstandDown: rawTel.kickstandDown,
+          parkLocked: false,
+          kickstandDown: false,
           headlight: rawTel.headlight,
           hazard: rawTel.hazard,
         }
-        if (rawTel.parkLocked !== ctx.prevAudioPark) {
-          ctx.ebikeAudio.playParkToggle(rawTel.parkLocked)
-          ctx.prevAudioPark = rawTel.parkLocked
-        }
-        if (!rawTel.parkLocked && rawTel.gear !== ctx.prevAudioGear) {
+        if (rawTel.gear !== ctx.prevAudioGear) {
           ctx.ebikeAudio.playGearShift(rawTel.gear, 'bike')
           ctx.prevAudioGear = rawTel.gear
         }
@@ -317,7 +306,7 @@ export function presentBikeRide(
           speed: rawTel.speed,
           throttle: keys.forward,
           braking: rawTel.braking,
-          parked: rawTel.parkLocked || rawTel.kickstandDown,
+          parked: false,
           leanRisk: rawTel.leanDangerRatio,
           dt: clampedFrameDt,
         })
@@ -416,7 +405,7 @@ export function presentBikeRide(
           speed: rawTel.speed,
           throttle: keys.forward,
           braking: rawTel.braking,
-          parked: rawTel.kickstandDown,
+          parked: false,
           leanRisk: rawTel.leanDangerRatio,
           dt: clampedFrameDt,
         })

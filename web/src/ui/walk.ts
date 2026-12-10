@@ -4,7 +4,7 @@ import './vehicle-controls.css'
 import {walkConfig as cfg} from '../walk/config'
 import type {CarDynamicTelemetry} from '../walk/car'
 import type {EbikeTelemetrySnapshot} from '../walk/ebike-fx'
-import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isMouseClickRetry, isOnlyMapOpen, isPointerLockBlocked, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isMouseClickRetry, isOnlyMapOpen, isPointerLockBlocked, isTextInputTarget, isTouchInControlZone} from '../walk/input-guard'
 import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
@@ -83,7 +83,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
 
   const vc=createVehicleControls({hud:rideHud,panel,wheelieButton:btnWheelie})
   const {
-    gearButtons,park:parkBtn,light:lightBtn,turnLeft:turnLeftBtn,turnRight:turnRightBtn,
+    gearButtons,light:lightBtn,turnLeft:turnLeftBtn,turnRight:turnRightBtn,
     hazard:hazardBtn,horn:hornBtn,cruise:cruiseBtn,sound:soundBtn,state:stateEl,mod:modBtn,
   }=vc.refs
   const syncSoundBtn=()=>{const on=!rideSoundMuted();soundBtn.setAttribute('aria-pressed',String(on));soundBtn.title=on?'骑行音效：开（点击静音）':'骑行音效：关（点击打开）'}
@@ -97,7 +97,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   let wheelieTouch=false, wheeliePointer=-1, tuckTouch=false, tuckPointer=-1
   let hornTouch=false, hornPointer=-1, hornPulse=false
   let gearDelta=0, gearSelect:number|null=null, recoverPulse=false, cycleModPulse=false
-  let parkTogglePulse=false, kickstandTogglePulse=false, headlightCyclePulse=false
+  let headlightCyclePulse=false
   let turnLeftPulse=false, turnRightPulse=false, hazardPulse=false, cruisePulse=false
   const touches=new Map<number,{x:number,y:number}>()
   let mouseDown=false, lastMouse={x:0,y:0}, pinchDist=0, lastDownMouse=false
@@ -110,7 +110,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     vc.resetHolds()
     vc.consumePulses()
     gearDelta=0;gearSelect=null;if(!preserveRecover)recoverPulse=false;cycleModPulse=false
-    parkTogglePulse=false;kickstandTogglePulse=false;headlightCyclePulse=false
+    headlightCyclePulse=false
     turnLeftPulse=false;turnRightPulse=false;hazardPulse=false;cruisePulse=false
   }
   function clearTransientInput(clearKeys=true,preserveRecover=false){
@@ -257,8 +257,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   btnTuck.onpointerup=endTuck;btnTuck.onpointercancel=endTuck;btnTuck.onlostpointercapture=endTuck
   modBtn.onpointerdown=event=>{event.stopPropagation()}
   modBtn.onclick=event=>{event.stopPropagation();cycleModPulse=true}
-  parkBtn.onpointerdown=event=>{event.stopPropagation()}
-  parkBtn.onclick=event=>{event.stopPropagation();if(document.body.dataset.rideCrash!=='1')parkTogglePulse=true}
   lightBtn.onpointerdown=event=>{event.stopPropagation()}
   lightBtn.onclick=event=>{
     event.stopPropagation()
@@ -350,12 +348,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
         hornPulse=true
         vc.noteCarHorn(true,'key')
       }
-      else if(event.code==='KeyP'&&document.body.dataset.ride==='bike'&&!crashed&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!shouldAdminFeedbackClaimKeyPFromDom(event)){
-        parkTogglePulse=true
-        event.preventDefault()
-      }
-      else if(event.code==='Digit0'&&document.body.dataset.ride==='bike'&&!crashed&&!parkBtn.classList.contains('on'))parkTogglePulse=true
-      else if(event.code==='KeyK'&&ridingTwoWheel&&!crashed)vc.toggleKickstand('key')
       else if(event.code==='KeyL'&&(document.body.dataset.ride==='bike'||drivingCar)&&!crashed){
         if(vc.lightLocked())vc.lockedPress('light','key')
         else headlightCyclePulse=true
@@ -548,8 +540,8 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
         tuck:crashed?false:(keys.has('ShiftLeft')||keys.has('ShiftRight')||tuckTouch),
         recover:recoverPulse,
         cycleMod:crashed?false:cycleModPulse,
-        parkToggle:crashed?false:parkTogglePulse,
-        kickstandToggle:crashed?false:(kickstandTogglePulse||vcPulses.kickstandToggle),
+        parkToggle:false,
+        kickstandToggle:false,
         headlightCycle:crashed?false:headlightCyclePulse,
         turnLeftToggle:crashed?false:turnLeftPulse,
         turnRightToggle:crashed?false:turnRightPulse,
@@ -564,7 +556,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
         boatLightToggle:vcPulses.boatLightToggle,
       }
       gearDelta=0;gearSelect=null;recoverPulse=false;cycleModPulse=false
-      parkTogglePulse=false;kickstandTogglePulse=false;headlightCyclePulse=false
+      headlightCyclePulse=false
       turnLeftPulse=false;turnRightPulse=false;hazardPulse=false;hornPulse=false;cruisePulse=false
       return out
     },

@@ -5,8 +5,6 @@ import * as THREE from 'three'
 import {avatar} from '../look/avatar'
 import {knockdown} from './knockdown'
 import {resolveTwoWheelTransition} from './ebike-state-coupling'
-import {chooseTipSide, createTipOver} from './kickstand'
-import type {DownedBikeEntry} from './walker-types'
 import {createCarRollaway} from './car-gearbox'
 import type {WalkCtx} from './walker-ctx'
 
@@ -103,71 +101,6 @@ export function loadRides(ctx: WalkCtx) {
           isFootAnimBusy: () => !!(ctx.standUpSession || ctx.pickupSession || ctx.crashSession || knockdown.isDown),
           supportYAt: (x, z, refY) => ctx.supportAt(x, z, refY)?.y ?? refY,
           carSupportYAt: (x, z, refY) => ctx.carTreadAt(x, z, refY)?.y,
-          kickstandStrict: () => ctx.kickstandStrict,
-          onUnsupportedDismount: info => {
-            const p = ctx.sim.body.translation()
-            const rx = Math.cos(info.yaw),
-              rz = -Math.sin(info.yaw)
-            const toPlayerDot = (p.x - info.x) * rx + (p.z - info.z) * rz
-            const awaySign = toPlayerDot < 0 ? 1 : -1
-            const probeY = info.y + 0.5
-            const awayFree = !ctx.sim.pathBlocked(
-              info.x,
-              info.z,
-              info.x + rx * awaySign * 1.0,
-              info.z + rz * awaySign * 1.0,
-              probeY,
-            )
-            const towardFree = !ctx.sim.pathBlocked(
-              info.x,
-              info.z,
-              info.x - rx * awaySign * 1.0,
-              info.z - rz * awaySign * 1.0,
-              probeY,
-            )
-            const playerDist = Math.hypot(p.x - info.x, p.z - info.z)
-            const choice = chooseTipSide({
-              heading: info.yaw,
-              bike: {x: info.x, z: info.z},
-              player: {x: p.x, z: p.z},
-              awayFree,
-              towardFree,
-              playerDist,
-            })
-            const tipSim = createTipOver(info.lean, info.speed, choice.restRoll)
-            const entry: DownedBikeEntry = {
-              mesh: info.mesh,
-              kind: 'bike',
-              x: info.x,
-              y: info.y,
-              z: info.z,
-              yaw: info.yaw,
-              side: choice.side,
-              roll: 0,
-              lift: 0,
-              vehicleType: info.vehicleType,
-              battery: info.battery,
-              modPreset: 'stock',
-              paint: info.paint,
-              tip: tipSim,
-              wallLean: choice.wallLean,
-            }
-            info.mesh.userData.downedSide = choice.side
-            ctx.downedBikes.add(entry)
-            ctx.twoWheelOp = resolveTwoWheelTransition(ctx.twoWheelOp, {
-              type: 'dismount_unsupported',
-              kind: 'bike',
-            }).state
-            window.dispatchEvent(
-              new CustomEvent('walk:ebike-tipover', {
-                detail: {phase: 'start', side: choice.side, wallLean: choice.wallLean},
-              }),
-            )
-            if (!ctx.verify || ctx.kickstandStrict || ctx.stuntMode)
-              window.dispatchEvent(
-                new CustomEvent('walk:toast', {detail: {text: '没撑侧撑，电动车正在倒地！', ms: 1800}}),
-              )
-          },
           onCarDismount: (mesh, info) => {
             const plan = ctx.carGearbox.planDismount(info.pitch)
             if (plan === 'safe') {

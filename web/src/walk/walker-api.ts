@@ -158,9 +158,9 @@ export function probe(ctx: WalkCtx) {
         }
       : null,
     kickstand: {
-      down: !!ctx.ebikeState?.kickstandDown,
-      strict: ctx.kickstandStrict,
-      tipping: Array.from(ctx.downedBikes).some(r => !!r.tip),
+      down: false,
+      strict: false,
+      tipping: false,
       downedCount: ctx.downedBikes.size,
     },
     boatLight: ctx.rides?.boatLightProbe() ?? null,
@@ -717,16 +717,13 @@ export function createWalkerApi(ctx: WalkCtx) {
         if (ctx.crashSession) return false
         return ctx.rides?.setEbikeKickstand(on, silent) ?? false
       },
-      setKickstandStrict(on: boolean) {
-        ctx.kickstandStrict = !!on
-      },
+      setKickstandStrict(_on: boolean) {},
       tipOverStatus() {
-        const activeTip = Array.from(ctx.downedBikes).find(r => !!r.tip)
         return {
-          strict: ctx.kickstandStrict,
-          tipping: !!activeTip,
-          phase: activeTip?.tip?.phase ?? null,
-          roll: activeTip?.roll ?? null,
+          strict: false,
+          tipping: false,
+          phase: null,
+          roll: null,
           downedCount: ctx.downedBikes.size,
         }
       },

@@ -492,7 +492,6 @@ export function createAssetsStage(): AssetsStageHandle {
       wheelie: 0,
       steerInput: 0,
       speed: 0,
-      kickstandDown: true,
       headlight: lit ? 'high' : 'off',
       night: lit ? 0.58 : 0.2,
       dt,

@@ -3,7 +3,6 @@ import * as T from 'three'
 import type {Stream} from '../stream'
 import type {Tile} from '../world'
 import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
-import {parkHint} from './park-hint'
 import {rideSupport} from './support'
 import {headlightPolicyFor} from './vehicle-lights'
 import {
@@ -45,7 +44,6 @@ import {
 import {
   clampHeadlightForVehicle,
   createSharedTurnSlipDetector,
-  hasEbikeParkGear,
   isSharedEbike,
   isSharedEbikeGearLocked,
   isSharedHeadlightSwitchLocked,
@@ -79,6 +77,7 @@ export interface EbikeMountOptions {
   batteryPct?: number
   mods?: EbikeUpgradeMods | null
   keepGear?: boolean
+  initialGear?: number
   drainEnabled?: boolean
   autoCrash?: boolean
   parkStart?: boolean
@@ -506,13 +505,7 @@ export function createBikeControl() {
   let crashRisk = 0
   let leanRateNow = 0
 
-  // Real e-bike operational features: P-gear park lock, kickstand, lights, turn signals, hazard, horn, cruise control
-  let parkLocked = false
-  let kickstandDown = false
-  let brakeUnlockHold = 0
-  let throttleBlockedByPark = false
-  let parkWarnSeq = 0
-  let prevThrottlePressed = false
+  // Real e-bike operational features: lights, turn signals, hazard, horn, cruise control
   let headlight: EbikeHeadlightMode = 'off'
   let headlightManual = false
   let turnSignal: EbikeTurnSignal = 'off'
@@ -686,12 +679,6 @@ export function createBikeControl() {
     sharedSlipEnabled = false
     sharedSlipDetector.reset(false)
     justRecoveredToRide = false
-    parkLocked = false
-    kickstandDown = false
-    brakeUnlockHold = 0
-    throttleBlockedByPark = false
-    parkWarnSeq = 0
-    prevThrottlePressed = false
     headlight = 'off'
     headlightManual = false
     turnSignal = 'off'
@@ -708,91 +695,20 @@ export function createBikeControl() {
     clearCrashState()
   }
 
-  function unlockParkIfNeeded(silent = false, preserveExplicitGear = false) {
-    const supportsPark = hasEbikeParkGear(kind, vehicleType)
-    if (!parkLocked && !kickstandDown) return
-    parkLocked = false
-    kickstandDown = false
-    throttleBlockedByPark = false
-    brakeUnlockHold = 0
-    // IDOK-124 deterministic gear recovery: unlocking P-gear from standstill clamps high gear (D3/S) -> D2
-    // so pressing E / P / brake never lurches forward in S-gear, while explicit Digit1-4 respects chosen gear.
-    if (supportsPark && !preserveExplicitGear && Math.abs(speed) <= 0.25 && gear > EBIKE_DEFAULT_GEAR) {
-      gear = EBIKE_DEFAULT_GEAR
-    }
-    if (!silent && !isVerifySilentMode()) {
-      emitToast(supportsPark ? `已解除 P 档 · 进入 ${currentGearSpec().label} 档` : '边撑已收起', 1800)
-    }
+  function setPark(_next: boolean, _silent = false) {
+    return false
   }
 
-  function setPark(next: boolean, silent = false) {
-    const supportsPark = hasEbikeParkGear(kind, vehicleType)
-    if (!supportsPark || crashPhase !== 'none') {
-      if (!supportsPark) {
-        parkLocked = false
-        throttleBlockedByPark = false
-      }
-      return false
-    }
-    if (!next) {
-      unlockParkIfNeeded(silent)
-      return false
-    }
-    if (Math.abs(speed) > ebikeRealFeaturesConfig.parkEngageMaxSpeedMs) {
-      if (!silent && !isVerifySilentMode()) emitToast('车速过快，请先刹停再挂入 P 档', 2000)
-      return parkLocked
-    }
-    parkLocked = true
-    kickstandDown = true
-    speed = 0
-    wheelie = 0
-    wheelieVel = 0
-    cruiseControl = false
-    cruiseTargetSpeed = 0
-    brakeUnlockHold = 0
-    if (!silent && !isVerifySilentMode()) emitToast('已挂入 P 档驻车 · 边撑已放下', 1800)
-    return true
+  function togglePark(_silent = false) {
+    return false
   }
 
-  function togglePark(silent = false) {
-    if (!hasEbikeParkGear(kind, vehicleType)) {
-      parkLocked = false
-      throttleBlockedByPark = false
-      return false
-    }
-    return setPark(!parkLocked, silent)
+  function setKickstand(_next: boolean, _silent = false) {
+    return false
   }
 
-  function setKickstand(next: boolean, silent = false) {
-    if (crashPhase !== 'none') return false
-    if (hasEbikeParkGear(kind, vehicleType)) {
-      return setPark(next, silent)
-    }
-    parkLocked = false
-    if (!next) {
-      if (kickstandDown) {
-        kickstandDown = false
-        throttleBlockedByPark = false
-        if (!silent && !isVerifySilentMode()) emitToast('边撑已收起', 1600)
-      }
-      return false
-    }
-    if (Math.abs(speed) > ebikeRealFeaturesConfig.parkEngageMaxSpeedMs) {
-      if (!silent && !isVerifySilentMode()) emitToast('行驶中无法放下边撑，请先刹停', 1800)
-      return kickstandDown
-    }
-    kickstandDown = true
-    speed = 0
-    wheelie = 0
-    wheelieVel = 0
-    cruiseControl = false
-    cruiseTargetSpeed = 0
-    if (!silent && !isVerifySilentMode()) emitToast('边撑已放下', 1600)
-    return true
-  }
-
-  function toggleKickstand(silent = false) {
-    return setKickstand(!kickstandDown, silent)
+  function toggleKickstand(_silent = false) {
+    return false
   }
 
   function notifySharedGearLocked() {
@@ -916,8 +832,8 @@ export function createBikeControl() {
       if (!silent && !isVerifySilentMode()) emitToast('人力单车不支持定速巡航', 1600)
       return false
     }
-    if (parkLocked || crashPhase !== 'none' || braking || batteryPct <= 0) {
-      if (!silent && !isVerifySilentMode()) emitToast('驻车/刹车或异常状态无法开启定速', 1800)
+    if (crashPhase !== 'none' || braking || batteryPct <= 0) {
+      if (!silent && !isVerifySilentMode()) emitToast('刹车或异常状态无法开启定速', 1800)
       return false
     }
     const minMs = ebikeRealFeaturesConfig.cruiseMinSpeedKmh / 3.6
@@ -944,7 +860,6 @@ export function createBikeControl() {
     }
     const list = activeGears()
     gear = T.MathUtils.clamp(Math.round(nextGear), 1, list.length)
-    if (parkLocked || kickstandDown) unlockParkIfNeeded(true, true)
     if (cruiseControl) {
       const maxMs = effectiveMaxKmh().targetKmh / 3.6
       if (maxMs < ebikeRealFeaturesConfig.cruiseMinSpeedKmh / 3.6) cruiseControl = false
@@ -959,15 +874,6 @@ export function createBikeControl() {
       if (delta !== 0) notifySharedGearLocked()
       return gear
     }
-    if (hasEbikeParkGear(kind, vehicleType) && parkLocked) {
-      // Pressing gear-up (E) from P unlocks safely (clamping D3/S -> D2, keeping D1 -> D1);
-      // pressing gear-down (Q) in P keeps P locked (returns 0).
-      if (delta > 0) {
-        unlockParkIfNeeded(false, false)
-        return gear
-      }
-      return 0
-    }
     return setGear(gear + delta)
   }
 
@@ -978,9 +884,6 @@ export function createBikeControl() {
       modelId = null
       headlightManual = false
       headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
-      parkLocked = false
-      kickstandDown = false
-      throttleBlockedByPark = false
     }
     profile = computeActiveProfile()
     gear = T.MathUtils.clamp(vehicleType === 'shared' ? 1 : gear, 1, activeGears().length)
@@ -1090,9 +993,6 @@ export function createBikeControl() {
     braking = false
     cruiseControl = false
     cruiseTargetSpeed = 0
-    parkLocked = false
-    kickstandDown = false
-    throttleBlockedByPark = false
     hazard = kind === 'bike'
     blinkOn = hazard
 
@@ -1277,10 +1177,8 @@ export function createBikeControl() {
         turnSignal = 'off'
         turnCancelYawAccum = 0
         turnStraightHold = 0
-        parkLocked = false
-        kickstandDown = false
         clearCrashState()
-        setGear(defaultGearFor(kind))
+        gear = T.MathUtils.clamp(gear, 1, activeGears().length)
         justRecoveredToRide = true
       }
     }
@@ -1333,7 +1231,6 @@ export function createBikeControl() {
     const wheelieDanger = wheelieRisk()
     const leftLit = blinkOn && (hazard || turnSignal === 'left')
     const rightLit = blinkOn && (hazard || turnSignal === 'right')
-    const parkActive = hasEbikeParkGear(kind, vehicleType) && parkLocked
     return {
       kind,
       vehicleType,
@@ -1341,14 +1238,14 @@ export function createBikeControl() {
       tier: vehicleType,
       tierLabel: kind === 'bicycle' ? '人力单车' : profile.tierLabel,
       badge: kind === 'bicycle' ? '单车' : profile.badge,
-      gear: parkActive ? 0 : gear,
+      gear,
       gearCount: list.length,
-      gearLabel: parkActive ? 'P' : g.label,
-      gearHint: parkActive ? '驻车锁' : g.hint,
+      gearLabel: g.label,
+      gearHint: g.hint,
       speed,
       kmh: Math.round(Math.abs(speed) * 3.6),
-      maxKmh: parkActive ? 0 : lim.targetKmh,
-      targetKmh: parkActive ? 0 : lim.targetKmh,
+      maxKmh: lim.targetKmh,
+      targetKmh: lim.targetKmh,
       tierMaxKmh: kind === 'bicycle' ? bicycleGearConfigs[bicycleGearConfigs.length - 1].maxKmh : profile.tierMaxKmh,
       compliantCapKmh: profile.compliantCapKmh,
       battery: batRounded,
@@ -1376,13 +1273,13 @@ export function createBikeControl() {
       longPitch: +longPitch.toFixed(4),
       tucking,
       braking,
-      parkLocked: parkActive,
-      kickstandDown,
-      throttleBlockedByPark: parkActive ? throttleBlockedByPark : false,
-      parkWarnSeq,
+      parkLocked: false,
+      kickstandDown: false,
+      throttleBlockedByPark: false,
+      parkWarnSeq: 0,
       headlight,
       taillight: headlight !== 'off',
-      brakeLight: braking || parkActive,
+      brakeLight: braking,
       turnSignal,
       leftSignalLit: leftLit,
       rightSignalLit: rightLit,
@@ -1431,8 +1328,8 @@ export function createBikeControl() {
     get wheelie() { return wheelie },
     get crashRisk() { return crashRisk },
     get gripLimitRad() { return gripLimitRad },
-    get parkLocked() { return parkLocked },
-    get kickstandDown() { return kickstandDown },
+    get parkLocked() { return false },
+    get kickstandDown() { return false },
     get headlight() { return headlight },
     get turnSignal() { return turnSignal },
     get hazard() { return hazard },
@@ -1447,6 +1344,7 @@ export function createBikeControl() {
     get crashState() { return crashSnapshot() },
     get telemetry() { return telemetry },
     mount(yaw: number, initialPitch = 0, rideKind: RideKind = 'bike', options?: EbikeMountOptions) {
+      const prevGear = gear
       heading = yaw
       reset()
       kind = rideKind
@@ -1456,7 +1354,14 @@ export function createBikeControl() {
       durabilityPct = T.MathUtils.clamp(options?.durabilityPct ?? 100, 15, 100)
       mods = vehicleType === 'shared' ? null : (options?.mods ? {...options.mods} : null)
       profile = computeActiveProfile()
-      gear = options?.keepGear ? T.MathUtils.clamp(gear, 1, activeGears().length) : defaultGearFor(kind)
+      const maxGear = activeGears().length
+      if (options?.initialGear !== undefined && Number.isFinite(options.initialGear)) {
+        gear = T.MathUtils.clamp(Math.round(options.initialGear), 1, maxGear)
+      } else if (options?.keepGear) {
+        gear = T.MathUtils.clamp(prevGear, 1, maxGear)
+      } else {
+        gear = defaultGearFor(kind)
+      }
       batteryPct = T.MathUtils.clamp(options?.batteryPct ?? 100, 0, 100)
       lastBatteryStatus = batteryStatusOf(batteryPct)
       drainEnabledOverride = options?.drainEnabled
@@ -1471,9 +1376,6 @@ export function createBikeControl() {
       } else {
         sharedSlipDetector.reset(false)
       }
-      // Shared e-bikes have no P-gear lock (unlock & mount -> twist throttle and ride immediately); personal e-bikes keep P-gear.
-      parkLocked = hasEbikeParkGear(kind, vehicleType) ? (options?.parkStart ?? !isVerifyMode()) : false
-      kickstandDown = parkLocked
       if (options?.envHour !== undefined || options?.envNight !== undefined) setEnvironmentHour(options.envHour ?? 12, options.envNight)
       headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
       gripLimitRad = spec().crash.mandatoryFallLeanRad
@@ -1569,8 +1471,6 @@ export function createBikeControl() {
         return 0
       }
 
-      if (control?.parkToggle) togglePark()
-      if (control?.kickstandToggle) toggleKickstand()
       if (control?.headlightCycle) cycleHeadlight()
       if (control?.turnLeftToggle) toggleTurnSignal('left')
       if (control?.turnRightToggle) toggleTurnSignal('right')
@@ -1587,8 +1487,6 @@ export function createBikeControl() {
         drainPerSec = 0
         braking = false
         tucking = false
-        throttleBlockedByPark = false
-        prevThrottlePressed = false
         cruiseControl = false
         wheelieLoad = 0
         wheelieVel = 0
@@ -1604,46 +1502,6 @@ export function createBikeControl() {
       const prevSpeed = speed
       const uFwd = deadzone(T.MathUtils.clamp(forward, -1, 1), s.stickDeadFwd)
       const uTurn = deadzone(T.MathUtils.clamp(right, -1, 1), s.stickDeadTurn)
-
-      // P-gear / kickstand safety interlock: personal e-bikes lock throttle in P-gear; shared e-bikes have no P-gear.
-      const parkActive = hasEbikeParkGear(kind, vehicleType) && parkLocked
-      if (!hasEbikeParkGear(kind, vehicleType) && parkLocked) parkLocked = false
-      if (parkActive || kickstandDown) {
-        braking = uFwd < -.08
-        if (braking) {
-          brakeUnlockHold += cdt
-          if (brakeUnlockHold >= ebikeRealFeaturesConfig.brakeUnlockHoldSec) unlockParkIfNeeded()
-        } else {
-          brakeUnlockHold = 0
-        }
-        const stillParked = (hasEbikeParkGear(kind, vehicleType) && parkLocked) || kickstandDown
-        if (stillParked) {
-          speed = 0
-          drainPerSec = 0
-          wheelie = 0
-          wheelieVel = 0
-          wheelieLoad = 0
-          longPitch = T.MathUtils.damp(longPitch, 0, 12, cdt)
-          tucking = false
-          cruiseControl = false
-          steerInput = T.MathUtils.damp(steerInput, 0, s.steerDamp, cdt)
-          lean = T.MathUtils.damp(lean, 0, s.leanRecoverRate, cdt)
-          leanRateNow = 0
-          crashRisk = 0
-          const tryingThrottle = uFwd > .05
-          throttleBlockedByPark = parkActive && tryingThrottle
-          if (tryingThrottle && !prevThrottlePressed) {
-            if (parkActive) parkWarnSeq++
-            if (!isVerifySilentMode()) {
-              emitToast(parkHint(parkActive), 2200)
-            }
-          }
-          prevThrottlePressed = tryingThrottle
-          return 0
-        }
-      }
-      throttleBlockedByPark = false
-      prevThrottlePressed = false
 
       steerInput = T.MathUtils.damp(steerInput, uTurn, s.steerDamp, cdt)
       tucking = !!control?.tuck && Math.abs(speed) > 1.8
