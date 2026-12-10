@@ -180,6 +180,16 @@ class Tile:
             core.flat[near[hit]] = distance[hit] <= width - 4
         return level, core
 
+    def ground_at(self, px, pz):
+        """The tile's own drawn ground (m) at points, interpolated on its rendered mesh (world.ts detail): the
+        mesh step and the coarse non-wet edges as the client builds them."""
+        if getattr(self, '_ground_vertices', None) is None:
+            idx, w = lattice(self)
+            self._ground_vertices = (self.drawn.reshape(-1).astype(np.float64)[idx.reshape(-1, 2)]
+                                     * w.reshape(-1, 2)).sum(1) / 10
+        ids, bary = triangles_at(self.step, np.clip(px, 0, SIZE - 1e-3), np.clip(pz, 0, SIZE - 1e-3))
+        return (self._ground_vertices[ids] * bary).sum(1)
+
     def drawn_base(self, x, z, ground):
         """The street worker's base level at one point (street-worker.ts rawBaseLevel): `max(ctrl, ground)` blended
         towards the station road level across each station road's 4 m band (station-road-surface.ts height)."""
@@ -351,7 +361,7 @@ def triangles_at(step, px, pz):
 
 
 class Grade:
-    def __init__(self, world, params, only=None, restore=False):
+    def __init__(self, world, params, only=None, restore=False, halo=1):
         self.world = Path(world)
         self.p = {**DEFAULTS, **(params or {})}
         self.manifest_text = (self.world / 'manifest.json').read_text(encoding='utf-8')
@@ -361,11 +371,12 @@ class Grade:
         self.cols, self.rows = width // GRID + 1, depth // GRID + 1
         self.tiles = {}
         keep = None
-        if only:  # debugging: these tiles and their neighbours
+        if only:  # debugging: these tiles and `halo` rings of neighbours around them
             keep = set()
+            ring = range(-halo, halo + 1)
             for entry in self.manifest['chunks']:
                 if entry['file'][:-4] in only:
-                    keep |= {(entry['x'] + dx * SIZE, entry['z'] + dz * SIZE) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
+                    keep |= {(entry['x'] + dx * SIZE, entry['z'] + dz * SIZE) for dx in ring for dz in ring}
         for entry in self.manifest['chunks']:
             if keep is None or (entry['x'], entry['z']) in keep:
                 self.tiles[(entry['x'], entry['z'])] = Tile(self.world, entry)

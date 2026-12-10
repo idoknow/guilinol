@@ -11,6 +11,7 @@ from shapely import Point, Polygon, box
 
 import building_clearance as clearance
 import building_seat as seat
+import road_terrain_grade as rtg
 from features import building_mesh
 
 CELLS = 65
@@ -80,9 +81,10 @@ class ClearanceTest(unittest.TestCase):
         lowered = np.full((256, 256), -1, np.int8)
         lowered[120:136, 140:240] = 0
         tile = SimpleNamespace(
-            ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=lowered,
-            drawn=np.full((CELLS, CELLS), 1500, np.int16),
+            ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=lowered, step=4,
+            wet_edges=(False,) * 4, drawn=np.full((CELLS, CELLS), 1500, np.int16),
             lower=[0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, 149.0, 1], [256, 128, 149.0, 1]]])
+        tile.ground_at = lambda px, pz: rtg.Tile.ground_at(tile, px, pz)
         # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
         self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.045, places=3)
@@ -90,13 +92,24 @@ class ClearanceTest(unittest.TestCase):
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0, False), 150.045,
                                places=3)
         # a level sidewalk is drawn at max(control, ground) + 0.195 m: ground 151 m over a 150 m control -> 151.195 m
-        tile.drawn = np.full((CELLS, CELLS), 1510, np.int16)
+        tile.drawn, tile._ground_vertices = np.full((CELLS, CELLS), 1510, np.int16), None
         self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 153.1, False, 1), 151.195,
                                places=3)
         # a strip 0.2 m wide holds no 1 m pixel centre: measured at a point inside it, not left unmeasured
         thin = clearance.street_level_near(tile, box(140, 121.1, 200, 121.3), 150.0, True, 0)
         self.assertIsNotNone(thin)
         self.assertLess(thin, 149.5)
+
+    def test_the_street_is_measured_on_the_rendered_ground_mesh(self):
+        from types import SimpleNamespace
+        drawn = np.full((CELLS, CELLS), 1500, np.int16)
+        drawn[:, 26:] = 1540  # the ground rises from 150 m at x = 100 m to 154 m at x = 104 m
+        tile = SimpleNamespace(ctrl=[150000], drawn_base=lambda x, z, ground: max(150.0, ground), lowered=None,
+                               lower=None, step=4, wet_edges=(False,) * 4, drawn=drawn)
+        tile.ground_at = lambda px, pz: rtg.Tile.ground_at(tile, px, pz)
+        # a sliver centred at x = 102.2 m: the mesh reads 152.2 m there (the nearest 4 m sample said 154 m)
+        level = clearance.street_level_near(tile, box(102.0, 121, 102.4, 135), 156.8, False, 0)
+        self.assertAlmostEqual(level, 152.245, places=3)
 
     def test_street_paths_carry_the_sunken_flag_of_the_grader(self):
         ring = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]

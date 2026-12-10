@@ -128,10 +128,10 @@ def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
         point = mask_poly.representative_point()
         px, pz = np.array([point.x]), np.array([point.y])
     out = np.empty(len(px))
+    grounds = tile.ground_at(px, pz)  # on the rendered mesh, as the worker reads it
     for n in range(len(px)):
         col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)
-        ground = tile.drawn[min(round(pz[n] / rtg.GRID), rtg.CELLS - 1),
-                            min(round(px[n] / rtg.GRID), rtg.CELLS - 1)] / 10
+        ground = float(grounds[n])
         drawn = tile.drawn_base(float(px[n]), float(pz[n]), float(ground))  # street-worker.ts rawBaseLevel
         lowered_kind = kind if sunken else -1 if sunken is False or tile.lowered is None else tile.lowered[row, col]
         if lowered_kind >= 0 and tile.lower is not None:

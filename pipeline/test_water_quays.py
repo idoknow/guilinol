@@ -49,6 +49,35 @@ def pack(path, street_x0, street_x1, deck=None, hole=None, station=None):
     (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
 
 
+def row_of_three(path):
+    """Tiles A (x 0..256 m), B (256..512) and C (512..768): dry ground at 150 m; a river in B from x = 276 to 508 m
+    (water 145 m, bed 143 m); a north-south street in C from x = 514 to 522 m on a 150 m road control. B's east bank
+    gets a quay only because of C's street."""
+    chunks = []
+    for i, name in enumerate(('104_39', '105_39', '106_39')):
+        ground = np.full((CELLS, CELLS), 1500, '<i2')
+        water = np.full((CELLS, CELLS), DRY, '<i2')
+        streets = [[], [], [], None, [], None]
+        if i == 1:
+            ground[:, 5:63] = 1430  # samples 5..62 (x 20..248 m local) are river bed
+            water[:, 5:63] = 1450
+        if i == 2:
+            road = [[0, [[200, 0], [1000, 0], [1000, 25600], [200, 25600]]]]
+            streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
+        body = json.dumps([[], streets], separators=(',', ':')).encode()
+        blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + ground.tobytes() + water.tobytes()
+                             + body, mtime=0)
+        (path / f'{name}.glc').write_bytes(blob)
+        chunks.append({'x': 256 * i, 'z': 0, 'file': f'{name}.glc', 'bytes': len(blob)})
+    heights = np.zeros((3, 7), '<i2')
+    (path / 'heights.bin').write_bytes(heights.tobytes())
+    (path / 'underlay.bin').write_bytes(heights.tobytes())
+    manifest = {'extent': [0, 0, 768, 256], 'chunks': chunks,
+                'overview': {'step': 128, 'heights': {'file': 'heights.bin', 'bytes': 42},
+                             'underlay': {'file': 'underlay.bin', 'bytes': 42}}}
+    (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+
+
 def read(path):
     data, _, _, collision = tile_json.read(path / '104_39.glc')
     ground = np.frombuffer(data, '<i2', CELLS * CELLS, 24).reshape(CELLS, CELLS)
@@ -191,6 +220,19 @@ class QuayTest(unittest.TestCase):
             self.assertEqual(water_quays.write_quays(world, json.loads((world / 'manifest.json').read_text()), {},
                                                      only={'1_1'}), [])
             self.assertEqual((world / '104_39.glc').read_bytes(), before)
+
+    def test_a_scoped_run_keeps_a_neighbours_quay_that_depends_on_the_tile_beyond(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            row_of_three(world)
+            water_quays.apply(world, {'params': {}})
+            whole = {name: (world / f'{name}.glc').read_bytes() for name in ('104_39', '105_39', '106_39')}
+            _, _, _, collision = tile_json.read(world / '105_39.glc')
+            self.assertTrue(len(collision) > 11 and collision[11])  # B's east bank has its quay
+            # a run scoped to A writes A and B; C is only context, and B's quay (and bed) stay as the full run left them
+            water_quays.apply(world, {'params': {}}, {'104_39'})
+            for name, data in whole.items():
+                self.assertEqual((world / f'{name}.glc').read_bytes(), data, name)
 
     def test_a_straight_wall_never_crosses_a_tile_border(self):
         cross = water_quays.Quays._crosses_tile

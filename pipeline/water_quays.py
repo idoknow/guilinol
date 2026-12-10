@@ -93,7 +93,14 @@ _TRIANGLES = (((0, 0), (0, 1), (1, 0)), ((1, 1), (1, 0), (0, 1)))
 
 class Quays(Banks):
     def __init__(self, world, params=None, only=None):
-        super().__init__(world, {**DEFAULTS, **(params or {})}, only)
+        # a scoped run writes the selected tiles and their neighbours (shared edge samples must agree), so it loads
+        # one more ring as context: a neighbour's quay can depend on a street in the tile beyond it
+        super().__init__(world, {**DEFAULTS, **(params or {})}, only, halo=2 if only else 1)
+        self.domain = None  # tile keys a scoped run writes (beds and walls); None: every tile
+        if only:
+            chosen = [key for key, tile in self.tiles.items() if tile.entry['file'][:-4] in only]
+            self.domain = {(x + dx * SIZE, z + dz * SIZE) for x, z in chosen for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
+            self.domain &= set(self.tiles)
         self.ceiling = {}  # global sample -> highest wall top under a bridge deck (m)
         self.near_deck = set()  # global samples within deckReach of a bridge deck: the bed there stays
 
@@ -538,8 +545,17 @@ class Quays(Banks):
         edge, edge_length = self.edge_quays(tris)
         tris, length = np.concatenate([tris, edge]), length + edge_length
         g = self.g.reshape(-1)
+        writable = None
+        if self.domain is not None:
+            # only samples no tile outside the written domain shares: the context ring stays exactly as it is
+            inside, outside = np.zeros(self.g.shape, bool), np.zeros(self.g.shape, bool)
+            for key, tile in self.tiles.items():
+                (inside if key in self.domain else outside)[self.window(tile)] = True
+            writable = (inside & ~outside).reshape(-1)
         lowered = 0
         for w, target in sorted(trench.items()):
+            if writable is not None and not writable[w]:
+                continue
             if target < g[w]:
                 g[w] = target
                 lowered += 1
@@ -594,8 +610,9 @@ def run(world, params=None, only=None):
     stats = quays.write()  # the lowered bed (segments 3 / 11); .grade only records lifts
     manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     # the walls go to the same tiles as the bed: a scoped run writes the selected tiles and their neighbours (shared
-    # edge samples must agree), so a neighbour whose bed was deepened gets its walls too
-    domain = {tile.entry['file'][:-4] for tile in quays.tiles.values()} if only else None
+    # edge samples must agree), so a neighbour whose bed was deepened gets its walls too; the outer context ring
+    # is read only
+    domain = {quays.tiles[key].entry['file'][:-4] for key in quays.domain} if only else None
     changed = write_quays(world, manifest, _by_tile(tris, manifest), domain)
     if changed:
         _patch_sizes(world, manifest, changed)
