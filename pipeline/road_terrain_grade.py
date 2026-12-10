@@ -363,12 +363,13 @@ class Grade:
         self.original = self.raw
         self.g = self.g0.copy()
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
-        # that ends up lower than before reaches the overview too (_write_overview)
+        # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
+        # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
         self.g_before = self.g0.copy()
         self.restored_at = np.zeros_like(self.dry)
         for key, lift in self.restored.items():
             window = self.window(self.tiles[key])
-            self.g_before[window] += lift
+            self.g_before[window] = np.maximum(self.g_before[window], self.g0[window] + lift)
             self.restored_at[window] |= lift > 0
         self.lattices = {}
         self.streets = {}

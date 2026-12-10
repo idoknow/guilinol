@@ -174,6 +174,40 @@ class RegradeTest(unittest.TestCase):
             self.assertEqual(overview('heights.bin')[1, 1], 1500)
             self.assertEqual(overview('underlay.bin')[1, 1], 1500)
 
+    def test_regrade_counts_a_shared_edge_lift_once_in_the_overview(self):
+        # two tiles share the edge column at x = 256 m and both took an old lift there; the overview must follow the
+        # ground the regrade leaves at that column, not the two lifts added together
+        import regrade
+        ctrl = [150600, [0] * 35 * 35]
+        roads = {'104_39.glc': (0, [[24500, 0], [25100, 0], [25100, 25600], [24500, 25600]]),
+                 '105_39.glc': (256, [[500, 0], [1100, 0], [1100, 25600], [500, 25600]])}
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            chunks = []
+            for name, (x, ring) in roads.items():
+                body = json.dumps([[], [[[0, ring]], [], [], None, [], ctrl], [], [], [], [], []], separators=(',', ':'))
+                blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0)
+                                     + np.full((CELLS, CELLS), 1500, '<i2').tobytes()
+                                     + np.full((CELLS, CELLS), -32768, '<i2').tobytes() + body.encode(), mtime=0)
+                (world / name).write_bytes(blob)
+                chunks.append({'x': x, 'z': 0, 'file': name, 'bytes': len(blob)})
+            for name in ('heights.bin', 'underlay.bin'):
+                (world / name).write_bytes(np.full((3, 5), 1500, '<i2').tobytes())
+            manifest = {'extent': [0, 0, 512, 256], 'chunks': chunks,
+                        'overview': {'step': 128, 'heights': {'file': 'heights.bin', 'bytes': 30},
+                                     'underlay': {'file': 'underlay.bin', 'bytes': 30}}}
+            (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+            rtg.apply(world, {'params': {'fineMesh': False}})
+            regrade.apply(world, {})
+            edge = []
+            for name, column in (('104_39.glc', CELLS - 1), ('105_39.glc', 0)):
+                data = gzip.decompress((world / name).read_bytes())
+                edge.append(np.frombuffer(data, '<i2', CELLS * CELLS, 24).reshape(CELLS, CELLS)[::32, column])
+            np.testing.assert_array_equal(edge[0], edge[1])
+            for name in ('heights.bin', 'underlay.bin'):
+                overview = np.frombuffer((world / name).read_bytes(), '<i2').reshape(3, 5)
+                np.testing.assert_array_equal(overview[:, 2], edge[0], err_msg=name)
+
     def test_regrade_adds_to_the_lift_record_of_tiles_it_keeps(self):
         # a rail-cut tile stays on the 8 m mesh and is not restored; lift added on top of its old lift is recorded
         # on top of the old record, so the .grade file still says how far the ground stands above the original
