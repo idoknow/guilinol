@@ -134,9 +134,9 @@ class Tile:
 def restored_buildings(freed, hill, streets, built, sample):
     """Overture footprints dropped only because the old skirt touched them."""
     out = []
-    rules = json.loads(Path(__file__).with_name('building-kinds.json').read_text())
+    rules = json.loads(Path(__file__).with_name('building-kinds.json').read_text(encoding='utf-8'))
     old = shapely.union_all([Polygon([ll2xz(*ll) for ll in ring]) for ring in rules['oldDistrictsLatLon']])
-    with (Path(RAW)/'overture_buildings.csv').open() as source:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source:
         for row in csv.DictReader(source, delimiter='\t'):
             geometry = overture_geometry(row)
             if not geometry.intersects(freed):
@@ -169,7 +169,7 @@ def trim(output, manifest):
     peaks = manifest['peaks']
     blob = output/peaks['file']
     data = bytearray(gzip.decompress(blob.read_bytes()))
-    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))}
     ways = {e['id']: e for e in load_osm() if e['type'] == 'way' and e['id'] in OUTLINES.values()}
     changed = {}
     for entry in peaks['entries']:
@@ -266,7 +266,7 @@ def set_back_peaks(output, manifest):
     peaks = manifest['peaks']
     blob = output/peaks['file']
     data = bytearray(gzip.decompress(blob.read_bytes()))
-    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))}
     ways = {e['id']: e for e in load_osm() if e['type'] == 'way'}
     changed = {}
     for entry in peaks['entries']:
@@ -424,4 +424,4 @@ if __name__ == '__main__':
     write_peak_sectors(world, manifest['peaks'])
     manifest['distantBuildings'] = write_distant_buildings(world, manifest['chunks'])
     write_opening(world, manifest)
-    file.write_text(json.dumps(manifest, separators=(',', ':'))+'\n')
+    file.write_text(json.dumps(manifest, separators=(',', ':'))+'\n', encoding='utf-8', newline='')

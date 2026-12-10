@@ -11,15 +11,47 @@ from functools import lru_cache
 
 world = Path('public/world')
 manifest = json.loads((world / 'manifest.json').read_text())
+# Stations sit at least ~500 m apart and away from the free-boat docks (walk/free-docks.ts), so the map isn't a pile
+# of pins in the old town while whole river stretches have none. Moved anchors are listed in REDO below.
 anchors = [
     ('lijiang_xiangbi', '漓江·象鼻山段', -670, 1110),
     ('lijiang_jiefang', '漓江·解放桥段', -135, -90),
     ('lijiang_fubo', '漓江·伏波山段', 70, -705),
-    ('taohuajiang', '桃花江', -1180, 1090),
-    ('ronghu', '榕湖', -1360, 300), ('shanhu', '杉湖', -1030, 450),
-    ('guihu', '桂湖', -1510, -270), ('mulonghu', '木龙湖', -470, -1640),
+    ('taohuajiang', '桃花江', -1560, 1075),
+    ('ronghu', '榕湖', -1720, 120), ('shanhu', '杉湖', -1030, 450),
+    ('guihu', '桂湖', -1232, -848), ('mulonghu', '木龙湖', -750, -1520),
     ('xiaodongjiang', '小东江·花桥段', 405, 350),
     ('lijiang_diecai', '漓江·叠彩山段', 130, -1470),
+    ('yanhu', '燕湖', -921, -2706),
+    ('taohuajiang_lujia', '桃花江·鲁家村段', -3101, -2071),
+    ('xihu', '西山·西湖', -2400, -440),
+    ('lijiang_yushan', '漓江·虞山段', -200, -2020),
+    ('lijiang_zizhou', '漓江·訾洲段', -420, 650),
+    ('xiaodongjiang_chuanshan', '小东江·穿山段', -52, 2792),
+    ('nanxihe', '南溪河', -2030, 3300),
+    ('xinghu', '临桂·杏湖', -14309, 6011),
+    ('lingui_wanping', '临桂·万平路河段', -14760, 5136),
+    ('lingui_huanhu', '临桂·环湖路湖段', -12692, 3892),
+    ('lingui_shatang', '临桂·沙塘大道河段', -14808, 1744),
+    # 2026-12-10：补上一个钓点都没有的江段、桃花江西段和临桂水系
+    ('lijiang_chengbei', '漓江·城北段', 2404, -6568),
+    ('lijiang_binjiang', '漓江·滨江公园段', 2212, -4756),
+    ('lijiang_wufu', '漓江·五福段', 1216, -3204),
+    ('lijiang_anxin', '漓江·安新段', -1332, 2288),
+    ('lijiang_wayao', '漓江·瓦窑段', -816, 3856),
+    ('lijiang_jingping', '漓江·净瓶山段', 332, 4416),
+    ('lijiang_heping', '漓江·和平村段', 1604, 5528),
+    ('xiaodongjiang_huizhan', '小东江·会展中心段', -208, 1604),
+    ('taohuajiang_ludi', '桃花江·芦笛路段', -1500, -1800),
+    ('taohuajiang_maanshan', '桃花江·马鞍山段', -2532, -3240),
+    ('taohuajiang_ximen', '桃花江·西门段', -2950, 500),
+    ('taohuajiang_daguanyuan', '桃花江·大观园段', -4048, -1164),
+    ('taohuajiang_guihua', '桃花江·桂花公社段', -4076, 132),
+    ('lingui_pinggui', '临桂·平桂西路河段', -14408, 3436),
+    ('lingui_shanshui', '临桂·山水大道河段', -11828, 5256),
+    ('lingui_zhihe', '临桂·致和路河段', -12768, 6100),
+    ('lingui_xichengbei', '临桂·西城北路河段', -12700, 250),
+    ('lingui_qinglian', '临桂·青莲路河段', -13416, 5008),
 ]
 
 
@@ -114,9 +146,19 @@ def place_steles(banks):
     raise ValueError(f'No verified stele pair near {banks[0]}')
 
 
+# `--append`: keep the stations already in shores.json (by id) and only generate anchors that are new. The world
+# keeps moving after a shore was placed, so a full rerun can shift or reject old stations players already know.
+# `--redo=a,b`: with --append, regenerate these ids too (their anchor moved).
+import sys
+target = Path('web/src/fishing/shores.json')
+redo = {key for arg in sys.argv if arg.startswith('--redo=') for key in arg[7:].split(',')}
+kept = {row['id']: row for row in json.loads(target.read_text()) if row['id'] not in redo} if '--append' in sys.argv else {}
 output = []
 cache = {}
 for index, (key, name, x, z) in enumerate(anchors):
+    if key in kept:
+        output.append(kept[key])
+        continue
     near = []
     for tile in manifest['chunks']:
         if abs(tile['x']+128-x) > 385 or abs(tile['z']+128-z) > 385:
@@ -124,6 +166,7 @@ for index, (key, name, x, z) in enumerate(anchors):
         if tile['file'] not in cache:
             cache[tile['file']] = list(candidates(tile))
         near.extend(cache[tile['file']])
+    assert near, f'{name}: no open shore within 385 m of the anchor'
     spot = min(near, key=lambda point: math.hypot(point['x']-x, point['z']-z))
     assert math.hypot(spot['x']-x, spot['z']-z) < 250, name
     banks = [spot]
@@ -141,4 +184,4 @@ for index, (key, name, x, z) in enumerate(anchors):
     output.append(dict(id=key, name=name, spot=spot, radius=32, banks=banks, outlines=outlines, steles=place_steles(banks),
                        circle=dict(x=spot['target'][0], z=spot['target'][2], radius=24,
                                    color=['red', 'blue', 'green'][index % 3])))
-Path('web/src/fishing/shores.json').write_text(json.dumps(output, ensure_ascii=False, indent=2)+'\n')
+target.write_text(json.dumps(output, ensure_ascii=False, indent=2)+'\n')

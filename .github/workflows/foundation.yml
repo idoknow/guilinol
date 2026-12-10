@@ -1,0 +1,46 @@
+name: Foundation audit tests
+# 地基审计（衔接审计 scripts/audit-connectivity、建筑审计 pipeline/audit_buildings.py）的单测。
+# 只在改动这些代码、管线或依赖时运行，见 docs/audit-connectivity.md「验收」。
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'pipeline/**'
+      - 'scripts/audit-connectivity.mjs'
+      - 'scripts/audit-connectivity/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'package.json'
+      - '.github/workflows/foundation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'pipeline/**'
+      - 'scripts/audit-connectivity.mjs'
+      - 'scripts/audit-connectivity/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'package.json'
+      - '.github/workflows/foundation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: foundation-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: foundation / test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: npm run test:foundation

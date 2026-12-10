@@ -31,17 +31,17 @@ def overlay(base, output):
             raise ValueError(f'Missing civic centre fragment in {name}')
         chunks[path.name]['bytes'] = path.stat().st_size
     root = Path(__file__).resolve().parents[1]
-    bake_plaza(output, manifest, json.loads((root/'pipeline/palette.json').read_text()))
+    bake_plaza(output, manifest, json.loads((root/'pipeline/palette.json').read_text(encoding='utf-8')))
     surface = Surface(base, manifest)
-    specs = {entry['id']:entry for entry in json.loads((root/'pipeline/landmarks.json').read_text())}
+    specs = {entry['id']:entry for entry in json.loads((root/'pipeline/landmarks.json').read_text(encoding='utf-8'))}
     for key, east, south in [('lingui_expo', -15244, 3411), ('lingui_civic', -12575, 4584)]:
         spec = specs[key]
         model = root/'public'/spec['model']
         height = surface.sample(east, south)[0]
         manifest['landmarks'].append(dict(id=key, name=spec['name'], file=spec['model'],
             rotation=0, collision='mesh', position=[east, height, south], bytes=model.stat().st_size,
-            **json.loads(model.with_suffix('.json').read_text())))
-    (output/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False)+'\n')
+            **json.loads(model.with_suffix('.json').read_text(encoding='utf-8'))))
+    (output/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False)+'\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ import {players,type Pose} from './net-players'
 import {onUser} from './ui/account'
 import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
-import {fingerprint,deviceSummary} from './fingerprint'
+import {fingerprint,legacyFingerprint,deviceSummary} from './fingerprint'
 import {UNSTUCK_RANGE_M,bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorClaim,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
@@ -187,7 +187,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';joinClaim=arrival==='restore'?pendingCreatorClaim():undefined;if(joinClaim)joinClaim.sent=true
         // IDOK-1075：新角色落在机场时，join 声明 creator 落点，服务端核对后放行或放回原处
         const joinArrival=joinClaim?'creator':arrival
-        send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':''),...(rtTraffic.capability?[rtTraffic.capability]:[])],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
+        send({t:'join',ticket,fp:fingerprint(),lfp:legacyFingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':''),...(rtTraffic.capability?[rtTraffic.capability]:[])],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
       // 消息必须按到达顺序处理：welcome 可能要等落点高度（restoreHeight），
       // 这期间到的 join/leave/pos 先排队，等 welcome 处理完再依次处理，
       // 否则它们会先于 welcome 生效，随后又被 welcome 的整表替换清掉。

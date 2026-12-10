@@ -41,6 +41,8 @@ let boardOpen = false
 let shownView = ''
 /** hall = 三款棋牌的大厅；其余是各自的独立页面 */
 let page: 'hall' | CardGameId = 'hall'
+/** 从某家棋牌室门口进店时记住店名，大厅标题显示；聊天直进或直接开局则清空。 */
+let venueName = ''
 let tutorialOpen = false
 /** 斗地主「提示」轮到第几种出法；牌面一变就从头来 */
 let hintAt = {key: '', index: -1}
@@ -461,9 +463,9 @@ async function postInvite(): Promise<void> {
   render()
 }
 
-/** 从聊天卡片进来：直接打开对应棋牌并加入房间。 */
+/** 从聊天卡片进来：无需在棋牌室门口，直接打开对应棋牌并加入房间。 */
 export function joinCardsRoom(roomId: string, game: CardGameId, stake: number): void {
-  openCards(game)
+  openCards(game, '')
   if (currentRoom()?.id === roomId) return
   if (isRoomActive()) { toast('你已经在别的牌桌里，先离开再加入'); return }
   if (state && state.phase !== 'over') { toast('这局还没打完，先打完再加入'); return }
@@ -860,8 +862,8 @@ function paint(): void {
   root.dataset.game = page
   root.classList.toggle('playing', !!state)
   const inHall = page === 'hall'
-  root.querySelector('h2')!.textContent = boardOpen && inHall ? '牌局排行榜' : inHall ? '桂林牌局' : GAMES[page as CardGameId].name
-  root.querySelector('.cd-brand p')!.textContent = inHall ? '选一款开打' : SUMMARY[page as CardGameId].tagline
+  root.querySelector('h2')!.textContent = boardOpen && inHall ? '牌局排行榜' : inHall ? (venueName || '桂林牌局') : GAMES[page as CardGameId].name
+  root.querySelector('.cd-brand p')!.textContent = inHall ? (venueName ? '桂林牌局 · 选一款开打' : '选一款开打') : SUMMARY[page as CardGameId].tagline
   root.querySelector<HTMLElement>('.cd-backward')!.hidden = inHall && !boardOpen
   const meta = root.querySelector<HTMLElement>('.cd-meta')!
   const notes = state ? tableNotes(state, mySeat()) : ''
@@ -941,11 +943,13 @@ function tick(dt: number): void {
   render()
 }
 
-export function openCards(next?: CardGameId): void {
+export function openCards(next?: CardGameId, venue?: string): void {
   ensureRoot()
+  if (venue !== undefined) venueName = venue
   if (next && GAMES[next]) { gameId = page = next; state = null; boardOpen = tutorialOpen = rulesOpen = false; seatPop = -1 }
   if (!root || !body) return
   if (root.hidden) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  document.exitPointerLock?.()
   document.body.dataset.cardsOpen = '1'
   root.hidden = false
   holdWalker(true)

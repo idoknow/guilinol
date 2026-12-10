@@ -41,7 +41,7 @@ def area(element):
 
 
 def ground_features(bounds, school_grounds=()):
-    landmarks = json.loads(Path(__file__).with_name('landmarks.json').read_text())
+    landmarks = json.loads(Path(__file__).with_name('landmarks.json').read_text(encoding='utf-8'))
     replaced_pitches = {key for landmark in landmarks for key in landmark.get('replacePitches', [])}
     layers = dict(green=[], water=[], road=[])
     dam_areas = []
@@ -101,7 +101,7 @@ def ground_features(bounds, school_grounds=()):
 
 def palace_features():
     path = Path(__file__).resolve().parents[1] / 'pipeline/data/layout/wangcheng.geojson'
-    for feature in json.loads(path.read_text())['features']:
+    for feature in json.loads(path.read_text(encoding='utf-8'))['features']:
         if feature['geometry']['type'] == 'Polygon':
             props = feature['properties']
             ring = feature['geometry']['coordinates'][0]
@@ -145,7 +145,7 @@ def overture_geometry(row):
 
 def raw_overture_footprints(bounds):
     out = []
-    with (Path(RAW)/'overture_buildings.csv').open() as source:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source:
         for row in csv.DictReader(source, delimiter='\t'):
             geometry = overture_geometry(row)
             if geometry.intersects(bounds):
@@ -157,7 +157,7 @@ def buildings(bounds, elevation, peaks, layout, carriageway_mask=None, sidewalk_
     footprints, heights = [], []
     grounds = unary_union(layout.school_grounds)
     airport_boundary=next((area(row) for row in load_osm() if row['type']=='relation' and row['id']==13846706), Polygon()) if airport_buildings else Polygon()
-    rules = json.loads(Path(__file__).with_name('building-kinds.json').read_text())
+    rules = json.loads(Path(__file__).with_name('building-kinds.json').read_text(encoding='utf-8'))
     districts = unary_union([Polygon([ll2xz(*ll) for ll in ring]) for ring in rules['oldDistrictsLatLon']])
     campuses = STRtree([area(el) for el in load_osm() if el['type']!='node' and any(
         el.get('tags',{}).get(tag) in rules['glazedUses'] for tag in ['building','amenity','office','tourism'])])
@@ -240,7 +240,7 @@ def buildings(bounds, elevation, peaks, layout, carriageway_mask=None, sidewalk_
                   6 if footprint.area>550 or '仓' in use else 7)
             heights.append((base,base+3.1*floors,kind,floors,element['id']%65536,center,[],False))
     palace_index = STRtree(palace)
-    with (Path(RAW)/'overture_buildings.csv').open() as source:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source:
         for row in csv.DictReader(source, delimiter='\t'):
             geometry = overture_geometry(row)
             if row['id'] in layout.ids:

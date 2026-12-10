@@ -183,7 +183,7 @@ ${gfxPane('post')}
     follow.setAttribute('aria-pressed',String(geoActive))
   }
   once.onclick=()=>requestGeo(false);follow.onclick=()=>requestGeo(true);geoUI.addEventListener('change',paintGeo)
-  window.addEventListener('glol:mp-pref',paintGeo);window.addEventListener('glol:mp-status',paintGeo);paintGeo()
+  window.addEventListener('glol:play-mode',paintGeo);window.addEventListener('glol:mp-status',paintGeo);paintGeo()
   fullscreen.onchange = () => setPrefs(value => ({...value, autoFullscreen: fullscreen.checked}))
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!

@@ -138,6 +138,60 @@ scenario('社会车给离站公交让出空间：不超车、保持距离，公�
   assert.ok(minGap >= 2, `最小间距 ${minGap.toFixed(2)} m`)
 })
 
+scenario('单车道：公交停站时后车看清对向后从左侧绕过，不等它开走', () => {
+  const {world, sim, bus, run} = setup()
+  const id = world.in('W')
+  const b = bus(id, 110, 0)
+  sim.dock(b, {lane: id, s: 110, curb: 0.9})
+  run(2)
+  const car = sim.spawn({lane: id, s: 80, v: 6, style: 1})
+  assert.ok(car)
+  let passedAt = null,
+    minSide = Infinity
+  run(30, () => {
+    if (passedAt == null && car.s - car.length > b.s && car.edge === b.edge) passedAt = sim.time
+    const along = (car.x - b.x) * b.hx + (car.z - b.z) * b.hz
+    if (Math.abs(along) < (b.length + car.length) / 2)
+      minSide = Math.min(minSide, Math.abs((car.x - b.x) * b.hz - (car.z - b.z) * b.hx) - (b.width + car.width) / 2)
+  })
+  assert.ok(passedAt != null, '绕过了停站的公交')
+  assert.equal(b.pullOver?.stage, 'stopped', '公交还在站里')
+  assert.ok(minSide > 0.3, `并排时横向净距 ${minSide.toFixed(2)} m`)
+  assert.ok(Math.abs(car.lateral) < 0.01, '回到本车道')
+})
+
+scenario('玩家站在站台前的路上：公交停在站点前一段也算进站，不一直等', () => {
+  const {world, sim, bus} = setup()
+  const id = world.in('W')
+  const b = bus(id, 40)
+  sim.dock(b, {lane: id, s: 120, curb: 0.9})
+  sim.step(DT, {time: sim.time + DT})
+  // Player on foot standing on the stop point, in the bus's way.
+  const along = 120 - b.s
+  const player = {x: b.x + b.hx * along, z: b.z + b.hz * along, r: 0.4}
+  let stoppedAt = null
+  for (let t = 0; t < 40 && stoppedAt == null; t += DT) {
+    sim.step(DT, {time: sim.time + DT, obstacles: [player]})
+    if (b.pullOver?.stage === 'stopped') stoppedAt = b.s
+  }
+  assert.ok(stoppedAt != null, '进站了（开门）')
+  assert.ok(stoppedAt < 120 && stoppedAt > 120 - 18, `停在站点前 ${(120 - stoppedAt).toFixed(1)} m`)
+})
+
+scenario('后面的公交要进同一个站：排队等，不绕', () => {
+  const {world, sim, bus, run} = setup()
+  const id = world.in('W')
+  const b = bus(id, 110, 0)
+  sim.dock(b, {lane: id, s: 110, curb: 0.9})
+  const b2 = bus(id, 80, 0)
+  sim.dock(b2, {lane: id, s: 110, curb: 0.9})
+  let out = false
+  run(20, () => {
+    if (b2.bp?.stage || b2.lc) out = true
+  })
+  assert.equal(out, false)
+})
+
 scenario('公交按固定线路跑完整圈（环线，不随机改道）', () => {
   const {world, sim, lane, run} = setup()
   const loop = [lane(world.in('W')).link, world.out('E'), lane(world.in('E')).link, world.out('W')]

@@ -37,7 +37,8 @@ export function readFinishedTile(world:string,tile:any){
   const [, paths, thin = [], asphalt = [], rails = [], , railCuts = []] = JSON.parse(raw.toString('utf8', off, off + n))
   const base = raw.length === tail ? 24 : tail
   const wet = (r: number, c: number) => raw.readInt16LE(8474 + 2 * (65 * r + c)) !== -32768
-  const step = Array.from({ length: 4225 }, (_, i) => wet(Math.floor(i / 65), i % 65)).some(Boolean) ? 4 : 8
+  const step =
+    tile.mesh === 4 || Array.from({ length: 4225 }, (_, i) => wet(Math.floor(i / 65), i % 65)).some(Boolean) ? 4 : 8
   const count = 256 / step,
     stride = count + 1
   const g = new THREE.PlaneGeometry(256, 256, count, count)

@@ -652,14 +652,14 @@ def write(path, data):
 def apply(world):
     roads = Path(world) / 'roads'
     graph = read(roads / 'graph.json.gz')
-    cells = json.loads((roads / 'cells.json').read_text())
+    cells = json.loads((roads / 'cells.json').read_text(encoding='utf-8'))
     cell_data = {cell: read(roads / f'{cell}.json.gz') for cell in cells}
     painted = {}
     for data in [graph, *cell_data.values()]:
         for lane in data['lanes']:
             for crossing in lane.get('pedCrossings', []):
                 painted[tuple(crossing['osm'])] = crossing['ends']
-    osm = json.loads(OSM_EXTRACT.read_text()) if OSM_EXTRACT.exists() else {}
+    osm = json.loads(OSM_EXTRACT.read_text(encoding='utf-8')) if OSM_EXTRACT.exists() else {}
     junctions, signals, limits, version = build(graph, [painted[key] for key in sorted(painted)], osm)
     before = (roads / 'graph.json.gz').stat().st_size + sum((roads / f'{cell}.json.gz').stat().st_size for cell in cells)
     for lane in graph['lanes']:
@@ -693,7 +693,7 @@ def apply(world):
 
 def extract_osm(osm_path, out=OSM_EXTRACT):
     """Writes the OSM tags this step needs (raw OSM is not available to world steps)."""
-    elements = json.loads(Path(osm_path).read_text())['elements']
+    elements = json.loads(Path(osm_path).read_text(encoding='utf-8'))['elements']
     maxspeed = {}
     for way in elements:
         tags = way.get('tags', {})
@@ -709,7 +709,7 @@ def extract_osm(osm_path, out=OSM_EXTRACT):
             maxspeed[f'{a}-{b}'] = round(speed)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({'source': 'OSM maxspeed by node pair (pipeline/traffic_rules.py extract-osm)',
-                               'maxspeed': dict(sorted(maxspeed.items()))}, separators=(',', ':')) + '\n')
+                               'maxspeed': dict(sorted(maxspeed.items()))}, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     print(f'{len(maxspeed)} maxspeed segments -> {out}')
 
 

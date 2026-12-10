@@ -16,7 +16,7 @@ import {isMinzuUnderpassTile,retainEmbankment} from './minzu-underpass'
 import {openDividersAtCrossings} from './crossing-openings.ts'
 import {dividerBaseLevel,type DeckLine} from './lize-median.ts'
 import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profiles'
-import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
+import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile} from './ground-repair'
 import {fitCollectorFoot} from './collector-foot'
 import {computeTactileAcrossU} from './tactile-uv'
@@ -71,7 +71,7 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 const ROAD_LIFT=.03
 // Edge height (m) above the skirt foot (ground less 4 cm) below which a non-roadbed path gets no skirt.
 const SKIRT_MIN_DROP=.1
-export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches,repairAdded,repairFlush,repairSkip,bakedPits,mouthAdded,pinchAdded,,bakedUnderpass]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
+export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches,repairAdded,repairFlush,repairSkip,bakedPits,mouthAdded,pinchAdded,,bakedUnderpass]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
@@ -867,7 +867,6 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   for(const [x,z] of lamps){const px=x/10,pz=z/10,y=baseLevel(px,pz),yaw=(x*7+z*13)%6/6*Math.PI
     box(px,y+.3,pz,.34,.6,.34,0,tone.lampPole);box(px,y+2.9,pz,.14,5.2,.14,0,tone.lampPole);box(px,y+5.3,pz,1.6,.08,.08,yaw,tone.lampPole)
     for(const side of [-.75,.75])box(px+Math.cos(yaw)*side,y+5.05,pz-Math.sin(yaw)*side,.32,.42,.32,yaw,tone.lampHead)}
-  for(const [east,south] of signals){const x=east/10,z=south/10;if(checkShizijie&&origin&&isShizijieSignalSuppressed(origin[0]+x,origin[1]+z))continue;const y=baseLevel(x,z);box(x,y+2.5,z,.16,5,.16);box(x,y+4.7,z,.4,.9,.3)}
   let bankAlong=0
   for(const [ax,az,bx,bz,top,bottom,endTop=top] of banks){
     const a=new THREE.Vector3(ax/10,top/10,az/10),b=new THREE.Vector3(bx/10,endTop/10,bz/10)

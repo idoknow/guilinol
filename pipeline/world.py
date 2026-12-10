@@ -472,7 +472,7 @@ def build(bbox, output, palette, workers=4):
         report.append(dict(way=road.way,samples=[[round(LON0+x/MLON,7),round(LAT0-z/MLAT,7),round(gap,1)] for x,z,gap in road.samples],name=road.name,kind=road.kind,lanes=road.lanes,width=round(road.width,1),
             frontage=round(road.frontage,1) if road.frontage else None,source=road.source,
             length=round(road.line.length),x=anchor.x,z=anchor.y,yaw=math.atan2(anchor.x-ahead.x,anchor.y-ahead.y)))
-    (output/'street-report.json').write_text(json.dumps(report,ensure_ascii=False))
+    (output/'street-report.json').write_text(json.dumps(report,ensure_ascii=False), encoding='utf-8', newline='')
     print('Vegetation:',dict(sorted(tree_stats.items())))
     landmark_faces = list(landmark_triangles(landmarks))
     vehicles = plan_vehicles(bounds, surface, layers['road'], footprints, sample, landmark_faces, interchange=interchange, grid_origin=(left,top))
@@ -501,7 +501,7 @@ def build(bbox, output, palette, workers=4):
             for way in xiaoyao_access.GALLERY_PAVING_WAYS:
                 walkable_by_way[way] = walkable_by_way.get(way,ShapelyPolygon()).union(slab)
     streets,lengths = street_chunks(roads,banks,bounds,layers['water'],sample,layout.exclude,ped_areas,comp_excl,road_ctrl,(left,top),ground_mesh_at,footprints,bands=bands,modeled_paving=modeled_paving,walkable_by_way=walkable_by_way,gate_plaza=gate_plaza,deck_mask=deck_mask)
-    (output/'marking-audit.json').write_text(json.dumps(lengths.pop('markingOverlap')))
+    (output/'marking-audit.json').write_text(json.dumps(lengths.pop('markingOverlap')), encoding='utf-8', newline='')
     print('Lengths (m):',lengths)
     def asset(name):
         return {'file':name,'bytes':(output/name).stat().st_size}
@@ -666,7 +666,7 @@ def build(bbox, output, palette, workers=4):
     from npc_network import install as install_npc
     from npc_sidewalks import audit as audit_npc
     install_npc(output, audit_npc(output, manifest), manifest)
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     if play_region:
         from railways import bake_world as bake_railways
         report = bake_railways(output,manifest)
@@ -674,7 +674,7 @@ def build(bbox, output, palette, workers=4):
         bridge_traffic = bake_station_roads(output,manifest,{road.way:road.width for road in roads if road.source=='paired'})
         from railway_parking import filter_world as clear_railway_parking
         print('Parking removed from the railway clearance:', clear_railway_parking(output,manifest))
-        (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+        (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
         from check_dingjiang_rail_clearance import checked_road_pairs
         verified = checked_road_pairs(output)
         remaining = [r for r in report['clearanceConflicts'] if (r['rail'],r['road']) not in verified]
@@ -685,17 +685,17 @@ def build(bbox, output, palette, workers=4):
         # Wheel samples at bridge ends straddle the slab and the final arterial roadbed.
         from station_roads import grade_traffic
         grade_traffic(output, manifest, bridge_traffic)
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     if play_region:
         from guihai_vertical import bake as bake_guihai_vertical
         bake_guihai_vertical(output, manifest)
         from rail_earthworks import bake as bake_rail_earthworks
         bake_rail_earthworks(output, manifest)
-        (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+        (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     manifest['damPassageVersion'] = 1
     from shizijie_underpass import bake_cycleway
     bake_cycleway(output, manifest)
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n', encoding='utf-8', newline='')
     subprocess.run(['node',Path(__file__).resolve().parents[1]/'scripts/bake-dams.mjs',output],check=True)
     if play_region:
         from dam_passages import fit_shore_banks
@@ -710,7 +710,7 @@ def build(bbox, output, palette, workers=4):
         from guilinnan_road import bake as bake_guilinnan_road
         finished = json.loads((output/'manifest.json').read_bytes())
         bake_guilinnan_road(output, finished)
-        (output/'manifest.json').write_text(json.dumps(finished, separators=(',', ':'))+'\n')
+        (output/'manifest.json').write_text(json.dumps(finished, separators=(',', ':'))+'\n', encoding='utf-8', newline='')
     # IDOK-908: lane heights on each lane's own drawn street, after every step that moves the street.
     from lane_drawn_heights import bake as bake_lane_heights
     print('Lane heights on the drawn street:', bake_lane_heights(output))
@@ -728,4 +728,4 @@ if __name__ == '__main__':
     parser.add_argument('--palette',type=Path,default=Path(__file__).with_name('palette.json'))
     parser.add_argument('--workers', type=int, default=4, help='Concurrent chunk compression writers')
     args = parser.parse_args()
-    build(args.bbox,args.output,json.loads(args.palette.read_text()),args.workers)
+    build(args.bbox,args.output,json.loads(args.palette.read_text(encoding='utf-8')),args.workers)

@@ -32,7 +32,7 @@ def main():
             ground,coverage = streets.at(point.x,point.y)
             stations.append([round(point.x,3),round(point.y,3),round(ground,3),round(min(levels)-ground,3),sorted(coverage)])
         reports[way['id']] = dict(edgeHeight=elevation,edgeKinds=sorted(kinds),centerline=stations)
-    Path(sys.argv[1]).write_text(json.dumps(reports,indent=2)+'\n')
+    Path(sys.argv[1]).write_text(json.dumps(reports,indent=2)+'\n', encoding='utf-8', newline='')
 
 
 if __name__=='__main__': main()

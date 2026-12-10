@@ -20,6 +20,8 @@ import math
 import struct
 from pathlib import Path
 
+import tile_json
+
 TOLERANCE = 15     # cm
 HEDGE_SPAN = 400   # cm per hedge piece
 VERGE, CYCLE, HEDGE = 4, 5, 5
@@ -84,6 +86,8 @@ def apply(world, fix):
     for place in fix['places']:
         for tile in place['tiles']:
             path = world/f'{tile}.glc'
+            if not tile_json.in_pack(path):
+                continue
             data = gzip.decompress(path.read_bytes())
             vertices, indices, size = struct.unpack_from('<3I', data, 4)
             start = 24 + 16900 + 9*vertices + 4*indices

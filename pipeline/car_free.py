@@ -42,11 +42,11 @@ def export():
     if {zone['name'] for zone in zones} != {'正阳步行街', '东西巷'}:
         raise ValueError('Missing pedestrian district geometry')
     output = Path(__file__).resolve().parents[1] / 'web/src/game/car-free-polygons.json'
-    output.write_text(json.dumps(zones, ensure_ascii=False, separators=(',', ':')) + '\n')
+    output.write_text(json.dumps(zones, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     output.with_name('jiefang-junction.json').write_text(json.dumps([
         dict(osm=f'way/{road.way}', bbox=lane.bounds, ring=list(lane.exterior.coords))
         for road, lane in zip(carriageways, lanes)
-    ], separators=(',', ':')) + '\n')
+    ], separators=(',', ':')) + '\n', encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ from features import points
 from landmarks.jiefang_layout import site_limit, OSM, RAMPS, UPPER_ROADS, LOWER_ROADS, FOOTWAYS, SIDE_ROAD, section, widths, libin_levels
 
 root=Path(__file__).resolve().parent.parent
-landmark=next(x for x in json.loads((root/'pipeline/landmarks.json').read_text()) if x['id']=='jiefang_bridge')
+landmark=next(x for x in json.loads((root/'pipeline/landmarks.json').read_text(encoding='utf-8')) if x['id']=='jiefang_bridge')
 origin=ll2xz(*landmark['anchor'][::-1])
 angle=np.radians(-landmark['rotation'])
 inverse=np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])

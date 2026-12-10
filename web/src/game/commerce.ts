@@ -960,25 +960,45 @@ export function claimSpotBounty(spotId: string, idempotencyKey = `spot_bounty:${
 /** IDOK-1006 骑手补贴：米粉外卖以电动车/自行车/步行送达时赏金 ×1.3，开车送达拿基础价。 */
 export const RIDER_BONUS_MULTIPLIER = 1.3
 
-export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
-  if (mission.line !== 'noodle') {
-    const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
-    return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
-  }
+export interface MissionPayoutBreakdown {
+  /** 首通或复刷底价 */
+  base: number
+  /** 汤 ≥ 90% 的满汤奖（不满为 0） */
+  fullBonus: number
+  /** 每洒 10% 扣 ¥20 */
+  penalty: number
+  /** 扣完低于保底时按保底发 */
+  floorApplied: boolean
+  /** 骑手补贴（×1.3）多出来的部分，没有为 0 */
+  rider: number
+  total: number
+}
+
+/** 米粉外卖赏金拆项（送达结算卡用），和 computeMissionPayout 同一套算法。 */
+export function missionPayoutBreakdown(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, riderBonus = false): MissionPayoutBreakdown {
   const clampedSoup = Math.max(0, Math.min(1, soupRatio))
   const spilledPct = Math.max(0, 1 - clampedSoup) * 100
   const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.55))
-  const fullBonus = isFirstClear
+  const full = isFirstClear
     ? (mission.fullSoupBonus ?? 0)
     : (mission.repeatFullSoupBonus ?? Math.round((mission.fullSoupBonus ?? 0) * 0.65))
   const floor = isFirstClear
     ? (mission.minReward ?? Math.round(base * 0.5))
     : (mission.repeatMinReward ?? Math.round(base * 0.5))
-  const spillSteps = Math.floor(spilledPct / 10)
-  const penalty = spillSteps * 20
-  const bonus = clampedSoup >= 0.90 ? fullBonus : 0
-  const payout = Math.max(floor, base + bonus - penalty)
-  return riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
+  const penalty = Math.floor(spilledPct / 10) * 20
+  const fullBonus = clampedSoup >= 0.90 ? full : 0
+  const raw = base + fullBonus - penalty
+  const payout = Math.max(floor, raw)
+  const total = riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
+  return {base, fullBonus, penalty, floorApplied: raw < floor, rider: total - payout, total}
+}
+
+export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
+  if (mission.line !== 'noodle') {
+    const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
+    return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
+  }
+  return missionPayoutBreakdown(mission, soupRatio, isFirstClear, riderBonus).total
 }
 
 export function settleMissionReward(params: {
@@ -1092,6 +1112,47 @@ export function unlockSharedEbike(req: {sessionKey: string; feeYuan?: number}): 
     }
   } finally {
     sharedUnlockInFlight.delete(key)
+  }
+}
+
+export const CAR_RENTAL_FEE_YUAN = 8
+const carRentalInFlight = new Set<string>()
+
+/**
+ * Charges the roadside car rental (default ¥8) before the player drives a parked street car away. One payment per
+ * rental session (`sessionKey`): getting out and back into the same car is free. Never free, never negative.
+ */
+export function rentRoadsideCar(req: {sessionKey: string; feeYuan?: number}): SharedEbikeUnlockResult {
+  const rawFee = typeof req.feeYuan === 'number' && Number.isFinite(req.feeYuan) ? req.feeYuan : CAR_RENTAL_FEE_YUAN
+  const feeYuan = Math.max(1, Math.round(rawFee))
+  const key = `car_rental:${req.sessionKey}`
+  const snap = getActiveSaveSnapshot()
+  const fail = (code: SharedEbikeUnlockResult['code'], balanceAfter: number, message: string): SharedEbikeUnlockResult => ({
+    ok: false,
+    code,
+    charged: 0,
+    balanceAfter,
+    feeYuan,
+    deficitYuan: code === 'INSUFFICIENT_FUNDS' ? Math.max(0, feeYuan - balanceAfter) : 0,
+    message,
+  })
+  const broke = `余额不足（租车需 ¥${feeYuan}），去送米粉/跑腿赚钱，或者坐公交、骑共享电动车吧`
+  if (findIdempotentTx(snap, key)) {
+    return {ok: true, code: 'IDEMPOTENT_REPLAY', charged: 0, balanceAfter: snap.money, feeYuan, deficitYuan: 0, message: ''}
+  }
+  if (carRentalInFlight.has(key)) return fail('FAILED', snap.money, '正在办理租车，请稍候')
+  if (snap.money < feeYuan) return fail('INSUFFICIENT_FUNDS', snap.money, broke)
+  carRentalInFlight.add(key)
+  try {
+    const res = applyFine({amount: feeYuan, reason: 'car_rental', idempotencyKey: key})
+    if (!res.ok || res.charged < feeYuan) {
+      return res.balanceAfter < feeYuan
+        ? fail('INSUFFICIENT_FUNDS', res.balanceAfter, broke)
+        : fail('FAILED', res.balanceAfter, '租车失败，请稍后重试')
+    }
+    return {ok: true, code: 'OK', charged: res.charged, balanceAfter: res.balanceAfter, feeYuan, deficitYuan: 0, message: ''}
+  } finally {
+    carRentalInFlight.delete(key)
   }
 }
 

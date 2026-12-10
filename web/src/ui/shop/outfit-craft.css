@@ -1,0 +1,184 @@
+/* 服装工艺色卡（主色铺底 + 15 种面料纹样 + 右下撞色角 + 内圈明线；套装为上衣/裤/鞋三色带）。
+ * 色值直读 catalog 的 TOP_CRAFT / BOTTOM_CRAFT（由 `shop/outfit-craft.ts` 写入 CSS 变量）。 */
+
+.shop-craft {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--shop-r-tag);
+  overflow: hidden;
+  background-color: var(--craft-base, #777);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.shop-craft::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  z-index: 1;
+  border: 1px dashed var(--craft-stitch, transparent);
+  border-radius: 2px;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.shop-craft::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 38%;
+  height: 44%;
+  background: var(--craft-accent, transparent);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.shop-craft--mini {
+  width: 22px;
+  height: 22px;
+}
+
+.shop-craft--mini::before {
+  inset: 2px;
+}
+
+.shop-craft--mini::after {
+  width: 44%;
+}
+
+.shop-craft[data-fabric="none"] {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--shop-border);
+}
+
+.shop-craft[data-fabric="none"]::before,
+.shop-craft[data-fabric="none"]::after {
+  display: none;
+}
+
+/* 空槽（不戴帽 / 不背包）：虚线框里居中一枚淡槽位字，空也占满同高框 */
+.shop-craft[data-fabric="none"][data-glyph]::before {
+  content: attr(data-glyph);
+  display: grid;
+  place-items: center;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  opacity: 0.6;
+  font: var(--shop-w-mid) 16px/1 var(--shop-font);
+}
+
+.shop-craft--mini[data-fabric="none"][data-glyph]::before {
+  font-size: 11px;
+}
+
+/* 套装色卡：上半上衣（带面料与撞色竖条），下半裤 + 鞋两道色带 */
+.shop-craft--set::before {
+  inset: 0 0 48% auto;
+  width: 22%;
+  border: 0;
+  border-radius: 0;
+  opacity: 1;
+  background: var(--craft-accent);
+}
+
+.shop-craft--set::after {
+  inset: 52% 0 0;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  background: linear-gradient(var(--set-bottom) 0 64%, var(--set-shoes) 64%);
+}
+
+.shop-craft[data-fabric="jersey"] {
+  background-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 3px);
+}
+
+.shop-craft[data-fabric="rib"] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="fleece"] {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 0.9px, transparent 1.3px);
+  background-size: 4px 4px;
+}
+
+.shop-craft[data-fabric="linen"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 5px);
+}
+
+.shop-craft[data-fabric="twill"] {
+  background-image: repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.17) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="denim"] {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.17) 0 1px, transparent 1px 3px),
+    linear-gradient(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06));
+}
+
+.shop-craft[data-fabric="corduroy"] {
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 2px, rgba(255, 255, 255, 0.07) 2px 5px);
+}
+
+.shop-craft[data-fabric="ripstop"] {
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.2) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.2) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+
+.shop-craft[data-fabric="nylon"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 2px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 2px);
+}
+
+.shop-craft[data-fabric="suiting"] {
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.15) 0 1px, transparent 1px 7px);
+}
+
+.shop-craft[data-fabric="crepe"] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.18) 0.8px, transparent 1.1px),
+    radial-gradient(rgba(255, 255, 255, 0.12) 0.8px, transparent 1.1px);
+  background-size: 3px 3px;
+  background-position: 0 0, 1.5px 1.5px;
+}
+
+.shop-craft[data-fabric="softshell"] {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.18), transparent 55%, rgba(0, 0, 0, 0.16));
+}
+
+.shop-craft[data-fabric="canvas"] {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.15) 0 1.5px, transparent 1.5px 4px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 1.5px, transparent 1.5px 4px);
+}
+
+.shop-craft[data-fabric="check"] {
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.18) 50%, transparent 50%),
+    linear-gradient(rgba(0, 0, 0, 0.14) 50%, transparent 50%);
+  background-size: 10px 10px;
+  background-position: 7px 7px, 7px 7px, 0 0, 0 0;
+}
+
+.shop-craft[data-fabric="pique"] {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.2) 0.9px, transparent 1.2px),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 4px);
+  background-size: 4px 4px, auto, auto;
+}
+
+.shop-craft[data-fabric="plain"] {
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.14), transparent 62%);
+}

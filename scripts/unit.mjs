@@ -33,12 +33,17 @@ export const UNIT_TESTS = [
   'web/src/walk/buried-paved.test.mjs',
   'web/src/walk/resume-height.test.mjs',
   'web/src/walk/shared-ebike-logic.test.mjs',
+  'web/src/walk/stamina.test.mjs',
+  'web/src/combat/stamina-hud.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
-  'web/src/play/map-pois.test.mjs',
-  'web/src/play/venue-pois.test.mjs',
+  'web/src/game/shop-branches.test.mjs',
   'web/src/map/atlas.test.mjs',
+  'web/src/bus/axle-pose.test.mjs',
+  'web/src/city-upgrade/seat.test.mjs',
+  'web/src/roof-cap.test.mjs',
+  'scripts/test-city-peds.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */

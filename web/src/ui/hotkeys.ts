@@ -13,7 +13,7 @@ import {closeSettings} from './settings'
 import {isFirstPerson, setViewMode} from '../walk/view-mode'
 
 export const ADMIN_FEEDBACK_KEYP_CONFLICT_BOUNDARY =
-  '管理员态下按 P 优先开关报错/反馈弹窗（输入框与其它弹窗内不触发）；拍照中按 P 仍退出拍照，开拍照用 Shift+P；电驴驻车改按 0 或点仪表 P 钮（汽车 P 挡无 P 键绑定）。'
+  '管理员态下按 P 优先开关报错/反馈弹窗（输入框与其它弹窗内不触发）；拍照中按 P 仍退出拍照，开拍照用 Shift+P（汽车 P 挡无 P 键绑定）。'
 
 export interface KeyPHotkeyHint {
   feedbackKey?: string

@@ -7,12 +7,14 @@ Fix step for pipeline/fixes/zz-edge-structures.json:
 The connectivity audit (scripts/audit-connectivity.mjs, `elevated-road-without-structure`) finds street edges
 that drop 3 m or more to the ground with nothing under them: a street ribbon drawn in the air. About 20 of them
 are on OSM bridges; the rest are station platforms, drop-off decks and service roads at the stations, roads
-beside rail viaducts and roads on slopes or embankments. This step gives every such edge a structure:
+beside rail viaducts and roads on slopes or embankments. Since docs/foundation-repair.md P2-3 every edge that drops
+`elevated` (0.6 m, a kerb and a half) gets one, so the 0.6-2.5 m steps the audit counted as `face-wall` (a bare street
+skirt) are retaining walls too. This step gives every such edge a structure:
 
 * An edge whose street is high on one side only gets a retaining wall: a 0.3 m thick concrete wall along the
   edge from `bury` below the ground up to `parapet` above the street, with a top cap.
 * An edge facing another high edge across the street within `pairReach` (the street stands in the air on both
-  sides) is a viaduct: an edge beam `beam` deep under the street edge (with the same parapet), a soffit under
+  sides), dropping at least `viaduct` m, is a viaduct: an edge beam `beam` deep under the street edge (with the same parapet), a soffit under
   the street at the beam's foot, and piers about every `pierSpacing` m down to the ground (or the river bed).
 
 Detection mirrors the audit's B/C edge rule on the pack only (no raw OSM, reaches the frozen core): every walk
@@ -36,13 +38,14 @@ import numpy as np
 
 import tile_json
 from block_lifts import CELLS, DRY, patch_bytes
-from road_terrain_grade import lattice, triangles_at
+from road_terrain_grade import lattice, mesh_step, triangles_at
 
 FIELD = CELLS*CELLS*2
 STRUCTURES = 10    # collision element with the structure triangles (cm)
 DEFAULTS = {
     'step': 0.5,          # m between the audit's edge samples (THRESHOLDS.edgeStep)
-    'elevated': 2.5,      # m drop that gets a structure (the audit flags 3 m)
+    'elevated': 0.6,      # m drop that gets a structure: above a kerb step it is a wall, not a street skirt (P2-3)
+    'viaduct': 2.5,       # m drop below which a paired edge still gets a wall, not beams, soffit and piers
     'extend': 0.4,        # m; the structure runs on along the edge while the drop stays above this (audit bDrop)
     'parapet': 0.35,      # m the wall / edge beam stands above the street edge
     'thickness': 0.3,     # m wall / beam thickness, outward of the edge
@@ -66,7 +69,7 @@ class Tile:
         tail = deck_at + 18*decks
         self.drawn = np.frombuffer(data, '<i2', CELLS*CELLS, tail if len(data) == tail + FIELD else 24)
         self.wet = self.water != DRY
-        self.step = 4 if self.wet.any() else 8
+        self.step = mesh_step(entry, self.wet)
         self.wet_edges = tuple(bool(line.any()) for line in
                                (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))
         self.mesh_y = None
@@ -118,7 +121,7 @@ def run_audit(world, mode, p):
         if p.get('tiles'):
             cmd += ['--tiles', ','.join(p['tiles'])]
         subprocess.run(cmd, cwd=root, check=True)
-        return json.loads(out.read_text())
+        return json.loads(out.read_text(encoding='utf-8'))
 
 
 def high_edges(world, p):
@@ -187,7 +190,8 @@ def build(tile, s, p, placed=None, others=None):
         cand = (across > 1.0) & (across < p['pairReach']) & (lateral < 1.5) & (facing < -0.7) & (level < 1.5)
         best = np.where(cand, across, np.inf).min(1)
         width[np.isfinite(best)] = best[np.isfinite(best)]
-    viaduct = np.isfinite(width)
+    # a street a little above the ground on both sides is an embankment between two low walls, not a viaduct
+    viaduct = np.isfinite(width) & (top - s['g_out'] >= p['viaduct'])
     t, par, beam, bury = p['thickness'], p['parapet'], p['beam'], p['bury']
     seg = s['seg'].copy()
     for i in range(n):
@@ -299,7 +303,7 @@ def build(tile, s, p, placed=None, others=None):
 
 def run(world, p, names=None):
     world = Path(world)
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     totals = dict(tiles=0, wall=0.0, viaduct=0.0, piers=0, triangles=0)
     edges = high_edges(world, {**p, 'tiles': sorted(names) if names else None})
     changed, placed = [], []
@@ -345,7 +349,9 @@ def run(world, p, names=None):
         if new == old:
             continue
         collision = list(collision)
-        if new is None:
+        if new is None and len(collision) > STRUCTURES + 1:
+            collision[STRUCTURES] = None  # zzz-water-quays' element 11 follows: keep it
+        elif new is None:
             del collision[STRUCTURES:]
             while len(collision) > 8 and collision[-1] is None:
                 collision.pop()
@@ -362,10 +368,10 @@ def apply(world, fix):
     """Fix step for fixes/zz-edge-structures.json (see pipeline/fixes.py)."""
     world = Path(world)
     p = {**DEFAULTS, **fix.get('params', {})}
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     totals, changed = run(world, p)
-    after = json.loads((world/'manifest.json').read_text())
+    after = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     for chunk in after['chunks']:
         chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)

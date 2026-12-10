@@ -780,7 +780,7 @@ def patch_roads_surgical(output: Path, underpass: dict):
 
     try:
         from landmarks.world_surface import Surface
-        manifest = json.loads((output / 'manifest.json').read_text())
+        manifest = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
         surf = Surface(output, manifest)
         sample_y = lambda wx, wz: float(surf.sample(wx, wz, include_peaks=False)[0])
     except Exception:
@@ -872,7 +872,7 @@ def patch_roads_surgical(output: Path, underpass: dict):
 def apply_world(output: Path, rendered_roads=None, bake_roads: bool = True):
     """Apply Shizijie underpass world patches (101_38.glc, manifest groundCutouts/underpass, roads/)."""
     manifest_path = output / 'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
 
     for chunk in manifest['chunks']:
         if chunk['file'] == '101_38.glc':
@@ -890,7 +890,7 @@ def apply_world(output: Path, rendered_roads=None, bake_roads: bool = True):
     existing_cutouts = [c for c in manifest.get('groundCutouts', []) if c.get('kind') != 'shizijie-stair']
     manifest['groundCutouts'] = existing_cutouts + cutouts
     manifest['shizijieUnderpass'] = underpass
-    manifest_path.write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False) + '\n')
+    manifest_path.write_text(json.dumps(manifest, separators=(',', ':'), ensure_ascii=False) + '\n', encoding='utf-8', newline='')
 
     if bake_roads:
         patch_roads_surgical(output, underpass)
@@ -906,6 +906,6 @@ if __name__ == '__main__':
         manifest_path = args.world / 'manifest.json'
         manifest = json.loads(manifest_path.read_bytes())
         bake_cycleway(args.world, manifest)
-        manifest_path.write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+        manifest_path.write_text(json.dumps(manifest, separators=(',', ':')) + '\n', encoding='utf-8', newline='')
     else:
         apply_world(args.world, bake_roads=not args.no_traffic)

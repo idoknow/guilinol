@@ -341,9 +341,9 @@ def piers(b, decks, tiles, roads, report):
 
 
 def build():
-    fix = json.loads(FIX.read_text())
+    fix = json.loads(FIX.read_text(encoding='utf-8'))
     decks = [Deck(p, fix) for p in fix['places'] if p['params']['role'] == 'deck']
-    manifest = json.loads((WORLD/'manifest.json').read_text())
+    manifest = json.loads((WORLD/'manifest.json').read_text(encoding='utf-8'))
     if 'airport-frontage' not in manifest.get('bakedFixes', []):
         raise SystemExit('public/world must have the airport-frontage fix applied first')
     x0, z0, x1, z1 = np.array([d.line.buffer(d.half + 30).bounds for d in decks]).T.tolist()

@@ -120,9 +120,9 @@ def apply(world, fix):
     zs = [v for road in cfg['roads'] for v in road[1::2]]
     cfg['box'] = (min(xs) - hi, min(zs) - hi, max(xs) + hi, max(zs) + hi)
     params['outerOsmanthus'] = cfg
-    keep = json.loads((ROOT/params['keep']).read_text())
+    keep = json.loads((ROOT/params['keep']).read_text(encoding='utf-8'))
     reach = params['bedReach']
-    manifest = json.loads((world/'manifest.json').read_text())
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
     trees = beds = 0
     for chunk in manifest['chunks']:
         tree_path = world/chunk['file'].replace('.glc', '.trees')

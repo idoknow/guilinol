@@ -24,6 +24,17 @@ def fix(**extra):
 
 
 class FixFilesTest(unittest.TestCase):
+    def test_check_without_utf8_mode(self):
+        import os
+        import subprocess
+        import sys
+        result = subprocess.run(
+            [sys.executable, '-X', 'utf8=0', '-X', 'warn_default_encoding',
+             '-W', 'error::EncodingWarning', fixes.__file__, 'check'],
+            env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+            capture_output=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_repository_files_are_valid_and_registered(self):
         self.assertEqual(fixes.check(), sorted(p.stem for p in fixes.DIR.glob('*.json')))
         self.assertLessEqual(fixes.ANCHORED, set(fixes.check()))
@@ -67,7 +78,67 @@ class FixFilesTest(unittest.TestCase):
         self.assertEqual(twice.replace(',"bakedFixes":["block-lifts","bridge-landings"]', ''), text)
 
 
+class BlockLiftsTest(unittest.TestCase):
+    def test_tile_selection_keeps_declared_missing_file_an_error(self):
+        import tempfile
+        from pathlib import Path
+        import tile_json
+        with tempfile.TemporaryDirectory() as directory:
+            world = Path(directory)
+            (world/'manifest.json').write_text(
+                '{"chunks":[{"file":"1_1.glc"}]}', encoding='utf-8')
+            with self.assertRaises(FileNotFoundError):
+                tile_json.in_pack(world/'1_1.glc')
+            self.assertFalse(tile_json.in_pack(world/'2_2.glc'))
+
+    def test_place_fix_selection_uses_tiles_and_geometry(self):
+        manifest = {'chunks': [{'file': '0_0.glc', 'x': 0, 'z': 0}]}
+        self.assertFalse(fixes.has_place_in_pack(fixes.load('block-lifts-feihu-pit'), manifest))
+        self.assertTrue(fixes.has_place_in_pack(
+            fix(places=[place(tiles=['0_0'])]), manifest))
+        self.assertFalse(fixes.has_place_in_pack(
+            fix(places=[place(tiles=['99_99'])]), manifest))
+        self.assertTrue(fixes.has_place_in_pack(
+            fix(crs='world', places=[place(geometry={'type': 'Point', 'coordinates': [256, 128]})]), manifest))
+
+    def test_absent_place_preserves_pack_and_city_upgrade(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        import block_lifts
+        with tempfile.TemporaryDirectory() as directory:
+            world = Path(directory)
+            path = world/'manifest.json'
+            original = '{"name":"桂林","chunks":[]}\n'.encode('utf-8')
+            path.write_bytes(original)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                summary = block_lifts.apply(
+                    world, fixes.load('block-lifts-feihu-pit'),
+                    city_upgrade=world/'city-upgrade-not-in-pack')
+            self.assertIn('skipped (not in pack)', output.getvalue())
+            self.assertEqual(summary, '0 blocks')
+            self.assertEqual(path.read_bytes(), original)
+
+
 class VergeNotchTest(unittest.TestCase):
+    def test_apply_skips_absent_tile_and_rejects_declared_missing_file(self):
+        import tempfile
+        from pathlib import Path
+        import verge_notches
+        selected = copy.deepcopy(fixes.load('verge-notches'))
+        selected['places'] = [selected['places'][0]]
+        selected['places'][0]['tiles'] = ['0_0']
+        with tempfile.TemporaryDirectory() as directory:
+            world = Path(directory)
+            manifest = world/'manifest.json'
+            manifest.write_text('{"chunks":[]}', encoding='utf-8')
+            self.assertEqual(verge_notches.apply(world, selected), '0 bites closed')
+            manifest.write_text('{"chunks":[{"file":"0_0.glc"}]}', encoding='utf-8')
+            with self.assertRaises(FileNotFoundError):
+                verge_notches.apply(world, selected)
+
     def test_close_once(self):
         import verge_notches
         notch = fixes.load('verge-notches')['places'][0]['params']
@@ -119,7 +190,7 @@ class EditorStepsTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
         folder = Path(tempfile.mkdtemp())
-        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'))+'\n')
+        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':'))+'\n', encoding='utf-8', newline='')
         return folder
 
     def test_landmark_move(self):
@@ -139,7 +210,7 @@ class EditorStepsTest(unittest.TestCase):
         fixes.validate(move, 'landmark-moves')
         summary = landmark_moves.apply(folder, move)
         self.assertIn('not in this pack: gone', summary)
-        manifest = json.loads((folder/'manifest.json').read_text())
+        manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         hall, other = manifest['landmarks']
         self.assertAlmostEqual(hall['position'][0], 110.0, places=3)
         self.assertAlmostEqual(hall['position'][2], 205.0, places=3)
@@ -166,7 +237,7 @@ class EditorStepsTest(unittest.TestCase):
         del marks['places'][0]['osm']
         fixes.validate(marks, 'map-marks')
         self.assertEqual(map_marks.apply(folder, marks), 'marks: photo 1')
-        (mark,) = json.loads((folder/'manifest.json').read_text())['marks']
+        (mark,) = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['marks']
         self.assertEqual((mark['id'], mark['kind'], mark['name'], mark['yaw'], mark['radius']), ('photo-1', 'photo', '象山', 10.0, 6.0))
         self.assertAlmostEqual(mark['z'], 0.0, places=1)
         bad = copy.deepcopy(marks)
@@ -178,7 +249,7 @@ class EditorStepsTest(unittest.TestCase):
 class LegacyHiddenTest(unittest.TestCase):
     def test_fix_matches_client_table(self):
         from pathlib import Path
-        table = json.loads((Path(__file__).parents[1]/'web/src/legacy-hidden.json').read_text())
+        table = json.loads((Path(__file__).parents[1]/'web/src/legacy-hidden.json').read_text(encoding='utf-8'))
         fix = fixes.load('legacy-hidden')
         self.assertEqual({p['params']['landmark']: p['params']['parts'] for p in fix['places']}, table)
 
@@ -193,14 +264,14 @@ class LegacyHiddenTest(unittest.TestCase):
         head = b'GL04' + struct.pack('<3I', 0, 0, len(parts)) + bytes(8 + 16900)
         (folder/'0_0.glc').write_bytes(gzip.compress(head + parts))
         manifest = {'landmarks': [{'id': 'late'}], 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}]}
-        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
+        (folder/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8', newline='')
         fix = {'places': [{'params': {'landmark': 'late', 'parts': {'0,0': [[0, 11], [1, 99], [2, 33]]}}},
                           {'params': {'landmark': 'absent', 'parts': {'0,0': [[1, 22]]}}}]}
         self.assertEqual(legacy_hidden_parts.apply(folder, fix), '2 parts hidden in 1 tiles')
-        text = (folder/'manifest.json').read_text()
+        text = (folder/'manifest.json').read_text(encoding='utf-8')
         self.assertIn('"file":"0_0.glc","bytes":9,"hiddenParts":[0,2]}', text)
         legacy_hidden_parts.apply(folder, fix)
-        self.assertEqual((folder/'manifest.json').read_text(), text)
+        self.assertEqual((folder/'manifest.json').read_text(encoding='utf-8'), text)
 
 
 class JiefangFootwaysTest(unittest.TestCase):
@@ -235,7 +306,7 @@ class JiefangFootwaysTest(unittest.TestCase):
             {'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9, 'roadbeds': [0, -5]},
             {'x': -256, 'z': 0, 'file': '-1_0.glc', 'bytes': 9},
         ]}
-        (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
+        (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8', newline='')
         fix_data = {
             'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
             'summary': 'test', 'crs': 'world',
@@ -265,7 +336,7 @@ class JiefangFootwaysTest(unittest.TestCase):
             {(100, 1000), (400, 1000)},
         )
         self.assertEqual(after[1][11][0], 2)            # lower[0] shifted down by 2
-        updated = json.loads((folder / 'manifest.json').read_text())
+        updated = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(updated['chunks'][0]['roadbeds'], [0, -3])  # protected index 4 remapped to 2 (-3)
         self.assertEqual(after[1][5][1][1 * 35 + 1], 600)   # (0, 0) inside bspline clamped to 145.6 m
         self.assertEqual(after[1][5][1][4 * 35 + 4], 3000)  # (24, 24) outside bspline untouched
@@ -302,7 +373,7 @@ class JiefangFootwaysTest(unittest.TestCase):
         (folder / '0_0.glc').write_bytes(gzip.compress(head + payload))
         (folder / 'manifest.json').write_text(json.dumps({
             'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}],
-        }, separators=(',', ':')))
+        }, separators=(',', ':')), encoding='utf-8', newline='')
 
         fix_data = {
             'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
@@ -350,13 +421,13 @@ class JiefangFootwaysTest(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         (folder / 'manifest.json').write_text(json.dumps({
             'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}],
-        }))
+        }), encoding='utf-8', newline='')
         with self.assertRaises(FileNotFoundError):
             jiefang_footways.apply(folder, fix_data)
-        # Target tile missing from manifest.json entirely
-        (folder / 'manifest.json').write_text(json.dumps({'version': 7, 'chunks': []}))
-        with self.assertRaises(ValueError):
-            jiefang_footways.apply(folder, fix_data)
+        # A target outside a partial pack is skipped.
+        (folder / 'manifest.json').write_text(json.dumps({'version': 7, 'chunks': []}), encoding='utf-8', newline='')
+        self.assertEqual(jiefang_footways.apply(folder, fix_data),
+                         '0 footway paths clipped, 0 B-spline nodes lowered across 0 tiles')
 
     def test_check_rejects_bad_params(self):
         import jiefang_footways

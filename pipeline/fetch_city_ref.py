@@ -578,7 +578,7 @@ def parse_anchors(spec):
 
 
 def main():
-    presets = json.loads(Path(__file__).with_name('refpack-presets.json').read_text())
+    presets = json.loads(Path(__file__).with_name('refpack-presets.json').read_text(encoding='utf-8'))
     parser = argparse.ArgumentParser(description='Collect local-only city references.')
     parser.add_argument('--preset', choices=presets)
     parser.add_argument('--name')
@@ -641,7 +641,7 @@ def main():
     channels['bilibili'] = channel(fetch_bilibili_channel, http, folder, search+' 逛街', args.bvid or preset.get('bvid'))
     manifest = dict(query=search, anchor_wgs84=origin, channels=channels)
     index = folder/'index.json'
-    index.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+    index.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8', newline='')
     index.replace(dest/'index.json')
     print(dest.relative_to(ROOT)/'index.json')
 

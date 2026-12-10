@@ -129,3 +129,51 @@ test('wire encoding round-trips', () => {
   assert.equal(decodeBus(['x']), null)
   assert.equal(typeof fleetKey(dataset), 'string')
 })
+
+// 核心车队进站：广播的线路弧长 s 平滑前进（不按投影忽快忽慢），到站时不跳（车身中点停在站点上，
+// 不再停在站前 6–12 m、到站一刻 s 往前跳，客户端画的车停了又往前蹭）。
+test('core bus: broadcast s advances smoothly and does not jump when it docks', () => {
+  const nodes = [
+    {id: 1, x: -300, z: 0},
+    {id: 2, x: 300, z: 0},
+  ]
+  const lanes = [
+    {id: 10, from: 1, to: 2, offset: 1.5, width: 3.2, kind: 'motor', limit: 40},
+    {id: 11, from: 2, to: 1, offset: 1.5, width: 3.2, kind: 'motor', limit: 40},
+  ]
+  const stop = {index: 0, stopId: 0, name: 'S', s: 400, x: 110, z: 1.5, poleX: 112, poleZ: 3.5, yaw: 0}
+  const route = {
+    id: 't',
+    code: 'T',
+    name: 'T',
+    headwaySec: 600,
+    busCount: 1,
+    cruiseSpeedMs: 10,
+    totalLength: 1166,
+    signals: [],
+    points: [-290, 0, 1.5, 290, 0, 1.5, 290, 0, -1.5, -290, 0, -1.5],
+    stops: [stop],
+  }
+  const fleet = createBusFleet({routes: [route]}, [], T0, {network: {nodes, lanes}})
+  const bus = fleet.buses[0]
+  assert.ok(bus.vehicle, 'bus on the core')
+  fleet.step(0.1, T0, {}) // first tick: s snaps from the timetable to where the core put the bus
+  let prev = bus.s,
+    worst = 0,
+    back = 0,
+    docked = null
+  for (let t = 0.1; t < 120 && docked == null; t += 0.1) {
+    fleet.step(0.1, T0 + t, {})
+    let moved = (bus.s - prev + 1166) % 1166
+    if (moved > 583) moved -= 1166
+    back = Math.min(back, moved)
+    if (bus.mode === 'dwell') docked = {s: bus.s, jump: moved}
+    else worst = Math.max(worst, moved - bus.v * 0.1)
+    prev = bus.s
+  }
+  assert.ok(docked, 'bus docked')
+  assert.ok(docked.jump < 1.5, `s jumped ${docked.jump.toFixed(2)} m on arrival`)
+  assert.ok(Math.abs(docked.s - stop.s) < 2, `bus centre ${(docked.s - stop.s).toFixed(1)} m from the stop`)
+  assert.ok(worst < 1, `s ran ${worst.toFixed(2)} m ahead of the bus speed in one tick`)
+  assert.ok(back > -0.05, `s went back ${back.toFixed(2)} m`)
+})

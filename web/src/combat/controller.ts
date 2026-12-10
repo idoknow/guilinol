@@ -4,6 +4,7 @@ import type { AvatarRig } from '../walk/avatar-rig'
 import type { Player } from '../net-players'
 import { hits, isDutyScopeActive } from '../input/keymap'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard'
+import { touchUi } from '../ui/input-mode'
 import { Fighter, timing, type Step, type Zone } from './state'
 import { config, type CombatPacket, type Kind, type Side } from './net'
 import { hud } from './hud'
@@ -43,7 +44,6 @@ interface Host {
   onDown: () => void
   align: (p: Player) => boolean
 }
-const touch = typeof matchMedia === 'function' && matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches
 export const isPunchBlockedByDuty = isDutyScopeActive
 export function combatController(h: Host) {
   const f = new Fighter(),
@@ -281,15 +281,14 @@ export function combatController(h: Host) {
     }
     const p = nearest(),
       prompt =
-        f.down || !p || !h.allowed() ? '' : p.helper && p.helper !== selfId ? '正在被救援' : touch ? '按住「扶」救援' : '长按 E 救援'
+        f.down || !p || !h.allowed() ? '' : p.helper && p.helper !== selfId ? '正在被救援' : touchUi() ? '按住「扶」救援' : '长按 E 救援'
     if (prompt && p) {
       screen.set(p.x, p.y + 1.6, p.z).project(h.camera)
       ui.tip.style.left = ((1 + screen.x) * innerWidth) / 2 + 'px'
       ui.tip.style.top = ((1 - screen.y) * innerHeight) / 2 + 'px'
     }
     // 架势只是表现层：对外（combat:state / HUD）仍报 idle，保持事件词表不变
-    ui.update(f, phase === 'guard' ? 'idle' : phase, now, prompt, f.down ? f.progress : (p?.progress ?? 0))
-    ui.punch.hidden ||= !h.allowed() || isDutyScopeActive()
+    ui.update(f, phase === 'guard' ? 'idle' : phase, now, prompt, f.down ? f.progress : (p?.progress ?? 0), !h.allowed() || isDutyScopeActive())
   }
   function hide() {
     stop()

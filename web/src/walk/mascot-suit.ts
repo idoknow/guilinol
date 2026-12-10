@@ -781,8 +781,12 @@ function buildSuit(b: Builder, pal: MascotPalette) {
 function suitMaterial(pal: MascotPalette) {
   const mat = new T.MeshStandardMaterial({vertexColors: true, roughness: 0.85, metalness: 0})
   const uniforms = {uBelly: {value: new T.Color(pal.belly)}}
-  mat.customProgramCacheKey = () => 'mascot-suit-v7'
-  mat.onBeforeCompile = shader => {
+  mat.customProgramCacheKey = () => 'mascot-suit-v8'
+  mat.onBeforeCompile = (shader, renderer) => {
+    // Keep the game's shared atmosphere uniforms (look/atmosphere.ts patches the fog chunk globally and installs them
+    // via Material.prototype.onBeforeCompile). Without this call the in-game fog/grade uniforms stay zero and the whole
+    // suit renders black (IDOK-1216 "实机里是一团黑"); the creator stage has no atmosphere, so it looked fine there.
+    T.Material.prototype.onBeforeCompile.call(mat, shader, renderer)
     Object.assign(shader.uniforms, characterLight, uniforms)
     shader.vertexShader =
       'attribute vec3 aSuit; attribute vec3 aCanon; varying vec3 vSuit; varying vec3 vCanon;\n' +

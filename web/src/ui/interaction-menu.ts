@@ -1,15 +1,16 @@
 // L 键快捷互动菜单（固定在区 1 左上角）。
 // 电脑端按 L 呼出，↑↓ 选择、Enter 确认、→ 进入二级菜单、← / Backspace 返回、Esc 或 L 关闭，也可鼠标点选；
 // 手机端通过顶部「互动」按钮打开，大热区点选。
-// 首页直接放最常用的动作（召唤我的电动车、寻车、复位），其余功能分组收在二级菜单里。
+// 首页直接放最常用的动作（我的电动车、常用入口），其余功能分组收在二级菜单里。
 // 底部说明区实时显示当前选中项是做什么的；选中行和返回按钮上带对应按键的键帽（触屏下隐藏）。
 import './interaction-menu.css'
 import {getPlayMode} from '../game/play-mode'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {editCharacter} from './account'
 import {prefs, setPrefs} from './prefs'
+import {nearestShopPhrase} from '../game/shops'
 
-/** 互动菜单里「我的电动车」一栏的数据来源：单人模式下由步行系统（walk/shop-hooks.ts）登记，离开单人模式时撤销。 */
+/** 互动菜单里「我的电动车」一栏的数据来源：步行时由步行系统（walk/shop-hooks.ts）登记，离开步行时撤销。 */
 export interface GarageMenuVehicle {
   id: string
   name: string
@@ -66,6 +67,18 @@ function toast(text: string, ms = 2400) {
   window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms}}))
 }
 
+function achievementHint(): string | undefined {
+  const worn = document.querySelector<HTMLElement>('.dock-buttons .dock-ach')?.dataset.worn?.trim()
+  return worn || undefined
+}
+
+function openAchievementsFromMenu() {
+  const event = new CustomEvent('glol:open-achievements', {cancelable: true})
+  window.dispatchEvent(event)
+  if (event.defaultPrevented) return
+  clickSelector('.dock-buttons .dock-ach', '成就面板暂不可用')
+}
+
 const isSolo = () => getPlayMode() === 'solo'
 const aboard = () => document.body.hasAttribute('data-aboard')
 
@@ -88,9 +101,9 @@ function vehicleEntries(): MenuEntry[] {
     return [
       {label: '我的电动车', section: true},
       {
-        label: '还没有个人电动车',
-        desc: '个人电动车要先去十字街「漓行电驴行」买。买了以后，在这里选一下就能把车叫到身边，不用再满街找车。',
-        run: () => toast('前往十字街「漓行电驴行」选购个人电动车，买了就能在这里一键召唤', 3200),
+        label: '打开车库',
+        desc: `进入专属 3D 资产展厅查看个人车辆；还没有个人电动车时，可先去${nearestShopPhrase('ebike')}选购。`,
+        run: () => provider.openGarage(),
       },
     ]
   }
@@ -124,7 +137,7 @@ function vehicleEntries(): MenuEntry[] {
   }
   entries.push({
     label: '打开车库',
-    desc: '查看每辆车的电量和车况，做改装、保养，或者换一辆当常用车。',
+    desc: '进入专属 3D 资产展厅，360° 旋转查看爱车详情、车况与已拥有配件，也可切换主力车。',
     run: () => provider.openGarage(),
   })
   return entries
@@ -133,7 +146,13 @@ function vehicleEntries(): MenuEntry[] {
 function rootEntries(): MenuEntry[] {
   return [
     ...vehicleEntries(),
-    {label: '出行', section: true},
+    {label: '常用', section: true},
+    {
+      label: '接取任务',
+      desc: '打开接单大厅挑一单：送米粉、商圈跑腿、拉客、夜赛，跟着路线走完就进账。',
+      show: isSolo,
+      run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
+    },
     {
       label: '起飞 / 落地',
       desc: '飞到空中自由看城市；飞着的时候再选一次，落回地面。',
@@ -141,37 +160,36 @@ function rootEntries(): MenuEntry[] {
       run: () => clickSelector('.btn-mode', '当前模式不支持自由飞行'),
     },
     {
-      label: '查看电动车位置',
-      desc: '在地图上标出离你最近的电动车，并画出走过去的路线：优先找你上次骑过的个人车，没有就找附近的共享电动车。车不会被挪动。',
-      show: isSolo,
-      disabled: () => (aboard() ? '下车后可用' : false),
-      run: () => window.dispatchEvent(new CustomEvent('walk:hail')),
+      label: '进入拍照模式',
+      desc: '收起界面专心拍照，调好角度后按快门。',
+      run: () => clickSelector('.dock-buttons .btn-photo, [data-act="photo"]', '拍照功能暂不可用'),
     },
     {
-      label: '复位到最近路面',
-      desc: '人卡在墙里、卡住走不动或掉进水里时，用它回到附近的路面上。',
-      run: () => clickSelector('.btn-unstuck', '当前无需复位'),
+      label: '名胜景册',
+      desc: '翻看你去过的桂林名胜和集到的印章。',
+      run: () => clickSelector('.dock-buttons .btn-book, [data-act="book"]', '景册暂不可用'),
+    },
+    {
+      label: '成就',
+      hint: achievementHint(),
+      desc: '查看已达成的成就、领取成就奖励，以及在称号衣橱里更换佩戴称号。',
+      run: openAchievementsFromMenu,
     },
     {label: '更多', section: true},
     {
       label: '外形与装备',
-      desc: '换衣服、改角色外形，打开背包、相机包和无人机机库。',
+      desc: '换衣服、改角色外形，打开相机包和无人机机库。',
       children: () => [
         {
-          label: '随身衣橱',
-          desc: '随时换上你已经拥有的衣服和整套搭配。',
+          label: '更换衣服',
+          desc: '进入专属 3D 资产展厅，即时换装试穿已拥有的整套与单品，也可切换查看车辆。',
           show: isSolo,
-          run: () => window.dispatchEvent(new CustomEvent('game:open-wardrobe')),
+          run: () => window.dispatchEvent(new CustomEvent('game:open-assets', {detail: {category: 'clothing'}})),
         },
         {
           label: '修改角色外形',
           desc: '重新调整角色的长相和体型。',
           run: () => void editCharacter(),
-        },
-        {
-          label: '我的背包',
-          desc: '查看你拥有的物品。会打开背包页面，离开当前游戏画面。',
-          run: () => location.assign('/backpack.html'),
         },
         {
           label: '相机包',
@@ -186,49 +204,10 @@ function rootEntries(): MenuEntry[] {
       ],
     },
     {
-      label: '拍照与环境',
-      desc: isSolo() ? '进入拍照模式。' : '进入拍照模式，或调整时辰和天气。',
-      children: () => [
-        {
-          label: '进入拍照模式',
-          desc: '收起界面专心拍照，调好角度后按快门。',
-          run: () => clickSelector('.dock-buttons .btn-photo, [data-act="photo"]', '拍照功能暂不可用'),
-        },
-        ...skyEntries(),
-      ],
-    },
-    {
-      label: '玩法与社交',
-      desc: '大地图、接活、名胜景册、表情动作和同城玩家。',
-      children: () => [
-        {
-          label: '大地图与传送',
-          desc: '打开城市大地图，可以搜地名、看各处玩法，并传送过去。',
-          run: () => clickSelector('.minimap', '地图加载中'),
-        },
-        {
-          label: '接活大厅',
-          desc: '看看现在能接哪些活，接单赚钱。',
-          show: isSolo,
-          run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
-        },
-        {
-          label: '名胜景册',
-          desc: '翻看你去过的桂林名胜和集到的印章。',
-          run: () => clickSelector('.dock-buttons .btn-book, [data-act="book"]', '景册暂不可用'),
-        },
-        {
-          label: '表情动作',
-          desc: '打开动作盘，让角色做个动作。只能在步行时用。',
-          run: () => clickSelector('.emote-toggle', '步行状态下可使用表情动作'),
-        },
-        {
-          label: '同城玩家名册',
-          desc: '看看同一个联机房间里还有谁。',
-          show: () => !isSolo(),
-          run: () => clickSelector('.hud-mp, .mp-roster-toggle', '当前未连接联机房间'),
-        },
-      ],
+      label: '时辰与天气',
+      desc: '调整游览模式下的时辰、天气与时间流转。',
+      show: () => !isSolo(),
+      children: skyEntries,
     },
     {
       label: '显示与反馈',

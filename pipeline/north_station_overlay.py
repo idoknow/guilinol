@@ -96,7 +96,7 @@ def overlay(base, output):
     model = ROOT/'public/landmarks'/f'{NAME}.glb'
     manifest['landmarks'].append(dict(id=NAME,name='桂林北站',position=[CENTER[0],round(height(*CENTER),2),CENTER[1]],
         rotation=0,file=f'landmarks/{model.name}',bytes=model.stat().st_size,collision='mesh',**json.loads(model.with_suffix('.json').read_bytes())))
-    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n')
+    (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'),ensure_ascii=False)+'\n', encoding='utf-8', newline='')
     print(f'Replaced {buildings} building pieces; removed {trees} plaza trees')
 
 

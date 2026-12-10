@@ -3,6 +3,7 @@
 // biome-ignore-all lint/suspicious/noAssignInExpressions: moved verbatim from walk/index.ts (IDOK-1128)
 // Walker control step: one frame of input, movement, vehicles and physics phases as a generator (moved from walk/index.ts, IDOK-1128).
 import * as tickPresent from './tick-present'
+import {isAssetsViewOpen, updateAssetsView} from './shop-hooks'
 import * as tickFoot from './tick-foot'
 import * as tickRide from './tick-ride'
 import type {CameraPass} from './walker-types'
@@ -96,17 +97,20 @@ export function* tickWalk(
   ctx.interactArbiter.sync(ctx.actionButton)
   ctx.syncGameTravelState()
   ctx.updateShopHintRings(start.x, start.z, footYNow)
+  const fishShore = nearestFishingShore(start.x, start.z)
   showFishingSlot(
     ctx.fishingOn &&
       !ctx.rides?.bike &&
       !ctx.rides?.boat &&
       !ctx.rides?.car &&
       !deepSwimHead &&
-      (hotbarSlot() === 'fishing' || nearestFishingShore(start.x, start.z).distance <= ctx.FISH_NEAR),
+      (hotbarSlot() === 'fishing' || fishShore.distance <= ctx.FISH_NEAR),
+    fishShore.inZone,
   )
   ctx.fishMarks?.tick(start.x, start.z, dt, hotbarSlot() === 'fishing', start.y)
   ctx.steles?.tick(start.x, start.z)
   ctx.spotSigns.tick(start.x, start.z)
+  ctx.branchStorefronts?.tick(start.x, start.z)
   ctx.smokeStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
@@ -119,6 +123,16 @@ export function* tickWalk(
     ctx.cancelSmoke()
     ctx.smoking?.tick(dt, ctx.cigarette.view(), false)
     selectSlot('hand')
+  }
+  if (isAssetsViewOpen(ctx)) {
+    const safeDt = Math.min(0.12, Math.max(0, dt))
+    ctx.emitStamina(ctx.stamina.step(safeDt, {onFoot: false, wantsRun: false, moving: false, walking: false}))
+    ctx.combat.hide()
+    ctx.net?.tick(dt)
+    ctx.smoking?.setFirstPerson(false)
+    ctx.smokeMeter?.hide()
+    updateAssetsView(ctx, safeDt)
+    return
   }
   if (ctx.shopOverlay?.isOpen()) {
     const safeDt = Math.min(0.12, Math.max(0, dt))

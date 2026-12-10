@@ -12,6 +12,7 @@ import {type PedSim, type PedWalker, type Rider, createPedSim} from '../../../li
 import type {CoreLane, Network, Vehicle} from '../../../lib/traffic-core/vehicles.mjs'
 import {simRandom} from '../sim/random.ts'
 import {simNowMs} from '../sim/clock.ts'
+import {rtTraffic} from './rt-feed.ts'
 import {takeActorUid, trackHeight} from './sim-shared.ts'
 import type {Blocker} from './overtake.ts'
 import type {Actor, Graph, Position, Track} from './sim-types.ts'
@@ -135,6 +136,8 @@ export class CorePeds {
   /** New crossing walkers at signalled junctions near the camera, starting where nobody looks. */
   private spawnWalkers(actors: Actor[]) {
     if (this.clock < this.spawnAt || this.walkers.size >= MAX_WALKERS) return
+    // The server hosts the walkers (rt-peds.ts): crossing walkers come from it too.
+    if (rtTraffic.active && rtTraffic.pedsHosted) return
     this.spawnAt = this.clock + 0.5
     const near: number[] = []
     for (const [id, at] of this.junctionAt)

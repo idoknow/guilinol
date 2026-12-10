@@ -4,7 +4,7 @@ from pathlib import Path
 
 from south_shell import box, prism, export
 
-OUTLINE = json.loads(Path(__file__).with_name('jiatianxia_outline.json').read_text())
+OUTLINE = json.loads(Path(__file__).with_name('jiatianxia_outline.json').read_text(encoding='utf-8'))
 
 
 def build(level):

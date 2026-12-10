@@ -84,5 +84,5 @@ def bake_grass(world):
         (world/name).write_bytes(gzip.compress(data.tobytes(),compresslevel=5,mtime=0))
         tile['grass']=name
         counts[name]=len(data)
-    (world/'manifest.json').write_text(json.dumps(manifest,separators=(',', ':'))+'\n')
+    (world/'manifest.json').write_text(json.dumps(manifest,separators=(',', ':'))+'\n', encoding='utf-8', newline='')
     return counts

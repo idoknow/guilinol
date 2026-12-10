@@ -29,5 +29,5 @@ def generate(entry, output):
 
 def main(identifier):
     catalog = Path(__file__).resolve().parents[1]/'landmarks.json'
-    entry = next(item for item in json.loads(catalog.read_text()) if item['id']==identifier)
+    entry = next(item for item in json.loads(catalog.read_text(encoding='utf-8')) if item['id']==identifier)
     generate(entry, Path(sys.argv[1]))

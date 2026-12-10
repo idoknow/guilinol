@@ -105,18 +105,18 @@ def main():
     args = parser.parse_args()
     if args.strict and args.report_only: parser.error('--strict and --report-only are mutually exclusive')
     args.out.mkdir(exist_ok=True,parents=True)
-    specs = json.loads((ROOT/'pipeline/landmarks.json').read_text())
+    specs = json.loads((ROOT/'pipeline/landmarks.json').read_text(encoding='utf-8'))
     if args.ids:
         unknown = set(args.ids)-{entry['id'] for entry in specs}
         if unknown: parser.error(f'Unknown landmarks: {unknown}')
         specs = [entry for entry in specs if entry['id'] in args.ids]
-    config = json.loads((ROOT/'pipeline/seam-surfaces.json').read_text())
+    config = json.loads((ROOT/'pipeline/seam-surfaces.json').read_text(encoding='utf-8'))
     world = Surface(args.public/'world'); streets = Streets(world)
     osm = {f"{item['type']}/{item['id']}":item for item in load_osm()}
     keys = {key for spec in specs if isinstance(spec.get('replace'),list) for key in spec['replace'] if key not in osm}
-    with (Path(RAW)/'overture_buildings.csv').open() as source:
+    with (Path(RAW)/'overture_buildings.csv').open(encoding='utf-8') as source:
         overture = {row['id']:overture_geometry(row) for row in csv.DictReader(source,delimiter='\t') if row['id'] in keys}
-    report = {'revision':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
+    report = {'revision':subprocess.check_output(['git','rev-parse','HEAD'],text=True, encoding='utf-8').strip(),
               'columns':['x','z','boundary','heightDeltaM','streetKinds','flags'],
               'exceptions':config['exceptions'],'landmarks':{}}
     overview = []; total = 0; unbound = 0
@@ -276,7 +276,7 @@ def main():
     report['segmentCount']=sum(len(entry['segments']) for entry in report['landmarks'].values())
     report['lengthM']=round(sum(entry['lengthM'] for entry in report['landmarks'].values()),3)
     report['unpairedCount']=sum(len(entry['unpairedLayers'])+len(entry.get('unpairedCrossings',[])) for entry in report['landmarks'].values())
-    (args.out/'seams.json').write_text(json.dumps(report,separators=(',',':'),allow_nan=False)+'\n')
+    (args.out/'seams.json').write_text(json.dumps(report,separators=(',',':'),allow_nan=False)+'\n', encoding='utf-8', newline='')
     print(f'{len(specs)} landmarks; {len(overview)} boundary samples; {total} flagged; {unbound} unbound candidate triangles')
     return int(bool(total or report['unpairedCount']) and not args.report_only)
 

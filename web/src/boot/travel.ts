@@ -1,32 +1,26 @@
 // biome-ignore-all lint/style/noNonNullAssertion: moved verbatim from main.ts (IDOK-1128)
 // biome-ignore-all lint/style/useTemplate: moved verbatim from main.ts (IDOK-1128)
 // biome-ignore-all lint/suspicious/noAssignInExpressions: moved verbatim from main.ts (IDOK-1128)
-// 落地与传送：按需加载步行模块、排队的 walkTo / land（遮罩、超时、着色器预热、执勤区检查）、单机落点恢复、
+// 落地与传送：按需加载步行模块、排队的 walkTo / land（遮罩、超时、着色器预热、执勤区检查）、
 // 起飞和 V 键步行 / 飞行切换。IDOK-1128 从 main.ts 拆出；落地期间的 `switching`、角色引用等仍是 start() 的状态，经 live 读写。
 import * as THREE from 'three'
 import {getPlayMode} from '../game/play-mode'
 import {plazaSpawn} from '../helicopter/site'
-import {isDeepLink} from '../deeplink'
 import {nextTask} from '../after-entry'
 import {traceMark} from '../entry-trace'
-import {safeStore} from '../lib/compat'
 import {assertModuleExports, isChunkLoadError} from '../lib/chunk-recovery'
 import {createExpectedAbort, isAbortError} from '../lib/error-normalize'
 import {trySoloLandings} from '../lib/solo-landing'
-import {clearMpSpot, readMpSpot, saveMpSpot} from '../mp-spot'
 import {enterLanding} from '../mp-travel'
 import type {PeaksGroup} from '../peaks'
 import {presets, setPreset} from '../presets'
-import {isUnsafeStairwellSpot, sanitizeResumeSpot} from '../safe-spot'
 import {breadcrumb} from '../sentry'
 import {landingWarmBudget, shouldWarmLanding, type WarmBudget} from '../shader-warmup'
-import {pushSpot, SOLO_SPOT_KEY} from '../spot-sync'
 import type {Stream} from '../stream'
 import {operation} from '../telemetry'
 import {isOnJiefangBridgeDeck, jiefangDeckWorldY, resolveDutyTeleportDeckY, resolveDutyZone} from '../traffic-duty'
 import {touchUi} from '../ui/input-mode'
 import {SHADER_NOTE, veil, type Veil} from '../ui/loading'
-import {mpEnabled} from '../ui/mp-pref'
 import {recoverFromChunkError} from '../ui/update-check'
 import {walkConfig} from '../walk/config'
 import {vehicleModel} from '../walk/vehicle-model'
@@ -53,7 +47,7 @@ export function createTravel(ctx: {
   showToast: ShowToast
   showMode: () => void
 }) {
-  const {scene, camera, renderer, manifest, stream, peaks, params, openParams, live, prefetchWalk, warmPrograms} = ctx
+  const {scene, camera, renderer, manifest, stream, peaks, params, live, prefetchWalk, warmPrograms} = ctx
   const {heli, cityBus, taxiRide, carpool} = ctx.transit
   let loadingWalker: Promise<Walker> | undefined
   function loadWalker(): Promise<Walker> {
@@ -314,62 +308,12 @@ export function createTravel(ctx: {
       if (!parent) await cover.done()
     }
   }
-  async function landSolo(initial: boolean) {
+  async function landSolo() {
     if (live.walker?.active) return
     const gate = walkConfig.gate
-    const fresh = initial && !isDeepLink(openParams)
-    // IDOK-566 / IDOK-634: 恢复上次位置前先清洗脏坐标（如卡在小香港/十字街楼梯井或门口），
-    // 自动移回入口外安全开阔地面并覆盖本地与服务端存档，彻底消除重进软锁。
-    const rawResume = !mpEnabled() && (!initial || fresh) ? readMpSpot(safeStore, Date.now(), SOLO_SPOT_KEY) : null
-    if (rawResume) {
-      const {spot: resume, relocated} = sanitizeResumeSpot(rawResume)
-      if (relocated) {
-        saveMpSpot(resume, safeStore, Date.now(), SOLO_SPOT_KEY)
-        pushSpot('solo', true)
-      }
-      if (await walkTo(resume.x, resume.z, resume.yaw, 'solo-resume')) {
-        const p = live.walker?.position
-        const unsafeLanding =
-          !!live.walker?.active &&
-          !!p &&
-          (isUnsafeStairwellSpot(p.x, p.z) ||
-            (live.walker.isSafeToPersistSpot ? !live.walker.isSafeToPersistSpot({requireGrounded: false}) : false))
-        if (unsafeLanding) {
-          const rescue = live.walker!.findUnstuck() ?? plazaSpawn
-          const rescueYaw = 'yaw' in rescue ? rescue.yaw : live.walker!.yaw
-          if (await walkTo(rescue.x, rescue.z, rescueYaw, 'solo-rescue')) {
-            saveMpSpot(
-              {x: live.walker!.position.x, z: live.walker!.position.z, yaw: live.walker!.yaw},
-              safeStore,
-              Date.now(),
-              SOLO_SPOT_KEY,
-            )
-            pushSpot('solo', true)
-            ctx.showToast('检测到上次停留位置异常，已自动移回附近安全地面', 3200)
-            return
-          }
-          clearMpSpot(safeStore, SOLO_SPOT_KEY)
-        } else {
-          if (relocated) {
-            if (live.walker?.active) {
-              saveMpSpot(
-                {x: live.walker.position.x, z: live.walker.position.z, yaw: live.walker.yaw},
-                safeStore,
-                Date.now(),
-                SOLO_SPOT_KEY,
-              )
-              pushSpot('solo', true)
-            }
-            ctx.showToast('检测到上次停在地下入口附近，已自动移回地面安全位置', 3200)
-          }
-          return
-        }
-      } else {
-        clearMpSpot(safeStore, SOLO_SPOT_KEY)
-      }
-    }
+    // 单人模式已删除：solo 一律联机，上次位置由联机服在 welcome 里放回，这里先落在广场。
     ctx.transition()?.signal.throwIfAborted()
-    const primary = !initial || fresh || mpEnabled() ? plazaSpawn : gate
+    const primary = plazaSpawn
     // IDOK-792 A3：main 把候选点循环收进了 lib/solo-landing.ts，这里就地记下失败的那几次，
     // 让「全失败」时仍能看出是哪个落点、什么原因。
     const landingFailures: {spot: string; reason: string}[] = []

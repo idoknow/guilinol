@@ -14,6 +14,7 @@ import {openWellAt, underpassFloor} from '../tunnels'
 import {resolveDutyZone, isInBridgeDutyBounds, clampToBridgeDutyBounds} from '../traffic-duty'
 import * as THREE from 'three'
 import {resolveRestoreFloorY} from './resume-height'
+import {isAssetsViewOpen} from './shop-hooks'
 import type {WalkCtx} from './walker-ctx'
 
 export function currentActivity(ctx: WalkCtx) {
@@ -29,6 +30,7 @@ export function currentActivity(ctx: WalkCtx) {
       detail: ds.mifenCooking === '1' ? '煮粉出餐' : ds.mifenStoryActive === '1' ? '米粉剧情' : '田源米粉店',
     }
   }
+  if (ds.cardsOpen === '1') return {act: 'shop', detail: '棋牌室打牌'}
   const gState = getGameState()
   if (ctx.shopOverlay?.isOpen() || ds.shopOpen === '1') {
     const kind = gState.activeShop?.kind
@@ -250,7 +252,7 @@ export function attachMp(ctx: WalkCtx) {
       () => {
         const rc = document.body.dataset.drone === 'rc',
           body = rc ? ctx.sim.body.translation() : null
-        const fittingPose = ctx.fittingStage?.isActive() ? ctx.savedStreetPose : null
+        const fittingPose = ctx.fittingStage?.isActive() || isAssetsViewOpen(ctx) ? ctx.savedStreetPose : null
         const poseX = fittingPose ? fittingPose.figurePos.x : (body?.x ?? ctx.figure.position.x)
         const poseY = fittingPose
           ? fittingPose.figurePos.y + ctx.combat.drop
@@ -441,6 +443,7 @@ export function attachMp(ctx: WalkCtx) {
         ctx.sim.body.setNextKinematicTranslation(dest)
         // safeStep 自己可能当场锁死（settle:* 各处同写法）：那样就不再写 safe。
         if (!ctx.sim.safeStep('mp:setback') && ctx.sim.locked) return
+        ctx.sim.syncCachedBodyPose(dest)
         ctx.safe.set(x, dest.y, z)
         ctx.figure.position.set(x, footY, z)
         ctx.external = null
@@ -460,6 +463,7 @@ export function attachMp(ctx: WalkCtx) {
         knockdown.reset()
         ctx.syncKnockdownDomState(false)
         ctx.resetAirTracker(footY)
+        ctx.follow(0, true)
         ctx.resetPoseSpeed()
         checkDutyOutOfShift(x, footY, z)
       },

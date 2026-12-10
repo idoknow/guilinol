@@ -21,7 +21,7 @@ from c_kit import landmark_surface
 
 def mountain(name):
     root=Path(__file__).resolve().parents[2]/'public/world'
-    manifest=json.loads((root/'manifest.json').read_text())
+    manifest=json.loads((root/'manifest.json').read_text(encoding='utf-8'))
     peak=next(entry for entry in manifest['peaks']['entries'] if entry['name']==name)
     # PK02 vertices are relative to the peak center. The GLB is mounted at
     # its landmark anchor, which can be tens of metres away from the summit.

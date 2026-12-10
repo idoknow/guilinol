@@ -237,7 +237,7 @@ export function createEbikeFxController() {
   let lowBatteryWarned = false
 
   const RECOVER_DURATION = .72
-  const LEAN_LIMIT = .56
+  const LEAN_LIMIT = .7
 
   function currentGearSpec(): EbikeGearSpec {
     return EBIKE_GEARS[T.MathUtils.clamp(gear - 1, 0, EBIKE_GEARS.length - 1)]
@@ -416,14 +416,14 @@ export function createEbikeFxController() {
     } else {
       // Local presentation state machine when Hy2 physics telemetry isn't attached yet.
       if (crashPhase === 'none') {
-        if (input.wheelie && vehicleType !== 'shared' && base.speed > 1.2) {
-          // IDOK-153: presentation-only fallback — slow rise to the 52° max, never crashes by itself
+        if (input.wheelie && vehicleType !== 'shared' && base.speed > 0.6) {
+          // Presentation-only fallback: brisk rise to the 52° max, never crashes by itself
           // (the physics path in ride.ts owns the hard-turn-in-wheelie tip-over).
           const cap = 52 * Math.PI / 180
-          const targetWheelie = T.MathUtils.clamp(.8 * gearSpec.wheelieEase * T.MathUtils.clamp(base.speed / 4.5, .4, 1.15), .22, cap)
-          wheelie = T.MathUtils.damp(wheelie, targetWheelie, 2.5, cdt)
+          const targetWheelie = T.MathUtils.clamp(.85 * gearSpec.wheelieEase * T.MathUtils.clamp(base.speed / 3.2, .55, 1.25), .28, cap)
+          wheelie = T.MathUtils.damp(wheelie, targetWheelie, 8.5, cdt)
         } else {
-          wheelie = T.MathUtils.damp(wheelie, 0, 11, cdt)
+          wheelie = T.MathUtils.damp(wheelie, 0, 12, cdt)
         }
 
         const tuckBoost = input.tuck && Math.abs(base.steerInput) > .15 && base.speed > 2.2
@@ -493,10 +493,9 @@ export function createEbikeFxController() {
     const batteryDepleted = external?.batteryDepleted ?? battery <= .05
     const gearCap = profile.gearCaps[gear - 1] ?? profile.maxKmh
     const effMaxKmh = external?.maxKmh ?? (batteryDepleted ? 10 : criticalBattery ? Math.min(gearCap, 16) : gearCap)
-    const parkLocked = external?.parkLocked ?? false
     const headlight = external?.headlight ?? 'off'
     const brakingNow = external?.braking ?? base.braking
-    const finalLongPitch = external?.longPitch ?? (crashPhase !== 'none' || parkLocked || finalWheelie > .12 ? 0 : T.MathUtils.clamp(longAccel * .0052, -.065, .035))
+    const finalLongPitch = external?.longPitch ?? (crashPhase !== 'none' || finalWheelie > .12 ? 0 : T.MathUtils.clamp(longAccel * .0052, -.065, .035))
 
     return {
       vehicleType,
@@ -526,13 +525,13 @@ export function createEbikeFxController() {
       steerInput: base.steerInput,
       tucking: external?.tucking ?? (input.tuck && Math.abs(finalLean) > .08),
       braking: brakingNow,
-      parkLocked,
-      kickstandDown: external?.kickstandDown ?? false,
-      throttleBlockedByPark: external?.throttleBlockedByPark ?? false,
-      parkWarnSeq: external?.parkWarnSeq ?? 0,
+      parkLocked: false,
+      kickstandDown: false,
+      throttleBlockedByPark: false,
+      parkWarnSeq: 0,
       headlight,
       taillight: external?.taillight ?? headlight !== 'off',
-      brakeLight: external?.brakeLight ?? (brakingNow || parkLocked),
+      brakeLight: external?.brakeLight ?? brakingNow,
       turnSignal: external?.turnSignal ?? 'off',
       leftSignalLit: external?.leftSignalLit ?? false,
       rightSignalLit: external?.rightSignalLit ?? false,
@@ -667,7 +666,7 @@ export function applyEbikeVisualAndRider(params: {
     brakeLight: state.brakeLight,
     crashRoll: crash.bikeRoll,
     crashLift: crash.bikeLift,
-    kickstandDown: state.crashPhase === 'none' ? !!state.kickstandDown : false,
+    kickstandDown: false,
     headlight: state.headlight ?? 'off',
     night,
     crashed: state.crashPhase !== 'none',
@@ -680,7 +679,7 @@ export function applyEbikeVisualAndRider(params: {
 
   rig.seatAnchor.getWorldPosition(_seatPos)
   const swing = snapMountBlend < 1 ? Math.sin(snapMountBlend * Math.PI) : 0
-  const idleFoot = state.parkLocked && state.kickstandDown ? 1 : smoothstep((.38 - Math.abs(state.speed)) / .38)
+  const idleFoot = smoothstep((.38 - Math.abs(state.speed)) / .38)
 
   if (state.crashPhase === 'crashed') {
     const rx = basePos.x + crash.riderOffset.x

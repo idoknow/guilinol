@@ -21,11 +21,11 @@ def main():
     tree = STRtree(footprints)
     elements = {f"{item['type']}/{item['id']}":item for item in load_osm()}
     sports = ground_features(bounds,layout.school_grounds)
-    entries = {entry['id']:entry for entry in json.loads((root/'landmarks.json').read_text())}
+    entries = {entry['id']:entry for entry in json.loads((root/'landmarks.json').read_text(encoding='utf-8'))}
     for identifier in ('guilin_middle','kuiguang_school'):
         entry = entries[identifier]
         assert entry['schoolGround'] and not any(entry.get(key) for key in ('replace','replacePolygons','allowUnmappedCourt'))
-    for school in json.loads((root/'schools-g1.json').read_text()):
+    for school in json.loads((root/'schools-g1.json').read_text(encoding='utf-8')):
         if school['heritage']:
             continue
         campus = area(elements[school['osm']])

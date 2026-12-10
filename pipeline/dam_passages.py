@@ -78,4 +78,4 @@ def fit_shore_banks(directory):
                                    +encoded+data[offset+size:], compresslevel=5, mtime=0)
             path.write_bytes(packed)
             tile["bytes"] = len(packed)
-    manifest_path.write_text(json.dumps(manifest,separators=(",", ":"))+"\n")
+    manifest_path.write_text(json.dumps(manifest,separators=(",", ":"))+"\n", encoding='utf-8', newline='')

@@ -4,7 +4,7 @@ export const DRINK_BGM_TEMPO_BPM = 116
 export const DRINK_BGM_BEAT_SEC = 60 / DRINK_BGM_TEMPO_BPM
 export const DRINK_BGM_BAR_SEC = DRINK_BGM_BEAT_SEC * 4
 export const DRINK_BGM_LOOP_BARS = 8
-export const DRINK_BGM_THEME_ID = 'oh_susanna_mixue'
+export const DRINK_BGM_THEME_ID = 'lincheng_sweet_polka'
 
 export interface DrinksBgmNote {
   readonly beat: number
@@ -86,81 +86,95 @@ const N = Object.freeze({
   F5: 698.46,
   G5: 783.99,
   A5: 880.0,
+  C6: 1046.5,
 })
 
+/** 主歌起句「1 3 5·6 | 5 3 2·1」：do-mi-sol 分解和弦上行起跳，跳音节奏型 ♪♪♪.♬ ♪♪♪.♬。 */
 const HOOK_BAR: readonly DrinksBgmNote[] = Object.freeze([
-  // 「你 爱 我，我 爱 你，蜜 雪...」: 3 5 5·6 | 5 3 1·2
-  { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.08 },
-  { beat: 0.5, freq: N.G5, dur: 0.21, accent: 1.0 },
+  { beat: 0.0, freq: N.C5, dur: 0.21, accent: 1.06 },
+  { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
   { beat: 1.0, freq: N.G5, dur: 0.34, accent: 1.1 },
   { beat: 1.75, freq: N.A5, dur: 0.13, accent: 0.96 },
   { beat: 2.0, freq: N.G5, dur: 0.21, accent: 1.06 },
   { beat: 2.5, freq: N.E5, dur: 0.21, accent: 0.98 },
-  { beat: 3.0, freq: N.C5, dur: 0.33, accent: 1.02 },
-  { beat: 3.75, freq: N.D5, dur: 0.13, accent: 0.94 },
+  { beat: 3.0, freq: N.D5, dur: 0.33, accent: 1.02 },
+  { beat: 3.75, freq: N.C5, dur: 0.13, accent: 0.94 },
+])
+
+/** 起句变奏「1 3 5·6 | i 6 5·3」：第二遍冲上高音 do 再回落。 */
+const HOOK_BAR_HIGH: readonly DrinksBgmNote[] = Object.freeze([
+  { beat: 0.0, freq: N.C5, dur: 0.21, accent: 1.06 },
+  { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
+  { beat: 1.0, freq: N.G5, dur: 0.34, accent: 1.1 },
+  { beat: 1.75, freq: N.A5, dur: 0.13, accent: 0.96 },
+  { beat: 2.0, freq: N.C6, dur: 0.21, accent: 1.1 },
+  { beat: 2.5, freq: N.A5, dur: 0.21, accent: 1.0 },
+  { beat: 3.0, freq: N.G5, dur: 0.33, accent: 1.02 },
+  { beat: 3.75, freq: N.E5, dur: 0.13, accent: 0.94 },
+])
+
+/** 收句「2 2 3 2 | 1 —」+ 导音拾音 6̣ 7̣ 回到下一遍起句的 do。 */
+const CADENCE_BAR: readonly DrinksBgmNote[] = Object.freeze([
+  { beat: 0.0, freq: N.D5, dur: 0.21, accent: 1.04 },
+  { beat: 0.5, freq: N.D5, dur: 0.21, accent: 1.0 },
+  { beat: 1.0, freq: N.E5, dur: 0.21, accent: 1.02 },
+  { beat: 1.5, freq: N.D5, dur: 0.21, accent: 0.98 },
+  { beat: 2.0, freq: N.C5, dur: 0.68, accent: 1.12 },
+  { beat: 3.5, freq: N.A4, dur: 0.12, accent: 0.86 },
+  { beat: 3.75, freq: N.B4, dur: 0.12, accent: 0.9 },
 ])
 
 /**
- * 8 小节蜜雪主题曲循环（源于 1848 年公有领域民谣《Oh! Susanna》经典主副歌编曲，116 BPM C 大调）：
- * - 小节 0–1：主歌 A1「你爱我，我爱你，蜜雪冰城甜蜜蜜」（属和弦半终止 + 上行拾音）
- * - 小节 2–3：主歌 A2「你爱我，我爱你，蜜雪冰城甜蜜蜜」（主和弦完满终止）
- * - 小节 4–5：副歌 B（F 大调明亮上扬 + 回落属和弦）
- * - 小节 6–7：主歌再现 A3（欢快收束并无痕衔接下一循环）
- * 纯程序化 Web Audio 调度（马林巴/木琴主旋律 + 轻快波尔卡反拍和弦 + 弹性贝斯 + 柔和沙锤），零版权风险。
+ * 8 小节「蜜雪林城」原创店歌循环（116 BPM C 大调，欢快波尔卡）：
+ * - 小节 0–1：主歌 A1 起句「1 3 5·6 | 5 3 2·1」+ 应答「6 5 3 | 2 —」（属和弦半终止 + 导音拾音）
+ * - 小节 2–3：主歌 A2 起句冲高「1 3 5·6 | i 6 5·3」+ 收句「2 2 3 2 | 1 —」（主和弦完满终止）
+ * - 小节 4–5：副歌 B（转 F 大调上扬「4 6 i· 6」+ 回落「5 5 3 5 | 2 —」）
+ * - 小节 6–7：主歌再现 A3（起句 + 收句，导音拾音无痕衔接下一循环）
+ * 纯程序化 Web Audio 调度（马林巴/木琴主旋律 + 轻快波尔卡反拍和弦 + 弹性贝斯 + 柔和沙锤），旋律为本项目原创。
  */
 export const DRINK_BGM_MELODY_BARS: readonly (readonly DrinksBgmNote[])[] = Object.freeze([
-  // Bar 0: 你爱我，我爱你，蜜雪
+  // Bar 0: 起句
   HOOK_BAR,
-  // Bar 1: 冰城甜蜜蜜（半终止停 D5）+ 欢快拾音 C5-D5
+  // Bar 1: 应答「6 5 3 | 2 —」半终止停 D5 + 导音拾音 A4-B4
   Object.freeze([
-    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
-    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
-    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
-    { beat: 1.5, freq: N.C5, dur: 0.21, accent: 0.98 },
+    { beat: 0.0, freq: N.A5, dur: 0.21, accent: 1.05 },
+    { beat: 0.5, freq: N.G5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.E5, dur: 0.34, accent: 1.02 },
     { beat: 2.0, freq: N.D5, dur: 0.62, accent: 1.08 },
-    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.88 },
-    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.92 },
+    { beat: 3.5, freq: N.A4, dur: 0.12, accent: 0.88 },
+    { beat: 3.75, freq: N.B4, dur: 0.12, accent: 0.92 },
   ]),
-  // Bar 2: 你爱我，我爱你，蜜雪
-  HOOK_BAR,
-  // Bar 3: 冰城甜蜜蜜（主音 C5 落地）
+  // Bar 2: 起句冲高
+  HOOK_BAR_HIGH,
+  // Bar 3: 收句（主音 C5 落地）
   Object.freeze([
-    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
-    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
-    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
-    { beat: 1.5, freq: N.D5, dur: 0.21, accent: 1.0 },
+    { beat: 0.0, freq: N.D5, dur: 0.21, accent: 1.04 },
+    { beat: 0.5, freq: N.D5, dur: 0.21, accent: 1.0 },
+    { beat: 1.0, freq: N.E5, dur: 0.21, accent: 1.02 },
+    { beat: 1.5, freq: N.D5, dur: 0.21, accent: 0.98 },
     { beat: 2.0, freq: N.C5, dur: 0.78, accent: 1.12 },
   ]),
-  // Bar 4: 副歌 F 大调明亮起句（Oh! Susanna 4-4-6-6-6）
+  // Bar 4: 副歌转 F 大调上扬「4 6 i· 6」
   Object.freeze([
     { beat: 0.0, freq: N.F5, dur: 0.44, accent: 1.12 },
-    { beat: 1.0, freq: N.F5, dur: 0.44, accent: 1.08 },
-    { beat: 2.0, freq: N.A5, dur: 0.44, accent: 1.14 },
-    { beat: 3.0, freq: N.A5, dur: 0.21, accent: 1.04 },
+    { beat: 1.0, freq: N.A5, dur: 0.44, accent: 1.08 },
+    { beat: 2.0, freq: N.C6, dur: 0.62, accent: 1.14 },
     { beat: 3.5, freq: N.A5, dur: 0.21, accent: 1.02 },
   ]),
-  // Bar 5: 副歌接句（5-5-3-1-2）+ 拾音 C5-D5
+  // Bar 5: 副歌回落「5 5 3 5 | 2 —」+ 导音拾音
   Object.freeze([
     { beat: 0.0, freq: N.G5, dur: 0.21, accent: 1.08 },
     { beat: 0.5, freq: N.G5, dur: 0.21, accent: 1.0 },
     { beat: 1.0, freq: N.E5, dur: 0.21, accent: 1.02 },
-    { beat: 1.5, freq: N.C5, dur: 0.21, accent: 0.98 },
+    { beat: 1.5, freq: N.G5, dur: 0.21, accent: 0.98 },
     { beat: 2.0, freq: N.D5, dur: 0.62, accent: 1.06 },
-    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.88 },
-    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.92 },
+    { beat: 3.5, freq: N.A4, dur: 0.12, accent: 0.88 },
+    { beat: 3.75, freq: N.B4, dur: 0.12, accent: 0.92 },
   ]),
-  // Bar 6: 你爱我，我爱你，蜜雪（再现）
+  // Bar 6: 起句再现
   HOOK_BAR,
-  // Bar 7: 冰城甜蜜蜜（完满收束 + 轻跳回环）
-  Object.freeze([
-    { beat: 0.0, freq: N.E5, dur: 0.21, accent: 1.05 },
-    { beat: 0.5, freq: N.E5, dur: 0.21, accent: 1.0 },
-    { beat: 1.0, freq: N.D5, dur: 0.21, accent: 1.02 },
-    { beat: 1.5, freq: N.D5, dur: 0.21, accent: 1.0 },
-    { beat: 2.0, freq: N.C5, dur: 0.68, accent: 1.12 },
-    { beat: 3.5, freq: N.C5, dur: 0.12, accent: 0.86 },
-    { beat: 3.75, freq: N.D5, dur: 0.12, accent: 0.9 },
-  ]),
+  // Bar 7: 收句 + 拾音回环
+  CADENCE_BAR,
 ])
 
 interface BarHarmony {
@@ -173,22 +187,22 @@ const CHORD_G: readonly [number, number, number] = [N.B3, N.D4, N.G4]
 const CHORD_G7: readonly [number, number, number] = [N.B3, N.F4, N.G4]
 
 const BAR_HARMONY: readonly BarHarmony[] = [
-  // Bar 0: C
+  // Bar 0: C（起句分解和弦）
   { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
-  // Bar 1: C -> G
-  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G }, { bass: N.D3, chord: CHORD_G }] },
-  // Bar 2: C
-  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
-  // Bar 3: C -> G7 -> C
-  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 1: F -> C -> G（应答「6 5 3 | 2」先落 F 再回属）
+  { beats: [{ bass: N.F3, chord: CHORD_F }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G }, { bass: N.D3, chord: CHORD_G }] },
+  // Bar 2: C -> F -> C（冲高 i 6 落在 F）
+  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.F3, chord: CHORD_F }, { bass: N.C3, chord: CHORD_C }] },
+  // Bar 3: G7 -> C（收句完满终止）
+  { beats: [{ bass: N.G3, chord: CHORD_G7 }, { bass: N.D3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
   // Bar 4: F
   { beats: [{ bass: N.F3, chord: CHORD_F }, { bass: N.C4, chord: CHORD_F }, { bass: N.F3, chord: CHORD_F }, { bass: N.C4, chord: CHORD_F }] },
   // Bar 5: C -> G
   { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G }, { bass: N.D3, chord: CHORD_G }] },
   // Bar 6: C
   { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
-  // Bar 7: C -> G7 -> C
-  { beats: [{ bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
+  // Bar 7: G7 -> C
+  { beats: [{ bass: N.G3, chord: CHORD_G7 }, { bass: N.D3, chord: CHORD_G7 }, { bass: N.C3, chord: CHORD_C }, { bass: N.G3, chord: CHORD_C }] },
 ]
 
 function scheduleBgmTone(

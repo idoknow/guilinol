@@ -4,7 +4,8 @@
 // import this file directly.
 //
 // An *approach* is one carriageway driving into a signalised junction. Each approach gets one head
-// on the kerb to the driver's right, a few metres before the junction, facing oncoming traffic.
+// on the kerb to the driver's right, a few metres before the junction, facing oncoming traffic, with an
+// arm that hangs the lights over the rightmost lane.
 import type {SignalSpec} from './signals'
 
 export type ApproachNode = {id: number, x: number, y: number, z: number}
@@ -63,15 +64,13 @@ export type HeadPlacement = {
   z: number
   /** Rotation about Y that turns local +Z towards oncoming drivers and local +X towards the kerb side. */
   yaw: number
-  /** Length of the arm reaching over the road, metres; 0 = the head sits on the pole itself. */
+  /** Length of the arm reaching over the road, metres. Every head hangs over the road (Guilin has no pole-top heads). */
   arm: number
   /** How far before the node the pole stands, and how far right of the rightmost lane centre the kerb is. */
   back: number
   kerb: number
 }
 
-/** Roads this small get a head on the pole; wider ones get an arm over the lane. */
-const POST_ONLY_CLASSES = new Set(['tertiary', 'residential', 'service', 'unclassified', 'living_street'])
 const BACK_FIRST = 5
 const BACK_LAST = 41
 const BACK_STEP = 2
@@ -83,7 +82,6 @@ const KERB_STEP = .5
 /** A strip narrower than this is a painted or fenced divider, not a place for a pole. */
 const KERB_MIN_DEPTH = .75
 const POLE_INSET = .75
-const ARM_MIN = 3
 const ARM_MAX = 6.5
 /** A road feeding an approach continues it only if it bends less than this (cosine; about 26°). */
 const UPSTREAM_ALIGN = .9
@@ -242,13 +240,13 @@ export function placeSignalHead(approach: SignalApproach, surfaceAt: SurfaceAt, 
     const [segment, along] = pieceAt(approach, back)
     const rightX = -segment.headingZ, rightZ = segment.headingX
     const side = segment.right + kerb + POLE_INSET
-    const post = POST_ONLY_CLASSES.has(approach.cls ?? '') || kerb + POLE_INSET < ARM_MIN
     return {
       x: segment.endX - segment.headingX * along + rightX * side,
       y: approachHeight(approach, back),
       z: segment.endZ - segment.headingZ * along + rightZ * side,
       yaw: Math.atan2(-segment.headingX, -segment.headingZ),
-      arm: post ? 0 : Math.min(ARM_MAX, kerb + POLE_INSET),
+      // The arm ends over the rightmost lane on every road, narrow ones included.
+      arm: Math.min(ARM_MAX, kerb + POLE_INSET),
       back, kerb,
     }
   }

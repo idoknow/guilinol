@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/qixing_bridge_landings.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
-> 最后核对：2026-12-07
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/qixing_bridge_landings.py`、`pipeline/ground_nodata.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
+> 最后核对：2026-12-08
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
@@ -50,6 +50,24 @@ npm run test:fixes                                             # check + 格式�
 街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`、`lizeMedian`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
 线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补（包括无 `raw/` 依赖、直接读写分块内段 10 桥面与修补三角的 `qixing-bridge-landings`，执行前会校验分块路径不越出 `world` 目录）都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。`block-lifts` 属锚点包，往它的 `places` 里再加地点不会被执行；新的抬地块单列一个数据文件（`step` 仍填 `block_lifts`，如 `block-lifts-central-square`，IDOK-1023）。
+
+局部包允许缺少某个地点。B 类步骤先按地点声明的块和几何范围检查覆盖，几何范围保留一块宽的邻域供路肩、样条和桥端使用。完全不在包内的步骤打印 `skipped (not in pack)` 并登记已检查。逐块修补跳过清单未收录的目标块，清单声明存在而磁盘缺失的块仍报错。`block_lifts` 的空范围直接跳过。管线文本、JSON 和文本子进程显式使用 UTF-8，写文件保持 LF，Windows 上未启用 UTF-8 模式时 `fixes.py` 会给出提示。验收使用 `npm run test:fixes`，其中包含关闭 UTF-8 模式的读写回归。
+
+`zzz-ground-nodata`（IDOK-1214）回填冻结归档残留的 DEM 无数据格点，当前判定低于 50 m，以周围有效样点做调和插值。此步骤已烘入 `world-1b571597c4e0`，从锚点重放时也需执行。
+
+地基修复（[地基修复方案](foundation-repair.md) P2、P3、P4）在这些步骤上另有五处：
+- `yy-street-seams`（`pipeline/street_seams.py`）排在 `z-road-terrain-grade` 之前，给旧归档里有路却没有道路控制网格（街道第 5 段）的块补一张，块边上与邻块同高同坡，消除块缝路面台阶；
+- `z-road-terrain-grade` 把有道路控制网格、没有铁路路堑的干地块改成 4 m 地面网格（manifest 块条目 `mesh: 4`，见[分块格式](chunk-format.md)），抬地只到路边约 5 m；随后把下沉路段（街道第 11 段）下面盖住路面的地面压到路面下 5 cm；
+- `zzz-regrade`（`pipeline/regrade.py`）给已按旧 8 m 规则抬过地的包（发布用的锚点包含 `z-road-terrain-grade`、`z-water-banks`）补上新规则：找出有 `grade`、没有 `mesh` 的干地路块，按 `.grade` 记录的抬高量减回原地面，再按当前规则重新抬地、压地和重抬岸坡；从头重放的包没有这类块，本步骤不改任何东西；
+- `zzz-shore-embank`（`pipeline/shore_embank.py`）把离水 12 m 内、离桥面 20 m 以外、比岸地高出 3–9 m 的路面下的地面填成堤岸：`z-road-terrain-grade` 把这类路当作没有桥墩的高架不抬地，江边的路其实站在 DEM 里没有的防洪堤上。它按 `z-road-terrain-grade` 的参数和 `skip` 地点只抬这些路旁的地面，其他路不重抬，抬高量累加进 `.grade`；临水一侧由 `zzz-water-quays` 立护岸；
+- `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端；
+- `zzz-water-quays`（`pipeline/water_quays.py`）在临街高岸（岸顶比水面高 ≥ 1.5 m、距路面 15 m 内）立石砌护岸，写碰撞 JSON 第 11 项，墙前河床加深（格式见[分块格式](chunk-format.md)）。阳桥河道（块 100_40、101_40）只在客户端挖开（C 类 `openYangqiaoChannel`），护岸步骤读 `pipeline/data/landmarks/yangqiao-channel.json` 把切口格点当作水面，照样立墙，但不写河道、不加深那里的河床。它排在所有改地面、改街道、改桥面的步骤之后、建筑落座之前；`zz-edge-structures` 重算第 10 项时保留第 11 项。
+
+`zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。紧接着：
+- `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
+- `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
+
+这三步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 

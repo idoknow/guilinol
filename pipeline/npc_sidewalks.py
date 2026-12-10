@@ -165,4 +165,4 @@ if __name__ == '__main__':
     parser.add_argument('world', type=Path)
     parser.add_argument('report', type=Path)
     options = parser.parse_args()
-    options.report.write_text(json.dumps(list(audit(options.world)), separators=(',', ':')))
+    options.report.write_text(json.dumps(list(audit(options.world)), separators=(',', ':')), encoding='utf-8', newline='')

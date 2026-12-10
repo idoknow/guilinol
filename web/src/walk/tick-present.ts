@@ -16,6 +16,7 @@ import {isFirstPerson} from './view-mode'
 import type {VehicleRideControlInput} from '../ui/vehicle-controls'
 import type {StaminaTier, StaminaSnapshot} from './stamina'
 import type {WalkCtx} from './walker-ctx'
+import {nearestShopPhrase} from '../game/shops'
 
 export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
   if (ctx.standUpSession) {
@@ -68,16 +69,9 @@ export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
       ctx.twoWheelOp = completed
       ctx.removeDownedHazard(rec)
       ctx.ebikeAudio.playPickupComplete()
-      if (!ctx.verify || ctx.kickstandStrict || ctx.stuntMode) {
-        const upMsg = rec.kind === 'bike' ? '电动车已扶起，侧撑已放好' : '单车已扶起'
-        window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: upMsg, ms: 1600}}))
-      }
-      const restRoll = computeParkedRoll(false, 0, rec.kind === 'bike' && completed.kickstandDown)
+      const restRoll = computeParkedRoll(false, 0, false)
       if (ctx.rides) {
-        ctx.rides.relocateParkedBike(rec.mesh, rx, ry, rz, rec.yaw, restRoll, {
-          parkLocked: completed.parkLocked,
-          kickstandDown: completed.kickstandDown,
-        })
+        ctx.rides.relocateParkedBike(rec.mesh, rx, ry, rz, rec.yaw, restRoll)
       } else {
         rec.mesh.userData.downed = false
         rec.mesh.position.set(rx, ry, rz)
@@ -88,7 +82,7 @@ export function presentStandUp(ctx: WalkCtx, clampedFrameDt: number): boolean {
         window.dispatchEvent(
           new CustomEvent('walk:toast', {
             detail: {
-              text: `${rec.kind === 'bicycle' ? '单车' : '电动车'}已扶正立好边撑，按 F 上车`,
+              text: `${rec.kind === 'bicycle' ? '单车' : '电动车'}已扶正，按 F 上车`,
               ms: 2000,
             },
           }),
@@ -239,7 +233,7 @@ export function presentBikeRide(
         if (ctx.ebikeFx.vehicleType === 'shared') {
           window.dispatchEvent(
             new CustomEvent('walk:toast', {
-              detail: {text: '共享电动车不支持改装，去十字街车行购置专属电摩吧', ms: 2400},
+              detail: {text: `共享电动车不支持改装，去${nearestShopPhrase('ebike')}购置专属电摩吧`, ms: 2600},
             }),
           )
         } else {
@@ -251,7 +245,7 @@ export function presentBikeRide(
                 detail: {
                   text:
                     ctx.rides.bikeOwnership === 'personal'
-                      ? '这辆车还没有外观套装，去十字街车行购买后可按 G 切换'
+                      ? `这辆车还没有外观套装，去${nearestShopPhrase('ebike')}购买后可按 G 切换`
                       : '只有自己的电摩能切换已购外观套装',
                   ms: 2400,
                 },
@@ -275,7 +269,10 @@ export function presentBikeRide(
         ctx.sharedWheelieHintAt = performance.now()
         window.dispatchEvent(
           new CustomEvent('walk:toast', {
-            detail: {text: `共享电动车限速 ${EBIKE_SHARED_MAX_KMH} km/h 且禁止翘头，去十字街买个人电摩吧`, ms: 2200},
+            detail: {
+              text: `共享电动车限速 ${EBIKE_SHARED_MAX_KMH} km/h 且禁止翘头，去${nearestShopPhrase('ebike')}买个人电摩吧`,
+              ms: 2600,
+            },
           }),
         )
       }
@@ -283,16 +280,12 @@ export function presentBikeRide(
       if (rawTel) {
         ctx.twoWheelOp = {
           ...ctx.twoWheelOp,
-          parkLocked: rawTel.parkLocked,
-          kickstandDown: rawTel.kickstandDown,
+          parkLocked: false,
+          kickstandDown: false,
           headlight: rawTel.headlight,
           hazard: rawTel.hazard,
         }
-        if (rawTel.parkLocked !== ctx.prevAudioPark) {
-          ctx.ebikeAudio.playParkToggle(rawTel.parkLocked)
-          ctx.prevAudioPark = rawTel.parkLocked
-        }
-        if (!rawTel.parkLocked && rawTel.gear !== ctx.prevAudioGear) {
+        if (rawTel.gear !== ctx.prevAudioGear) {
           ctx.ebikeAudio.playGearShift(rawTel.gear, 'bike')
           ctx.prevAudioGear = rawTel.gear
         }
@@ -313,7 +306,7 @@ export function presentBikeRide(
           speed: rawTel.speed,
           throttle: keys.forward,
           braking: rawTel.braking,
-          parked: rawTel.parkLocked || rawTel.kickstandDown,
+          parked: false,
           leanRisk: rawTel.leanDangerRatio,
           dt: clampedFrameDt,
         })
@@ -412,7 +405,7 @@ export function presentBikeRide(
           speed: rawTel.speed,
           throttle: keys.forward,
           braking: rawTel.braking,
-          parked: rawTel.kickstandDown,
+          parked: false,
           leanRisk: rawTel.leanDangerRatio,
           dt: clampedFrameDt,
         })
@@ -467,8 +460,7 @@ export function presentFootLocomotion(
     }
     const moving = ctx.visualSpeed > 0.14 || inputMag > 0.06
     const sprinting =
-      ctx.visualSpeed > 7.2 ||
-      (footRunPlan.running && staminaSnap.tier === 3 && inputMag > 0.7 && ctx.visualSpeed > 6.5)
+      ctx.visualSpeed > 7.2 || (footRunPlan.running && staminaSnap.canRun && inputMag > 0.7 && ctx.visualSpeed > 6.5)
     const running = ctx.visualSpeed > 2.35 || (footRunPlan.running && inputMag > 0.35 && ctx.visualSpeed > 2.0)
     if (swimmingNow) {
       if (!ctx.wasDeepSwim) {

@@ -167,7 +167,7 @@ def platform_samples(sample,polygon):
 
 
 def verify(output=Path(OUT)):
-    manifest = json.loads((output/'manifest.json').read_text())
+    manifest = json.loads((output/'manifest.json').read_text(encoding='utf-8'))
     x,z,w,h = manifest['extent']
     ways, tree = road_buffers(box(x,z,x+w,z+h))
     peaks = manifest['peaks']
@@ -175,7 +175,7 @@ def verify(output=Path(OUT)):
     print('peak\tunion_m2\tOSM way (individual m2)')
     elements = load_osm()
     areas = TrailAreas(elements)
-    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text())
+    catalog = json.loads(Path(__file__).with_name('peaks.json').read_text(encoding='utf-8'))
     nodes = {peak['name']: peak.get('osm') for peak in catalog}
     river = area(next(e for e in elements if e['type']=='relation' and e['id']==2339020))
     trails = []

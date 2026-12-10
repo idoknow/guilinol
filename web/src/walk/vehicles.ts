@@ -2,11 +2,11 @@ import {pagedBits} from './bitmask'
 import * as T from 'three'
 import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
-import type {ParkedBike} from '../batch'
+import {isExcludedParkedBike, type ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
-import {probeParkedPickupCarGround, resetReparkedCarGroundState} from './parked-car-ground'
+import {probeParkedPickupCarGround, resetReparkedCarGroundState, safeBaySpawn} from './parked-car-ground'
 import {drapeGroundRing, groundRingTopology} from './ground-ring'
 import {fetchAsset} from '../world'
 import {createFreeBoats, type MooringSlot} from './boat'
@@ -28,11 +28,9 @@ import {
   type EbikeStepControl,
   type RideKind,
 } from './ride'
-import {setStaticBikeKickstand, vehicleModel} from './vehicle-model'
+import {vehicleModel} from './vehicle-model'
 import {EBIKE_AXLES, fitTwoWheelPose} from './two-wheel-ground'
 import {createBoatLanternRig, type BoatLanternProbe} from './vehicle-lights'
-import {resolveDismountSupport, resolveKickstandStrict} from './kickstand'
-import {KICKSTAND_REST_ROLL_RAD} from './ebike-state-coupling'
 import type {BoatCandidateSnapshot, VehicleCandidateSnapshot} from './interact-arbiter'
 import {soloServices} from '../game/play-mode'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
@@ -42,8 +40,8 @@ import {nearbyParking,parkingUid} from '../game/room-parking'
 import {isPointInQuietZone} from '../game/quiet-zones'
 import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCooldownUntil,
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
-import {hasEbikeParkGear} from './shared-ebike-logic'
 import {createSharedEbikeOccupancy, requestSharedEbikeUnlock, type SharedEbikeReleaseReason} from './shared-ebike-unlock'
+import {createCarRental} from './car-rental'
 
 const SUMMON_COOLDOWN_MS = 10_000
 const TEST_RIDE_DURATION_MS = 90_000
@@ -62,8 +60,7 @@ export type BikeInstanceState = {
   durabilityPct: number
   mods: EbikeUpgradeMods | null
   visualMods?: PersistedEbikeVisual
-  parkLocked?: boolean
-  kickstandDown?: boolean
+  gear?: number
   damaged?: boolean
 }
 
@@ -108,27 +105,7 @@ function computeWorldVehiclesVersion(buffer: ArrayBuffer, bikesCount: number) {
 }
 type Physics = Awaited<ReturnType<typeof createPhysics>>
 export type FreeDismountTarget = {x: number; y: number; z: number; rule: string; heading: number}
-export interface UnsupportedDismountInfo {
-  mesh: T.Mesh
-  x: number
-  y: number
-  z: number
-  yaw: number
-  lean: number
-  speed: number
-  vehicleType: EbikeVehicleType
-  battery: number
-  paint: number
-}
-
-export interface CarDismountInfo {
-  x: number
-  y: number
-  z: number
-  heading: number
-  pitch: number
-  speed: number
-}
+export interface CarDismountInfo { x: number; y: number; z: number; heading: number; pitch: number; speed: number; rescued?: boolean }
 
 export interface VehiclesEnv {
   sim: Physics
@@ -139,8 +116,6 @@ export interface VehiclesEnv {
   isFootAnimBusy?: () => boolean
   supportYAt?: (x: number, z: number, refY: number) => number
   carSupportYAt?: (x: number, z: number, refY: number) => number | undefined
-  kickstandStrict?: () => boolean
-  onUnsupportedDismount?: (info: UnsupportedDismountInfo) => void
   onCarDismount?: (mesh: T.Mesh, info: CarDismountInfo) => boolean
   carGearLabel?: (innerGear: number) => string
 }
@@ -273,6 +248,7 @@ export async function vehicles(
   const cellSize = 128
   const bikeStates = new WeakMap<T.Object3D, BikeInstanceState>()
   const bikeCoordStates = new Map<string, BikeInstanceState>()
+  const personalGearById = new Map<string, number>()
   const makeVehicleMesh = vehicleModel as (
     kind: string,
     paint?: number,
@@ -397,7 +373,7 @@ export async function vehicles(
     const mesh = marker('bike', paint, isShared)
     mesh.position.set(x, y, z)
     mesh.rotation.order = 'YXZ'
-    mesh.rotation.set(0, angle, KICKSTAND_REST_ROLL_RAD, 'YXZ')
+    mesh.rotation.set(0, angle, 0, 'YXZ')
     const startBattery = restoredBattery(spawnCoordKey) ?? 100
     mesh.userData.paint = paint
     mesh.userData.shared = isShared
@@ -433,7 +409,7 @@ export async function vehicles(
           if (d < best && maskPavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
         }
       }
-      const [x, y, z, yaw] = row
+      const [x, y, z, yaw] = row; if (kind !== 'car' && isExcludedParkedBike(x, z)) continue // 分店等店门前不停车（batch.ts）
       if (kind==='bike') occupiedBays.add(bikeCoordKey(x,z))
       // Traffic queries these solids even when the player cannot see the parked cars.
       const solid: Solid | undefined = kind === 'car' ? {x, y, z, yaw, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5} : undefined
@@ -551,6 +527,7 @@ export async function vehicles(
   let externalArbiter = !!env?.externalArbiter
 
   const bikeCtrl = createBikeControl()
+  const carRental = createCarRental(group) // street cars cost ¥8 to drive off in solo mode (car-rental.ts)
   const carCtrl = createCarControl()
   let bike: T.Mesh | null = null
   let lastBike: T.Mesh | null = null
@@ -596,7 +573,7 @@ export async function vehicles(
     const targetUnlocked = activeTarget ? isTargetSharedUnlocked(activeTarget) : false
     const ridePrompt = activeTarget
       ? activeTarget.name === 'car'
-        ? '开车'
+        ? carRental.prompt(activeTarget, isSoloActive())
         : activeTarget.userData.downed
           ? activeTarget.name === 'bicycle'
             ? '扶起单车'
@@ -648,17 +625,19 @@ export async function vehicles(
     if (button.textContent !== label) button.textContent = label
   }
 
-  function saveBikeInstanceState(mesh: T.Mesh, parkOverride?: {parkLocked: boolean; kickstandDown: boolean}) {
+  function saveBikeInstanceState(mesh: T.Mesh) {
+    if (mesh.name === 'bicycle') {
+      mesh.userData.gear = bikeCtrl.gear
+      return
+    }
     if (mesh.name !== 'bike') return
     const prev = bikeStates.get(mesh)
     const ownership: VehicleOwnership = (mesh.userData.ownership as VehicleOwnership | undefined) ?? prev?.ownership ?? 'shared'
     const instanceId = (mesh.userData.instanceId as string | undefined) ?? prev?.instanceId
     const modelId = (mesh.userData.modelId as PersonalEbikeModelId | undefined) ?? prev?.modelId
-    const supportsPark = hasEbikeParkGear('bike', bikeCtrl.vehicleType)
-    const parkLocked = supportsPark ? (parkOverride?.parkLocked ?? prev?.parkLocked ?? true) : false
-    const kickstandDown = parkOverride?.kickstandDown ?? prev?.kickstandDown ?? true
     const durabilityPct = (mesh.userData.durability as number | undefined) ?? prev?.durabilityPct ?? 100
     const damaged = Boolean(mesh.userData.damaged || prev?.damaged)
+    const gear = bikeCtrl.vehicleType === 'shared' ? 1 : bikeCtrl.gear
     const state: BikeInstanceState = {
       vehicleType: bikeCtrl.vehicleType,
       ownership,
@@ -668,19 +647,18 @@ export async function vehicles(
       durabilityPct,
       mods: bikeCtrl.vehicleType === 'normal' ? (bikeCtrl.mods ?? prev?.mods ?? null) : null,
       visualMods: prev?.visualMods,
-      parkLocked,
-      kickstandDown,
+      gear,
       damaged,
     }
     bikeStates.set(mesh, state)
+    if (ownership === 'personal' && instanceId) personalGearById.set(instanceId, gear)
     mesh.userData.vehicleType = state.vehicleType
     mesh.userData.ebikeTier = state.vehicleType
     mesh.userData.shared = state.vehicleType === 'shared'
     mesh.userData.ownership = ownership
     mesh.userData.battery = state.batteryPct
     mesh.userData.durability = durabilityPct
-    mesh.userData.parkLocked = parkLocked
-    mesh.userData.kickstandDown = kickstandDown
+    mesh.userData.gear = gear
     mesh.userData.damaged = damaged
     const oldKey = mesh.userData.coordKey as string | undefined
     const newKey = bikeCoordKey(mesh.position.x, mesh.position.z)
@@ -737,7 +715,7 @@ export async function vehicles(
     const paintIdx = modelId === 'lijiang_light' ? 0 : modelId === 'city_range' ? 2 : 3
     const mesh = makeVehicleMesh('bike', paintIdx, {visual})
     mesh.position.set(x, y, z)
-    mesh.rotation.set(0, yaw, KICKSTAND_REST_ROLL_RAD, 'YXZ')
+    mesh.rotation.set(0, yaw, 0, 'YXZ')
     mesh.userData.paint = paintIdx
     mesh.userData.shared = false
     mesh.userData.vehicleType = 'normal' as EbikeVehicleType
@@ -749,8 +727,8 @@ export async function vehicles(
     mesh.userData.durability = durabilityPct
     mesh.userData.modPreset = visual.preset
     mesh.userData.visualMods = {...visual}
-    mesh.userData.parkLocked = true
-    mesh.userData.kickstandDown = true
+    const rememberedGear = personalGearById.get(instanceId)
+    if (rememberedGear !== undefined) mesh.userData.gear = rememberedGear
     const coordKey = bikeCoordKey(x, z)
     mesh.userData.coordKey = coordKey
     const state: BikeInstanceState = {
@@ -762,8 +740,7 @@ export async function vehicles(
       durabilityPct,
       mods: {...upgrades},
       visualMods: {...visual},
-      parkLocked: true,
-      kickstandDown: true,
+      gear: rememberedGear,
     }
     bikeStates.set(mesh, state)
     bikeCoordStates.set(coordKey, state)
@@ -849,7 +826,7 @@ export async function vehicles(
     refreshBatch(cell)
   }
 
-  function reset(opts?: {unsupportedBike?: boolean; rollingCar?: boolean; keepSharedOccupancy?: boolean}) {
+  function reset(opts?: {rollingCar?: boolean; keepSharedOccupancy?: boolean}) {
     if (route >= 0) vessels[route].position.fromArray(routes[route].path[0])
     freeBoats?.reset()
     if (car) {
@@ -862,7 +839,6 @@ export async function vehicles(
       }
       attachMeshToCell(car)
     }
-    let unsupportedInfo: UnsupportedDismountInfo | null = null
     const keepShared = Boolean(opts?.keepSharedOccupancy && bike && !bike.userData.damaged && sharedOccupancy.matches(bike))
     if (bike) {
       if (!keepShared) delete bike.userData.sharedUnlockSession
@@ -870,43 +846,14 @@ export async function vehicles(
         const {x,y,z}=bike.position
         soloServices()?.commerce.updatePersonalVehicleTelemetry(bike.userData.instanceId,{parking:{x,y,z,yaw:bikeCtrl.heading}},true)
       }
-      const isEbike = bikeCtrl.kind === 'bike'
       if (bike.userData.damaged) {
         // P1-1: 摔车报废后起身前离开 walk 直接运营回收，防止直立停回原地变僵尸报废车
         recycleDamagedBike(bike)
-      } else if (isEbike && opts?.unsupportedBike) {
-        const savedType = bikeCtrl.vehicleType
-        const savedBat = bikeCtrl.batteryPct
-        const savedYaw = bikeCtrl.heading
-        const savedLean = bikeCtrl.lean
-        const savedSpeed = bikeCtrl.speed
-        const savedPaint = (bike.userData.paint as number | undefined) ?? 0
-        saveBikeInstanceState(bike, {parkLocked: false, kickstandDown: false})
-        bike.rotation.set(0, savedYaw, 0, 'YXZ')
-        bike.visible = true
-        bike.userData.downed = true
-        bike.userData.tipping = true
-        setStaticBikeKickstand(bike, false)
-        if (bike.userData.decorId) bike.userData.parkedModel = 'bike:1:true'
-        attachMeshToCell(bike)
-        unsupportedInfo = {
-          mesh: bike,
-          x: bike.position.x,
-          y: bike.position.y,
-          z: bike.position.z,
-          yaw: savedYaw,
-          lean: savedLean,
-          speed: savedSpeed,
-          vehicleType: savedType,
-          battery: savedBat,
-          paint: savedPaint,
-        }
       } else {
-        saveBikeInstanceState(bike, {parkLocked: isEbike && !bikeCtrl.isShared, kickstandDown: true})
+        saveBikeInstanceState(bike)
         bike.userData.downed = false
         bike.userData.tipping = false
-        if (isEbike) setStaticBikeKickstand(bike, true)
-        bike.rotation.set(bike.rotation.x, bikeCtrl.heading, isEbike ? KICKSTAND_REST_ROLL_RAD : 0, 'YXZ')
+        bike.rotation.set(bike.rotation.x, bikeCtrl.heading, 0, 'YXZ')
         bike.userData.nextGroundProbe = 0
         if (bike.userData.decorId) bike.userData.parkedModel = 'bike:1:true'
         attachMeshToCell(bike)
@@ -925,7 +872,6 @@ export async function vehicles(
     delete document.body.dataset.vehicleOwnership
     bikeCtrl.reset()
     carCtrl.reset()
-    if (unsupportedInfo) env?.onUnsupportedDismount?.(unsupportedInfo)
   }
 
   function parkRolledCar(mesh: T.Mesh, x: number, y: number, z: number, yaw: number, pitch = 0) {
@@ -946,7 +892,6 @@ export async function vehicles(
     mesh.visible = true
     mesh.userData.downed = true
     mesh.userData.tipping = false
-    if (mesh.name === 'bike') setStaticBikeKickstand(mesh, false)
     if (damaged) {
       mesh.userData.damaged = true
       delete mesh.userData.sharedUnlockSession
@@ -954,7 +899,7 @@ export async function vehicles(
     } else if (sharedOccupancy.matches(mesh)) {
       sharedOccupancy.markDismounted(mesh)
     }
-    saveBikeInstanceState(mesh, {parkLocked: false, kickstandDown: false})
+    saveBikeInstanceState(mesh)
     attachMeshToCell(mesh)
     bike = null
     delete document.body.dataset.ebikeTier
@@ -983,7 +928,6 @@ export async function vehicles(
     z: number,
     yaw: number,
     roll = 0,
-    parkState?: {parkLocked: boolean; kickstandDown: boolean},
   ) {
     mesh.position.set(x, y, z)
     mesh.rotation.set(0, yaw, roll, 'YXZ')
@@ -991,11 +935,9 @@ export async function vehicles(
     mesh.userData.tipping = false
     mesh.userData.nextGroundProbe = 0
     if (mesh.name === 'bike') {
-      setStaticBikeKickstand(mesh, parkState?.kickstandDown ?? true)
       const prev = bikeStates.get(mesh)
       const prevOwnership = prev?.ownership ?? ((mesh.userData.ownership as VehicleOwnership | undefined) ?? 'shared')
       const resolvedType = resolveEffectiveRoadsideType((mesh.userData.paint as number | undefined) ?? 0, prevOwnership, prev?.vehicleType, mesh.userData.vehicleType ?? mesh.userData.ebikeTier)
-      const supportsPark = hasEbikeParkGear('bike', resolvedType)
       const nextState: BikeInstanceState = {
         vehicleType: resolvedType,
         ownership: prevOwnership,
@@ -1005,20 +947,14 @@ export async function vehicles(
         durabilityPct: prev?.durabilityPct ?? (mesh.userData.durability as number | undefined) ?? 100,
         mods: prev?.mods ?? null,
         visualMods: prev?.visualMods,
-        parkLocked: supportsPark ? (parkState?.parkLocked ?? prev?.parkLocked ?? true) : false,
-        kickstandDown: parkState?.kickstandDown ?? prev?.kickstandDown ?? true,
+        gear: prev?.gear ?? (mesh.userData.gear as number | undefined),
       }
       bikeStates.set(mesh, nextState)
-      mesh.userData.parkLocked = nextState.parkLocked
-      mesh.userData.kickstandDown = nextState.kickstandDown
       const oldKey = mesh.userData.coordKey as string | undefined
       const newKey = bikeCoordKey(x, z)
       if (oldKey && oldKey !== newKey) bikeCoordStates.delete(oldKey)
       mesh.userData.coordKey = newKey
       bikeCoordStates.set(newKey, nextState)
-    } else if (parkState) {
-      mesh.userData.parkLocked = parkState.parkLocked
-      mesh.userData.kickstandDown = parkState.kickstandDown
     }
     if (nearDownedBike === mesh) { nearDownedBike = null; nearDownedDist = Infinity }
     if (mesh.userData.decorId && !mesh.userData.parkedModel) mesh.userData.parkedModel = 'bike:1:true'
@@ -1120,12 +1056,17 @@ export async function vehicles(
 
     bike = lastBike = targetMesh
     group.add(bike)
+    const savedGear =
+      saved?.gear ??
+      (ownership === 'personal' && instanceId ? personalGearById.get(instanceId) : undefined) ??
+      (targetMesh.userData.gear as number | undefined)
     bikeCtrl.mount(bike.rotation.y, bike.rotation.x, rideKind, {
       vehicleType,
       modelId: modelId ?? null,
       durabilityPct: savedDur,
       batteryPct: savedBat,
       mods,
+      initialGear: savedGear,
       envHour: skyEnv.hour,
       // IDOK-502: overcast/rainy skies darken `env.night` well before 18:30, so hand the actual level over
       // instead of letting the bike re-derive night from the raw hour.
@@ -1149,7 +1090,7 @@ export async function vehicles(
       }
     }
     if (ownership==='personal') soloServices()?.commerce.updatePersonalVehicleTelemetry(bike.userData.instanceId,{lastRiddenAt:Date.now()},true)
-    saveBikeInstanceState(bike, {parkLocked: bikeCtrl.parkLocked, kickstandDown: bikeCtrl.kickstandDown})
+    saveBikeInstanceState(bike)
     syncHud()
     return true
   }
@@ -1161,18 +1102,15 @@ export async function vehicles(
       const cx = carMesh.position.x, cy = carMesh.position.y, cz = carMesh.position.z
       const cHeading = carCtrl.heading, cPitch = carCtrl.pitch, cSpeed = carCtrl.speed
       if (land(cx, cz, cHeading, cy, 'car')) {
-        const rollingCar = env?.onCarDismount?.(carMesh, {x: cx, y: cy, z: cz, heading: cHeading, pitch: cPitch, speed: cSpeed}) ?? false
+        const rescued = carMesh.userData.waterRescued as {heading?: number} | undefined
+        delete carMesh.userData.waterRescued
+        if (rescued?.heading !== undefined) carCtrl.mount(rescued.heading, 0)
+        const rollingCar = env?.onCarDismount?.(carMesh, {x: carMesh.position.x, y: carMesh.position.y, z: carMesh.position.z, heading: carCtrl.heading, pitch: rescued ? 0 : cPitch, speed: rescued ? 0 : cSpeed, rescued: !!rescued}) ?? false
         reset({rollingCar})
       }
     } else if (bike) {
-      const strict = env?.kickstandStrict?.() ?? resolveKickstandStrict({verify: isVerifySilentMode(), param: null})
-      const support = resolveDismountSupport({
-        kind: bikeCtrl.kind,
-        kickstandDown: bikeCtrl.kickstandDown,
-        strict,
-      })
       if (land(bike.position.x, bike.position.z, bikeCtrl.heading, bike.position.y)) {
-        reset({unsupportedBike: support === 'tip_over', keepSharedOccupancy: true})
+        reset({keepSharedOccupancy: true})
       }
     } else if (freeBoats?.active) {
       const spot = freeBoats.dismount(docks, s => !!env?.landFree(s))
@@ -1214,14 +1152,13 @@ export async function vehicles(
       const safePos = board
         ? board(nearBike.position.x, nearBike.position.y, nearBike.position.z, 'car')
         : {x: nearBike.position.x, y: nearBike.position.y, z: nearBike.position.z, bikeY: nearBike.position.y}
-      if (!safePos) return
+      if (!safePos || !carRental.rent(nearBike, isSoloActive())) return
       clearUnlockedSharedSession('switch_vehicle')
       car = lastCar = takeRecord(nearBike)
       nearBike = null
       car.position.set(safePos.x, safePos.bikeY, safePos.z)
       group.add(car)
-      // A parked marker is restored from a quaternion. Extract yaw before
-      // pitch so entering the car preserves headings past a quarter turn.
+      // A parked marker is restored from a quaternion: yaw before pitch keeps headings past a quarter turn.
       car.rotation.reorder('YXZ')
       carCtrl.mount(car.rotation.y, car.rotation.x)
       syncHud()
@@ -1268,7 +1205,7 @@ export async function vehicles(
               mesh.userData.ebikeTier,
             )
           : undefined
-      const alreadyUnlocked = kind === 'bike' && ownership === 'shared' ? isTargetSharedUnlocked(mesh) : undefined
+      const alreadyUnlocked = kind === 'bike' && ownership === 'shared' ? isTargetSharedUnlocked(mesh) : kind === 'car' ? carRental.paid(mesh) : undefined
       return {
         kind,
         downed: !!mesh.userData.downed,
@@ -1310,7 +1247,7 @@ export async function vehicles(
       for(const parked of nearbyParking){
         const mesh=makeVehicleMesh('bike',parked.model==='city_range'?2:parked.model==='xiangshan_gt'?3:0)
         mesh.userData.ownership='personal';mesh.userData.foreignBike=parked.id
-        mesh.position.set(parked.x,parked.y,parked.z);mesh.rotation.set(0,parked.yaw,KICKSTAND_REST_ROLL_RAD,'YXZ')
+        mesh.position.set(parked.x,parked.y,parked.z);mesh.rotation.set(0,parked.yaw,0,'YXZ')
         store(mesh);roomMeshes.set(parked.id,mesh)
       }
     }
@@ -1336,12 +1273,9 @@ export async function vehicles(
     const now = performance.now()
     nearBike = null
     nearBikeDist = Infinity
-    nearDownedBike = null
-    nearDownedDist = Infinity
-    nearDamagedBike = null
-    nearDamagedDist = Infinity
-    nearRoute = -1
-    nearRouteDist = Infinity
+    nearDownedBike = null; nearDownedDist = Infinity
+    nearDamagedBike = null; nearDamagedDist = Infinity
+    nearRoute = -1; nearRouteDist = Infinity
     let bestScore = 4.6
     let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number; car: boolean} | null = null
     const nextCells = new Set<T.Group>()
@@ -1407,6 +1341,7 @@ export async function vehicles(
               bestScore = score
             }
           }
+          if (isCar && visible) carRental.note(mesh, distance)
           const hintCap = isCar ? 28 : 24
           if (!damaged && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
             bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15, car: isCar}
@@ -1449,6 +1384,7 @@ export async function vehicles(
       }
     }
     const onFoot = active && !car && !bike && route < 0 && !freeBoats?.active
+    carRental.tags(onFoot && isSoloActive())
     if (onFoot && bestHint) {
       const inReach = bestHint.dist < bestHint.reach
       const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.005)
@@ -1597,15 +1533,15 @@ export async function vehicles(
     const ownedBike = getState().garage.vehicles[vehicleId]
     if (!shop?.deliveryBay || !ownedBike) return false
     const bay = (restore && parkingOf(ownedBike)) || shop.deliveryBay
-    const y = env?.supportYAt?.(bay.x, bay.z, bay.y) ?? bay.y
+    const spot = safeBaySpawn(env?.sim, env?.supportYAt, bay)
     despawnPersonalMesh(ownedBike.id)
     const mesh = buildPersonalOrTestMesh(
       'personal',
       ownedBike.id,
       ownedBike.modelId,
-      bay.x,
-      y,
-      bay.z,
+      spot.x,
+      spot.y,
+      spot.z,
       bay.yaw,
       ownedBike.batteryPct,
       ownedBike.durabilityPct,
@@ -1613,7 +1549,7 @@ export async function vehicles(
       ownedBike.visual,
     )
     personalMeshes.set(ownedBike.id,mesh)
-    if (!restore) soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...bay,y}},true)
+    if (!restore) soloServices()?.commerce.updatePersonalVehicleTelemetry(ownedBike.id,{parking:{...spot,yaw:bay.yaw}},true)
     attachMeshToCell(mesh)
     setActiveWorldInstanceId(ownedBike.id)
     return true
@@ -1860,7 +1796,7 @@ export async function vehicles(
       bike.userData.damaged = true
       delete bike.userData.sharedUnlockSession
       clearUnlockedSharedSession('damaged')
-      saveBikeInstanceState(bike, {parkLocked: false, kickstandDown: false})
+      saveBikeInstanceState(bike)
       return true
     },
     setEbikePark(on: boolean, silent = false) { return bike ? bikeCtrl.setPark(on, silent) : false },

@@ -41,7 +41,7 @@ def extract(directory):
     world=Surface(directory)
     footprints={element['id']:foot for element,foot,_ in airfield()[1]}
     arrays={}
-    for entry in json.loads((PROFILE.parents[2]/'landmarks.json').read_text()):
+    for entry in json.loads((PROFILE.parents[2]/'landmarks.json').read_text(encoding='utf-8')):
         if not entry.get('expandedAirport'): continue
         key=entry['id'].removeprefix('liangjiang_');bounds=footprints[int(entry['anchor'].split('/')[1])].bounds
         start=np.floor(np.array(bounds[:2])/4).astype(int)-3

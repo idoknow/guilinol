@@ -3,6 +3,7 @@ import {compactTextures} from '../compact-textures'
 import {allocateWithDowngradeSync, isAllocationError, readMemoryDiagnostics} from '../lib/memory-alloc'
 import {fetchValidatedAsset} from '../lib/rapier-wasm'
 import {captureError, captureSignal} from '../sentry'
+import {applySeat, loadSeat} from './seat'
 
 export interface BuildingOverride {
   h: number
@@ -331,10 +332,15 @@ export async function ensureShardByKey(key: string): Promise<CityUpgradeShard | 
   if (retryAt !== undefined && performance.now() < retryAt) return null
   let pending = shardPromises.get(key)
   if (!pending) {
+    const seat = loadSeat(key)
+    seat.catch(() => {}) // awaited below; a failure there fails the shard load, which is retried
     pending = fetch(`${BASE_URL}/shards/${shardFilename(key)}`)
       .then(async res => {
         if (!res.ok) throw Error(`HTTP ${res.status}`)
         const shard = (await res.json()) as CityUpgradeShard
+        // props and grounded shopfronts of buildings the world pack moved (pipeline/building_seat.py)
+        const table = await seat
+        if (table) applySeat(shard, table)
         shardRetryAfter.delete(key)
         loadedShards.set(key, shard)
         indexShardOverrides(key, shard)

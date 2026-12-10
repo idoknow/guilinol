@@ -1,0 +1,8 @@
+{
+  "fix": "zzz-regrade",
+  "class": "A",
+  "step": "regrade",
+  "summary": "按新规则重新抬地（地基修复 P2-1/P2-2/P2-5）：z-road-terrain-grade 现在把干地路块画成 4 m 地面网格（块条目 mesh: 4），路边地面在约 5 m 内接上路面，不再抬成离路 10 m 的平台，并把下沉路段下面盖住路面的地面压到路面下 5 cm。已在旧规则下抬过地的包（发布用的锚点包已含 z-road-terrain-grade、z-water-banks）会跳过这两步，所以本步骤找出带旧抬高量（有 grade、没有 mesh）的干地路块，用 .grade 记录的抬高量减回原地面，按当前规则对全包重新抬地、压地，再按 z-water-banks 的参数重抬岸坡；树和草跟着地面走。按当前规则抬过地的包（从头重放、开发包）没有这类块，本步骤不改任何东西。排在所有改地面、改街道的步骤之后，zzz-settle-deck-ends 和建筑落座之前。",
+  "params": {},
+  "places": []
+}

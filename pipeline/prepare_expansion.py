@@ -52,7 +52,7 @@ def prepare(args, raw):
                     raise ValueError(f'Invalid DEM tile {path.name}')
                 tile.verify()
 
-    handoff = re.sub(r'\[date:"[^"]+"\]', '', args.query.read_text())
+    handoff = re.sub(r'\[date:"[^"]+"\]', '', args.query.read_text(encoding='utf-8'))
     query, count = re.subn(r'\[bbox:[^\]]+\]', f'[date:"{STAMP}"][bbox:{SOUTH},{WEST},{NORTH},{EAST}]',
                            handoff, count=1)
     if count != 1 or ');' not in query:
@@ -70,7 +70,7 @@ def prepare(args, raw):
     if not osm.exists():
         subprocess.run([sys.executable, Path(__file__).with_name('pbf_to_overpass.py'), args.pbf, osm],
                        check=True)
-    (raw/'q.txt').write_text(query)
+    (raw/'q.txt').write_text(query, encoding='utf-8', newline='')
 
     export_overture(args.buildings, 'id,height,num_floors,class,subtype,names.primary AS name,'
                     'roof_shape,ST_AsText(geometry) AS wkt,sources[1].dataset AS src', raw/'overture_buildings.csv')
@@ -78,12 +78,12 @@ def prepare(args, raw):
     places = raw/'longmen.tsv'
     export_overture(args.places, 'id,names.primary AS name,ST_AsText(geometry) AS wkt', places,
                     "AND contains(to_json(names)::VARCHAR, '龙门村')")
-    with places.open() as source:
+    with places.open(encoding='utf-8') as source:
         for row in csv.DictReader(source, delimiter='\t'):
             print(row)
     files = sorted(p for p in raw.rglob('*') if p.is_file())
     (raw/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(raw)}\n'
-                                         for p in files))
+                                         for p in files), encoding='utf-8', newline='')
 
 
 if __name__ == '__main__':

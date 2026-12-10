@@ -40,7 +40,8 @@ for (let dir = process.cwd(); ; dir = dirname(dir)) {
   if (existsSync(join(dir, 'node_modules'))) nodePaths.push(join(dir, 'node_modules'))
   if (dirname(dir) === dir) break
 }
-const PRIVATE_MODULE_RE = /(?:^|[\\/])(?:capture-page|session-mark|session-mark-pass|session-mark-dom|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/
+const PRIVATE_MODULE_RE =
+  /(?:^|[\\/])(?:capture-page|session-mark|session-mark-pass|session-mark-dom|cheat-capture|fingerprint|combat-config\.json|travel-sites\.json)$/
 const PRIVATE_STUB =
   'export default {}; export const registerPageUI = () => {}; export const updatePageUI = () => {}; export const markSession = () => {}; export const markSurface = () => {}; export const sessionMarkPass = () => null; export const mountMarkOverlay = () => () => {}; export const fingerprint = () => ""; export const deviceSummary = () => ""; export const triggerCheatCapture = () => {};'
 const harnessStubs = {
@@ -77,6 +78,7 @@ await writeFile(
   `
 import '${join(process.cwd(), 'web/src/ui/theme.css').replace(/\\/g, '/')}'
 import '${join(process.cwd(), 'web/src/ui/hud.css').replace(/\\/g, '/')}'
+import '${join(process.cwd(), 'web/src/ui/hotbar.css').replace(/\\/g, '/')}'
 import '${join(process.cwd(), 'web/src/ui/walk.css').replace(/\\/g, '/')}'
 import '${join(process.cwd(), 'web/src/ui/render-range.css').replace(/\\/g, '/')}'
 import '${join(process.cwd(), 'web/src/ui/street-hud.css').replace(/\\/g, '/')}'
@@ -129,10 +131,19 @@ body{margin:0;background:radial-gradient(circle at 35% 45%,#2d4a58,#141b22 72%);
 ${cssText}
 </style></head><body><script type="module" src="/bundle.js"></script></body></html>`
 
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   if (req.url === '/bundle.js') {
     res.writeHead(200, {'Content-Type': 'application/javascript; charset=utf-8'})
     res.end(jsText)
+  } else if (req.url && /^\/smoke\/packs\/[a-z0-9_-]+\.svg$/.test(req.url)) {
+    try {
+      const svg = await readFile(join(process.cwd(), 'public', req.url), 'utf8')
+      res.writeHead(200, {'Content-Type': 'image/svg+xml; charset=utf-8'})
+      res.end(svg)
+    } catch {
+      res.writeHead(404)
+      res.end()
+    }
   } else {
     res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'})
     res.end(html)
@@ -147,7 +158,11 @@ const url = `http://127.0.0.1:${port}/`
  * then two animation frames so the final style is painted (no half-switched button frame).
  */
 async function settle(page) {
-  await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition && a.playState === 'running'), null, {timeout: 2000})
+  await page.waitForFunction(
+    () => !document.getAnimations().some(a => a instanceof CSSTransition && a.playState === 'running'),
+    null,
+    {timeout: 2000},
+  )
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
 }
 
@@ -175,7 +190,11 @@ async function assertListAndButtons(page, tag) {
     return {scrollTop: list.scrollTop, slivers, fading}
   })
   assert.deepEqual(r.slivers, [], `[${tag}] list top edge cuts a card (px still visible): ${JSON.stringify(r)}`)
-  assert.deepEqual(r.fading, [], `[${tag}] .shop-btn must not transition colour/background/opacity: ${JSON.stringify(r)}`)
+  assert.deepEqual(
+    r.fading,
+    [],
+    `[${tag}] .shop-btn must not transition colour/background/opacity: ${JSON.stringify(r)}`,
+  )
 }
 
 /**
@@ -183,132 +202,165 @@ async function assertListAndButtons(page, tag) {
  * the R4-Final 山水印 (default skin) pass. `street` adds the street-skin disabled-contrast probe (no dark ground + ink).
  */
 async function measureShop(page, vp, {street}) {
-  return page.evaluate(({W, H, minTouch, street}) => {
-    const stage = document.querySelector('.shop-stage').getBoundingClientRect()
-    const drawer = document.querySelector('.shop-drawer').getBoundingClientRect()
-    const head = document.querySelector('.shop-head').getBoundingClientRect()
-    const tabs = document.querySelector('.shop-tabs').getBoundingClientRect()
-    const list = document.querySelector('.shop-list').getBoundingClientRect()
-    const footer = document.querySelector('.shop-footer').getBoundingClientRect()
+  return page.evaluate(
+    ({W, H, minTouch, street}) => {
+      const stage = document.querySelector('.shop-stage').getBoundingClientRect()
+      const drawer = document.querySelector('.shop-drawer').getBoundingClientRect()
+      const head = document.querySelector('.shop-head').getBoundingClientRect()
+      const tabs = document.querySelector('.shop-tabs').getBoundingClientRect()
+      const list = document.querySelector('.shop-list').getBoundingClientRect()
+      const footer = document.querySelector('.shop-footer').getBoundingClientRect()
 
-    const intersect = (a, b) => {
-      const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
-      const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
-      return ox * oy
-    }
-
-    const stageDrawerOverlap = intersect(stage, drawer)
-    const internalOverlaps = []
-    const sections = [['head', head], ['tabs', tabs], ['list', list], ['footer', footer]]
-    // R2: style filter row (drawer) + draft bar (stage foot) only exist in the clothing shop / wardrobe
-    const shown = el => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
-    const filterEl = document.querySelector('.shop-style-filter')
-    const statusEl = document.querySelector('.shop-status-msg')
-    const barEl = document.querySelector('.shop-outfit-bar')
-    if (shown(filterEl)) sections.push(['filter', filterEl.getBoundingClientRect()])
-    if (shown(statusEl)) sections.push(['status', statusEl.getBoundingClientRect()])
-    const bar = shown(barEl) ? barEl.getBoundingClientRect() : null
-    const inside = (r, box) => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1
-    const barIssues = []
-    if (bar) {
-      if (!inside(bar, stage)) barIssues.push('bar outside stage')
-      if (intersect(bar, drawer) > 0) barIssues.push('bar overlaps drawer')
-      for (const b of barEl.querySelectorAll('button')) {
-        if (!inside(b.getBoundingClientRect(), bar)) barIssues.push(`button clipped: ${b.textContent.trim()}`)
+      const intersect = (a, b) => {
+        const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+        const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+        return ox * oy
       }
-      // R4-Final: five equal-height slot frames on one baseline, none clipped by the chip row, empty slots carry a
-      // glyph, and on desktop a 4~6 character name is never ellipsised
-      const chipsBox = barEl.querySelector('.shop-outfit-chips').getBoundingClientRect()
-      const chips = [...barEl.querySelectorAll('.shop-outfit-chip')]
-      if (chips.length !== 5) barIssues.push(`expected 5 slot chips, got ${chips.length}`)
-      const hs = chips.map(c => c.getBoundingClientRect().height)
-      if (Math.max(...hs) - Math.min(...hs) > 0.5) barIssues.push(`chip heights differ: ${hs.join(',')}`)
-      const mids = chips.map(c => {
-        const r = c.getBoundingClientRect()
-        return (r.top + r.bottom) / 2
-      })
-      if (Math.max(...mids) - Math.min(...mids) > 0.5) barIssues.push(`chips off one baseline: ${mids.join(',')}`)
-      for (const c of chips) {
-        if (!inside(c.getBoundingClientRect(), chipsBox)) barIssues.push(`chip clipped: ${c.dataset.slot}`)
-        const sw = c.querySelector('.shop-craft')
-        if (sw?.dataset.fabric === 'none' && !sw.dataset.glyph) barIssues.push(`empty slot without glyph: ${c.dataset.slot}`)
-        const nm = c.querySelector('.shop-outfit-chip-name')
-        if (W >= 900 && nm && shown(nm) && [...nm.textContent.trim()].length <= 6 && nm.scrollWidth > nm.clientWidth + 1) {
-          barIssues.push(`chip name truncated: ${nm.textContent.trim()}`)
+
+      const stageDrawerOverlap = intersect(stage, drawer)
+      const internalOverlaps = []
+      const sections = [
+        ['head', head],
+        ['list', list],
+        ['footer', footer],
+      ]
+      // R2: style filter row (drawer) + draft bar (stage foot) only exist in the clothing shop / wardrobe
+      const shown = el => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
+      const ctxEl = document.querySelector('.shop-context')
+      const tabsElNode = document.querySelector('.shop-tabs')
+      const filterEl = document.querySelector('.shop-style-filter')
+      const statusEl = document.querySelector('.shop-status-msg')
+      const barEl = document.querySelector('.shop-outfit-bar')
+      if (shown(ctxEl)) sections.push(['context', ctxEl.getBoundingClientRect()])
+      if (shown(tabsElNode)) sections.push(['tabs', tabs])
+      if (shown(filterEl)) sections.push(['filter', filterEl.getBoundingClientRect()])
+      if (shown(statusEl)) sections.push(['status', statusEl.getBoundingClientRect()])
+      const bar = shown(barEl) ? barEl.getBoundingClientRect() : null
+      const inside = (r, box) =>
+        r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1
+      const barIssues = []
+      if (bar) {
+        if (!inside(bar, stage)) barIssues.push('bar outside stage')
+        if (intersect(bar, drawer) > 0) barIssues.push('bar overlaps drawer')
+        for (const b of barEl.querySelectorAll('button')) {
+          if (!inside(b.getBoundingClientRect(), bar)) barIssues.push(`button clipped: ${b.textContent.trim()}`)
+        }
+        // R4-Final: five equal-height slot frames on one baseline, none clipped by the chip row, empty slots carry a
+        // glyph, and on desktop a 4~6 character name is never ellipsised
+        const chipsBox = barEl.querySelector('.shop-outfit-chips').getBoundingClientRect()
+        const chips = [...barEl.querySelectorAll('.shop-outfit-chip')]
+        if (chips.length !== 5) barIssues.push(`expected 5 slot chips, got ${chips.length}`)
+        const hs = chips.map(c => c.getBoundingClientRect().height)
+        if (Math.max(...hs) - Math.min(...hs) > 0.5) barIssues.push(`chip heights differ: ${hs.join(',')}`)
+        const mids = chips.map(c => {
+          const r = c.getBoundingClientRect()
+          return (r.top + r.bottom) / 2
+        })
+        if (Math.max(...mids) - Math.min(...mids) > 0.5) barIssues.push(`chips off one baseline: ${mids.join(',')}`)
+        for (const c of chips) {
+          if (!inside(c.getBoundingClientRect(), chipsBox)) barIssues.push(`chip clipped: ${c.dataset.slot}`)
+          const sw = c.querySelector('.shop-craft')
+          if (sw?.dataset.fabric === 'none' && !sw.dataset.glyph)
+            barIssues.push(`empty slot without glyph: ${c.dataset.slot}`)
+          const nm = c.querySelector('.shop-outfit-chip-name')
+          if (
+            W >= 900 &&
+            nm &&
+            shown(nm) &&
+            [...nm.textContent.trim()].length <= 6 &&
+            nm.scrollWidth > nm.clientWidth + 1
+          ) {
+            barIssues.push(`chip name truncated: ${nm.textContent.trim()}`)
+          }
         }
       }
-    }
-    for (let i = 0; i < sections.length; i++) {
-      for (let j = i + 1; j < sections.length; j++) {
-        const area = intersect(sections[i][1], sections[j][1])
-        if (area > 1) internalOverlaps.push([sections[i][0], sections[j][0], area])
+      for (let i = 0; i < sections.length; i++) {
+        for (let j = i + 1; j < sections.length; j++) {
+          const area = intersect(sections[i][1], sections[j][1])
+          if (area > 1) internalOverlaps.push([sections[i][0], sections[j][0], area])
+        }
       }
-    }
-    const outOfBounds =
-      drawer.left < -1 || drawer.top < -1 || drawer.right > W + 1 || drawer.bottom > H + 1 ||
-      stage.left < -1 || stage.top < -1 || stage.right > W + 1 || stage.bottom > H + 1
+      const outOfBounds =
+        drawer.left < -1 ||
+        drawer.top < -1 ||
+        drawer.right > W + 1 ||
+        drawer.bottom > H + 1 ||
+        stage.left < -1 ||
+        stage.top < -1 ||
+        stage.right > W + 1 ||
+        stage.bottom > H + 1
 
-    // R4-Final DOM order: style filter right under the tabs, the status line directly above the list
-    const tabsEl = document.querySelector('.shop-tabs')
-    const filterAfterTabs = !filterEl || tabsEl.nextElementSibling === filterEl
-    const filterBeforeStatus = !filterEl || !statusEl || !!(filterEl.compareDocumentPosition(statusEl) & Node.DOCUMENT_POSITION_FOLLOWING)
-    const statusAboveList = !statusEl || !!statusEl.nextElementSibling?.classList.contains('shop-list')
+      // R4-Final DOM order: style filter right under the tabs, the status line directly above the list
+      const tabsEl = document.querySelector('.shop-tabs')
+      const filterAfterTabs = !filterEl || tabsEl.nextElementSibling === filterEl
+      const filterBeforeStatus =
+        !filterEl || !statusEl || !!(filterEl.compareDocumentPosition(statusEl) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const statusAboveList = !statusEl || !!statusEl.nextElementSibling?.classList.contains('shop-list')
 
-    const buttons = [
-      ...document.querySelectorAll(
-        '.shop-footer button:not([hidden]), .shop-tabs button, .shop-outfit-bar:not([hidden]) button, .shop-style-filter:not([hidden]) button, .shop-stage-views:not([hidden]) button',
-      ),
-    ]
-    const stageViewsEl = document.querySelector('.shop-stage-views')
-    const orbitPillEl = document.querySelector('.shop-orbit-pill')
-    if (shown(stageViewsEl) && shown(orbitPillEl)) {
-      const vr = stageViewsEl.getBoundingClientRect()
-      const pr = orbitPillEl.getBoundingClientRect()
-      if (!inside(vr, stage)) barIssues.push('stage views outside stage')
-      if (intersect(vr, drawer) > 0) barIssues.push('stage views overlap drawer')
-      if (intersect(vr, pr) > 1) barIssues.push('stage views overlap orbit pill')
-      if (bar && intersect(vr, bar) > 1) barIssues.push('stage views overlap draft bar')
-    }
-    const tooSmall = buttons
-      .map(b => ({text: b.textContent.trim(), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height)}))
-      .filter(b => b.h < minTouch || b.w < minTouch)
+      const buttons = [
+        ...document.querySelectorAll(
+          '.shop-close, .shop-footer button:not([hidden]), .shop-tabs:not([hidden]) button, .shop-outfit-bar:not([hidden]) button, .shop-style-filter:not([hidden]) button, .shop-stage-views:not([hidden]) button',
+        ),
+      ]
+      const stageViewsEl = document.querySelector('.shop-stage-views')
+      const orbitPillEl = document.querySelector('.shop-orbit-pill')
+      if (shown(stageViewsEl) && shown(orbitPillEl)) {
+        const vr = stageViewsEl.getBoundingClientRect()
+        const pr = orbitPillEl.getBoundingClientRect()
+        if (!inside(vr, stage)) barIssues.push('stage views outside stage')
+        if (intersect(vr, drawer) > 0) barIssues.push('stage views overlap drawer')
+        if (intersect(vr, pr) > 1) barIssues.push('stage views overlap orbit pill')
+        if (bar && intersect(vr, bar) > 1) barIssues.push('stage views overlap draft bar')
+      }
+      const tooSmall = buttons
+        .map(b => ({
+          text: b.textContent.trim(),
+          w: Math.round(b.getBoundingClientRect().width),
+          h: Math.round(b.getBoundingClientRect().height),
+        }))
+        .filter(b => b.h < minTouch || b.w < minTouch)
 
-    // R4-Final disabled states keep full opacity in both skins; the street skin's dark drawer must never carry dark text
-    const lum = css => {
-      const m = css.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]
-      const lin = v => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
-      return 0.2126 * lin(m[0]) + 0.7152 * lin(m[1]) + 0.0722 * lin(m[2])
-    }
-    const disabledIssues = []
-    for (const b of document.querySelectorAll('.shop-footer .shop-btn:disabled:not([hidden]), .shop-outfit-btn:disabled')) {
-      if (!shown(b)) continue
-      const cs = getComputedStyle(b)
-      if (+cs.opacity < 1) disabledIssues.push(`faded: ${b.textContent.trim()} (${cs.opacity})`)
-      if (street && lum(cs.color) < 0.3) disabledIssues.push(`dark text on dark drawer: ${b.textContent.trim()} (${cs.color})`)
-    }
+      // R4-Final disabled states keep full opacity in both skins; the street skin's dark drawer must never carry dark text
+      const lum = css => {
+        const m = css.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]
+        const lin = v => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * lin(m[0]) + 0.7152 * lin(m[1]) + 0.0722 * lin(m[2])
+      }
+      const disabledIssues = []
+      for (const b of document.querySelectorAll(
+        '.shop-footer .shop-btn:disabled:not([hidden]), .shop-outfit-btn:disabled',
+      )) {
+        if (!shown(b)) continue
+        const cs = getComputedStyle(b)
+        if (+cs.opacity < 1) disabledIssues.push(`faded: ${b.textContent.trim()} (${cs.opacity})`)
+        if (street && lum(cs.color) < 0.3)
+          disabledIssues.push(`dark text on dark drawer: ${b.textContent.trim()} (${cs.color})`)
+      }
 
-    const hiddenWhileShop = ['.render-entry', '.st-hud', '.minimap', '.road-name'].every(sel => {
-      const el = document.querySelector(sel)
-      return !el || getComputedStyle(el).display === 'none'
-    })
+      const hiddenWhileShop = ['.render-entry', '.st-hud', '.minimap', '.road-name'].every(sel => {
+        const el = document.querySelector(sel)
+        return !el || getComputedStyle(el).display === 'none'
+      })
 
-    return {
-      skin: document.body.dataset.hud ?? 'shanshui',
-      stageRatioW: +(stage.width / W).toFixed(3),
-      stageRatioH: +(stage.height / H).toFixed(3),
-      drawerW: Math.round(drawer.width),
-      drawerH: Math.round(drawer.height),
-      stageDrawerOverlap,
-      internalOverlaps,
-      outOfBounds,
-      tooSmall,
-      hiddenWhileShop,
-      outfitUi: shown(filterEl) && !!bar,
-      barIssues,
-      domOrder: filterAfterTabs && filterBeforeStatus && statusAboveList,
-      disabledIssues,
-    }
-  }, {W: vp.width, H: vp.height, minTouch: vp.minTouchPx, street})
+      return {
+        skin: document.body.dataset.hud ?? 'shanshui',
+        stageRatioW: +(stage.width / W).toFixed(3),
+        stageRatioH: +(stage.height / H).toFixed(3),
+        drawerW: Math.round(drawer.width),
+        drawerH: Math.round(drawer.height),
+        stageDrawerOverlap,
+        internalOverlaps,
+        outOfBounds,
+        tooSmall,
+        hiddenWhileShop,
+        outfitUi: shown(filterEl) && !!bar,
+        barIssues,
+        domOrder: filterAfterTabs && filterBeforeStatus && statusAboveList,
+        disabledIssues,
+      }
+    },
+    {W: vp.width, H: vp.height, minTouch: vp.minTouchPx, street},
+  )
 }
 
 /** R4-Final: the footer warn key (余额不足 / can't-buy reason) keeps full opacity and the skin's own warn ink. */
@@ -339,9 +391,17 @@ function assertShopGeom(geom, vp, tag = vp.name) {
     assert(geom.stageRatioW >= 0.65, `[${tag}] desktop 3D stage must be >= 65% width, got ${geom.stageRatioW}`)
   }
   const isClothing = vp.shopId === 'shop_nikoniko_apparel'
-  assert.equal(geom.outfitUi, isClothing, `[${tag}] draft bar + style filter only in the clothing shop: ${JSON.stringify(geom)}`)
+  assert.equal(
+    geom.outfitUi,
+    isClothing,
+    `[${tag}] draft bar + style filter only in the clothing shop: ${JSON.stringify(geom)}`,
+  )
   assert.deepEqual(geom.barIssues, [], `[${tag}] draft bar layout: ${JSON.stringify(geom)}`)
-  assert.equal(geom.domOrder, true, `[${tag}] drawer order must be tabs → style filter → … → status → list: ${JSON.stringify(geom)}`)
+  assert.equal(
+    geom.domOrder,
+    true,
+    `[${tag}] drawer order must be tabs → style filter → … → status → list: ${JSON.stringify(geom)}`,
+  )
   assert.deepEqual(geom.disabledIssues, [], `[${tag}] disabled button contrast: ${JSON.stringify(geom)}`)
 }
 
@@ -351,9 +411,30 @@ try {
   browser = await chromium.launch({headless: true, executablePath: execPath})
 
   const viewports = [
-    {name: 'desktop-1280x720', width: 1280, height: 720, hasTouch: false, minTouchPx: 34, shopId: 'shop_nikoniko_apparel'},
-    {name: 'mobile-portrait-390x844', width: 390, height: 844, hasTouch: true, minTouchPx: 44, shopId: 'shop_nikoniko_apparel'},
-    {name: 'mobile-landscape-844x390', width: 844, height: 390, hasTouch: true, minTouchPx: 40, shopId: 'shop_shizijie_ebike'},
+    {
+      name: 'desktop-1280x720',
+      width: 1280,
+      height: 720,
+      hasTouch: false,
+      minTouchPx: 34,
+      shopId: 'shop_nikoniko_apparel',
+    },
+    {
+      name: 'mobile-portrait-390x844',
+      width: 390,
+      height: 844,
+      hasTouch: true,
+      minTouchPx: 44,
+      shopId: 'shop_nikoniko_apparel',
+    },
+    {
+      name: 'mobile-landscape-844x390',
+      width: 844,
+      height: 390,
+      hasTouch: true,
+      minTouchPx: 40,
+      shopId: 'shop_shizijie_ebike',
+    },
   ]
 
   for (const vp of viewports) {
@@ -365,7 +446,9 @@ try {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    page.on('console', m => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
 
     await page.goto(url, {waitUntil: 'load'})
     await page.waitForFunction(() => Boolean(window.__shopHarness))
@@ -386,7 +469,8 @@ try {
       const overlaps = []
       for (let i = 0; i < rects.length; i++) {
         for (let j = i + 1; j < rects.length; j++) {
-          const a = rects[i], b = rects[j]
+          const a = rects[i],
+            b = rects[j]
           const ox = Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l))
           const oy = Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t))
           if (ox * oy > 1) overlaps.push([a.sel, b.sel, Math.round(ox * oy)])
@@ -397,10 +481,13 @@ try {
     assert.deepEqual(streetOverlap.overlaps, [], `[${vp.name}] street HUD overlap: ${JSON.stringify(streetOverlap)}`)
 
     // 2. Open phone first (on desktop) then open shop to assert .st-phone auto-collapses cleanly on shop:open
-    await page.evaluate(({shopId, testPhone}) => {
-      if (testPhone) window.__shopHarness.hud.togglePhone(true)
-      window.__shopHarness.overlay.openShop(shopId)
-    }, {shopId: vp.shopId, testPhone: vp.name.startsWith('desktop')})
+    await page.evaluate(
+      ({shopId, testPhone}) => {
+        if (testPhone) window.__shopHarness.hud.togglePhone(true)
+        window.__shopHarness.overlay.openShop(shopId)
+      },
+      {shopId: vp.shopId, testPhone: vp.name.startsWith('desktop')},
+    )
 
     const geom = await measureShop(page, vp, {street: true})
     assertShopGeom(geom, vp)
@@ -499,7 +586,10 @@ try {
           const banner = document.querySelector('.shop-preview-banner')
           return {
             chips: Object.fromEntries(
-              [...document.querySelectorAll('.shop-outfit-chip')].map(c => [c.dataset.slot, {id: c.dataset.itemId, state: c.dataset.state}]),
+              [...document.querySelectorAll('.shop-outfit-chip')].map(c => [
+                c.dataset.slot,
+                {id: c.dataset.itemId, state: c.dataset.state},
+              ]),
             ),
             wear: {text: wear.textContent.trim(), disabled: wear.disabled, tone: wear.dataset.tone},
             revertDisabled: document.querySelector('.shop-outfit-revert').disabled,
@@ -519,7 +609,10 @@ try {
         })
       const listed = () =>
         page.evaluate(() =>
-          [...document.querySelectorAll('.shop-list .shop-card')].map(c => ({key: c.dataset.itemKey, style: c.dataset.style})),
+          [...document.querySelectorAll('.shop-list .shop-card')].map(c => ({
+            key: c.dataset.itemKey,
+            style: c.dataset.style,
+          })),
         )
       const allWorn = d => Object.values(d.chips).every(c => c.state === 'worn')
 
@@ -540,7 +633,11 @@ try {
       assert.equal(d.selected, 'outfit_item:bottom_guilin_cargo', '下装 tab lands on the draft trousers')
       await page.click('.shop-card[data-item-key="outfit_item:bottom_guochao_drape"]')
       d = await readDraft()
-      assert.equal(d.lastPreview.top, 'top_lijiang_shell', `mixed preview lost the top: ${JSON.stringify(d.lastPreview)}`)
+      assert.equal(
+        d.lastPreview.top,
+        'top_lijiang_shell',
+        `mixed preview lost the top: ${JSON.stringify(d.lastPreview)}`,
+      )
       assert.equal(d.lastPreview.bottom, 'bottom_guochao_drape')
       assert.equal(d.lastPreview.shoes, 'shoes_guilin_canvas')
       assert.equal(d.chips.bottom.state, 'unowned')
@@ -586,13 +683,19 @@ try {
       assert.equal(chip.pressed, 'true')
       assert(guochaoTops.some(c => c.key === 'outfit_item:top_guochao_pankou'))
       assert(!guochaoTops.some(c => c.key === 'outfit_item:top_guilin_hoodie'))
-      assert(guochaoTops.every(c => c.style === 'guochao' || c.style === 'any'), JSON.stringify(guochaoTops))
+      assert(
+        guochaoTops.every(c => c.style === 'guochao' || c.style === 'any'),
+        JSON.stringify(guochaoTops),
+      )
       assert.equal(guochaoTops.filter(c => c.style === 'guochao').length, chip.n)
       assert(guochaoTops.length < allTops)
       await page.click('.shop-tab[data-tab="bottom"]')
       const guochaoBottoms = await listed()
       assert(guochaoBottoms.some(c => c.key === 'outfit_item:bottom_guochao_drape'))
-      assert(guochaoBottoms.every(c => c.style === 'guochao' || c.style === 'any'), JSON.stringify(guochaoBottoms))
+      assert(
+        guochaoBottoms.every(c => c.style === 'guochao' || c.style === 'any'),
+        JSON.stringify(guochaoBottoms),
+      )
       await assertListAndButtons(page, 'desktop-1280x720-style-filter')
       await shot(page, 'desktop-1280x720-style-filter.png')
 
@@ -601,7 +704,10 @@ try {
       await page.click('.shop-outfit-random')
       d = await readDraft()
       assert(d.previews > previewsBefore, '随机混搭 click swallowed')
-      assert(['top_guochao_pankou', 'top_daily_neochinese'].includes(d.lastPreview.top), `expected guochao top, got ${d.lastPreview.top}`)
+      assert(
+        ['top_guochao_pankou', 'top_daily_neochinese'].includes(d.lastPreview.top),
+        `expected guochao top, got ${d.lastPreview.top}`,
+      )
       assert.equal(d.lastPreview.bottom, 'bottom_guochao_drape')
       assert.equal(d.lastPreview.shoes, 'shoes_guochao_sneaker')
       assert.equal(d.lastPreview.hat, 'hat_guilin_cap', '随机混搭 keeps 头饰')
@@ -612,7 +718,10 @@ try {
       const prevMix = d.chips
       await page.click('.shop-outfit-random')
       d = await readDraft()
-      assert(['top', 'bottom', 'shoes'].some(sl => d.chips[sl].id !== prevMix[sl].id), '随机混搭 must change the mix')
+      assert(
+        ['top', 'bottom', 'shoes'].some(sl => d.chips[sl].id !== prevMix[sl].id),
+        '随机混搭 must change the mix',
+      )
 
       // f) 穿上这套 with an all-owned mix: one click wears + persists, other slots keep the worn pieces
       await page.click('.shop-outfit-revert')
@@ -670,7 +779,9 @@ try {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    page.on('console', m => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
 
     await page.goto(url, {waitUntil: 'load'})
     await page.waitForFunction(() => Boolean(window.__shopHarness))
@@ -696,6 +807,92 @@ try {
 
     assert.deepEqual(errors, [], `[${tag}] console/page errors: ${JSON.stringify(errors)}`)
     console.log(`  ok   ${tag} (${JSON.stringify(geom)})`)
+    await context.close()
+  }
+
+  // Per-store-type shanshui pass: e-bike shop (models / upgrades / visuals / service with an owned bike) + smoke shop
+  {
+    const vp = {
+      name: 'shanshui-stores-1280x720',
+      width: 1280,
+      height: 720,
+      hasTouch: false,
+      minTouchPx: 34,
+      shopId: 'shop_shizijie_ebike',
+    }
+    const context = await browser.newContext({viewport: {width: vp.width, height: vp.height}})
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(String(e)))
+    page.on('console', m => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
+
+    await page.goto(url, {waitUntil: 'load'})
+    await page.waitForFunction(() => Boolean(window.__shopHarness))
+    await page.evaluate(() => {
+      delete document.body.dataset.hud
+      window.__shopHarness.probe.commerce.creditReward({
+        source: 'mission_delivery',
+        refId: 'ebike_ui_test',
+        amount: 5000,
+        idempotencyKey: 'ui_ebike_fund',
+      })
+      window.__shopHarness.overlay.openShop('shop_shizijie_ebike')
+    })
+
+    // 1. E-bike models (no vehicle yet) -> buy lijiang_light -> check context bar meters & tabs
+    const geomModels = await measureShop(page, vp, {street: false})
+    assertShopGeom(geomModels, vp, 'shanshui-ebike-models')
+    assert.equal(await page.evaluate(() => document.querySelector('.shop-list').dataset.layout), 'rows')
+    await assertListAndButtons(page, 'shanshui-ebike-models')
+    await page.click('.shop-act-primary')
+    await shot(page, 'shanshui-ebike-models.png')
+
+    await page.click('.shop-tab[data-tab="upgrades"]')
+    const geomUpg = await measureShop(page, vp, {street: false})
+    assertShopGeom(geomUpg, vp, 'shanshui-ebike-upgrades')
+    assert(
+      await page.evaluate(() => document.querySelectorAll('.shop-section').length >= 3),
+      'upgrades must group into 3 part sections',
+    )
+    await assertListAndButtons(page, 'shanshui-ebike-upgrades')
+    await shot(page, 'shanshui-ebike-upgrades.png')
+
+    await page.click('.shop-tab[data-tab="visuals"]')
+    const geomVis = await measureShop(page, vp, {street: false})
+    assertShopGeom(geomVis, vp, 'shanshui-ebike-visuals')
+    await assertListAndButtons(page, 'shanshui-ebike-visuals')
+    await shot(page, 'shanshui-ebike-visuals.png')
+
+    await page.click('.shop-tab[data-tab="service"]')
+    const geomSvc = await measureShop(page, vp, {street: false})
+    assertShopGeom(geomSvc, vp, 'shanshui-ebike-service')
+    await assertListAndButtons(page, 'shanshui-ebike-service')
+    await shot(page, 'shanshui-ebike-service.png')
+
+    // 2. Smoke shop (single tab hidden, context pips shown, 2-col pack tile shelf)
+    await page.evaluate(() => window.__shopHarness.overlay.openSmoke())
+    const smokeVp = {...vp, name: 'shanshui-smoke-1280x720', shopId: 'shop_shizijie_smoke'}
+    const geomSmoke = await measureShop(page, smokeVp, {street: false})
+    assertShopGeom(geomSmoke, smokeVp, 'shanshui-smoke')
+    const smokeState = await page.evaluate(() => ({
+      tabsHidden: document.querySelector('.shop-tabs').hidden,
+      ctxHidden: document.querySelector('.shop-context').hidden,
+      layout: document.querySelector('.shop-list').dataset.layout,
+      packs: document.querySelectorAll('.shop-thumb--pack').length,
+      pips: document.querySelectorAll('.shop-ctx-pips i').length,
+    }))
+    assert.equal(smokeState.tabsHidden, true, 'smoke shop hides single-tab bar')
+    assert.equal(smokeState.ctxHidden, false, 'smoke shop shows pack slot context bar')
+    assert.equal(smokeState.layout, 'tiles', 'smoke shop uses 2-col tile layout')
+    assert.equal(smokeState.packs, 12, 'smoke shop renders all 12 cigarette pack tiles')
+    assert.equal(smokeState.pips, 3, 'smoke shop shows 3 pack capacity pips')
+    await assertListAndButtons(page, 'shanshui-smoke')
+    await shot(page, 'shanshui-smoke-1280x720.png')
+
+    assert.deepEqual(errors, [], `[shanshui-stores] console/page errors: ${JSON.stringify(errors)}`)
+    console.log('  ok   shanshui-ebike (models / upgrades / visuals / service) + shanshui-smoke')
     await context.close()
   }
 

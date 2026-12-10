@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：线上世界包怎么从管线源数据构建、步骤怎么登记、格式版本、两版对比与回退
 > 代码入口：`pipeline/world-steps/`、`pipeline/world_format.py`、`lib/world-format.json`、`scripts/check-world-format.mjs`、`scripts/test-world-format.mjs`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-08
 
 世界包是 `public/world/` 的打包产物（`world.tar.gz`），线上和开发包都由私有部署仓库发布，按 SHA-256 固定版本。本文写给要改世界数据的人：**PR 只提交管线代码和源数据，不提交世界包**；合并后由发布流水线统一构建。分块和 manifest 的字段见 [GL04 分块格式](chunk-format.md)。
 
@@ -75,3 +75,5 @@ npm run check:world-format    # 当前 public/world 是否能被这份客户端�
 # 本地验证一个脚本步骤的确定性：同一个开发包跑两次，哈希一致
 uv run --locked python pipeline/your_overlay.py public/world && find public/world -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum
 ```
+
+未声明 `formatVersion` 的包按版本 1 处理，再按客户端的 `clientMin` 检查。当前最低版本为 7，因此需要先运行 `world_format.py` 并重放对应世界步骤。格式测试同时验证旧包的拒绝信息和重复写版本的确定性。

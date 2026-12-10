@@ -57,6 +57,9 @@ export const BUS_WIDTH_M = 2.5
 export const BUS_HEIGHT_M = 3.1
 export const BUS_HALF_LENGTH_M = BUS_LENGTH_M * 0.5
 export const BUS_HALF_WIDTH_M = BUS_WIDTH_M * 0.5
+/** Axle positions along the body (m from its centre, + forward); the model's wheels sit here. */
+export const BUS_FRONT_AXLE_Z = 2.38
+export const BUS_REAR_AXLE_Z = -2.6
 export const BUS_FLOOR_Y = 0.42
 export const BUS_FARE_YUAN = 2
 

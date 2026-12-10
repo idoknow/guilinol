@@ -1,6 +1,6 @@
 # 存档点（已撤除）
-> 状态：已撤除（2026-12-06 IDOK-1100）
-> 负责范围：存档字段 `checkpoints` 的兼容保留
+> 状态：现行
+> 负责范围：存档字段 `checkpoints` 的兼容保留（玩法本身已于 2026-12-06 由 IDOK-1100 撤除）
 > 代码入口：`web/src/game/checkpoints.ts`、`web/src/game/checkpoints-state.ts`、`web/src/game/save.ts`
 > 最后核对：2026-12-06
 

@@ -6,20 +6,20 @@ export interface StaffUniformPalette {
   readonly apronRedHex: string
   readonly apronWhiteHex: string
   readonly capBlackHex: string
-  readonly mixueRedHex: string
+  readonly brandRedHex: string
   readonly badgeGoldHex: string
 }
 
 /**
  * 结合门店实拍 `recruit_uniform_11/12.jpg` 与老板「红白围裙 + 员工帽」要求：
- * 黑色圆领短袖内搭 + 黑色弯檐鸭舌帽（正中红底雪王皇冠徽章）+ 醒目蜜雪红白配色围裙（白边口袋、白色肩带、雪王胸徽）。
+ * 黑色圆领短袖内搭 + 黑色弯檐鸭舌帽（正中红底桂冠徽章）+ 醒目蜜雪林城红白配色围裙（白边口袋、白色肩带、桂冠胸徽）。
  */
 export const DEFAULT_STAFF_UNIFORM_PALETTE: StaffUniformPalette = {
   shirtBlackHex: '#181a1f',
   apronRedHex: '#d91624',
   apronWhiteHex: '#fffcf7',
   capBlackHex: '#15171c',
-  mixueRedHex: '#e60012',
+  brandRedHex: '#e60012',
   badgeGoldHex: '#f6c33e',
 }
 
@@ -49,14 +49,14 @@ function createApronChestBadgeTexture(palette: StaffUniformPalette): THREE.Canva
   ctx.fillRect(0, 0, 10, canvas.height)
   ctx.fillRect(canvas.width - 10, 0, 10, canvas.height)
 
-  // Center Snow-King emblem circle + crown silhouette
+  // Center osmanthus-crown emblem circle + crown silhouette
   const cx = canvas.width * 0.5
   ctx.fillStyle = palette.apronWhiteHex
   ctx.beginPath()
   ctx.arc(cx, 74, 34, 0, Math.PI * 2)
   ctx.fill()
 
-  ctx.fillStyle = palette.mixueRedHex
+  ctx.fillStyle = palette.brandRedHex
   ctx.beginPath()
   ctx.arc(cx, 74, 29, 0, Math.PI * 2)
   ctx.fill()
@@ -81,7 +81,7 @@ function createApronChestBadgeTexture(palette: StaffUniformPalette): THREE.Canva
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.font = 'bold 30px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
-  ctx.fillText('蜜雪冰城', cx, 134)
+  ctx.fillText('蜜雪林城', cx, 134)
 
   ctx.fillStyle = palette.apronWhiteHex
   ctx.beginPath()
@@ -109,7 +109,7 @@ function createCapCrestTexture(palette: StaffUniformPalette): THREE.CanvasTextur
   if (!ctx) return null
 
   ctx.clearRect(0, 0, 128, 128)
-  ctx.fillStyle = palette.mixueRedHex
+  ctx.fillStyle = palette.brandRedHex
   ctx.beginPath()
   ctx.arc(64, 64, 48, 0, Math.PI * 2)
   ctx.fill()
@@ -181,7 +181,7 @@ export function createStaffUniformController(palettePatch?: Partial<StaffUniform
   const capCrestTex = ownTex(createCapCrestTexture(palette))
   const capCrestMat = ownMat(
     new THREE.MeshStandardMaterial({
-      ...(capCrestTex ? { map: capCrestTex, transparent: true } : { color: palette.mixueRedHex }),
+      ...(capCrestTex ? { map: capCrestTex, transparent: true } : { color: palette.brandRedHex }),
       roughness: 0.5,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: capCrestTex ?? null,
@@ -217,7 +217,7 @@ export function createStaffUniformController(palettePatch?: Partial<StaffUniform
   capCrest.rotation.y = Math.PI
   headUniform.add(capCrown, capBand, capPiping, capVisor, capCrest)
 
-  // Torso: black short-sleeve crew-neck tee + Mixue red-white apron
+  // Torso: black short-sleeve crew-neck tee + Lincheng red-white apron
   const torsoUniform = new THREE.Group()
   torsoUniform.name = 'drinks-staff-uniform-torso'
 

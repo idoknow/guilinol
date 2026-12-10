@@ -33,7 +33,7 @@ def overlay(world, output, *, regraded=False):
         entries = manifest["landmarks"]
         index = next((i for i, item in enumerate(entries) if item["id"] == entry["id"]), len(entries))
         entries[index : index + 1] = [entry]
-    output.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")) + "\n")
+    output.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")) + "\n", encoding='utf-8', newline='')
 
 
 if __name__ == "__main__":
