@@ -56,7 +56,7 @@ function toSettle(tx: RingTx, evidence: Record<string, SettleEvidence>): SettleT
   return parsed.ok ? parsed.txs[0] : null
 }
 
-export type SettleOutcome = 'disabled' | 'baseline' | 'settled' | 'idle' | 'failed'
+export type SettleOutcome = 'disabled' | 'baseline' | 'settled' | 'idle' | 'failed' | 'transient'
 
 /** 服务端拒绝的一笔（`glol:economy-rejected` 事件的 `detail.rejected`）。 */
 export interface RejectedTx {
@@ -112,7 +112,8 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
     const batch = pending.slice(i, i + SETTLE_BATCH_MAX)
     const res = await post('/api/economy/settle', {txs: batch})
     if (res.status === 503) { outcome = 'disabled'; break }
-    if (!res.ok) { outcome = 'failed'; break }
+    // 瞬时失败（5xx/429）与服务端永久拒绝（其余 4xx）分开：前者跳过本轮对账稍后重试，后者照常对账、不永久阻塞同步。
+    if (!res.ok) { outcome = res.status >= 500 || res.status === 429 ? 'transient' : 'failed'; break }
     for (const tx of batch) acked.add(ringKeyOf.get(tx.key) ?? tx.key)
     reportRejected(batch, await res.json().catch(() => null))
   }
