@@ -32,6 +32,26 @@ export function loadRides(ctx: WalkCtx) {
             // 车门挂在停下来的那辆静态车上（releaseDynamicCar 之后 mountedStaticCar 会清空）。
             const parkedCar = ctx.mountedStaticCar ?? ctx.rides?.car ?? null
             if (!ctx.place(x, z, 'dismount', true, found)) return false
+            if (found.rule === 'water-rescue') {
+              ctx.poseInterp.snap(found.x, found.y, found.z)
+              ctx.releaseDynamicCar()
+              if (found.carSpot && ctx.rides?.car) {
+                const {x: rx, y: ry, z: rz, heading: rHeading} = found.carSpot
+                ctx.rides.car.position.set(rx, ry, rz)
+                ctx.rides.car.rotation.set(0, rHeading, 0, 'YXZ')
+                ctx.rides.car.userData.waterRescued = {heading: rHeading}
+                ctx.facing = rHeading + avatar.yaw
+                ctx.driverPose.startDismount(new THREE.Vector3(rx, ry, rz), rHeading, ctx.active)
+                notifyDismountBlocked('已将你和车送回岸边')
+              } else {
+                if (ctx.rides?.car) ctx.rides.car.userData.waterRescued = {}
+                ctx.facing = bikeHeading + avatar.yaw
+                ctx.driverPose.reset(ctx.active)
+                notifyDismountBlocked('已将你送回岸边')
+              }
+              ctx.input.clearRun()
+              return true
+            }
             const exitPlan = ctx.carGearbox.planDismount(ctx.rides?.pitch ?? 0)
             if (exitPlan === 'safe' || exitPlan === 'auto_off') {
               ctx.releaseDynamicCar()
@@ -108,6 +128,14 @@ export function loadRides(ctx: WalkCtx) {
           supportYAt: (x, z, refY) => ctx.supportAt(x, z, refY)?.y ?? refY,
           carSupportYAt: (x, z, refY) => ctx.carTreadAt(x, z, refY)?.y,
           onCarDismount: (mesh, info) => {
+            if (info.rescued) {
+              ctx.carGearbox.ignition(false, 0)
+              ctx.carGearbox.shift('P', {speedMs: 0, brake: true})
+              ctx.ebikeAudio.playCarLockChirp()
+              ctx.carPersistedGearbox.set(mesh, {ignition: 'off', selector: 'P', hazard: false})
+              ctx.syncCarDomDataset()
+              return false
+            }
             const plan = ctx.carGearbox.planDismount(info.pitch)
             if (plan === 'safe') {
               ctx.ebikeAudio.playCarLockChirp()

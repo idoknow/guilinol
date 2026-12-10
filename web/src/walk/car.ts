@@ -66,6 +66,41 @@ const CAR_DISMOUNT_OFFSETS: readonly [number, number][] = [
   [0, -2.75],
   [0, 2.75],
 ]
+const CAR_WATER_FOOTPRINT_OFFSETS: readonly [number, number][] = [
+  [0, 2.2],
+  [0, -2.2],
+  [-.9, 2.1],
+  [.9, 2.1],
+  [-.9, -2.1],
+  [.9, -2.1],
+  [-1.42, .15],
+  [1.42, .15],
+  [-1.42, -.78],
+  [1.42, -.78],
+  [0, 3.2],
+  [0, -3.2],
+  [-2.6, 0],
+  [2.6, 0],
+]
+const CAR_RESCUE_HEADING_OFFSETS: readonly number[] = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
+
+export interface CarWaterRescueSpot {
+  x: number
+  y: number
+  z: number
+  rule: string
+  carSpot?: {x: number; y: number; z: number; heading: number}
+}
+
+export interface CarWaterRescueContext extends Omit<DismountContext, 'insideHouse'> {
+  insideHouse: (x: number, z: number, y?: number, upper?: number) => boolean
+  waterSurfaceAt: (x: number, z: number) => number | null
+  onBankFoot: (x: number, z: number, footY: number) => boolean
+  carOverlap: (x: number, footY: number, z: number, heading: number, dirSign?: -1 | 0 | 1) => boolean
+  insideLandmarkShell?: (x: number, floorY: number, z: number) => boolean
+  findCarShoreCandidates: (cx: number, cz: number) => Iterable<{x: number; y: number; z: number}>
+  findFallbackShore: (cx: number, cz: number) => {x: number; y: number; z: number; rule: string} | null
+}
 
 // Four understated Guilin street sedan finishes: pearl ivory, Lijiang slate blue, karst silver, osmanthus burgundy.
 const CAR_PAINTS = [0xf0ede6, 0x365b77, 0x8c949c, 0x8f3330] as const
@@ -132,6 +167,84 @@ export function probeCarDismount(ctx: DismountContext, cx: number, cz: number, h
     return {x, y, z, rule: `car-local-${i}`}
   }
   return null
+}
+
+/**
+ * Returns true when a car that failed local dismount is actually in water or trapped on a steep
+ * riverbank at water level (as opposed to squeezed on a dry alley, bridge, or elevated riverside road).
+ */
+export function isCarWaterStranded(
+  ctx: Pick<CarWaterRescueContext, 'surface' | 'waterSurfaceAt' | 'onBankFoot'>,
+  cx: number,
+  cz: number,
+  heading: number,
+  carY: number,
+): boolean {
+  const dryCenterTread =
+    ctx.surface(cx, cz, 'deck', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'bridgeSurface', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'landmark', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'road', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'sidewalk', carY + .6, 1.4)
+
+  const centerWaterY = ctx.waterSurfaceAt(cx, cz)
+  if (centerWaterY !== null) {
+    if (dryCenterTread && dryCenterTread.y >= centerWaterY) return false
+    return true
+  }
+
+  if (ctx.onBankFoot(cx, cz, carY)) return true
+
+  const fx = -Math.sin(heading), fz = -Math.cos(heading)
+  const rx = Math.cos(heading), rz = -Math.sin(heading)
+  for (const [side, fwd] of CAR_WATER_FOOTPRINT_OFFSETS) {
+    const px = cx + side * rx + fwd * fx
+    const pz = cz + side * rz + fwd * fz
+    const waterY = ctx.waterSurfaceAt(px, pz)
+    if (waterY === null) continue
+    if (dryCenterTread && dryCenterTread.y >= waterY + .8) continue
+    if (carY <= waterY + 2.2) return true
+  }
+  return false
+}
+
+/**
+ * Finds a dry shore rescue spot for a water-stranded car and its driver: prefers a flat dry shore spot
+ * where the car fits cleanly without overlapping walls/water and the driver can step out beside the door,
+ * falling back to rescuing the driver to dry shore if no full car-sized spot fits nearby.
+ */
+export function probeCarWaterRescue(
+  ctx: CarWaterRescueContext,
+  cx: number,
+  cz: number,
+  heading: number,
+  carY: number,
+): CarWaterRescueSpot | null {
+  if (!isCarWaterStranded(ctx, cx, cz, heading, carY)) return null
+  for (const cand of ctx.findCarShoreCandidates(cx, cz)) {
+    const {x, y: carFootY, z} = cand
+    if (ctx.wet(x, z) || ctx.insideHouse(x, z, carFootY, carFootY + 1.55) || ctx.insideLandmarkShell?.(x, carFootY, z)) {
+      continue
+    }
+    for (const dHeading of CAR_RESCUE_HEADING_OFFSETS) {
+      const candHeading = heading + dHeading
+      const fx = -Math.sin(candHeading), fz = -Math.cos(candHeading)
+      if (ctx.wet(x + fx * 2.2, z + fz * 2.2) || ctx.wet(x - fx * 2.2, z - fz * 2.2)) continue
+      if (ctx.carOverlap(x, carFootY, z, candHeading, 0)) continue
+      const playerSpot = probeCarDismount(ctx, x, z, candHeading, carFootY)
+      if (playerSpot) {
+        return {
+          x: playerSpot.x,
+          y: playerSpot.y,
+          z: playerSpot.z,
+          rule: 'water-rescue',
+          carSpot: {x, y: carFootY, z, heading: candHeading},
+        }
+      }
+    }
+  }
+  const fallback = ctx.findFallbackShore(cx, cz)
+  return fallback ? {...fallback, rule: 'water-rescue'} : null
 }
 
 /** Validates elevation gap and wall LOS between player and parked car before opening the door. */

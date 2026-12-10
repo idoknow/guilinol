@@ -105,14 +105,7 @@ function computeWorldVehiclesVersion(buffer: ArrayBuffer, bikesCount: number) {
 }
 type Physics = Awaited<ReturnType<typeof createPhysics>>
 export type FreeDismountTarget = {x: number; y: number; z: number; rule: string; heading: number}
-export interface CarDismountInfo {
-  x: number
-  y: number
-  z: number
-  heading: number
-  pitch: number
-  speed: number
-}
+export interface CarDismountInfo { x: number; y: number; z: number; heading: number; pitch: number; speed: number; rescued?: boolean }
 
 export interface VehiclesEnv {
   sim: Physics
@@ -1109,7 +1102,10 @@ export async function vehicles(
       const cx = carMesh.position.x, cy = carMesh.position.y, cz = carMesh.position.z
       const cHeading = carCtrl.heading, cPitch = carCtrl.pitch, cSpeed = carCtrl.speed
       if (land(cx, cz, cHeading, cy, 'car')) {
-        const rollingCar = env?.onCarDismount?.(carMesh, {x: cx, y: cy, z: cz, heading: cHeading, pitch: cPitch, speed: cSpeed}) ?? false
+        const rescued = carMesh.userData.waterRescued as {heading?: number} | undefined
+        delete carMesh.userData.waterRescued
+        if (rescued?.heading !== undefined) carCtrl.mount(rescued.heading, 0)
+        const rollingCar = env?.onCarDismount?.(carMesh, {x: carMesh.position.x, y: carMesh.position.y, z: carMesh.position.z, heading: carCtrl.heading, pitch: rescued ? 0 : cPitch, speed: rescued ? 0 : cSpeed, rescued: !!rescued}) ?? false
         reset({rollingCar})
       }
     } else if (bike) {
