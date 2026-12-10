@@ -3,6 +3,7 @@ import {plantStrip, type FloraEmitter} from './flora/planting.ts'
 import {mergeCollinearChainLegs, sampleChainAt, traceDividerChains, type DividerChain, type DividerSegmentInput} from './median-rails.ts'
 import {sampleDividerSpanGrade} from './roadbed-clearance.ts'
 import {isShizijieDecorSuppressed} from './shizijie-zone.ts'
+import {clipSegmentAroundFixedShelterBays} from './traffic/bus-stop-osmanthus.ts'
 import railStyle from '../../pipeline/railway-style.json'
 
 export type CollectorRailChord = [number, number, number, number,number,number]
@@ -1813,17 +1814,10 @@ export function emitRoadDividers(
       const sideSign = kind === 6 ? -1 : 1
       const dx = Math.cos(headingRad) * (span / 20)
       const dz = Math.sin(headingRad) * (span / 20)
-      vergeSegments.push({
-        group: `${resolved}:${sideSign}`,
-        rawKind: kind,
-        sideSign,
-        banner: false,
-        startX: lx - dx,
-        startZ: lz - dz,
-        endX: lx + dx,
-        endZ: lz + dz,
-        exact: false,
-      })
+      // IDOK-1212: open the fixed compact shelter bays so no hedge/guardrail/planter grows inside them.
+      for (const [sx, sz, ex, ez] of clipSegmentAroundFixedShelterBays(lx - dx, lz - dz, lx + dx, lz + dz, ox, oz)) {
+        vergeSegments.push({group: `${resolved}:${sideSign}`, rawKind: kind, sideSign, banner: false, startX: sx, startZ: sz, endX: ex, endZ: ez, exact: false})
+      }
     } else if (kind === 8) {
       // Preserve frontage stone-pillar + iron fence (e.g. Yiwu Rd)
       const angle = -headingRad
