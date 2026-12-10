@@ -1,0 +1,8 @@
+{
+  "fix": "zzz-shore-embank",
+  "class": "A",
+  "step": "shore_embank",
+  "summary": "临水路面填成堤岸（地基修复 P3-4）：z-road-terrain-grade 把高出周围地面 3 m 以上的路面当作没有桥墩的高架、不抬地，但江边这样的路大多是 DEM 里没有的防洪堤上的路（解放桥西岸的临江小路比 145 m 的岸地高 6 m，整条路像一张纸悬在岸上，岸边护岸立在 9 m 外）。本步骤按 z-road-terrain-grade 的同一规则和 skip 地点再抬一次地，只多一种情况：离水 embankReach 米内、离桥面 embankDeck 米以外的路面像素，高出地面 maxLift 米以内都照常把地面抬到路面（路面不动）；只抬这些新算作贴地的路面旁的地面，其他路面不重抬（之后的步骤可能有意压低过路边地面）；临水一侧的高岸由之后的 zzz-water-quays 立护岸。排在 zzz-regrade 之后、zzz-settle-deck-ends 和 zzz-water-quays 之前；抬高量累加进各块 .grade。重跑不改任何东西。",
+  "params": {"embankReach": 12, "embankDeck": 20},
+  "places": []
+}
