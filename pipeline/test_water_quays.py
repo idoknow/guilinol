@@ -15,16 +15,22 @@ CELLS = 65
 DRY = -32768
 
 
-def pack(path, street_x0, street_x1):
+def pack(path, street_x0, street_x1, deck=None):
     """One tile: a river west of x = 96 m (water 145 m, bed 143 m), a bank at 150 m east of it, and a north-south
-    street from street_x0 to street_x1 m on a flat road control at 150 m."""
+    street from street_x0 to street_x1 m on a flat road control at 150 m. deck = (z0, z1, y): a flat bridge deck
+    from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8)."""
     ground = np.full((CELLS, CELLS), 1500, '<i2')
     water = np.full((CELLS, CELLS), DRY, '<i2')
     ground[:, :24] = 1430  # samples 0..23 (x < 96 m) are river bed
     water[:, :24] = 1450
     road = [[0, [[street_x0 * 100, 0], [street_x1 * 100, 0], [street_x1 * 100, 25600], [street_x0 * 100, 25600]]]]
     streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
-    body = json.dumps([[], streets], separators=(',', ':')).encode()
+    sections = [[], streets]
+    if deck:
+        z0, z1, y = (round(v * 100) for v in deck)
+        a, b, c, d = (6000, y, z0), (12000, y, z0), (6000, y, z1), (12000, y, z1)
+        sections += [[], [], [], [], [], [], [[[*a, *c, *b, *b, *c, *d]]]]
+    body = json.dumps(sections, separators=(',', ':')).encode()
     blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + ground.tobytes() + water.tobytes() + body,
                          mtime=0)
     (path / '104_39.glc').write_bytes(blob)
@@ -79,6 +85,32 @@ class QuayTest(unittest.TestCase):
             self.assertAlmostEqual(walls[:, :, 0].max(), 95, places=6)
             slab = quays[(np.ptp(quays[:, :, 1], axis=1) < 0.01) & (np.abs(quays[:, :, 1] - 149.95).max(axis=1) < 0.01)]
             self.assertTrue(len(slab))
+
+    def test_under_a_bridge_deck_the_wall_is_its_abutment_and_the_bed_stays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 100, 106, deck=(100, 140, 150.5))
+            water_quays.apply(world, {'params': {}})
+            ground, quays = read(world)
+            self.assertIsNotNone(quays)
+            zs, ys = quays[:, :, 2], quays[:, :, 1]
+            # under the deck the wall top stays deckClearance (0.3 m) below it, all along (the samples under it are
+            # wall vertices, not straightened over); away from it the 0.9 m parapet stands
+            under = (zs >= 100).all(axis=1) & (zs <= 140).all(axis=1)
+            away = (zs >= 160).all(axis=1)
+            self.assertTrue(under.sum() >= 10)
+            self.assertAlmostEqual(ys[under].max(), 150.2, places=2)
+            self.assertAlmostEqual(ys[away].max(), 150.9, places=2)
+            # no bed lowering within deckReach (8 m) of the deck, where its ends land; lowered elsewhere
+            self.assertTrue((ground[23:38, 23] == 1430).all())
+            self.assertTrue((ground[45:64, 23] == 1250).all())
+
+    def test_a_straight_wall_never_crosses_a_tile_border(self):
+        cross = water_quays.Quays._crosses_tile
+        self.assertFalse(cross(np.array([10.0, 0.0]), np.array([256.0, 40.0])))
+        self.assertTrue(cross(np.array([250.0, 0.0]), np.array([260.0, 0.0])))
+        self.assertTrue(cross(np.array([-4.0, 10.0]), np.array([4.0, 10.0])))
+        self.assertFalse(cross(np.array([512.0, 10.0]), np.array([600.0, 10.0])))
 
     def test_no_quay_far_from_any_street(self):
         with tempfile.TemporaryDirectory() as tmp:

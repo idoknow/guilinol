@@ -14,18 +14,24 @@ quay with a parapet.
 Rule:
 
 - A crest sample is a dry sample of a wet tile that stands at least `minHeight` m above the water of a wet sample
-  next to it, within `streetReach` m of a street drawn at grade (road_terrain_grade's plateau, any tile) and not
-  within `deckReach` m of a bridge deck (bridge landings are zz-deck-end-refit's).
+  next to it, within `streetReach` m of a drawn street (any tile).
 - Every triangle of the tile's mesh with two crest samples and one wet sample gives a wall edge between the two
   crest samples, facing the wet one. Wall edges chain into polylines through shared samples; runs shorter than
   `minRun` m are dropped.
-- The wall stands on the crest line: a `thickness` m thick stone wall from `foot` m under the water up to `parapet`
-  m above the crest, with a top cap and the inner face down to `bury` m under the crest. Its outer corners are
-  mitred so a bent run stays closed.
+- A shore running across the mesh diagonal is a 4 m staircase of crest samples: the wall runs straight between its
+  outer corners (`maxNotch`, `maxSpan`, never across a tile border, so each tile stores and draws whole walls), and
+  a slab at the crest fills the notches behind it.
+- Where a street is drawn out over the bank the wall steps out to clear it (up to `maxShift` m), with the same slab
+  between the crest line and the wall; there and in the notches the wall stands free down to its foot.
+- The wall: `thickness` m of stone from `foot` m under the water up to `parapet` m above the crest, with a coping,
+  end faces and the inner face down to `bury` m under the crest. Outer corners are mitred so a bent run stays
+  closed. Under a bridge deck within 2 m the wall is the abutment: its top stays `deckClearance` m under the deck,
+  but never below the crest.
 - The ground between the crest and the wet sample is one triangle: whatever of it stands above the water in front
-  of the wall would read as a rock ramp leaning on the quay. The wet samples next to a wall sample are lowered
-  until that part is no wider than `sliver` m (under the wall's own thickness), at most `maxDepth` m under the
-  water: deep water at the quay foot. Only wet samples move, only down; the water grid is unchanged.
+  of the wall would read as a rock ramp leaning on the quay. The wet samples whose dry neighbours all carry a wall
+  are lowered until that part is no wider than `sliver` m in front of the wall line, at most `maxDepth` m under the
+  water: deep water at the quay foot. Not within `deckReach` m of a bridge deck, whose ends land on that ground
+  (zz-deck-end-refit). Only wet samples move, only down; the water grid is unchanged.
 - The triangles go into collision element 11 (chunk-local cm, 9 integers per triangle, y absolute cm), separate
   from zz-edge-structures' element 10, which world step 0005 recomputes. The client draws them in stone and gives
   them the same collider as element 10 (web/src/world.ts, web/src/look/bridge.ts, web/src/walk/physics.ts).
@@ -50,8 +56,9 @@ DEFAULTS = {
     'fineMesh': False,    # never re-mesh a dry tile here (z-road-terrain-grade did)
     'minHeight': 1.5,     # m crest above the water that gets a quay
     'streetReach': 15.0,  # m from a street at grade
-    'deckClearance': 0.3, # m the wall top stays under a bridge deck within 2 m
-    'minRun': 8.0,        # m shortest wall run kept
+    'deckClearance': 0.3, # m the wall top stays under a bridge deck within 2 m (not below the crest)
+    'deckReach': 8,       # m from a bridge deck the bed is not lowered: the deck ends land on it
+    'minRun': 4.0,        # m shortest wall run kept
     'parapet': 0.9,       # m the wall stands above the crest
     'thickness': 0.6,     # m wall thickness, outward of the crest line
     'foot': 1.5,          # m the outer face reaches under the water
@@ -71,10 +78,11 @@ class Quays(Banks):
     def __init__(self, world, params=None, only=None):
         super().__init__(world, {**DEFAULTS, **(params or {})}, only)
         self.ceiling = {}  # global sample -> highest wall top under a bridge deck (m)
+        self.near_deck = set()  # global samples within deckReach of a bridge deck: the bed there stays
 
     def _crest_tests(self, tile):
-        """Per sample of a wet tile: within streetReach of a drawn street, with room for the wall under any bridge
-        deck within 2 m (the lowest deck less `deckClearance` caps the wall top, self.ceiling)."""
+        """Per sample of a wet tile: within streetReach of a drawn street. The lowest bridge deck within 2 m less
+        `deckClearance` is noted in self.ceiling: there the wall is the bridge abutment, its top under the deck."""
         pad = math.ceil(self.p['streetReach']) + 2
         big, _ = self.neighbourhood_mask(tile, 'mask', pad=pad)
         rows, cols = np.mgrid[0:CELLS, 0:CELLS]
@@ -82,14 +90,16 @@ class Quays(Banks):
         sc = np.clip(cols * GRID + pad, 0, big.shape[1] - 1)
         near = (distance_transform_edt(~big)[sr, sc] <= self.p['streetReach']) if big.any() else np.zeros((CELLS, CELLS), bool)
         decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=2, fill=1e9)
-        clear = np.ones((CELLS, CELLS), bool)
+        reach = self.p['deckReach']
+        wide, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=reach, fill=1e9)
+        if (wide < 1e8).any():
+            under = minimum_filter(wide, size=2 * reach + 1)[reach:reach + SIZE + 1:GRID, reach:reach + SIZE + 1:GRID] < 1e8
+            self.near_deck.update(int(i) for i in self.flat(tile)[under.reshape(-1)])
         if (decks < 1e8).any():
             floor = minimum_filter(decks, size=5)[2:SIZE + 3:GRID, 2:SIZE + 3:GRID] - self.p['deckClearance']
-            crest = self.g[self.window(tile)] / 10
-            clear = floor >= crest + 0.3
             for idx, cap in zip(self.flat(tile)[(floor < 1e8).reshape(-1)], floor[floor < 1e8]):
                 self.ceiling[int(idx)] = min(self.ceiling.get(int(idx), 1e9), float(cap))
-        return near & clear
+        return near
 
     def find(self):
         """Wall edges {(u, v): (w, level dm, shift m)} keyed by global sample ids, u < v; w is the wet sample faced
@@ -186,18 +196,19 @@ class Quays(Banks):
         r, c = divmod(int(idx), self.cols)
         return np.array([c * GRID + self.left, r * GRID + self.top], np.float64)
 
-    def _straighten(self, pts, normals):
+    def _straighten(self, pts, normals, pinned=()):
         """Indices of the run samples the wall runs straight between: from each kept sample the farthest one such that
         every sample skipped lies on the land side of the line (at most `maxNotch` m behind it) and the line turns no
         more than ~45 degrees from the skipped edges. A shore running across the mesh diagonal is a 4 m staircase of
-        crest samples; the wall takes its outer corners and the notches behind it get a slab."""
+        crest samples; the wall takes its outer corners and the notches behind it get a slab. A pinned sample (under
+        a bridge deck, where the wall top drops) is never skipped, so the lowered top is not interpolated away."""
         p = self.p
         keep, i, last = [0], 0, len(pts) - 1
         while i < last:
             best = i + 1
             for j in range(i + 2, last + 1):
                 d = pts[j] - pts[i]
-                if np.hypot(*d) > p['maxSpan']:
+                if np.hypot(*d) > p['maxSpan'] or self._crosses_tile(pts[i], pts[j]):
                     break
                 n = np.array([d[1], -d[0]]) / np.hypot(*d)
                 mean = sum(normals[i:j])
@@ -209,9 +220,20 @@ class Quays(Banks):
                 if max(behind) > 0.05 or min(behind) < -p['maxNotch']:
                     break
                 best = j
+                if j in pinned:
+                    break
             keep.append(best)
             i = best
         return keep
+
+    @staticmethod
+    def _crosses_tile(a, b):
+        """The open segment a-b crosses a tile border: a straight wall stays in one tile, which stores and draws it."""
+        for k in (0, 1):
+            lo, hi = sorted((a[k], b[k]))
+            if math.floor(hi / SIZE - 1e-9) > math.floor(lo / SIZE + 1e-9):
+                return True
+        return False
 
     def walls(self, edges, runs):
         """World-space wall triangles (n, 3, 3) and the trench targets {wet sample: bed dm}."""
@@ -244,7 +266,7 @@ class Quays(Banks):
                 levels.append(level / 10)
                 shifts.append(shift)
             crest = [g[i] / 10 for i in run]
-            keep = self._straighten(pts, normals)
+            keep = self._straighten(pts, normals, {k for k, idx in enumerate(run) if idx in self.ceiling})
             spans = list(zip(keep, keep[1:]))
             # each span: the straight line's outward normal, its water, shift, and the top it must clear
             span_n, span_water, span_shift, span_top = [], [], [], []
@@ -271,7 +293,8 @@ class Quays(Banks):
                 mitres.append(mean / max(min(float(np.dot(mean, n)) for n in adj), 0.35))
                 water.append(min(span_water[s] for s in around))
                 shift.append(max(span_shift[s] for s in around))
-                cap = self.ceiling.get(run[keep[k]], 1e9)
+                # under a bridge deck the wall is its abutment: up to the deck, never below the crest
+                cap = max(self.ceiling.get(run[keep[k]], 1e9), crest[keep[k]])
                 top.append(min(max(span_top[s] for s in around), cap))
                 low.append(water[-1] - p['foot'])
             inside = [pts[keep[k]] + mitres[k] * shift[k] for k in range(m)]
@@ -305,7 +328,7 @@ class Quays(Banks):
         walled = set(heights)
         for a in sorted(walled):
             for w, distance in self._wet_neighbours(a):
-                if not all(n in walled for n in self._dry_neighbours(w)):
+                if w in self.near_deck or not all(n in walled for n in self._dry_neighbours(w)):
                     continue
                 level = self.water_level[w] / 10
                 depth = min(max(heights[a] * (distance / (reach[a] + p['sliver']) - 1), p['foot']), p['maxDepth'])
