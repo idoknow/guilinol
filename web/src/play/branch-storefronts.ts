@@ -5,9 +5,9 @@ import {BRANCH_SITES, BRAND_OF, type BranchSite, DOOR_GAP, STOREFRONT_FRONT} fro
 import {getShop, type ShopKind, updateShopTrigger} from '../game/shops'
 import type {ObstacleVolumeSpec} from '../walk/obstacle-volumes'
 
-// 全城分店铺面（docs/shops.md「分店铺面」）：十字街以外的 21 家分店各有一间贴着临街楼面的单开间门店——
+// 全城分店与棋牌室铺面（docs/shops.md「分店铺面」）：每家分店 / 棋牌室各有一间贴着临街楼面的单开间门店——
 // 横招牌（品牌 + 分店名）、玻璃橱窗和玻璃门、条纹雨棚、侧挂竖招、亮着的店内（服装店：模特 + 衣架 + 叠衣台；
-// 电驴行：两辆展车 + 头盔墙；烟酒铺：烟架酒架 + 玻璃柜台）。
+// 电驴行：两辆展车 + 头盔墙；烟酒铺：烟架酒架 + 玻璃柜台；棋牌室：双麻将桌 + 格栅牌匾 + 茶台）。
 // 局部坐标：原点在楼面上、店中线、人行道高度；+Z 朝马路（= 站点法向 n），+X 沿街。店身 6.4 m 宽，
 // 从楼面往外凸 1.45 m（店内整个在楼面外，不被原楼的墙挡住；往里埋 1.6 m，楼面稍有凹凸也不露缝），高 3.7 m；
 // 雨棚伸到楼面外 2.4 m、离地 2.42 m 以上。
@@ -29,28 +29,30 @@ const BLADE_X = -HALF + 0.16,
 const RETRIES = 1200
 const SERIF = '"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif'
 const SANS = '"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif'
-const KINDS: readonly ShopKind[] = ['clothing', 'ebike', 'smoke']
-const GLYPH: Record<ShopKind, string> = {clothing: '衣', ebike: '车', smoke: '烟'}
+const KINDS: readonly ShopKind[] = ['clothing', 'ebike', 'smoke', 'cards']
+const GLYPH: Record<ShopKind, string> = {clothing: '衣', ebike: '车', smoke: '烟', cards: '牌'}
 const TAGLINE: Record<ShopKind, string> = {
   clothing: '潮 流 服 饰 · 整 套 穿 搭',
   ebike: '整 车 · 改 装 · 充 修 保 养',
   smoke: '香 烟 · 名 酒 · 零 售',
+  cards: '麻 将 · 字 牌 · 斗 地 主',
 }
 const LOOK: Record<ShopKind, {bg: string; bg2: string; ink: string; frame: number; trim: number; stripe: string}> = {
   clothing: {bg: '#f3b52e', bg2: '#d9921a', ink: '#3a2a10', frame: 0x4a3a2a, trim: 0xe8dcc6, stripe: '#fbf3e0'},
   ebike: {bg: '#14a394', bg2: '#0c7a6f', ink: '#ffffff', frame: 0x1d3f3b, trim: 0xdfe7e6, stripe: '#f4fbfa'},
   smoke: {bg: '#a42a1f', bg2: '#6f1811', ink: '#f0cb76', frame: 0x3a1712, trim: 0xe6d8c4, stripe: '#f0cb76'},
+  cards: {bg: '#1c5c46', bg2: '#113c2d', ink: '#f2cf78', frame: 0x2a1d14, trim: 0xe6dbc6, stripe: '#f2e6c8'},
 }
 
-// ---- 共享图集（1024 × 2048）：店内后墙 ×3、竖招 ×3、雨棚条纹 ×3、门牌 ×3，再留一块纯白给顶点色面。
+// ---- 共享图集（1024 × 2048）：店内后墙 ×4、竖招 ×4、门牌 ×4、雨棚条纹 ×4，再留一块纯白给顶点色面。
 const AW = 1024,
   AH = 2048
 type Rect = {x: number; y: number; w: number; h: number}
-const INTERIOR = KINDS.map((_, i) => ({x: 0, y: i * 420, w: 1024, h: 410}))
-const BLADE = KINDS.map((_, i) => ({x: i * 220, y: 1270, w: 200, h: 270}))
-const STRIPE = KINDS.map((_, i) => ({x: 660, y: 1270 + i * 90, w: 340, h: 80}))
-const PLAQUE = KINDS.map((_, i) => ({x: i * 220, y: 1560, w: 200, h: 120}))
-const WHITE: Rect = {x: 0, y: 1800, w: 1024, h: 248}
+const INTERIOR = KINDS.map((_, i) => ({x: 0, y: i * 368, w: 1024, h: 360}))
+const BLADE = KINDS.map((_, i) => ({x: i * 210, y: 1480, w: 200, h: 260}))
+const PLAQUE = KINDS.map((_, i) => ({x: i * 210, y: 1756, w: 200, h: 116}))
+const STRIPE = KINDS.map((_, i) => ({x: i * 256, y: 1884, w: 248, h: 64}))
+const WHITE: Rect = {x: 0, y: 1960, w: 1024, h: 88}
 const WHITE_UV = [(WHITE.x + WHITE.w / 2) / AW, 1 - (WHITE.y + WHITE.h / 2) / AH] as const
 
 function drawPack(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, i: number) {
@@ -165,7 +167,7 @@ function paintInterior(g: CanvasRenderingContext2D, kind: ShopKind, r: Rect) {
       g.arc(px + 75, y + 205, 22, 0, Math.PI * 2)
       g.fill()
     }
-  } else {
+  } else if (kind === 'smoke') {
     g.fillStyle = '#efe0c2'
     g.fillRect(x, y, w, h)
     // 左半烟架（四层），右半酒架（三层瓶子），中间是挂着的「烟酒」小灯牌。
@@ -199,6 +201,67 @@ function paintInterior(g: CanvasRenderingContext2D, kind: ShopKind, r: Rect) {
     g.textBaseline = 'middle'
     g.fillText('烟', x + w / 2, y + 72)
     g.fillText('酒', x + w / 2, y + 138)
+  } else {
+    // 棋牌室后墙：暖木护墙板、左右中式窗格与茶罐架、当中墨绿烫金匾额「以牌会友」。
+    g.fillStyle = '#ecdcb9'
+    g.fillRect(x, y, w, h)
+    g.fillStyle = '#6c492d'
+    g.fillRect(x, y + h - 86, w, 86)
+    g.fillStyle = '#8b613d'
+    g.fillRect(x, y + h - 92, w, 8)
+    for (const sx of [x + 36, x + w - 276]) {
+      g.fillStyle = '#583922'
+      g.fillRect(sx, y + 34, 240, h - 146)
+      g.fillStyle = '#f3e7cb'
+      g.fillRect(sx + 10, y + 44, 220, h - 166)
+      g.strokeStyle = '#6c492d'
+      g.lineWidth = 6
+      for (let c = 1; c < 4; c++) {
+        g.beginPath()
+        g.moveTo(sx + 10 + (c * 220) / 4, y + 44)
+        g.lineTo(sx + 10 + (c * 220) / 4, y + h - 122)
+        g.stroke()
+      }
+      for (let r0 = 1; r0 < 3; r0++) {
+        g.beginPath()
+        g.moveTo(sx + 10, y + 44 + (r0 * (h - 166)) / 3)
+        g.lineTo(sx + 230, y + 44 + (r0 * (h - 166)) / 3)
+        g.stroke()
+      }
+    }
+    // 中央墨绿牌匾 + 两侧红灯笼。
+    const px = x + w / 2 - 168,
+      py = y + 54,
+      pw = 336,
+      ph = 112
+    g.fillStyle = look.bg
+    g.fillRect(px, py, pw, ph)
+    g.strokeStyle = look.ink
+    g.lineWidth = 6
+    g.strokeRect(px + 8, py + 8, pw - 16, ph - 16)
+    g.fillStyle = look.ink
+    g.font = `800 54px ${SERIF}`
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText('以 牌 会 友', x + w / 2, py + ph / 2 + 2)
+    // 匾下茶具架：茶壶和茶罐。
+    g.fillStyle = '#583922'
+    g.fillRect(x + w / 2 - 150, y + 230, 300, 12)
+    for (let k = 0; k < 5; k++) {
+      g.fillStyle = k % 2 ? '#1c5c46' : '#a83c2b'
+      g.fillRect(x + w / 2 - 120 + k * 54, y + 190, 30, 40)
+      g.fillStyle = '#f2cf78'
+      g.fillRect(x + w / 2 - 116 + k * 54, y + 202, 22, 10)
+    }
+    for (const lx of [x + w / 2 - 208, x + w / 2 + 208]) {
+      g.fillStyle = '#b93426'
+      g.beginPath()
+      g.ellipse(lx, y + 96, 22, 28, 0, 0, Math.PI * 2)
+      g.fill()
+      g.fillStyle = '#f2cf78'
+      g.fillRect(lx - 10, y + 66, 20, 6)
+      g.fillRect(lx - 10, y + 122, 20, 6)
+    }
   }
   // 吊顶灯带，显得店里亮着。
   g.fillStyle = 'rgba(255,250,235,.9)'
@@ -238,7 +301,7 @@ function paintAtlas(g: CanvasRenderingContext2D) {
     g.font = `700 30px ${SANS}`
     g.fillText('营业中', x + w / 2, y + 38)
     g.font = `500 24px ${SANS}`
-    g.fillText('9:00 – 22:00', x + w / 2, y + 84)
+    g.fillText(kind === 'cards' ? '全天开放' : '9:00 – 22:00', x + w / 2, y + 84)
   }
 }
 
@@ -360,7 +423,15 @@ function litGeometry(kind: ShopKind, i: number) {
     box(0.04, 2.6, FRONT - back, HALF - 0.32, 1.42, (FRONT + back) / 2, 0xf1ebe0),
     box(W - 0.6, 0.04, FRONT - back, 0, 2.66, (FRONT + back) / 2, 0xf6f3ec),
     box(W - 0.8, 0.03, 0.12, 0, 2.63, 0.2, 0xfffbe8),
-    box(W - 0.6, 0.04, FRONT - back, 0, 0.16, (FRONT + back) / 2, kind === 'smoke' ? 0xb79a78 : 0xd9d3c8),
+    box(
+      W - 0.6,
+      0.04,
+      FRONT - back,
+      0,
+      0.16,
+      (FRONT + back) / 2,
+      kind === 'smoke' || kind === 'cards' ? 0xb79a78 : 0xd9d3c8,
+    ),
     // 门牌挂在门右侧窗框上。
     finish(new THREE.PlaneGeometry(0.4, 0.24).translate(1.05, 1.5, FRONT + 0.012), 0xffffff, PLAQUE[i]),
   ]
@@ -475,7 +546,7 @@ function shellGeometry(kind: ShopKind) {
     parts.push(...ebikeProp(-2.0, 0.88, false, 0x14a394), ...ebikeProp(2.0, 0.88, true, 0x3b6fb6))
     // 门后一张接待台。
     parts.push(box(1.1, 0.85, 0.45, 0, 0.6, 0.63, 0xf2f2ee), box(1.14, 0.05, 0.5, 0, 1.05, 0.63, 0x1d3f3b))
-  } else {
+  } else if (kind === 'smoke') {
     // 两节玻璃烟柜（柜体木作，玻璃另算），门后收银台。
     for (const sx of [-1, 1]) {
       const cx = sx * 1.85
@@ -486,6 +557,28 @@ function shellGeometry(kind: ShopKind) {
       )
     }
     parts.push(box(0.9, 0.9, 0.45, 0, 0.6, 0.62, 0x4a2e20), box(0.3, 0.2, 0.25, 0.2, 1.15, 0.62, 0x23272a))
+  } else {
+    // 左右两张自动麻将桌（红木框 + 翡翠绒面 + 底座 + 四方凳），门后茶台。
+    for (const sx of [-1, 1]) {
+      const cx = sx * 1.85
+      parts.push(
+        box(0.36, 0.58, 0.36, cx, 0.47, 0.82, 0x3b2618),
+        box(0.94, 0.09, 0.74, cx, 0.8, 0.82, 0x5c3720),
+        box(0.8, 0.02, 0.6, cx, 0.855, 0.82, 0x1e6b4f),
+        // 桌上两墩牌示意。
+        box(0.32, 0.03, 0.05, cx, 0.88, 0.66, 0xf2ebd9),
+        box(0.32, 0.03, 0.05, cx, 0.88, 0.98, 0xf2ebd9),
+        // 左右两张木凳。
+        box(0.28, 0.42, 0.28, cx - 0.66, 0.39, 0.82, 0x6b4328),
+        box(0.28, 0.42, 0.28, cx + 0.66, 0.39, 0.82, 0x6b4328),
+      )
+    }
+    // 门后接待茶台与茶壶。
+    parts.push(
+      box(1.0, 0.86, 0.44, 0, 0.6, 0.62, 0x4f301e),
+      box(1.04, 0.05, 0.48, 0, 1.05, 0.62, 0x1c5c46),
+      cyl(0.08, 0.09, 0.14, -0.18, 1.14, 0.62, 0x9b3a2b, 8),
+    )
   }
   return mergeGeometries(parts) ?? new THREE.BufferGeometry()
 }
