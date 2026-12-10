@@ -48,6 +48,9 @@ export interface AmbientWorldSources {
   getVehicle?: () => 'foot' | 'bike' | 'bicycle' | 'car' | 'boat' | 'fly'
   isWalkingOnFoot?: () => boolean
   getWalkSpeed?: () => number
+  /** IDOK-1228 roadside shrubs around the feet (0 when driving, flying or none) and the speed pushing through */
+  getFoliageDensity?: () => number
+  getBrushSpeed?: () => number
   takeFootContact?: () => AmbientSample['footContact']
   getIndoorPlayer?: () => {x: number; z: number} | null
   isIndoor?: () => boolean
@@ -362,7 +365,10 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
     out.walkSpeed = sources.getWalkSpeed ? sources.getWalkSpeed() : 0
     out.surface = cachedSurface
     out.footContact = sources.takeFootContact?.()
+    out.foliage = heliActive || busActive || cachedIndoor ? 0 : (sources.getFoliageDensity?.() ?? 0)
+    out.brushSpeed = sources.getBrushSpeed?.() ?? 0
     if (Number.isFinite(indoorX)) {
+      out.foliage = 0
       out.walkingOnFoot = true
       out.walkSpeed = indoorSpeed
       out.footContact = undefined

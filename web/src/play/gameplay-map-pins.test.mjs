@@ -65,6 +65,7 @@ const NON_GAMEPLAY_INFRA_DIRS = new Set([
   'combat',
   'drive',
   'emote',
+  'flora',
   'game',
   'gear',
   'input',

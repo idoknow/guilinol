@@ -493,4 +493,57 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     )
     return {voices: 2, durationSec: dur + 0.015, stop}
   },
+  // IDOK-1228: brushing through roadside shrubs. A leafy band-passed swish plus a few twig ticks; intensity 0..1.
+  spawnRustle(ctx, dest, noiseBuf, now, intensity, rng, onEnded) {
+    const k = Math.max(0, Math.min(1, intensity))
+    const dur = 0.2 + rng() * 0.12 + k * 0.08
+    const out = ctx.createGain()
+    out.gain.setValueAtTime(0.3 + 0.7 * k, now)
+    out.connect(dest)
+
+    const leaf = ctx.createBufferSource()
+    leaf.buffer = noiseBuf
+    leaf.loop = true
+    const leafFilter = ctx.createBiquadFilter()
+    leafFilter.type = 'bandpass'
+    const f0 = 2600 + rng() * 1300
+    leafFilter.frequency.setValueAtTime(f0, now)
+    leafFilter.frequency.exponentialRampToValueAtTime(f0 * 0.62, now + dur)
+    leafFilter.Q.setValueAtTime(0.75, now)
+    const leafGain = ctx.createGain()
+    leafGain.gain.setValueAtTime(0.0001, now)
+    leafGain.gain.linearRampToValueAtTime(0.16, now + 0.035)
+    leafGain.gain.setValueAtTime(0.13, now + dur * 0.5)
+    leafGain.gain.exponentialRampToValueAtTime(0.0001, now + dur)
+    leaf.connect(leafFilter)
+    leafFilter.connect(leafGain)
+    leafGain.connect(out)
+
+    const twig = ctx.createBufferSource()
+    twig.buffer = noiseBuf
+    twig.loop = true
+    const twigFilter = ctx.createBiquadFilter()
+    twigFilter.type = 'highpass'
+    twigFilter.frequency.setValueAtTime(4800, now)
+    const twigGain = ctx.createGain()
+    twigGain.gain.setValueAtTime(0.0001, now)
+    const ticks = 2 + Math.floor(rng() * 3 + k * 2)
+    for (let i = 0; i < ticks; i++) {
+      const at = now + 0.02 + rng() * (dur - 0.05)
+      twigGain.gain.setValueAtTime(0.0001, at)
+      twigGain.gain.linearRampToValueAtTime(0.05 + rng() * 0.05, at + 0.002)
+      twigGain.gain.exponentialRampToValueAtTime(0.0001, at + 0.012)
+    }
+    twig.connect(twigFilter)
+    twigFilter.connect(twigGain)
+    twigGain.connect(out)
+
+    const span = Math.max(0.5, noiseBuf.duration - 0.6)
+    leaf.start(now, rng() * span)
+    leaf.stop(now + dur + 0.02)
+    twig.start(now, rng() * span)
+    twig.stop(now + dur + 0.02)
+    const stop = attachCleanup([leaf, twig], [leaf, leafFilter, leafGain, twig, twigFilter, twigGain, out], onEnded)
+    return {voices: 2, durationSec: dur + 0.02, stop}
+  },
 }

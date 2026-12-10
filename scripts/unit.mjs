@@ -37,6 +37,7 @@ export const UNIT_TESTS = [
   'web/src/combat/stamina-hud.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
+  'web/src/flora/flora.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
   'web/src/game/shop-branches.test.mjs',
   'web/src/map/atlas.test.mjs',
