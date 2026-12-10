@@ -296,6 +296,7 @@ uv run --locked python pipeline/test_building_seat.py
 5. 城建升级（店招、空调、招牌、雨棚是绝对高度；`g` 是相对底面的店铺地坪）**不改仓库里的分片**：
    - 步骤写 `seat/<i>_<j>.json` = `{"v":1,"lift":{"<列表>":[[序号,原y厘米,加厘米]…]},"g":[[key,旧g,新g]…]}`（完整格式见[分块格式](chunk-format.md)），在 manifest 记 `"seat":{"dir":"seat","shards":[…],"buildings":N}`，formatVersion 10。
    - 客户端 `web/src/city-upgrade/seat.ts` 的 `applySeat()` 在分片解析后、入缓存前套用；只改值仍等于"旧值"的条目，分片更新后对不上的自动忽略。
+   - 清单列出的表加载失败时，整个分片按加载失败处理（不缓存未修正的分片），和分片本身加载失败一样：5 s 冷却后由下一次请求重试。已载入的街块不会自动重新请求，要等街块重新加载或画质切换；给活跃街块定时补请求是现有分片加载的共同缺口，留给执行者（要接在流式加载的每帧更新里，不另起循环）。
    - `scripts/city-upgrade/ground-storefronts.ts` 读同一张表，让 `audit:storefronts` 量的是落座后的世界。
 6. 可重入：manifest 已有 `seat` 时直接返回 `already seated`。全部块先在内存里重建，重建出错时包不变；写盘本身不是原子的（块、`seat/` 表、manifest 依次写），写盘中途失败要从锚点包重放，不能在半写的包上重跑。
 

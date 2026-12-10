@@ -279,9 +279,7 @@ def _measure(args):
             tops = np.zeros(0)
         footprint = make_valid(Polygon([(x / 100, z / 100) for x, z in rings[0]],
                                        [[(x / 100, z / 100) for x, z in r] for r in rings[1:] if len(r) >= 3]))
-        # full precision through the cross-tile sum and the thresholds; report.json rounds at write time
-        overlap = {str(k): a for k, a in ((k, footprint.intersection(p).area) for k, p in sorted(s.streets.items()))
-                   if a >= .05}
+        overlap = street_overlap(footprint, s.streets)
         outline = np.asarray(rings[0], dtype=np.float64) / 100
         out.append(dict(
             tile=tile_name(entry), part=n, key=[seed, base, roof, kind, floors],
@@ -290,6 +288,12 @@ def _measure(args):
                 float(inner.max()) if inner.size else None, float(inner.min()) if inner.size else None],
             front=tops.round(3).tolist(), overlap=overlap))
     return out, excluded
+
+
+def street_overlap(footprint, streets):
+    """Area (m²) of the footprint on each street kind, at full precision and with no small pieces dropped: a building
+    split across tiles is summed in assess() before any threshold, and report rows round and trim there."""
+    return {str(k): a for k, a in ((k, footprint.intersection(p).area) for k, p in sorted(streets.items())) if a > 0}
 
 
 def merge(parts, tiles_xy):
@@ -343,7 +347,7 @@ def assess(group):
         gmax=round(max(i[0] for i in inner), 2) if inner else None,
         frontage=int(front.size), frontMed=round(float(np.median(front)), 2) if front.size else None,
         frontMax=round(float(front.max()), 2) if front.size else None,
-        overlap={k: round(v, 1) for k, v in sorted(overlap.items())}, subs=[])
+        overlap={k: round(v, 1) for k, v in sorted(overlap.items()) if v >= .05}, subs=[])
     sev = {}
     if perimeter and (row['buriedShare'] >= T['sunkShare'] or deep >= T['deepLength']):
         sev['sunk'] = float((np.clip(fg, 0, None) * fl).sum())

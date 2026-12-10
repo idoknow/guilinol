@@ -87,6 +87,18 @@ class ClearanceTest(unittest.TestCase):
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
         self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.0, places=3)
 
+    def test_a_sunken_road_is_not_cut_with_a_level_road_of_the_same_kind(self):
+        # a building at 150 m over a level carriageway (8 m2) and a sunken one 5 m down (2 m2): one median over both
+        # passed the level check and cut both; each path is now judged on its own height
+        building = box(0, 0, 10, 10)
+        level, sunken = box(-5, 0, 0.8, 10), box(9.8, 0, 15, 10)
+        level_of = lambda overlap: 150.0 if overlap.bounds[0] < 5 else 145.0  # west piece level, east piece sunken
+        keep, skipped = clearance.cut_for_kind(building, [level, sunken], 2.0, 0.0, 3.0, 150.0, level_of)
+        self.assertEqual(skipped, 1)
+        self.assertEqual([path.bounds for path in keep], [level.bounds])
+        self.assertEqual(clearance.cut_for_kind(building, [box(9.9, 0, 15, 10)], 2.0, 0.0, 3.0, 150.0, level_of),
+                         (None, 0))  # 1 m2: under the threshold
+
     def test_manifest_fields_are_top_level_only(self):
         text = '{"version":4,"bridges":[{"clearance":4.5}],"chunks":[]}\n'
         out = clearance.set_manifest_field(text, 'clearance', 3)

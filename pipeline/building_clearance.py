@@ -54,9 +54,35 @@ DEFAULTS = {'roadMin': 2.0, 'sidewalkMin': 4.0, 'roadBuffer': 0.2, 'sidewalkBuff
 PROP_Y = bs.PROP_Y
 
 
-def street_polygons(streets):
-    """{kind: polygon} of the carriageway (0) and sidewalk (1) paths, in tile metres."""
-    return {kind: poly for kind, poly in ab.street_polygons(streets).items() if kind in (0, 1)}
+def street_paths(streets):
+    """{kind: [polygon per path]} of the carriageway (0) and sidewalk (1) paths, in tile metres. Kept per path: a
+    sunken path and a level one of the same kind are judged on their own heights (cut_for_kind)."""
+    out = defaultdict(list)
+    for section in ab.PATH_SECTIONS:
+        for path in (streets[section] if section < len(streets) and streets[section] else []):
+            if not path or path[0] not in (0, 1) or len(path) < 2 or len(path[1]) < 3:
+                continue
+            rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
+            poly = make_valid(Polygon(rings[0], rings[1:]))
+            if not poly.is_empty:
+                out[path[0]].append(poly)
+    return dict(out)
+
+
+def cut_for_kind(poly, paths, minimum, grow, reach, base, level_of):
+    """What of one street kind to cut out of a building footprint: None when the kind covers less than `minimum` m2 of
+    it; otherwise the paths (buffered by `grow`) whose own street top under the building lies within `reach` m of
+    the base (level_of(overlap) -> m or None), and how many overlapping paths were left as viaducts or sunken roads."""
+    pieces = [(path, poly.intersection(path)) for path in paths]
+    pieces = [(path, overlap) for path, overlap in pieces if overlap.area > 0]
+    if not pieces or unary_union([overlap for _, overlap in pieces]).area < minimum:
+        return None, 0
+    keep = []
+    for path, overlap in pieces:
+        level = level_of(overlap)
+        if level is None or abs(level - base) <= reach:
+            keep.append(path.buffer(grow) if grow else path)
+    return keep, len(pieces) - len(keep)
 
 
 def part_polygon(rings):
@@ -161,7 +187,7 @@ class ClearTile(bs.PackTile):
 
 def plan_tile(world, entry, hidden, p):
     tile = ClearTile(world, entry)
-    streets = street_polygons(tile.collision[1])
+    streets = street_paths(tile.collision[1])
     if not streets:
         return tile, {}, set(), {}
     grade = rtg.Tile(world, entry)
@@ -179,17 +205,12 @@ def plan_tile(world, entry, hidden, p):
             continue
         cut = []
         for kind, minimum, grow in ((0, p['roadMin'], p['roadBuffer']), (1, p['sidewalkMin'], p['sidewalkBuffer'])):
-            street = streets.get(kind)
-            if street is None:
+            if kind not in streets:
                 continue
-            overlap = poly.intersection(street)
-            if overlap.area < minimum:
-                continue
-            level = street_level_near(grade, overlap, base / 10)
-            if level is not None and abs(level - base / 10) > p['levelReach']:
-                report['skippedLevel'] += 1
-                continue
-            cut.append(street.buffer(grow) if grow else street)
+            keep, skipped = cut_for_kind(poly, streets[kind], minimum, grow, p['levelReach'], base / 10,
+                                         lambda overlap: street_level_near(grade, overlap, base / 10))
+            report['skippedLevel'] += skipped
+            cut.extend(keep or [])
         if not cut:
             continue
         rest = largest_piece(make_valid(poly.difference(unary_union(cut))))
