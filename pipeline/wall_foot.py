@@ -18,7 +18,8 @@ Rule, per building part the audit measures (same skips: hidden, raised, walk-pla
   building buried deeper is a data error to look at, left as it is) and the vertex lies within `reach` m of the footprint (the cut stays at the wall, it does not dig a pit across an 8 m
   triangle).
 - A vertex never comes down where its ground triangles come within `streetReach` m of a walkable street (the grading
-  brought that ground up to the street edge, or the street is drawn on it: a cut would open the kerb), nor on water, on a tile border (drawn from the 32 m
+  brought that ground up to the street edge, or the street is drawn on it: a cut would open the kerb), nor where its
+  triangles come within `landmarkReach` m of a landmark model's footprint (its edge would stand over the cut), nor on water, on a tile border (drawn from the 32 m
   edge nodes), or within the `skip` places of z-road-terrain-grade. Where two buildings ask, the lower target wins.
 - Only the drawn grid (segment 3, and segment 11 where the tile has one) changes; trees and grass follow the ground
   (Grade.write). Buildings, streets, decks and the `.grade` lift record are untouched.
@@ -33,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import binary_dilation
+from shapely import Point
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_buildings as ab  # noqa: E402
@@ -40,7 +42,7 @@ import road_terrain_grade as rtg  # noqa: E402
 import tile_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULTS = {'streetReach': 1.5, 'cutAbove': 0.2, 'clear': 0.05, 'maxCut': 2.5, 'reach': 6.0, 'edgeStep': 0.5}
+DEFAULTS = {'landmarkReach': 2.0, 'streetReach': 1.5, 'cutAbove': 0.2, 'clear': 0.05, 'maxCut': 2.5, 'reach': 6.0, 'edgeStep': 0.5}
 SIZE = rtg.SIZE
 
 
@@ -76,6 +78,14 @@ def pinned_vertices(tile, streets, reach):
     zs, xs = np.nonzero(binary_dilation(walk, structure=(xx ** 2 + yy ** 2) <= reach * reach))
     ids, _ = rtg.triangles_at(tile.step, xs + .5, zs + .5)
     return set(np.unique(ids).tolist())
+
+
+def near_landmark(x, z, reach):
+    """A landmark model's footprint (audit_buildings coverage, world metres) within `reach` m of (x, z)."""
+    if ab.LANDMARKS is None or not len(ab.LANDMARKS.geometries):
+        return False
+    point = Point(x, z)
+    return any(ab.LANDMARKS.geometries[i].distance(point) <= reach for i in ab.LANDMARKS.query(point.buffer(reach)))
 
 
 def plan(world, p, grade, entries):
@@ -123,6 +133,8 @@ def plan(world, p, grade, entries):
                     continue
                 if flat_g[a] <= target or flat_g[a] - target > round(p['maxCut'] * 10):
                     continue  # deeper than maxCut: a building sunk that far is a data error to look at, not a cut
+                if near_landmark(tile.x + vx, tile.z + vz, p['landmarkReach'] + tile.step * math.sqrt(2)):
+                    continue  # a landmark model meets the ground there; its edge would stand over the cut
                 want[int(a)] = min(want.get(int(a), target), target)
                 asked = True
             parts += asked
