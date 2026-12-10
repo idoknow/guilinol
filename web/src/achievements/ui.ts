@@ -520,6 +520,11 @@ export function mountAchievements() {
     event.stopImmediatePropagation()
     closeAchievements()
   }, true)
+  // 互动菜单（ui/interaction-menu.ts）不静态引入成就模块，走事件直达面板。
+  window.addEventListener('glol:open-achievements', event => {
+    event.preventDefault()
+    openAchievements()
+  })
 
   toastBox = document.createElement('div')
   toastBox.className = 'ach-toasts'
