@@ -38,6 +38,7 @@ import {
   spriteScale,
 } from './gameplay-map-icons/index.ts'
 import {inRegion} from '../../../lib/play-region.ts'
+import {FREE_DOCKS} from '../walk/free-docks.ts'
 import {TIANYUAN_SITE} from '../mifen/site.ts'
 import {DRINKS_SITE_CANDIDATES} from '../drinks/site.ts'
 import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand.ts'
@@ -254,20 +255,20 @@ test('同步坐标零漂移（米粉店门口 / 茶饮店 / 直升机 / 交通�
   const dutyPin = GAMEPLAY_PIN_BY_ID.get('traffic_duty')
   assert.ok(dutyPin && Math.hypot(dutyPin.x - ox, dutyPin.z - oz) < 0.01, `交通劝导站坐标与 npc-officer.ts 漂移`)
 
-  // 3) 10 处水岸码头与 web/src/walk/boat.ts PRIOR_MOORINGS 全部同步
-  const boatSrc = readFileSync(join(ROOT, 'web/src/walk/boat.ts'), 'utf8')
-  const moorBlock = boatSrc.match(/PRIOR_MOORINGS[\s\S]*?=\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
-  const moorCoords = [...moorBlock.matchAll(/bank:\s*\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]/g)].map(m => [
-    Number(m[1]),
-    Number(m[2]),
-  ])
+  // 3) 地图上的划船码头与 web/src/walk/free-docks.ts（boat.ts 拉船用的同一张表）逐一对上
   const boatPins = GAMEPLAY_FIXED_PINS.filter(p => p.category === 'boat_dock')
-  assert.equal(moorCoords.length, 10, `预期 walk/boat.ts 有 10 处码头，实际 ${moorCoords.length}`)
-  assert.equal(boatPins.length, 10, `预期地图登记 10 处划船码头，实际 ${boatPins.length}`)
-  for (const [bx, bz] of moorCoords) {
+  assert.equal(
+    boatPins.length,
+    FREE_DOCKS.length,
+    `地图登记 ${boatPins.length} 处划船码头，free-docks.ts 有 ${FREE_DOCKS.length} 处`,
+  )
+  for (const {
+    name,
+    bank: [bx, bz],
+  } of FREE_DOCKS) {
     assert.ok(
       boatPins.some(p => Math.hypot(p.x - bx, p.z - bz) < 0.01),
-      `缺少或漂移的码头坐标：(${bx}, ${bz})`,
+      `缺少或漂移的码头坐标：${name} (${bx}, ${bz})`,
     )
   }
 })
@@ -524,4 +525,20 @@ test('选中连锁店 / 钓点 / 码头时同类全部高亮，其它点位不�
 test('山水舟渔：钓点排第一', () => {
   const first = GAMEPLAY_CATEGORIES.find(c => c.family === 'scenic_water')
   assert.equal(first.id, 'fishing')
+})
+
+test('钓点和码头不扎堆：钓点间、码头间至少 500 m，钓点离码头至少 250 m', () => {
+  const fish = GAMEPLAY_FIXED_PINS.filter(p => p.category === 'fishing')
+  const docks = GAMEPLAY_FIXED_PINS.filter(p => p.category === 'boat_dock')
+  const check = (a, b, min) => {
+    for (const p of a)
+      for (const q of b) {
+        if (p === q || (a === b && p.id > q.id)) continue
+        const d = Math.hypot(p.x - q.x, p.z - q.z)
+        assert.ok(d >= min, `${p.name} 和 ${q.name} 只隔 ${Math.round(d)} m（至少 ${min} m）`)
+      }
+  }
+  check(fish, fish, 500)
+  check(docks, docks, 500)
+  check(fish, docks, 250)
 })

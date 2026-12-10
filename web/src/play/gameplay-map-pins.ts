@@ -15,6 +15,7 @@ import {HALL_DOORS} from '../airport-hall/frame'
 import {HOSP_DOORS} from '../hospital/frame'
 import {MISSIONS, type MissionLine} from '../missions'
 import fishShores from '../fishing/shores.json'
+import {FREE_DOCKS} from '../walk/free-docks'
 import {spots, waterDocks} from './spots'
 import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
@@ -557,17 +558,15 @@ const round = (v: number) => Math.round(v * 10) / 10
 
 /** 解放桥文明交通劝导站，同 traffic-duty/npc-officer.ts 的 JIEFANG_OFFICER_SPOT（那个文件会拉起 three.js）。 */
 const TRAFFIC_DUTY_SPOT = {x: -266.2, z: 26.2}
-/** 其余 8 处真实水岸码头，同 walk/boat.ts 的 PRIOR_MOORINGS 岸点（榕湖、解放桥两处主码头见 spots.ts waterDocks）。 */
-const EXTRA_MOORINGS: readonly {id: string; name: string; short: string; x: number; z: number}[] = [
-  {id: 'shanhu', name: '杉湖码头', short: '杉湖码头', x: -842, z: 542},
-  {id: 'riyuewan', name: '日月湾码头', short: '日月湾', x: -918, z: 514},
-  {id: 'zhiyintai', name: '知音台码头', short: '知音台', x: -826, z: 636},
-  {id: 'guihu', name: '桂湖码头', short: '桂湖码头', x: -1572, z: -358},
-  {id: 'mulonghu', name: '木龙湖码头', short: '木龙湖', x: -344, z: -1570},
-  {id: 'xiangshan', name: '象山渔人码头', short: '渔人码头', x: -606, z: 612},
-  {id: 'wenchangqiao', name: '文昌桥码头', short: '文昌桥', x: -1230, z: 1038},
-  {id: 'longchuanping', name: '龙船坪码头', short: '龙船坪', x: -1340, z: 2906},
-]
+/** 其余自由划船码头，同 walk/free-docks.ts 的岸点（榕湖、解放桥两处主码头见 spots.ts waterDocks）。 */
+const MAIN_DOCKS = new Set(['ronghu', 'jiefang'])
+const EXTRA_MOORINGS = FREE_DOCKS.filter(d => !MAIN_DOCKS.has(d.id)).map(d => ({
+  id: d.id,
+  name: d.name.endsWith('码头') ? d.name : `${d.name}码头`,
+  short: d.short,
+  x: d.bank[0],
+  z: d.bank[1],
+}))
 /** 亲水游泳下水点：象鼻山漓江岸、杉湖岸同 scripts/verify-swim.mjs 的岸点；桃花江、榕湖借钓点岸线（swim/water-query 会拉起 three.js）。 */
 const SWIM_ENTRIES: readonly {id: string; name: string; short: string; sub: string; x: number; z: number}[] = [
   {id: 'xiangbi', name: '象鼻山漓江亲水岸', short: '象山亲水', sub: '漓江缓水岸 · 走进水里游泳', x: -740, z: 868},
