@@ -60,7 +60,8 @@ export interface RemoteMountFrame {
 }
 
 export function createRemoteMount() {
-  let mode: Mode = '',
+  let seen = false,
+    mode: Mode = '',
     elapsed = 0,
     prevKind = '',
     prevSeat = 0,
@@ -199,6 +200,13 @@ export function createRemoteMount() {
      */
     update(f: RemoteMountFrame): boolean {
       const {root, kind, craft} = f
+      // 第一次看到这个人（刚进视野、已经在车上）：照现状接上，不重演上车。
+      if (!seen) {
+        seen = true
+        prevKind = kind
+        prevSeat = f.seat
+        prevDraws = f.draws
+      }
       if (kind !== prevKind) begin(f)
       else if (f.knocked && mode) stop()
       // 这一帧插值出来的落脚点 / 座位 / 车位姿，给下一次切换当起点（重演改写之前记）。

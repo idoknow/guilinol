@@ -210,8 +210,9 @@ function setPosture(posture: 'stand' | 'run' | 'crouch' | 'ebike' | 'car' | 'cra
     carRig.root.position.set(0, 0, 0)
     carRig.root.rotation.set(0, Math.PI, 0)
     carRig.root.updateMatrixWorld(true)
-    driverPose.startMount({x: -0.9, y: 0, z: 0}, Math.PI)
-    driverPose.advanceMount(0.18)
+    driverPose.startMount({x: -0.9, y: 0, z: 0}, Math.PI, {x: 0, y: 0, z: 0, heading: Math.PI})
+    // 推到刚坐进驾驶座那一刻（关门段，人还显示着）；之后人会藏进车里。
+    for (let i = 0; i < 600 && !driverPose.mounted; i++) driverPose.advanceMount(1 / 60)
     driverPose.updateDriving(new THREE.Vector3(0, 0, 0), Math.PI, true)
     avatarRig.syncPose()
     orbitYaw = 1.05; orbitPitch = 0.20; orbitRadius = 3.65; orbitTargetY = 0.98
