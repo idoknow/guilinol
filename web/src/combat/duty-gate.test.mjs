@@ -140,6 +140,7 @@ before(async () => {
   globalThis.window = mockWindow
   globalThis.document = {
     body: mockBody,
+    documentElement: createMockElement('html'),
     activeElement: null,
     createElement: (tag) => createMockElement(tag),
     querySelector: () => null,
@@ -358,6 +359,26 @@ test('k33 执勤期间扶人救援（start / stop / 救援键）仍可正常使�
     {t: 'rescue-start', id: 'peer-down-1'},
     {t: 'rescue-stop'},
   ])
+})
+
+test('IDOK-1187 拳键隐藏不再单向锁存：allowed 恢复后拳键必须重新显示', () => {
+  const h = mountCombatHarness()
+  bundleMod.resetBindings()
+  setDutyFlags({})
+  nowMs += 2000
+  h.ctrl.tick(false)
+  assert.equal(h.punchBtn.hidden, false, '初始 allowed 时显示拳键')
+
+  // 跳一次跃 / 拿一次道具 → allowed 短暂为 false，拳键隐藏
+  h.setAllowed(false)
+  h.ctrl.tick(false)
+  assert.equal(h.punchBtn.hidden, true, 'allowed=false 时隐藏拳键')
+
+  // 落地 / 切回空手 → allowed 恢复，拳键必须重新显示（旧 ||= 锁存会永不恢复）
+  h.setAllowed(true)
+  h.ctrl.tick(false)
+  assert.equal(h.punchBtn.hidden, false, 'allowed 恢复后拳键必须重新显示，不能被锁存卡死')
+  bundleMod.resetBindings()
 })
 
 test('k33 执勤时禁用香烟：SmokeSession 禁点禁吸 + walk/index.ts 切槽拦停与执勤瞬间自动收烟', async () => {
