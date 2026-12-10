@@ -85,9 +85,14 @@ class ClearanceTest(unittest.TestCase):
             lower=[0, [[0, 128], [256, 128], [256, 140], [0, 140]], [[128, 128, 149.0, 1], [256, 128, 149.0, 1]]])
         # control level 150 m, drawn 149 m + the carriageway offset: 1 m under a building at 150 m
         self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0), 149.045, places=3)
-        self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.0, places=3)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 150.0), 150.045, places=3)
         # the path's own flag wins over the shared mask: a level road crossing the sunken one stays at 150 m
-        self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0, False), 150.0, places=3)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(140, 121, 200, 135), 150.0, False), 150.045,
+                               places=3)
+        # a level sidewalk is drawn at max(control, ground) + 0.195 m: ground 151 m over a 150 m control -> 151.195 m
+        tile.drawn = np.full((CELLS, CELLS), 1510, np.int16)
+        self.assertAlmostEqual(clearance.street_level_near(tile, box(20, 121, 60, 135), 153.1, False, 1), 151.195,
+                               places=3)
         # a strip 0.2 m wide holds no 1 m pixel centre: measured at a point inside it, not left unmeasured
         thin = clearance.street_level_near(tile, box(140, 121.1, 200, 121.3), 150.0, True, 0)
         self.assertIsNotNone(thin)

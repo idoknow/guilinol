@@ -111,9 +111,11 @@ def largest_piece(geometry):
 
 
 def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
-    """Median street top (m) under a polygon, or None: rtg street level on the pixel centres it covers (a polygon too
-    thin to hold one is sampled at a point inside it). sunken=True/False: the path the polygon lies on is / is not
-    a sunken one, drawn at its lowered height plus the `kind` offset; None: read that from the tile's lowered mask."""
+    """Median street top (m) under a polygon, or None, as the street worker draws it: baseLevel = max(street level,
+    ground) (the station road level as is in a station road's core) plus the `kind` offset; a sunken path at its
+    lowered height (lowerHeight) plus the offset. The pixel centres the polygon covers are sampled (a polygon too thin
+    to hold one at a point inside it). sunken=True/False: the path the polygon lies on is / is not a sunken one;
+    None: read that, and the sunken path's kind, from the tile's lowered mask."""
     if mask_poly.is_empty or not tile.ctrl:
         return None
     minx, minz, maxx, maxz = mask_poly.bounds
@@ -125,9 +127,21 @@ def street_level_near(tile, mask_poly, base, sunken=None, kind=0):
     else:
         point = mask_poly.representative_point()
         px, pz = np.array([point.x]), np.array([point.y])
-    level, _ = tile.street_level(px, pz)
-    if sunken is False or (sunken is None and tile.lowered is None) or tile.lower is None:
-        return float(np.median(level))
+    level, core = tile.street_level(px, pz)
+    level = np.array(np.broadcast_to(level, px.shape), dtype=np.float64)
+    core = np.broadcast_to(core, px.shape)
+    out = np.empty_like(level)
+    for n in range(len(px)):
+        col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)
+        ground = tile.drawn[min(round(pz[n] / rtg.GRID), rtg.CELLS - 1),
+                            min(round(px[n] / rtg.GRID), rtg.CELLS - 1)] / 10
+        drawn = level[n] if core[n] else max(level[n], ground)
+        lowered_kind = kind if sunken else -1 if sunken is False or tile.lowered is None else tile.lowered[row, col]
+        if lowered_kind >= 0 and tile.lower is not None:
+            out[n] = rtg.lower_height(px[n], pz[n], drawn, ground, tile.lower) + rtg.KIND_OFFSET[lowered_kind]
+        else:
+            out[n] = drawn + rtg.KIND_OFFSET[kind]
+    return float(np.median(out))
     # a sunken path is drawn at its lowered height (street-worker.ts lowerHeight), not at the control level
     for n in range(len(px)):
         col, row = min(int(px[n]), rtg.SIZE - 1), min(int(pz[n]), rtg.SIZE - 1)

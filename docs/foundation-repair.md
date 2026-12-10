@@ -353,10 +353,10 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 - 开发包 v4 基线：`on-road` 145、`on-sidewalk` 0。全城的数字要用 v4 重跑。
 
 **规则（现状）**
-1. 路面取审计同一套：段 0/20/21/25/26 的路径多边形，kind 0 车行道、kind 1 人行道（`audit_buildings.street_polygons`）。
+1. 路面取审计同一套：段 0/20/21/25/26 的路径多边形，kind 0 车行道、kind 1 人行道，按路径分开保留（`building_clearance.street_paths`，每条带下沉标志：段 0 序号 ≥ `streets[11][0]`）。
 2. 一个部件满足以下全部条件时处理：
    - 压住车行道 ≥ `roadMin` m² 或人行道 ≥ `sidewalkMin` m²；
-   - 那里的路面与楼底高差 ≤ `levelReach` m（高架、隧道不算冲突）；
+   - 每条压住的路径单独看：它在楼下画出来的高度（`max(控制高程, 地面)`，车站核心取车站高程；下沉路取 `lowerHeight`；再加路面种类偏移，与 `street-worker.ts` 一致）与楼底高差 ≤ `levelReach` m 的才裁（高架、隧道不算冲突）；重叠窄到没有 1 m 像素中心时在重叠区内取一点测高；
    - 不是抬高部件、步行面、已隐藏部件或客户端特制的两栋楼。
 3. 轮廓减去车行道外扩 `roadBuffer` 和人行道外扩 `sidewalkBuffer`，保留最大一块：
    - 剩余面积 ≥ `keepShare` × 原面积且 ≥ `minKeep` m²：用 `features.building_mesh` 重新生成屋面和墙。新顶点、三角形替换原部件在段 5–7 里的那一段，后面部件的索引整体平移。碰撞条目换新环；坡屋顶（kind 1/2）的最小外接矩形（第 7 项）和形状位（第 8 项）按 `features.py` 的算法重算，锚点落到轮廓外时移到轮廓内。
@@ -368,6 +368,7 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 **开发包结果**：
 - 138 个部件裁剪（共 1,931 m²）、3 个隐藏、6 处高差超出 `levelReach` 跳过，涉及 66 块，掉落道具 4 个。
+- 按路径、按画出高度判断后（干跑，未整包重放）：140 个部件裁剪（1,950 m²）、3 个隐藏、9 处重叠跳过。
 - 结构自检：325 块全部能按部件找回顶点区间，索引不越界，`bytes` 与文件一致。
 - 第二次运行输出 `already cleared`。
 - G 审计结果见下面 P1 汇总表。

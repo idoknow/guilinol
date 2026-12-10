@@ -437,7 +437,10 @@ class Quays(Banks):
                     return None
                 if tile.deck_floor is not None and tile.deck_floor[z, x] < 1e8:
                     return None
-                return float(tile.street_level(np.array([x + 0.5]), np.array([z + 0.5]))[0][0])
+                # as the street worker draws it: baseLevel = max(level, ground), except in a station road's core
+                level, core = tile.street_level(np.array([x + 0.5]), np.array([z + 0.5]))
+                level = float(np.asarray(level).reshape(-1)[0])
+                return level if np.asarray(core).reshape(-1)[0] else max(level, ground_at((x + 0.5, z + 0.5)))
 
             def water_near(pt):
                 c, r = int(np.floor(pt[0] / GRID)), int(np.floor(pt[1] / GRID))
@@ -456,11 +459,11 @@ class Quays(Banks):
             shapes = []
             for section in PATH_SECTIONS:
                 for path in (streets[section] if section < len(streets) and streets[section] else []):
-                    for ring in (path[1:2] if path else []):
-                        if len(ring) >= 3:
-                            shape = Polygon(np.asarray(ring, np.float64) / 100).buffer(0)
-                            if not shape.is_empty:
-                                shapes.append(shape)
+                    rings = [np.asarray(ring, np.float64) / 100 for ring in (path[1:] if path else []) if len(ring) >= 3]
+                    if rings:  # holes kept: a water opening inside a paved area has a quay edge too
+                        shape = Polygon(rings[0], rings[1:]).buffer(0)
+                        if not shape.is_empty:
+                            shapes.append(shape)
             if not shapes:
                 continue
             union = unary_union(shapes).buffer(0.05).buffer(-0.05)
@@ -592,7 +595,10 @@ def run(world, params=None, only=None):
     tris, lowered, length = quays.run()
     stats = quays.write()  # the lowered bed (segments 3 / 11); .grade only records lifts
     manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
-    changed = write_quays(world, manifest, _by_tile(tris, manifest), only)
+    # the walls go to the same tiles as the bed: a scoped run writes the selected tiles and their neighbours (shared
+    # edge samples must agree), so a neighbour whose bed was deepened gets its walls too
+    domain = {tile.entry['file'][:-4] for tile in quays.tiles.values()} if only else None
+    changed = write_quays(world, manifest, _by_tile(tris, manifest), domain)
     if changed:
         _patch_sizes(world, manifest, changed)
     return {'metres': round(length), 'triangles': len(tris), 'lowered': lowered, 'tiles': len(changed),

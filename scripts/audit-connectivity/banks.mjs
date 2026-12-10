@@ -82,6 +82,8 @@ export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding
           closed,
           x: x + dc * 2,
           z: z + dr * 2,
+          sx: x,
+          sz: z,
           y: street.y,
           drop: street.y - s.level,
           registered,
@@ -115,6 +117,8 @@ export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding
             wallBank.push({
               x: px,
               z: pz,
+              sx: x,
+              sz: z,
               y: h,
               drop: h - prev,
               above: h - s.level,
@@ -146,7 +150,8 @@ export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding
         dir: [w.nx, w.nz],
         cause: closed ? 'closed-by-structure' : typeof cause === 'function' ? cause(w) : cause,
         ...(closed ? {closed: true} : {}),
-        ...(closed ? {} : {openAt: run.filter(p => !p.closed).map(p => [...world(p.x, p.z), p.nx, p.nz])}),
+        // openAt: the shoreline samples themselves (x, z above are the finding's inland point, used for clustering)
+        ...(closed ? {} : {openAt: run.filter(p => !p.closed).map(p => [...world(p.sx, p.sz), p.nx, p.nz])}),
       })
     }
   }

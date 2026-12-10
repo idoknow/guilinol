@@ -15,7 +15,7 @@ CELLS = 65
 DRY = -32768
 
 
-def pack(path, street_x0, street_x1, deck=None):
+def pack(path, street_x0, street_x1, deck=None, hole=None):
     """One tile: a river west of x = 96 m (water 145 m, bed 143 m), a bank at 150 m east of it, and a north-south
     street from street_x0 to street_x1 m on a flat road control at 150 m. deck = (z0, z1, y): a flat bridge deck
     from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8)."""
@@ -24,6 +24,9 @@ def pack(path, street_x0, street_x1, deck=None):
     ground[:, :24] = 1430  # samples 0..23 (x < 96 m) are river bed
     water[:, :24] = 1450
     road = [[0, [[street_x0 * 100, 0], [street_x1 * 100, 0], [street_x1 * 100, 25600], [street_x0 * 100, 25600]]]]
+    if hole:  # (x0, x1, z0, z1) m: an opening in the street
+        x0, x1, z0, z1 = (v * 100 for v in hole)
+        road[0].append([[x0, z0], [x0, z1], [x1, z1], [x1, z0]])
     streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
     sections = [[], streets]
     if deck:
@@ -133,6 +136,17 @@ class QuayTest(unittest.TestCase):
             before = (world / '104_39.glc').read_bytes()
             water_quays.apply(world, {'params': {}})
             self.assertEqual((world / '104_39.glc').read_bytes(), before)
+
+    def test_an_opening_in_a_street_over_the_water_gets_its_quay_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 80, 104, hole=(86, 92, 100, 140))  # a 6 x 40 m opening onto the river below the street
+            water_quays.apply(world, {'params': {}})
+            _, quays = read(world)
+            corners = quays.reshape(-1, 3)
+            inside = (corners[:, 0] > 86.1) & (corners[:, 0] < 91.9) & (corners[:, 2] > 100.1) & (corners[:, 2] < 139.9)
+            self.assertTrue(inside.any())  # walls stand inside the opening, along its edge
+            self.assertAlmostEqual(corners[inside, 1].max(), 150.9, places=2)
 
     def test_a_deck_sample_right_after_a_kept_vertex_is_kept_too(self):
         with tempfile.TemporaryDirectory() as tmp:
