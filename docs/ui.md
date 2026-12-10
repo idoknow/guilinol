@@ -248,7 +248,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 
 `web/src/ui/guide.ts`（`mountGuide` 挂载）在电脑端右侧中部常驻一列「快捷键」：`.keys-card`，宽 200px，`--ui-surface-float` 底、`--ui-r-md` 圆角、白字，键帽是白描边小键。
 
-- 内容随场景切换（步行 / 游泳 / 执勤 / 飞行 / 私家电驴 / 共享电驴 / 单车 / 汽车 / 船 / 公交 / 搭车 / 直升机），取 `rows(ctx)` 前 14 行；改键后跟着变。场景由 `current()` 读 `body` 上的 `data-helicopter`、`data-bus`、`data-carpool`、`data-mode`、`data-aboard` + `data-ride` / `data-ride-type`（`shared` 为共享电驴：固定一挡、不能翘头、没有 P 挡和改装）判断；车上的键与 `ui/walk.ts`、`walk/interaction.ts` 的实际处理一致，改车上按键时同步改 `rows()`。坐出租车（`data-taxi-ride`）、遥控无人机时列表仍隐藏。底部「全部按键与玩法」打开玩法指南的按键页。
+- 内容随场景切换（步行 / 游泳 / 执勤 / 飞行 / 私家电驴 / 共享电驴 / 单车 / 汽车 / 船 / 公交 / 搭车 / 直升机），取 `rows(ctx)` 前 14 行；改键后跟着变。场景由 `current()` 读 `body` 上的 `data-helicopter`、`data-bus`、`data-carpool`、`data-mode`、`data-aboard` + `data-ride` / `data-ride-type`（`shared` 为共享电驴：固定一挡、不能翘头和改装）判断；车上的键与 `ui/walk.ts`、`walk/interaction.ts` 的实际处理一致，改车上按键时同步改 `rows()`。坐出租车（`data-taxi-ride`）、遥控无人机时列表仍隐藏。底部「全部按键与玩法」打开玩法指南的按键页。
 - 默认开。右上 × 关闭（`setKeysCard(false)`，提示「可在 Esc 菜单 →『玩法与按键』里重新打开」），玩法指南底部「侧边快捷键：开 / 关」开关重新打开；状态记在 `localStorage` 的 `glol.keys.card`（`on` / `off`）。
 - 只在 `html[data-input-mode="desktop"]` 显示；触屏界面、宽 ≤ 560px 或高 ≤ 480px、主界面 / 拍照 / 街头皮肤 / 商店里不显示。第一次上某种车时列表闪一下并提示「右侧是它的快捷键」，列表没显示时不提示。
 - 玩法指南（`openGuide`）入口：列表底部、左上「?」、Esc 菜单「玩法与按键」、主界面「玩法说明」。指南里的玩法说明按端各写一份（`pc` / `phone`），按键表用 `keymap.ts` 的当前键位。

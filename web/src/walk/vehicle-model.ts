@@ -4,17 +4,11 @@ import * as T from 'three'
 import {CAR_SCALE} from '../drive/scale'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT,createVehicleMaterial,vehicleMaterial} from '../look/vehicle-material'
-import {asVehiclePart,finishPart,mirrorX} from './vehicle-parts'
+import {finishPart,mirrorX} from './vehicle-parts'
 import {WALK_SEDAN_PAINTS,buildCarGeometry,buildCarWheel,carCaliper,carLayout,type CarKind} from './car-models'
 import {accessoryClass,buildTwoWheelGeometry,ebikeBodyStyleFor,twoWheelBaseStyle,type TwoWheelStyle,type TwoWheelModelId} from './two-wheel-models'
 import {SHIELD_LAMP,shieldPoint} from './scooter-shield'
 import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
-import {
-  KICKSTAND,
-  buildKickstandGeometry,
-  kickstandDeployCurve,
-  stepKickstandBlend,
-} from './kickstand'
 import {
   LIGHT_PALETTE,
   buildLampClusterGeometry,
@@ -87,10 +81,8 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
   const visKey=vis
     ? `:${vis.paintColor??''}:${vis.windshield??'none'}:${vis.topbox??'none'}:${vis.goldShock?1:0}:${vis.tailWing?1:0}:${vis.exhaust?1:0}:${vis.angelEye?(vis.angelEyeColor??1):0}:${vis.underglow?(vis.underglowColor??1):0}:${vis.headlightTier??0}`
     : ''
-  const wantKickstand=(effectiveKind==='bike'||isSharedBike)&&!options?.distant&&(options?.kickstand??true)
-  const ksKey=(effectiveKind==='bike'||isSharedBike)&&!options?.distant?(wantKickstand?':ks1':':ks0'):''
   const bodyStyle:TwoWheelStyle|undefined=effectiveKind==='bike'||isSharedBike?(isSharedBike?'ebike':vis?.bodyStyle??ebikeBodyStyleFor(paint)):undefined
-  const key=effectiveKind+paint+visKey+ksKey+(bodyStyle?`:${bodyStyle}`:'')+(modelId?`:${modelId}`:'')+(options?.carKind?`:${options.carKind}`:'')+(options?.distant?':far':'')
+  const key=effectiveKind+paint+visKey+(bodyStyle?`:${bodyStyle}`:'')+(modelId?`:${modelId}`:'')+(options?.carKind?`:${options.carKind}`:'')+(options?.distant?':far':'')
   if(effectiveKind==='car'){
     if(!cache.has(key)){
       const g=buildCarGeometry(options?.carKind??'sedan',{paint:WALK_SEDAN_PAINTS[((paint%4)+4)%4]})
@@ -113,7 +105,6 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
       // A top box or tail wing replaces the scooter's U grab rail; shared bikes get their own identifiers.
       const grabRail=!vis||!((vis.topbox&&vis.topbox!=='none')||vis.tailWing)
       parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId,stockScreen:false}))
-      if(wantKickstand)parts.push(asVehiclePart(buildKickstandGeometry(true),VEHICLE_MAT.METAL,0x3a4046))
       // Windscreens (alpha < 1) go to a separate translucent child mesh; everything else merges into the body.
       if(vis)accessories(vis,color,(joint,geom,tint,alpha)=>(alpha<1?glass:parts).push(finishPart(geom,tint,accessoryClass(joint,tint,[vis.angelEyeColor??0x6ce8ff]))),bodyStyle,modelId)
       else if(!options?.distant){const ws=stockWindscreen(modelId);if(ws)glass.push(finishPart(ws,0xd4eef8,VEHICLE_MAT.GLASS))}
@@ -218,16 +209,6 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
     mesh.add(crank)
   }
   return mesh
-}
-
-/** Swaps a static parked e-bike mesh between deployed (`:ks1`) and stowed (`:ks0`) kickstand shell geometry (0 extra draw calls). */
-export function setStaticBikeKickstand(mesh: T.Mesh, down: boolean): void {
-  if (mesh.name !== 'bike') return
-  const paint = (mesh.userData.paint as number | undefined) ?? 0
-  const shared = !!mesh.userData.shared
-  const visual = mesh.userData.visualMods as StaticBikeVisualOptions | undefined
-  const nextGeom = vehicleModel('bike', paint, {shared, visual, kickstand: down}).geometry
-  if (mesh.geometry !== nextGeom) mesh.geometry = nextGeom
 }
 
 // IDOK-1042: car bodies, wheels and calipers live in ./car-models (lofted Guilin street sedan, layered material).
@@ -572,7 +553,6 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   // Painted panels: own layered-material instance whose colour is the body paint (vertex colours are white).
   const bodyMat = trackM(createVehicleMaterial())
   bodyMat.color.setHex(baseHex)
-  const kickstandMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .46, metalness: .35}))
   const headCluster = createLampClusterMaterial()
   const tailCluster = createLampClusterMaterial()
   const chassisModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .5, metalness: .3}))
@@ -684,16 +664,6 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   frontModMesh.visible = false
   frontAssembly.add(frontModMesh)
 
-  // Articulated left side kickstand merged into 1 draw call (stowed along swingarm while riding/crashed, deploys cleanly to ground when parked).
-  const kickstandPivot = new T.Group()
-  kickstandPivot.name = 'ebike-kickstand'
-  kickstandPivot.position.set(KICKSTAND.pivot[0], KICKSTAND.pivot[1], KICKSTAND.pivot[2] - REAR_Z)
-  const kickstandMesh = new T.Mesh(trackG(buildKickstandGeometry(false)), kickstandMat)
-  kickstandMesh.name = 'ebike-kickstand-mesh'
-  kickstandPivot.add(kickstandMesh)
-  kickstandPivot.rotation.set(KICKSTAND.stowedRotX, 0, KICKSTAND.stowedRotZ)
-  chassis.add(kickstandPivot)
-
   // Rider seat anchor aligned to vehicle-space (0, 0, +0.23) -> wheeliePivot (0, 0, -0.30)
   const seatAnchor = new T.Object3D()
   seatAnchor.name = 'rider-seat-anchor'
@@ -711,7 +681,6 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   chassis.add(sharedTailGroup)
 
   let wheelSpin = 0
-  let kickstandBlend = 0
   let hazardClock = 0
   let lastLeftSig = false
   let lastRightSig = false
@@ -862,7 +831,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
     },
     get vehicleType() { return currentType },
     get bodyStyle() { return currentStyle },
-    get kickstandAngle() { return +(kickstandBlend * .42).toFixed(4) },
+    get kickstandAngle() { return 0 },
     beamProbe: () => beamRig.probe(),
     signalProbe: () => ({
       leftSignalLit: lastLeftSig,
@@ -894,21 +863,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       crashPivot.rotation.set(0, 0, crashRoll)
       crashPivot.position.set(0, state.crashLift ?? Math.abs(Math.sin(crashRoll)) * .19, 0)
 
-      const wantStand = !!state.kickstandDown && !crashed
-      if (crashed) {
-        kickstandBlend = 0
-      } else {
-        kickstandBlend = stepKickstandBlend(kickstandBlend, wantStand, state.dt)
-      }
-      const curvedStand = kickstandDeployCurve(kickstandBlend, wantStand)
-      kickstandPivot.rotation.set(
-        T.MathUtils.lerp(KICKSTAND.stowedRotX, KICKSTAND.deployedRotX, curvedStand),
-        0,
-        T.MathUtils.lerp(KICKSTAND.stowedRotZ, KICKSTAND.deployedRotZ, curvedStand),
-      )
-
-      const standTilt = !crashed && Math.abs(state.lean) < .01 ? kickstandBlend * KICKSTAND.leanRad : 0
-      leanPivot.rotation.set(0, 0, state.lean + standTilt)
+      leanPivot.rotation.set(0, 0, state.lean)
       const dive = crashed ? 0 : T.MathUtils.clamp(state.longPitch ?? 0, -.12, .12)
       weightPivot.rotation.set(dive, 0, 0)
       // Brake dive and squat work the suspension: the tyres stay on the ground while the body pitches over them.

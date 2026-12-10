@@ -38,9 +38,6 @@ html body .ride-hud.vc-hud{box-sizing:border-box;flex-wrap:nowrap;align-items:ce
 /* 选中 = 纸底墨像 */
 .vc-hud :is(.vc-key,.vc-pedal,.vc-helm-btn).on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}
 
-.vc-hud .ride-park{--glyph:url("./vehicle-park.svg");--vc-g:70%}
-.vc-hud .vc-kickstand{--glyph:url("./vehicle-kickstand-up.svg");--vc-g:70%}
-.vc-hud .vc-kickstand[data-state="down"]{--glyph:url("./vehicle-kickstand-down.svg")}
 .vc-hud .ride-light{--glyph:url("./vehicle-light-off.svg");--vc-g:70%}
 .vc-hud .ride-light[data-mode="low"]{--glyph:url("./vehicle-light-low.svg")}
 .vc-hud .ride-light[data-mode="high"]{--glyph:url("./vehicle-light-high.svg")}
@@ -66,13 +63,12 @@ html body .ride-hud.vc-hud{box-sizing:border-box;flex-wrap:nowrap;align-items:ce
 .vc-hud .vc-helm-btn[data-helm="port"]{--glyph:url("./vehicle-rudder-left.svg")}
 .vc-hud .vc-helm-btn[data-helm="stbd"]{--glyph:url("./vehicle-rudder-right.svg")}
 
-/* 状态翻色：远光 = 青玉冰色；转向 = 赭；双闪 / P 挡 = 朱；定速 = 青玉底显目标速度 */
+/* 状态翻色：远光 = 青玉冰色；转向 = 赭；双闪 = 朱；定速 = 青玉底显目标速度 */
 .vc-hud .ride-light[data-mode="high"].on{background:var(--ui-jade-300);border-color:var(--ui-jade-300);color:var(--ui-ink);box-shadow:0 0 0 2px rgba(143,193,181,.26)}
 .vc-hud :is(.ride-turn-left,.ride-turn-right).armed{color:var(--ui-ochre);border-color:rgba(196,154,74,.7)}
 .vc-hud :is(.ride-turn-left,.ride-turn-right).on{background:var(--ui-ochre);border-color:var(--ui-ochre);color:var(--ui-ink)}
 .vc-hud .ride-hazard.armed{color:var(--ui-seal-light);border-color:rgba(208,105,76,.72)}
 .vc-hud .ride-hazard.on{background:var(--ui-seal-light);border-color:var(--ui-seal-light);color:var(--ui-paper)}
-.vc-hud .ride-park.on{background:var(--ui-seal);border-color:var(--ui-seal-light);color:var(--ui-paper);box-shadow:inset 0 0 0 1px rgba(244,239,226,.35)}
 .vc-hud .ride-cruise.on{background:var(--ui-jade-300);border-color:var(--ui-jade-300);color:var(--ui-ink)}
 .vc-hud .ride-cruise.on[data-target]::before{content:attr(data-target);display:grid;place-items:center;width:auto;height:auto;background:none;-webkit-mask:none;mask:none;
   font:700 11px/1 var(--ui-num);letter-spacing:0;color:inherit}
@@ -197,7 +193,6 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
 .vc-hud .vc-pedal.on{transform:translateY(2px);background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink);box-shadow:inset 0 2px 3px rgba(42,48,44,.3)}
 
 /* ── 骑行键组 / 灯组：各载具只留自己的键 ───────────────────── */
-.vc-hud .vc-kickstand.on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}
 .vc-hud[data-vc-ride="car"] .vc-drive{display:none}
 .vc-hud[data-vc-ride="car"] .ride-horn{display:inline-block}
 .vc-hud[data-vc-ride="car"] .ride-horn.on{background:var(--ui-paper);border-color:var(--ui-paper);color:var(--ui-ink)}

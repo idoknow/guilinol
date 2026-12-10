@@ -308,9 +308,9 @@ test('IDOK-638 #2: non-motorized lane delivers full asphalt grip & top speed (no
   assert(offRoadBike.speed <= 4.35, `true off-road grass must remain capped near 4.2 m/s, got ${offRoadBike.speed.toFixed(2)}`)
 })
 
-test('IDOK-638 #3: shared e-bike has no P-gear across lifecycle; personal e-bike keeps full P-gear coupling', () => {
+test('IDOK-638 #3: neither shared nor personal e-bikes have P-gear or kickstand lock across lifecycle', () => {
   assert.equal(hasEbikeParkGear('bike', 'shared'), false)
-  assert.equal(hasEbikeParkGear('bike', 'normal'), true)
+  assert.equal(hasEbikeParkGear('bike', 'normal'), false)
   assert.equal(hasEbikeParkGear('bicycle', 'normal'), false)
 
   // Shared lifecycle: mount -> dismount -> pickup_complete -> toggle_kickstand never locks parkLocked
@@ -318,21 +318,28 @@ test('IDOK-638 #3: shared e-bike has no P-gear across lifecycle; personal e-bike
   st = resolveTwoWheelTransition(st, {type: 'mount', kind: 'bike', verifyMode: false, nightLevel: 0, parkStart: true, shared: true}).state
   assert.equal(st.parkLocked, false)
   assert.equal(st.kickstandDown, false)
-  const standOnly = resolveTwoWheelTransition(st, {type: 'toggle_kickstand', kind: 'bike', speedMs: 0, crashLocked: false, shared: true}).state
-  assert.equal(standOnly.kickstandDown, true)
-  assert.equal(standOnly.parkLocked, false, 'shared e-bike kickstand must not engage P-gear')
+  const dismounted = resolveTwoWheelTransition(st, {type: 'dismount', kind: 'bike', shared: false}).state
+  assert.equal(dismounted.parkLocked, false)
+  assert.equal(dismounted.kickstandDown, false)
+  const pickedUp = resolveTwoWheelTransition(dismounted, {type: 'pickup_complete', kind: 'bike', shared: false}).state
+  assert.equal(pickedUp.parkLocked, false)
+  assert.equal(pickedUp.kickstandDown, false)
   const dismountShared = resolveTwoWheelTransition(st, {type: 'dismount', kind: 'bike', shared: true}).state
   assert.equal(dismountShared.parkLocked, false)
   const pickupShared = resolveTwoWheelTransition(st, {type: 'pickup_complete', kind: 'bike', shared: true}).state
   assert.equal(pickupShared.parkLocked, false)
 
-  // Switching live bike from personal (parked) -> shared immediately clears P-gear
   const ctrl = createBikeControl()
   ctrl.mount(0, 0, 'bike', {vehicleType: 'normal', parkStart: true, drainEnabled: false})
-  assert.equal(ctrl.parkLocked, true)
-  ctrl.setVehicleType('shared')
   assert.equal(ctrl.parkLocked, false)
   assert.equal(ctrl.kickstandDown, false)
   ctrl.steer(1, 0, 0.05, true)
-  assert(ctrl.speed > 0, 'switching to shared must clear P-gear and allow immediate throttle')
+  assert(ctrl.speed > 0, 'personal e-bike must allow immediate throttle on mount')
+  ctrl.setGear(3)
+  ctrl.mount(0, 0, 'bike', {vehicleType: 'normal', initialGear: 3, drainEnabled: false})
+  assert.equal(ctrl.gear, 3)
+  ctrl.setVehicleType('shared')
+  assert.equal(ctrl.parkLocked, false)
+  assert.equal(ctrl.kickstandDown, false)
+  assert.equal(ctrl.gear, 1)
 })

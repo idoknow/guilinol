@@ -22,7 +22,7 @@ const BASE_MODAL_OVERLAY_SELECTOR =
   'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.coach.in,.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.assets-view.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-root:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.gp-claim'
 const MODAL_OVERLAY_SELECTOR = `${BASE_MODAL_OVERLAY_SELECTOR},.td-fine-terminal:not([hidden])`
 const TOUCH_UI_SELECTOR =
-  '.im-menu,.pause-mask,.hotbar-touch-pill,.hotbar-card-tip,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.assets-view,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.gl-mission-result,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim,.atlas-pois,.cb-controls'
+  '.im-menu,.pause-mask,.hotbar-touch-pill,.hotbar-card-tip,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.assets-view,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim,.atlas-pois,.cb-controls'
 
 export function isShopOverlayOpen(doc: Document = document): boolean {
   return (
@@ -333,8 +333,7 @@ export function shouldAdminFeedbackClaimKeyPFromDom(
 export function shouldPhotoYieldKeyP(ctx: PhotoKeyPContext): boolean {
   if (ctx.photoActive) return false
   if (ctx.shiftKey || ctx.altKey || ctx.ctrlKey || ctx.metaKey) return false
-  if (ctx.isAdmin) return true
-  return ctx.aboard && ctx.rideKind === 'bike' && !ctx.rideCrashed
+  return !!ctx.isAdmin
 }
 
 export function shouldPhotoYieldKeyPFromDom(
@@ -356,13 +355,7 @@ export function shouldPhotoYieldKeyPFromDom(
   })
 }
 
-export type KeyPAction =
-  | 'admin-feedback-open'
-  | 'admin-feedback-close'
-  | 'photo-open'
-  | 'photo-close'
-  | 'ebike-park'
-  | 'ignore'
+export type KeyPAction = 'admin-feedback-open' | 'admin-feedback-close' | 'photo-open' | 'photo-close' | 'ignore'
 
 export interface KeyPActionContext {
   isAdmin: boolean
@@ -410,7 +403,6 @@ export function resolveKeyPAction(ctx: KeyPActionContext): KeyPAction {
   if (ctx.isAdmin && !hasModifier) {
     return ctx.feedbackAiming ? 'ignore' : 'admin-feedback-open'
   }
-  if (shouldPhotoYieldKeyP({...ctx, isAdmin: false})) return 'ebike-park'
   return 'photo-open'
 }
 

@@ -1,7 +1,6 @@
 import type * as THREE from 'three'
 import type {CarRollawaySim} from './car-gearbox'
 import type {EbikeCrashReason, EbikeVehicleType} from './ebike-fx'
-import type {TipOverSim} from './kickstand'
 import type {EbikeModPreset} from './vehicle-model'
 
 // Types shared by walk/index.ts and the walker modules split out of it (IDOK-1128).
@@ -23,7 +22,6 @@ export type DownedBikeEntry = {
   modPreset: EbikeModPreset
   paint: number
   hazardOverlay?: THREE.Group
-  tip?: TipOverSim
   wallLean?: boolean
   damaged?: boolean
   damagedSign?: THREE.Sprite

@@ -42,7 +42,6 @@ import type {
   EbikeModPreset,
   StaticBikeVisualOptions,
 } from './vehicle-model'
-import type {resolveKickstandStrict} from './kickstand'
 import type {
   createCarGearbox,
   CarGearboxPersisted,
@@ -200,7 +199,6 @@ export interface WalkCtx {
   readonly stuntMode: boolean
   readonly defaultCarGta: boolean
   carGtaOverride: boolean | undefined
-  kickstandStrict: ReturnType<typeof resolveKickstandStrict>
   readonly carGearbox: ReturnType<typeof createCarGearbox>
   readonly carPersistedGearbox: WeakMap<THREE.Object3D, CarGearboxPersisted>
   carRollaway: CarRollawaySession | null

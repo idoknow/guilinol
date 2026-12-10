@@ -15,7 +15,7 @@ export type VehicleUiRide = 'bike' | 'bicycle' | 'car' | 'boat'
 export type VehicleLightMode = 'off' | 'low' | 'high'
 export type VehicleUiTier = '' | 'personal' | 'shared' | 'bicycle' | 'car' | 'boat' | 'tour'
 export type VehicleActionSource = 'click' | 'key' | 'touch' | 'api'
-export type VehicleUiAction = 'ignition' | 'car-gear' | 'boat-light' | 'car-horn' | 'kickstand' | 'light-locked' | 'gear-locked' | 'warn-p'
+export type VehicleUiAction = 'ignition' | 'car-gear' | 'boat-light' | 'car-horn' | 'light-locked' | 'gear-locked' | 'warn-p'
 
 /** 外部（IDOK-545 / 546）覆盖值：undefined 不动，null 交还给内部推断 / 遥测，其余值直接接管显示。 */
 export interface VehicleExternalPatch {
@@ -195,7 +195,7 @@ export interface VehicleHudRefs {
   gears: HTMLElement; gearButtons: HTMLButtonElement[]; cap: HTMLElement; capNum: HTMLElement
   car: HTMLElement; ignition: HTMLButtonElement; prnd: HTMLElement; prndButtons: HTMLButtonElement[]; warn: HTMLElement
   pedals: HTMLElement; pedalBrake: HTMLButtonElement; pedalGas: HTMLButtonElement; pedalHb: HTMLButtonElement
-  drive: HTMLElement; kickstand: HTMLButtonElement; park: HTMLButtonElement; cruise: HTMLButtonElement; sound: HTMLButtonElement
+  drive: HTMLElement; cruise: HTMLButtonElement; sound: HTMLButtonElement
   lights: HTMLElement; light: HTMLButtonElement; lightText: HTMLElement; turnLeft: HTMLButtonElement; hazard: HTMLButtonElement; turnRight: HTMLButtonElement; horn: HTMLButtonElement
   boat: HTMLElement; compass: HTMLElement; boatSpeedNum: HTMLElement; boatKind: HTMLElement; boatStatus: HTMLElement; boatLight: HTMLButtonElement
   helm: HTMLElement; helmButtons: HTMLButtonElement[]
@@ -248,11 +248,9 @@ export function buildRideHud(doc: Document, hud: HTMLElement): VehicleHudRefs {
   const pedalHb = keyBtn(doc, 'vc-pedal', '手刹', 'SP', '手刹', {'data-pedal': 'hb', tabindex: '-1'})
   const pedals = mk(doc, 'span', 'vc-grp vc-pedals', {'aria-label': '踏板'}, pedalBrake, pedalGas, pedalHb)
 
-  const kickstand = keyBtn(doc, 'vc-kickstand vc-key', '边撑', 'K', '边撑', {'aria-pressed': 'false', 'data-state': 'up', title: '边撑 放下 / 收起 (K)'})
-  const park = keyBtn(doc, 'ride-park vc-key', 'P档驻车', 'P', 'P', {title: 'P档驻车 / 边撑 (0/P/K)'})
   const cruise = keyBtn(doc, 'ride-cruise vc-key', '定速巡航', 'U', '定速', {title: '定速巡航 (U)'})
   const sound = keyBtn(doc, 'ride-sound vc-key', '骑行音效', null, '音效', {'aria-pressed': 'true', title: '骑行音效 开/关'})
-  const drive = mk(doc, 'span', 'vc-grp vc-drive', null, kickstand, park, cruise, sound)
+  const drive = mk(doc, 'span', 'vc-grp vc-drive', null, cruise, sound)
 
   const lightText = mk(doc, 'span', 'vc-t', null, '关灯')
   const light = keyBtn(doc, 'ride-light vc-key', '切换车灯', 'L', lightText, {title: '车灯切换 关/近/远 (L)', 'data-mode': 'off'})
@@ -281,7 +279,7 @@ export function buildRideHud(doc: Document, hud: HTMLElement): VehicleHudRefs {
 
   const state = mk(doc, 'button', 'ride-state', {type: 'button'})
   state.hidden = true
-  const keys = mk(doc, 'span', 'ride-keys', {'aria-hidden': 'true'}, '0/P驻车 · K撑 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
+  const keys = mk(doc, 'span', 'ride-keys', {'aria-hidden': 'true'}, '1-4/Q·E挡 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
 
   const band1 = mk(doc, 'span', 'vc-band vc-band--1', null, meter, id, gauges, boat)
   const band2 = mk(doc, 'span', 'vc-band vc-band--2', null, car, drive)
@@ -290,7 +288,7 @@ export function buildRideHud(doc: Document, hud: HTMLElement): VehicleHudRefs {
   return {
     hud, meter, dial, speed, speedNum, scale, gear, id, type, mod, gauges, bat, batFill, batPct, lean, leanFill,
     gears, gearButtons, cap, capNum, car, ignition, prnd, prndButtons, warn, pedals, pedalBrake, pedalGas, pedalHb,
-    drive, kickstand, park, cruise, sound, lights, light, lightText, turnLeft, hazard, turnRight, horn,
+    drive, cruise, sound, lights, light, lightText, turnLeft, hazard, turnRight, horn,
     boat, compass, boatSpeedNum, boatKind, boatStatus, boatLight, helm, helmButtons, state, keys,
   }
 }
@@ -386,7 +384,6 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
   let boatLight = false
   let tourBoat = false
   let sharedNow = false
-  let kickDown = false
   let carHornOn = false
   let carBoxActive = false
   let carCranking = false
@@ -446,35 +443,25 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
     setRide(kind, bicycle ? 'bicycle' : sharedNow ? 'shared' : 'personal')
     const gearLabels: readonly string[] = bicycle ? BICYCLE_GEAR_LABELS : sharedNow ? [] : BIKE_GEAR_LABELS
     const lightMode: VehicleLightMode = ov.lightMode ?? state.headlight ?? 'off'
-    kickDown = typeof ov.kickstand === 'boolean' ? ov.kickstand : !!state.kickstandDown
     const maxKmh = Math.round(state.maxKmh)
 
-    const effectiveParkLocked = !bicycle && !sharedNow && !!state.parkLocked
     if (bicycle) {
-      w.hide(r.park, true)
-      w.attr(r.park, 'aria-hidden', 'true')
       w.attr(r.type, 'data-kind', 'bicycle'); w.text(r.type, '单车')
       w.text(r.gear, state.gearLabel || '2挡')
       w.attr(r.gear, 'title', `单车 · 本挡限速 ${maxKmh} km/h（1-3 / Q·E 换挡）`)
-      w.text(r.keys, '1-3/Q·E · K撑 · H铃铛 · Shift压弯 · Space翘头')
+      w.text(r.keys, '1-3/Q·E · H铃铛 · Shift压弯 · Space翘头')
       w.text(r.horn, '铃铛')
       w.attr(r.horn, 'aria-label', '车铃')
       w.cls(r.horn, 'on', !!state.hornActive)
     } else {
-      w.hide(r.park, sharedNow)
-      w.attr(r.park, 'aria-hidden', sharedNow ? 'true' : null)
       w.attr(r.type, 'data-kind', state.vehicleType); w.text(r.type, state.vehicleBadge)
-      w.text(r.gear, effectiveParkLocked ? 'P' : state.gearLabel)
-      w.attr(r.gear, 'title', effectiveParkLocked
-        ? `${state.vehicleLabel} · P档驻车（按 0/P/K 或 E 解除）`
-        : sharedNow
-          ? `${state.vehicleLabel} · 单档限速 ${maxKmh} km/h（一扭即走 · 不可调档）`
-          : `${state.vehicleLabel} · 本挡限速 ${maxKmh} km/h（1-4 / Q·E 换挡）`)
+      w.text(r.gear, state.gearLabel)
+      w.attr(r.gear, 'title', sharedNow
+        ? `${state.vehicleLabel} · 单档限速 ${maxKmh} km/h（一扭即走 · 不可调档）`
+        : `${state.vehicleLabel} · 本挡限速 ${maxKmh} km/h（1-4 / Q·E 换挡）`)
       w.text(r.keys, sharedNow
-        ? `K撑 · Z/X/B · H喇叭 · U定速 · 单档限${sharedCap()}(无P挡/禁调档/禁切远近光)`
-        : '0/P驻车 · K撑 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
-      w.cls(r.park, 'on', effectiveParkLocked)
-      w.attr(r.park, 'aria-pressed', String(effectiveParkLocked))
+        ? `Z/X/B · H喇叭 · U定速 · 单档限${sharedCap()}(禁调档/禁切远近光)`
+        : '1-4/Q·E挡 · L灯 · Z/X/B · H喇叭 · U定速 · G改 · Shift压弯')
       paintLight(lightMode, sharedNow)
       w.cls(r.turnLeft, 'on', !!state.leftSignalLit)
       w.cls(r.turnLeft, 'armed', state.turnSignal === 'left')
@@ -499,9 +486,6 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
       w.text(r.capNum, String(sharedCap()))
       w.attr(r.cap, 'aria-label', `共享电单车 ${sharedCap()} km/h 锁速`)
     }
-    w.cls(r.kickstand, 'on', kickDown)
-    w.attr(r.kickstand, 'data-state', kickDown ? 'down' : 'up')
-    w.attr(r.kickstand, 'aria-pressed', String(kickDown))
 
     const risk = clamp01(state.leanDangerRatio ?? state.crashRisk ?? (Math.abs(state.lean) / Math.max(.18, state.leanLimit)))
     w.prop(r.lean, '--vc-lean', risk.toFixed(2))
@@ -511,7 +495,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
       w.hide(btn, !label)
       if (label) {
         w.text(btn, label)
-        const active = !effectiveParkLocked && state.gear === i + 1
+        const active = state.gear === i + 1
         w.cls(btn, 'on', active)
         w.attr(btn, 'aria-pressed', String(active))
       }
@@ -543,9 +527,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
         if (wheelieLabel) w.text(wheelieLabel, wheelieBlocked ? '禁翘头' : '翘头')
         w.cls(wheelieBtn, 'on', !wheelieBlocked && !!o?.wheelieHeld)
       }
-      if (effectiveParkLocked) st(state.kickstandDown ? 'P档 · 边撑已放' : 'P档驻车')
-      else if (state.kickstandDown) st('边撑放下 · 按K收起')
-      else if (kind === 'bike' && state.batteryDepleted) st(state.maxKmh > 0 ? `电量耗尽 · 限速 ${maxKmh}` : '电量耗尽', true)
+      if (kind === 'bike' && state.batteryDepleted) st(state.maxKmh > 0 ? `电量耗尽 · 限速 ${maxKmh}` : '电量耗尽', true)
       else if (kind === 'bike' && state.criticalBattery) st(`极低电 · 限速 ${maxKmh}`, true)
       else if (wheelieDeg >= 4) {
         // IDOK-153：稳住翘头是安全的，只有后轮着地时急转 / 高速转才会翻
@@ -730,12 +712,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
     return next
   }
 
-  function toggleKickstand(source: VehicleActionSource = 'api') {
-    const next = !kickDown
-    pulses.kickstandToggle = true
-    hooks.onKickstandToggle?.(next, source)
-    emit('kickstand', next, source)
-  }
+  function toggleKickstand(_source: VehicleActionSource = 'api') {}
 
   function toggleBoatLight(source: VehicleActionSource = 'api') {
     const next = !boatLightOn()
@@ -851,7 +828,6 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
   }
   tap(r.ignition, () => { if (ride === 'car') toggleIgnition('click') })
   for (const b of r.prndButtons) tap(b, () => { if (ride === 'car') selectCarGear(b.getAttribute('data-prnd') as CarGear, 'click') })
-  tap(r.kickstand, () => { if ((ride === 'bike' || ride === 'bicycle') && body.getAttribute('data-ride-crash') !== '1') toggleKickstand('click') })
   tap(r.boatLight, () => { if (ride === 'boat' && !tourBoat) toggleBoatLight('click') })
   // 手刹（桌面 Space 指示）：按住走 walk 的 Space 逻辑不现实，这里只作指示，点一下给出键位提示
   tap(r.pedalHb, () => toast('按住空格拉手刹', 1400))
@@ -921,7 +897,7 @@ export function createVehicleControls(opts: VehicleControlsOptions): VehicleCont
     getState() {
       return {
         ride, tier, engineOn: engineOn(), carGear: lastCarGear, notInPWarn: warnActive(), boatLightOn: boatLightOn(),
-        lightLocked: ride === 'bike' && sharedNow, sharedCapKmh: sharedCap(), kickstandDown: kickDown,
+        lightLocked: ride === 'bike' && sharedNow, sharedCapKmh: sharedCap(), kickstandDown: false,
       }
     },
     dispose() {

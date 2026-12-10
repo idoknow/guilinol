@@ -493,10 +493,9 @@ export function createEbikeFxController() {
     const batteryDepleted = external?.batteryDepleted ?? battery <= .05
     const gearCap = profile.gearCaps[gear - 1] ?? profile.maxKmh
     const effMaxKmh = external?.maxKmh ?? (batteryDepleted ? 10 : criticalBattery ? Math.min(gearCap, 16) : gearCap)
-    const parkLocked = external?.parkLocked ?? false
     const headlight = external?.headlight ?? 'off'
     const brakingNow = external?.braking ?? base.braking
-    const finalLongPitch = external?.longPitch ?? (crashPhase !== 'none' || parkLocked || finalWheelie > .12 ? 0 : T.MathUtils.clamp(longAccel * .0052, -.065, .035))
+    const finalLongPitch = external?.longPitch ?? (crashPhase !== 'none' || finalWheelie > .12 ? 0 : T.MathUtils.clamp(longAccel * .0052, -.065, .035))
 
     return {
       vehicleType,
@@ -526,13 +525,13 @@ export function createEbikeFxController() {
       steerInput: base.steerInput,
       tucking: external?.tucking ?? (input.tuck && Math.abs(finalLean) > .08),
       braking: brakingNow,
-      parkLocked,
-      kickstandDown: external?.kickstandDown ?? false,
-      throttleBlockedByPark: external?.throttleBlockedByPark ?? false,
-      parkWarnSeq: external?.parkWarnSeq ?? 0,
+      parkLocked: false,
+      kickstandDown: false,
+      throttleBlockedByPark: false,
+      parkWarnSeq: 0,
       headlight,
       taillight: external?.taillight ?? headlight !== 'off',
-      brakeLight: external?.brakeLight ?? (brakingNow || parkLocked),
+      brakeLight: external?.brakeLight ?? brakingNow,
       turnSignal: external?.turnSignal ?? 'off',
       leftSignalLit: external?.leftSignalLit ?? false,
       rightSignalLit: external?.rightSignalLit ?? false,
@@ -667,7 +666,7 @@ export function applyEbikeVisualAndRider(params: {
     brakeLight: state.brakeLight,
     crashRoll: crash.bikeRoll,
     crashLift: crash.bikeLift,
-    kickstandDown: state.crashPhase === 'none' ? !!state.kickstandDown : false,
+    kickstandDown: false,
     headlight: state.headlight ?? 'off',
     night,
     crashed: state.crashPhase !== 'none',
@@ -680,7 +679,7 @@ export function applyEbikeVisualAndRider(params: {
 
   rig.seatAnchor.getWorldPosition(_seatPos)
   const swing = snapMountBlend < 1 ? Math.sin(snapMountBlend * Math.PI) : 0
-  const idleFoot = state.parkLocked && state.kickstandDown ? 1 : smoothstep((.38 - Math.abs(state.speed)) / .38)
+  const idleFoot = smoothstep((.38 - Math.abs(state.speed)) / .38)
 
   if (state.crashPhase === 'crashed') {
     const rx = basePos.x + crash.riderOffset.x

@@ -337,16 +337,16 @@ test('non-admin KeyP preserves original photo & e-bike P-gear behavior with zero
   assert.equal(guard.resolveKeyPAction({...base, aboard: true, rideKind: 'bicycle'}), 'photo-open')
   assert.equal(guard.resolveKeyPAction({...base, aboard: true, rideKind: 'bike', rideCrashed: true}), 'photo-open')
 
-  // Upright e-bike yields bare P to P-gear; Shift+P still opens photo; P exits active photo
-  assert.equal(guard.resolveKeyPAction({...base, aboard: true, rideKind: 'bike', rideCrashed: false}), 'ebike-park')
+  // E-bikes have no P-gear: bare P and Shift+P both open photo; P exits active photo
+  assert.equal(guard.resolveKeyPAction({...base, aboard: true, rideKind: 'bike', rideCrashed: false}), 'photo-open')
   assert.equal(guard.resolveKeyPAction({...base, shiftKey: true, aboard: true, rideKind: 'bike', rideCrashed: false}), 'photo-open')
   assert.equal(guard.resolveKeyPAction({...base, photoActive: true, aboard: true, rideKind: 'bike', rideCrashed: false}), 'photo-close')
 
   // Non-admin cannot toggle open feedback dialog via P
   assert.equal(guard.resolveKeyPAction({...base, feedbackOpen: true}), 'ignore')
 
-  // Legacy shouldPhotoYieldKeyP compatibility
-  assert.equal(guard.shouldPhotoYieldKeyP({photoActive: false, aboard: true, rideKind: 'bike', rideCrashed: false}), true)
+  // Legacy shouldPhotoYieldKeyP compatibility (only admin bare P yields)
+  assert.equal(guard.shouldPhotoYieldKeyP({photoActive: false, aboard: true, rideKind: 'bike', rideCrashed: false}), false)
   assert.equal(guard.shouldPhotoYieldKeyP({photoActive: false, isAdmin: true, aboard: false}), true)
   assert.equal(guard.shouldPhotoYieldKeyP({photoActive: true, isAdmin: true, aboard: false}), false)
   assert.equal(guard.shouldPhotoYieldKeyP({photoActive: false, isAdmin: true, shiftKey: true, aboard: false}), false)
@@ -507,31 +507,8 @@ test('admin e-bike KeyP yields P-gear to feedback, while non-admin e-bike KeyP s
   const bus = makeWindowEventBus()
   const bodyEl = makeFakeElement({tag: 'BODY'})
 
-  let parkToggles = 0
   let feedbackOpens = 0
   let photoOpens = 0
-
-  // Simulate web/src/ui/walk.ts listener registered BEFORE play/index.ts
-  bus.addEventListener('keydown', event => {
-    if (guard.isGlobalHotkeyBlocked(event.target, {doc})) return
-    const aboard = doc.body.hasAttribute('data-aboard')
-    const crashed = doc.body.dataset.rideCrash === '1'
-    if (
-      aboard &&
-      !event.repeat &&
-      event.code === 'KeyP' &&
-      doc.body.dataset.ride === 'bike' &&
-      !crashed &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !guard.shouldAdminFeedbackClaimKeyPFromDom(event, doc)
-    ) {
-      parkToggles++
-      event.preventDefault()
-    }
-  })
 
   const unbind = hotkeys.bindKeyPShortcuts({
     isAdmin: () => guard.isAdminUserFromDom(doc),
@@ -545,31 +522,27 @@ test('admin e-bike KeyP yields P-gear to feedback, while non-admin e-bike KeyP s
   })
 
   try {
-    // Admin on e-bike presses bare P -> opens feedback, does NOT trigger e-bike P-gear or photo
+    // Admin on e-bike presses bare P -> opens feedback, does NOT open photo
     bus.dispatch('keydown', {code: 'KeyP', target: bodyEl})
     assert.equal(feedbackOpens, 1)
-    assert.equal(parkToggles, 0)
     assert.equal(photoOpens, 0)
 
-    // Switch to normal user -> bare P toggles e-bike P-gear, does NOT open feedback or photo
+    // Switch to normal user -> bare P on e-bike opens photo mode (no P-gear on e-bikes)
     delete doc.body.dataset.userRole
     bus.dispatch('keydown', {code: 'KeyP', target: bodyEl})
     assert.equal(feedbackOpens, 1)
-    assert.equal(parkToggles, 1)
-    assert.equal(photoOpens, 0)
+    assert.equal(photoOpens, 1)
 
     // Normal user Shift+P on e-bike -> still opens photo mode
     bus.dispatch('keydown', {code: 'KeyP', shiftKey: true, target: bodyEl})
     assert.equal(feedbackOpens, 1)
-    assert.equal(parkToggles, 1)
-    assert.equal(photoOpens, 1)
+    assert.equal(photoOpens, 2)
 
     // Normal user off e-bike -> bare P opens photo mode
     doc.body.removeAttribute('data-aboard')
     bus.dispatch('keydown', {code: 'KeyP', target: bodyEl})
     assert.equal(feedbackOpens, 1)
-    assert.equal(parkToggles, 1)
-    assert.equal(photoOpens, 2)
+    assert.equal(photoOpens, 3)
   } finally {
     unbind()
   }
@@ -581,7 +554,6 @@ test('hotkeys.ts exposes admin-only KeyP hints and conflict boundary without cha
   assert.equal(adminHint.photoKey, 'Shift+P')
   assert.deepEqual(adminHint.adminGuideRow?.keys, ['P'])
   assert.ok(adminHint.conflictNote?.includes('Shift+P'))
-  assert.ok(adminHint.conflictNote?.includes('0'))
   assert.ok(adminHint.conflictNote?.includes('汽车'))
 
   const userHint = hotkeys.getKeyPHotkeyHint(false)
