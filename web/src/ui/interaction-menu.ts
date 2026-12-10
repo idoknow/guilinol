@@ -67,7 +67,20 @@ function toast(text: string, ms = 2400) {
   window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms}}))
 }
 
+function achievementHint(): string | undefined {
+  const worn = document.querySelector<HTMLElement>('.dock-buttons .dock-ach')?.dataset.worn?.trim()
+  return worn || undefined
+}
+
+function openAchievementsFromMenu() {
+  const event = new CustomEvent('glol:open-achievements', {cancelable: true})
+  window.dispatchEvent(event)
+  if (event.defaultPrevented) return
+  clickSelector('.dock-buttons .dock-ach', '成就面板暂不可用')
+}
+
 const isSolo = () => getPlayMode() === 'solo'
+const isTouch = () => document.documentElement.dataset.inputMode === 'touch'
 const aboard = () => document.body.hasAttribute('data-aboard')
 
 function summonBlocked(): string | false {
@@ -142,6 +155,12 @@ function rootEntries(): MenuEntry[] {
       run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
     },
     {
+      label: '龟龟打车',
+      desc: '叫一辆龟龟打车去城里任意地标或地图选点。',
+      show: isSolo,
+      run: () => window.dispatchEvent(new CustomEvent('taxi:hail')),
+    },
+    {
       label: '起飞 / 落地',
       desc: '飞到空中自由看城市；飞着的时候再选一次，落回地面。',
       show: () => !isSolo(),
@@ -150,12 +169,19 @@ function rootEntries(): MenuEntry[] {
     {
       label: '进入拍照模式',
       desc: '收起界面专心拍照，调好角度后按快门。',
-      run: () => clickSelector('.dock-buttons .btn-photo, [data-act="photo"]', '拍照功能暂不可用'),
+      run: () =>
+        clickSelector('.dock-buttons .dock-photo, .dock-buttons .btn-photo, [data-act="photo"]', '拍照功能暂不可用'),
     },
     {
       label: '名胜景册',
       desc: '翻看你去过的桂林名胜和集到的印章。',
-      run: () => clickSelector('.dock-buttons .btn-book, [data-act="book"]', '景册暂不可用'),
+      run: () => clickSelector('.dock-buttons .dock-book, .dock-buttons .btn-book, [data-act="book"]', '景册暂不可用'),
+    },
+    {
+      label: '成就',
+      hint: achievementHint(),
+      desc: '查看已达成的成就、领取成就奖励，以及在称号衣橱里更换佩戴称号。',
+      run: openAchievementsFromMenu,
     },
     {label: '更多', section: true},
     {
@@ -176,12 +202,17 @@ function rootEntries(): MenuEntry[] {
         {
           label: '相机包',
           desc: '挑选拍照用的器材。',
-          run: () => clickSelector('.dock-buttons .btn-gear, [data-act="gear"]', '相机包暂不可用'),
+          run: () =>
+            clickSelector('.dock-buttons .dock-gear, .dock-buttons .btn-gear, [data-act="gear"]', '相机包暂不可用'),
         },
         {
           label: '无人机机库',
           desc: '选一架无人机放飞航拍。',
-          run: () => clickSelector('.dock-buttons .btn-drone, [data-act="drone"]', '无人机功能暂不可用'),
+          run: () =>
+            clickSelector(
+              '.dock-buttons .dock-drone, .dock-buttons .btn-drone, [data-act="drone"]',
+              '无人机功能暂不可用',
+            ),
         },
       ],
     },
@@ -193,8 +224,20 @@ function rootEntries(): MenuEntry[] {
     },
     {
       label: '显示与反馈',
-      desc: '屏幕上的性能读数，以及给开发者报错、提建议。',
+      desc: '触屏键位、性能读数、报错反馈以及关于页面。',
       children: () => [
+        {
+          label: '调整触屏键位',
+          desc: '拖动调整摇杆与拇指按键的位置和大小。',
+          show: isTouch,
+          run: () => window.dispatchEvent(new CustomEvent('glol:open-mobile-layout-editor')),
+        },
+        {
+          label: '切换横屏',
+          desc: '横屏浏览视野更宽。',
+          show: () => isTouch() && window.innerHeight > window.innerWidth,
+          run: () => clickSelector('.dock-buttons .dock-rotate', '当前无需切换横屏'),
+        },
         {
           label: '性能读数显示',
           hint: prefs().stats.fps || prefs().stats.net || prefs().stats.online ? '开' : '关',
@@ -210,7 +253,16 @@ function rootEntries(): MenuEntry[] {
         {
           label: '报错 / 意见反馈',
           desc: '遇到问题或有想法时，发给开发者。',
-          run: () => clickSelector('.dock-buttons .btn-feedback, [data-act="feedback"]', '反馈入口暂不可用'),
+          run: () =>
+            clickSelector(
+              '.hud-me .btn-feedback, .dock-buttons .btn-feedback, [data-act="feedback"]',
+              '反馈入口暂不可用',
+            ),
+        },
+        {
+          label: '关于网上桂林',
+          desc: '查看贡献者、数据与照片署名以及版本信息。',
+          run: () => clickSelector('.dock-buttons .dock-about', '「关于」暂不可用'),
         },
       ],
     },
