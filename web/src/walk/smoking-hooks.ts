@@ -7,12 +7,15 @@ import {smokeEnabled} from '../citizen/use-item'
 import {isDutyScopeActive, hits} from '../input/keymap'
 import {getActiveSaveSnapshot, takeFromPack, openPack} from '../game/save'
 import {smokeVisual} from '../smoke/visual'
-import {findNearbyShopTrigger, getShop, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
+import {findNearbyShopTrigger, nearestShopPhrase, type ShopTriggerDef} from '../game/shops'
 import {walkConfig as cfg} from './config'
 import type {WalkCtx} from './walker-ctx'
 
-/** Toast when the player reaches for cigarettes with none left: cigarettes are only sold at the shops. */
-export const NO_PACKS_TOAST = `没有香烟了，去最近的「${getShop(SMOKE_SHOP_ID)?.brandName ?? '香烟铺'}」买（地图搜「香烟」）`
+/** Toast when the player reaches for cigarettes with none left: names the 桂香烟酒 nearest to the player. */
+export function noPacksToast(ctx: WalkCtx) {
+  const p = ctx.sim.body.translation()
+  return `没有香烟了，去${nearestShopPhrase('smoke', {x: p.x, z: p.z})}买`
+}
 
 /** The cigarette shop whose trigger ring the walker stands in (十字街总店或任一分店), if any. */
 export function smokeShopHere(ctx: WalkCtx): ShopTriggerDef | null {
@@ -103,7 +106,7 @@ export function chooseSmoke(ctx: WalkCtx) {
   if (!ctx.cigarette.start(pack?.brand, pack?.remaining, pack?.opened)) {
     selectSlot('hand')
     if (atSmokeShop(ctx)) void ctx.openSmokeShop('没有香烟了，挑一包吧')
-    else window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: NO_PACKS_TOAST, ms: 3600}}))
+    else window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: noPacksToast(ctx), ms: 3600}}))
     return
   }
   ctx.smoking ??= smokeVisual(ctx.scene, ctx.figure, ctx.camera)

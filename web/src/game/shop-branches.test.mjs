@@ -1,9 +1,16 @@
-// 全城分店（shop-branches.ts）：数量、分布、朝向、提车位、灯箱落点都是数据，改坐标时这里先拦住明显的错。
+// 全城分店（shop-branches.ts）：数量、分布、朝向、提车位、铺面落点都是数据，改坐标时这里先拦住明显的错。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {branchSignPose} from '../play/branch-signs.ts'
+import {
+  BACK,
+  branchStorefrontPose,
+  FRONT,
+  STOREFRONT_BOX,
+  storefrontDoorTrigger,
+  storefrontLocal,
+} from '../play/branch-storefronts.ts'
 import {isPointInQuietZone} from './quiet-zones.ts'
-import {BRANCH_SITES, alongOf} from './shop-branches.ts'
+import {BRANCH_SITES, alongOf, branchDoorPoint} from './shop-branches.ts'
 import {findNearbyShopTrigger, listShops} from './shops.ts'
 
 test('三个品牌各 7 家分店，id 不重复，全部登记进商铺表', () => {
@@ -46,7 +53,8 @@ test('店门朝马路、单位法向；站在圈里能进店，提车位在圈�
       Math.abs(-Math.sin(shop.facingYaw) - s.n[0]) < 1e-3 && Math.abs(-Math.cos(shop.facingYaw) - s.n[1]) < 1e-3,
       s.id,
     )
-    assert.equal(findNearbyShopTrigger(s.x, s.z, s.y)?.shop.shopId, s.id)
+    const door = branchDoorPoint(s)
+    assert.equal(findNearbyShopTrigger(door.x, door.z, s.y)?.shop.shopId, s.id)
     if (s.kind === 'ebike') {
       assert.ok(shop.deliveryBay && shop.testRideSpawn, s.id)
       const bay = Math.hypot(shop.deliveryBay.x - s.x, shop.deliveryBay.z - s.z)
@@ -58,13 +66,56 @@ test('店门朝马路、单位法向；站在圈里能进店，提车位在圈�
   }
 })
 
-test('灯箱立在店门和楼面之间、店门左手边，不挡触发圈和提车位', () => {
+/** 点 (x, z) 是否落在铺面碰撞盒里（局部坐标判断）。 */
+function insideStorefront(p, x, z, pad = 0) {
+  const dx = x - p.x,
+    dz = z - p.z
+  const lx = dx * p.n[1] - dz * p.n[0],
+    lz = dx * p.n[0] + dz * p.n[1]
+  return (
+    lx > STOREFRONT_BOX.minX - pad &&
+    lx < STOREFRONT_BOX.maxX + pad &&
+    lz > STOREFRONT_BOX.minZ - pad &&
+    lz < STOREFRONT_BOX.maxZ + pad
+  )
+}
+
+test('每家分店一间贴楼面的铺面：店门正对触发点、门前留空地，不压提车位和试驾点', () => {
+  const shops = new Map(listShops().map(s => [s.shopId, s]))
   for (const s of BRANCH_SITES) {
-    const p = branchSignPose(s)
-    const back = -((p.x - s.x) * s.n[0] + (p.z - s.z) * s.n[1])
-    assert.ok(back >= 1 && back <= Math.max(1, s.facade - 0.5), `${s.id} back ${back}`)
-    const [ax, az] = alongOf(s)
-    assert.ok((p.x - s.x) * ax + (p.z - s.z) * az < -1.5, s.id)
-    assert.ok(Math.hypot(p.x - s.x, p.z - s.z) > 2.2, s.id)
+    for (const wall of [
+      undefined,
+      {distance: s.facade - 0.6, normal: [s.n[0], 0, s.n[1]]},
+      {distance: s.facade + 0.7, normal: [s.n[0] * 0.97 - s.n[1] * 0.24, 0, s.n[1] * 0.97 + s.n[0] * 0.24]},
+    ]) {
+      const p = branchStorefrontPose(s, wall)
+      const tag = `${s.id} ${wall ? wall.distance.toFixed(1) : 'facade'}`
+      // 局部 +Z 朝马路
+      assert.ok(Math.sin(p.yaw) * s.n[0] + Math.cos(p.yaw) * s.n[1] > 0.85, tag)
+      // 落位后的进店触发点在店门外 1 m：站在门口（门外 0.3 m）就在触发圈里，触发点不在店身里
+      const shop = shops.get(s.id)
+      const t = storefrontDoorTrigger(p)
+      const front = storefrontLocal(p, 0, FRONT + 0.3)
+      assert.ok(Math.hypot(front.x - t.x, front.z - t.z) < shop.triggerRadius - 0.5, tag)
+      assert.ok(!insideStorefront(p, t.x, t.z, 0.45), tag)
+      // 没实测楼面时（按选址 facade 落位），静态触发点就在店门外 1 m
+      if (!wall)
+        assert.ok(Math.hypot(shop.triggerPos[0] - t.x, shop.triggerPos[2] - t.z) < 0.05 || s.facade < FRONT + 1, tag)
+      if (shop.deliveryBay) assert.ok(!insideStorefront(p, shop.deliveryBay.x, shop.deliveryBay.z, 0.4), `${tag} bay`)
+      if (shop.testRideSpawn)
+        assert.ok(!insideStorefront(p, shop.testRideSpawn.x, shop.testRideSpawn.z, 0.4), `${tag} ride`)
+      // 店身往楼里埋到楼面后至少 1 m
+      assert.ok(BACK >= 1, tag)
+    }
   }
+})
+
+test('楼面法向偏离站点法向超过 30° 时不跟（多半是侧墙），按站点法向落位', () => {
+  const s = BRANCH_SITES[0]
+  const p = branchStorefrontPose(s, {distance: 3, normal: [-s.n[1], 0, s.n[0]]})
+  assert.ok(Math.abs(p.n[0] - s.n[0]) < 1e-9 && Math.abs(p.n[1] - s.n[1]) < 1e-9)
+  const [ax, az] = alongOf(s)
+  // 局部 +X = alongOf 的反方向（站在门口面朝马路的左手边）
+  const q = storefrontLocal(p, 1, 0)
+  assert.ok(Math.abs((q.x - p.x) * ax + (q.z - p.z) * az + 1) < 1e-3)
 })

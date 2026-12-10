@@ -2,7 +2,7 @@ import {pagedBits} from './bitmask'
 import * as T from 'three'
 import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
-import type {ParkedBike} from '../batch'
+import {isExcludedParkedBike, type ParkedBike} from '../batch'
 import {onJiefangJunction} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import {ParkedBatches, parkedParts} from './parked-batches'
@@ -434,7 +434,7 @@ export async function vehicles(
           if (d < best && maskPavement(x,z) && !motorPavement(x,z) && !occupiedBays.has(bikeCoordKey(x,z))) { row[0]=x; row[2]=z; best=d }
         }
       }
-      const [x, y, z, yaw] = row
+      const [x, y, z, yaw] = row; if (kind !== 'car' && isExcludedParkedBike(x, z)) continue // 分店等店门前不停车（batch.ts）
       if (kind==='bike') occupiedBays.add(bikeCoordKey(x,z))
       // Traffic queries these solids even when the player cannot see the parked cars.
       const solid: Solid | undefined = kind === 'car' ? {x, y, z, yaw, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5} : undefined
