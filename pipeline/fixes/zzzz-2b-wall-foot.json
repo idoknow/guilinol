@@ -2,7 +2,7 @@
   "fix": "zzzz-2b-wall-foot",
   "class": "A",
   "step": "wall_foot",
-  "summary": "墙脚地面下挖（地基修复 P1d）：zzzz-1-building-seat 让门口对齐街面，坡地上最多只往上抬 stepUp（0.5 m），所以坡上一侧的墙脚仍被地面埋住（开发包 118 栋，多为四分之一到一半的墙脚埋约 1 m）。本步骤沿每个建筑部件的墙脚每 0.5 m 取客户端画出的地面，高出底面 cutAbove 米的地方，把那块地面三角形里高出底面 clear 米以上、离建筑 reach 米以内的顶点压到底面 + clear，要压超过 maxCut 米的顶点不压（埋得那么深是数据错误，留给人工）。离步行/车行路面 streetReach 米以内的地面三角形最低只压到该路的控制高程（客户端把路画在 max(控制高程, 地面) 上，路贴着地面时跟着下来；压到控制高程以下会露出路沿；没有控制网格、下沉路、车站道路、桥面 8 m 内、解放桥桥头块的路旁边不压），离地标模型 landmarkReach 米以内的地面三角形（模型边缘会露出来）、水面、块边界顶点和 z-road-terrain-grade 的 skip 地点不压；两栋楼都要压时取较低值。只改段 3/11，树和草跟着地面走，建筑、街道、桥面和 .grade 不动。跳过的部件与建筑审计相同（隐藏、抬高、步行面、地标覆盖）。排在 zzzz-2-building-clearance 之后、zzzz-3-storefront-reground 之前；重跑不改任何东西。",
-  "params": {"landmarkReach": 2.0, "streetReach": 1.5, "cutAbove": 0.2, "clear": 0.05, "maxCut": 2.5, "reach": 6.0},
+  "summary": "墙脚地面下挖（地基修复 P1d）：zzzz-1-building-seat 让门口对齐街面，坡地上最多只往上抬 stepUp（0.5 m），所以坡上一侧的墙脚仍被地面埋住（开发包 118 栋，多为四分之一到一半的墙脚埋约 1 m）。本步骤沿每个建筑部件的墙脚每 0.5 m 取客户端画出的地面，高出底面 cutAbove 米的地方，把那块地面三角形里高出底面 clear 米以上、离建筑 reach 米以内的顶点压到底面 + clear，要压超过 maxCut 米的顶点不压（埋得那么深是数据错误，留给人工）。离步行/车行路面 streetReach 米以内的地面三角形最低只压到该路的控制高程（客户端把路画在 max(控制高程, 地面) 上，路贴着地面时跟着下来；压到控制高程以下会露出路沿；没有控制网格、下沉路、桥面 8 m 内、解放桥桥头块、和地面混合的车站道路边缘旁边不压；车站道路内部画在自身高度、不随地面变的，最低压到该高度），离地标模型 landmarkReach 米以内的地面三角形（模型边缘会露出来）、水面、块边界顶点和 z-road-terrain-grade 的 skip 地点不压；两栋楼都要压时取较低值。只改段 3/11，树和草跟着地面走，建筑、街道、桥面和 .grade 不动。跳过的部件与建筑审计相同（隐藏、抬高、步行面、地标覆盖）。排在 zzzz-2-building-clearance 之后、zzzz-3-storefront-reground 之前；重跑不改任何东西。",
+  "params": {"landmarkReach": 2.0, "streetReach": 1.5, "cutAbove": 0.2, "clear": 0.05, "maxCut": 3.2, "reach": 6.0},
   "places": []
 }

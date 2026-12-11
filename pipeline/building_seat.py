@@ -60,7 +60,7 @@ import wall_foot
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 256
-DEFAULTS = {'buryDepth': 0.2, 'buryShare': 0.15, 'deepLength': 2.0, 'stepUp': 0.5, 'shopBury': 0.6, 'minShift': 0.2, 'maxShift': 6.0, 'frontMin': 2, 'propReach': 1.0}
+DEFAULTS = {'buryDepth': 0.2, 'buryShare': 0.15, 'deepLength': 2.0, 'stepUp': 0.5, 'shopBury': 0.6, 'minShift': 0.2, 'maxShift': 8.0, 'frontMin': 2, 'propReach': 1.0}
 # Parts the client draws with hand-tuned vertex handling (web/src/buildings.ts): never moved.
 SPECIAL = {(-1536, -256, 21599642), (-1280, 256, 3294284245)}
 PROP_Y = {'fascias': 1, 'acUnits': 1, 'blades': 1, 'eaves': 4}
