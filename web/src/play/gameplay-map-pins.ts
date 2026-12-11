@@ -5,7 +5,7 @@
 import {resolveDrinksSite, shouldMountDrinksShop} from '../drinks/site'
 import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand'
 import {TIANYUAN_SITE} from '../mifen/site'
-import {listShops} from '../game/shops'
+import {listShops, MOD_GARAGE_SHOP_ID} from '../game/shops'
 import {SZJ_ORIGIN, SZJ_WELLS} from '../shizijie/frame'
 import {XXG_PORTAL_SPECS, indoorToWorld} from '../xiaoxianggang/frame'
 import {POLE} from '../flag/layout'
@@ -27,6 +27,7 @@ export type GameplayCategoryId =
   | 'mifen'
   | 'drinks'
   | 'ebike_shop'
+  | 'mod_garage'
   | 'clothing_shop'
   | 'smoke_shop'
   | 'hospital'
@@ -200,6 +201,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买车试驾',
     keywords: '电驴 电动车 车行 买车 试驾 充电 分店',
+  }),
+  cat({
+    id: 'mod_garage',
+    family: 'city_life',
+    iconId: 'mod_garage',
+    label: '桂火改装',
+    shortLabel: '改装',
+    tier: 1,
+    placement: 'fixed',
+    money: ['earn', 'spend'], // 改装件 executePurchase；炸街战报 mission_errand:street_show
+    modulePath: 'web/src/mod-garage',
+    actionHint: '改车炸街',
+    keywords: '改装 电摩 轮毂 车膜 灯光 喇叭 烧胎 炸街 乐群路 桂火',
   }),
   cat({
     id: 'clothing_shop',
@@ -632,15 +646,17 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
   }
   for (const shop of listShops()) {
     const category =
-      shop.kind === 'ebike'
-        ? 'ebike_shop'
-        : shop.kind === 'clothing'
-          ? 'clothing_shop'
-          : shop.kind === 'smoke'
-            ? 'smoke_shop'
-            : shop.kind === 'cards'
-              ? 'cards'
-              : null
+      shop.shopId === MOD_GARAGE_SHOP_ID
+        ? 'mod_garage'
+        : shop.kind === 'ebike'
+          ? 'ebike_shop'
+          : shop.kind === 'clothing'
+            ? 'clothing_shop'
+            : shop.kind === 'smoke'
+              ? 'smoke_shop'
+              : shop.kind === 'cards'
+                ? 'cards'
+                : null
     if (!category) continue
     out.push(
       pin(category, {
@@ -648,9 +664,12 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         name: shop.mapMarker.label,
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
         // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
-        sub: shop.landmarkId.startsWith('branch:')
-          ? `${shop.landmarkId.slice(7)} · ${shop.kind === 'cards' ? '棋牌室' : '分店'}`
-          : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
+        sub:
+          shop.shopId === MOD_GARAGE_SHOP_ID
+            ? '改装台 · 炸街起点'
+            : shop.landmarkId.startsWith('branch:')
+              ? `${shop.landmarkId.slice(7)} · ${shop.kind === 'cards' ? '棋牌室' : '分店'}`
+              : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
         shopId: shop.shopId,

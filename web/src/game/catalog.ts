@@ -26,11 +26,18 @@ import {
   type EbikeGearProfile,
   type ResolvedEbikeProfile,
 } from '../walk/tuning'
+import type {TwoWheelModelId} from '../walk/two-wheel-catalog'
 import {generateFashion, type FashionCutMeta} from './fashion'
 
 export type OutfitSlot = 'top' | 'bottom' | 'shoes' | 'hat' | 'bag'
 export type EquippedOutfit = Record<OutfitSlot, string>
-export type PersonalEbikeModelId = 'lijiang_light' | 'city_range' | 'xiangshan_gt'
+export type PersonalEbikeModelId =
+  | 'lijiang_light'
+  | 'pebble_retro'
+  | 'city_range'
+  | 'guiwang_classic'
+  | 'guihuo_street'
+  | 'xiangshan_gt'
 
 export interface PersistedEbikeUpgrades {
   motorLevel: 0 | 1 | 2 | 3
@@ -51,7 +58,29 @@ export interface PersistedEbikeVisual {
   windshield?: 'none' | 'clear' | 'tinted'
   topbox?: 'none' | 'commuter' | 'delivery'
   headlightTier?: 0 | 1 | 2
+  // 桂火改装（docs/emoto-mod.md）：以下槽位都可缺省，缺省即原厂。
+  rim?: 'stock' | 'gold' | 'red' | 'chrome'
+  tire?: 'stock' | 'sport' | 'drag'
+  brake?: 'stock' | 'caliper'
+  wrap?: 'gloss' | 'matte' | 'chrome' | 'chameleon'
+  demonEye?: boolean
+  glowMode?: 'steady' | 'breath' | 'flow'
+  horn?: 'stock' | 'snail' | 'tune'
+  bars?: 'stock' | 'bull'
+  smoke?: 'white' | 'jade' | 'osmanthus' | 'cinnabar'
 }
+
+/** 改装槽的枚举字段与合法取值（存档白名单、原厂回退都读这张表；首项是原厂值）。 */
+export const EBIKE_MOD_FIELD_VALUES = {
+  rim: ['stock', 'gold', 'red', 'chrome'],
+  tire: ['stock', 'sport', 'drag'],
+  brake: ['stock', 'caliper'],
+  wrap: ['gloss', 'matte', 'chrome', 'chameleon'],
+  glowMode: ['steady', 'breath', 'flow'],
+  horn: ['stock', 'snail', 'tune'],
+  bars: ['stock', 'bull'],
+  smoke: ['white', 'jade', 'osmanthus', 'cinnabar'],
+} as const satisfies Partial<Record<keyof PersistedEbikeVisual, readonly string[]>>
 
 /** Shop style buckets (试衣台风格筛选). Items may declare one; otherwise the shop infers it from the id family / craft. */
 export type OutfitStyleTag = 'street' | 'casual' | 'retro' | 'tech' | 'guochao' | 'commute' | 'sport'
@@ -87,6 +116,11 @@ export interface OutfitPresetDef {
 export interface PersonalEbikeModelDef {
   readonly modelId: PersonalEbikeModelId
   readonly name: string
+  /** 车身（two-wheel-catalog 的 12 款之一）：停放、骑行、展台、车库都按它出车。 */
+  readonly body: TwoWheelModelId
+  /** 压弯手感 0–1 与一句话性格（商店规格条用）。 */
+  readonly leanRating: number
+  readonly feel: string
   readonly tierLabel: string
   readonly badge: string
   readonly price: number
@@ -113,7 +147,7 @@ export interface EbikeUpgradeCatalogEntry {
 
 export interface EbikeVisualCatalogEntry {
   readonly id: string // e.g. "visual:neon" or "paint:jade_slate"
-  readonly category: 'paint' | 'kit' | 'accessory'
+  readonly category: 'paint' | 'kit' | 'accessory' | 'mod'
   readonly name: string
   readonly price: number
   readonly summary: string
@@ -659,6 +693,9 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
   lijiang_light: {
     modelId: 'lijiang_light',
     name: '漓江小轻骑',
+    body: 'ebike_std',
+    leanRating: 0.64,
+    feel: '轻巧',
     tierLabel: '1 档 · 入门通勤',
     badge: '小轻骑',
     price: 1800,
@@ -669,7 +706,7 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     drainMul: 0.95,
     accelScale: 1.0,
     maxUpgrades: {motorLevel: 1, controllerLevel: 1, batteryLevel: 2},
-    allowedVisuals: ['paint', 'windshield', 'topbox'],
+    allowedVisuals: ['paint', 'windshield', 'topbox', 'rim', 'tire', 'wrap', 'horn', 'bars', 'smoke'],
     defaultVisual: {
       preset: 'stock',
       paintColor: 0x3b6f78,
@@ -688,6 +725,9 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
   city_range: {
     modelId: 'city_range',
     name: '城心续航摩',
+    body: 'emoto_commuter',
+    leanRating: 0.78,
+    feel: '稳健',
     tierLabel: '2 档 · 主力跑单',
     badge: '续航摩',
     price: 3600,
@@ -699,7 +739,7 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     drainMul: 0.85,
     accelScale: 1.25,
     maxUpgrades: {motorLevel: 2, controllerLevel: 2, batteryLevel: 3},
-    allowedVisuals: ['paint', 'neon', 'windshield', 'topbox', 'angelEye', 'goldShock', 'headlightTier'],
+    allowedVisuals: ['paint', 'neon', 'windshield', 'topbox', 'angelEye', 'goldShock', 'headlightTier', 'rim', 'tire', 'brake', 'wrap', 'demonEye', 'glow', 'horn', 'bars', 'smoke'],
     defaultVisual: {
       preset: 'stock',
       paintColor: 0x25323d,
@@ -715,9 +755,108 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
       headlightTier: 1,
     },
   },
+  pebble_retro: {
+    modelId: 'pebble_retro',
+    name: '鹅卵石复古踏板',
+    body: 'emoto_pebble',
+    leanRating: 0.7,
+    feel: '灵巧',
+    tierLabel: '复古 · 街拍文艺',
+    badge: '鹅卵石',
+    price: 2800,
+    summary: '圆灯圆壳奶油漆，正阳街拍照最出片；S 挡 52 km/h、满改 70 km/h，轮毂车膜都能换。',
+    stockGearKmh: [16, 25, 40, 52],
+    hardCapKmh: 70,
+    capacityScale: 1.25,
+    drainMul: 0.9,
+    accelScale: 1.1,
+    maxUpgrades: {motorLevel: 2, controllerLevel: 1, batteryLevel: 2},
+    allowedVisuals: ['paint', 'windshield', 'topbox', 'angelEye', 'rim', 'tire', 'wrap', 'horn', 'bars', 'smoke', 'glow', 'neon'],
+    defaultVisual: {
+      preset: 'stock',
+      paintColor: 0xe6d8bd,
+      underglow: false,
+      underglowColor: 0x20d6c1,
+      angelEye: false,
+      angelEyeColor: 0xffc53d,
+      goldShock: false,
+      tailWing: false,
+      exhaust: false,
+      windshield: 'none',
+      topbox: 'none',
+      headlightTier: 0,
+    },
+  },
+  guiwang_classic: {
+    modelId: 'guiwang_classic',
+    name: '大龟王巡城踏板',
+    body: 'emoto_guiwang',
+    leanRating: 0.74,
+    feel: '稳重',
+    tierLabel: '大踏板 · 全城通吃',
+    badge: '大龟王',
+    price: 4200,
+    summary: '圆润大龟壳、宽踏板能载人载货，1.75× 电池；S 挡 66 km/h、满改 90 km/h，灯组避震全开放。',
+    stockGearKmh: [18, 25, 46, 66],
+    hardCapKmh: 90,
+    capacityScale: 1.75,
+    drainMul: 0.88,
+    accelScale: 1.3,
+    maxUpgrades: {motorLevel: 2, controllerLevel: 2, batteryLevel: 3},
+    allowedVisuals: ['paint', 'neon', 'windshield', 'topbox', 'angelEye', 'goldShock', 'exhaust', 'headlightTier', 'rim', 'tire', 'brake', 'wrap', 'demonEye', 'glow', 'horn', 'bars', 'smoke'],
+    defaultVisual: {
+      preset: 'stock',
+      paintColor: 0x2f4a40,
+      underglow: false,
+      underglowColor: 0x20d6c1,
+      angelEye: false,
+      angelEyeColor: 0x72ecff,
+      goldShock: false,
+      tailWing: false,
+      exhaust: false,
+      windshield: 'clear',
+      topbox: 'commuter',
+      headlightTier: 1,
+    },
+  },
+  guihuo_street: {
+    modelId: 'guihuo_street',
+    name: '鬼火战斗街车',
+    body: 'emoto_guihuo',
+    leanRating: 0.92,
+    feel: '凶悍',
+    tierLabel: '窄体 · 街头炸街',
+    badge: '鬼火',
+    price: 5200,
+    summary: '窄车身低趴、起步最暴，翘头烧胎最好上手；S 挡 84 km/h、满改 110 km/h，全部改装槽开放。',
+    stockGearKmh: [20, 25, 56, 84],
+    hardCapKmh: 110,
+    capacityScale: 1.2,
+    drainMul: 1.05,
+    accelScale: 1.7,
+    maxUpgrades: {motorLevel: 3, controllerLevel: 3, batteryLevel: 2},
+    allowedVisuals: ['paint', 'neon', 'ghostfire', 'windshield', 'topbox', 'angelEye', 'goldShock', 'tailWing', 'exhaust', 'headlightTier', 'rim', 'tire', 'brake', 'wrap', 'demonEye', 'glow', 'horn', 'bars', 'smoke'],
+    defaultVisual: {
+      preset: 'stock',
+      paintColor: 0x17191d,
+      underglow: false,
+      underglowColor: 0x20d6c1,
+      angelEye: false,
+      angelEyeColor: 0x72ecff,
+      goldShock: false,
+      tailWing: false,
+      exhaust: false,
+      windshield: 'none',
+      topbox: 'none',
+      headlightTier: 1,
+    },
+  },
   xiangshan_gt: {
     modelId: 'xiangshan_gt',
     name: '象山疾风电摩',
+    body: 'emoto_mecha',
+    leanRating: 0.96,
+    feel: '运动',
     tierLabel: '3 档 · 性能旗舰',
     badge: '疾风GT',
     price: 6800,
@@ -728,7 +867,7 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
     drainMul: 0.92,
     accelScale: 1.55,
     maxUpgrades: {motorLevel: 3, controllerLevel: 3, batteryLevel: 3},
-    allowedVisuals: ['paint', 'neon', 'ghostfire', 'windshield', 'topbox', 'angelEye', 'goldShock', 'tailWing', 'exhaust', 'headlightTier'],
+    allowedVisuals: ['paint', 'neon', 'ghostfire', 'windshield', 'topbox', 'angelEye', 'goldShock', 'tailWing', 'exhaust', 'headlightTier', 'rim', 'tire', 'brake', 'wrap', 'demonEye', 'glow', 'horn', 'bars', 'smoke'],
     defaultVisual: {
       preset: 'stock',
       paintColor: 0x1a1f26,
@@ -748,7 +887,10 @@ export const PERSONAL_EBIKE_MODELS: Readonly<Record<PersonalEbikeModelId, Person
 
 export const PERSONAL_EBIKE_LIST: readonly PersonalEbikeModelDef[] = [
   PERSONAL_EBIKE_MODELS.lijiang_light,
+  PERSONAL_EBIKE_MODELS.pebble_retro,
   PERSONAL_EBIKE_MODELS.city_range,
+  PERSONAL_EBIKE_MODELS.guiwang_classic,
+  PERSONAL_EBIKE_MODELS.guihuo_street,
   PERSONAL_EBIKE_MODELS.xiangshan_gt,
 ]
 
@@ -780,6 +922,24 @@ export const EBIKE_VISUAL_CATALOG: readonly EbikeVisualCatalogEntry[] = [
   {id: 'visual:exhaust', category: 'kit', name: '双出装饰尾喉', price: 320, summary: '街头性能风外观套件', slotKey: 'exhaust', patch: {exhaust: true}},
   {id: 'visual:ghostfire', category: 'kit', name: '鬼火夜城全套外观', price: 520, summary: '全套夜骑灯效与镀金件', slotKey: 'ghostfire', patch: {preset: 'ghostfire', underglow: true, underglowColor: 0xffc53d, angelEye: true, goldShock: true, tailWing: true}},
   {id: 'visual:headlight_2', category: 'accessory', name: '双透镜远近光灯组', price: 420, summary: '夜间光束更亮更集中（0 新增光源）', slotKey: 'headlightTier', patch: {headlightTier: 2}},
+  {id: 'mod:rim_gold', category: 'mod', name: '鎏金锻造轮毂', price: 480, summary: '金色辐条圈，转起来一圈金光', slotKey: 'rim', patch: {rim: 'gold'}},
+  {id: 'mod:rim_red', category: 'mod', name: '朱砂红轮毂', price: 420, summary: '红圈配黑胎，侧面一眼认出', slotKey: 'rim', patch: {rim: 'red'}},
+  {id: 'mod:rim_chrome', category: 'mod', name: '电镀刀锋轮毂', price: 560, summary: '镜面电镀圈，夜里反路灯', slotKey: 'rim', patch: {rim: 'chrome'}},
+  {id: 'mod:tire_sport', category: 'mod', name: '半热熔街胎', price: 520, summary: '压弯抓地 +12%，倒地角更深', slotKey: 'tire', patch: {tire: 'sport'}},
+  {id: 'mod:tire_drag', category: 'mod', name: '直线加宽胎', price: 680, summary: '起步扭矩 +15%，烧胎烟量翻倍，抓地 +5%', slotKey: 'tire', patch: {tire: 'drag'}},
+  {id: 'mod:brake_caliper', category: 'mod', name: '对四卡钳浮动碟', price: 640, summary: '刹车力 +25%，红卡钳露在轮边', slotKey: 'brake', patch: {brake: 'caliper'}},
+  {id: 'mod:wrap_matte', category: 'mod', name: '哑光改色膜', price: 360, summary: '全车哑光，低调但很凶', slotKey: 'wrap', patch: {wrap: 'matte'}},
+  {id: 'mod:wrap_chrome', category: 'mod', name: '电镀镜面膜', price: 880, summary: '整车镜面，把整条街照进车身', slotKey: 'wrap', patch: {wrap: 'chrome'}},
+  {id: 'mod:wrap_chameleon', category: 'mod', name: '变色龙幻彩膜', price: 980, summary: '换个角度换个颜色，骑起来一直在变', slotKey: 'wrap', patch: {wrap: 'chameleon'}},
+  {id: 'mod:demon_eye', category: 'mod', name: '恶魔眼透镜', price: 380, summary: '大灯里一圈朱红内光，正脸更凶', slotKey: 'demonEye', patch: {demonEye: true}},
+  {id: 'mod:glow_breath', category: 'mod', name: '呼吸底盘灯', price: 420, summary: '底盘灯随电机转速一呼一吸（含灯带）', slotKey: 'glow', patch: {underglow: true, glowMode: 'breath'}},
+  {id: 'mod:glow_flow', category: 'mod', name: '流水幻彩底盘灯', price: 620, summary: '底盘灯七色流转，越快转得越快（含灯带）', slotKey: 'glow', patch: {underglow: true, glowMode: 'flow'}},
+  {id: 'mod:horn_snail', category: 'mod', name: '蜗牛气喇叭', price: 180, summary: '低沉双音，整条街回头', slotKey: 'horn', patch: {horn: 'snail'}},
+  {id: 'mod:horn_tune', category: 'mod', name: '三连音乐喇叭', price: 240, summary: '按一下来一段三连音', slotKey: 'horn', patch: {horn: 'tune'}},
+  {id: 'mod:bars_bull', category: 'mod', name: '牛角把 + 刀锋镜', price: 360, summary: '上翘牛角把配刀锋后视镜', slotKey: 'bars', patch: {bars: 'bull'}},
+  {id: 'mod:smoke_jade', category: 'mod', name: '漓江青烧胎烟', price: 300, summary: '烧胎冒青绿色烟', slotKey: 'smoke', patch: {smoke: 'jade'}},
+  {id: 'mod:smoke_osmanthus', category: 'mod', name: '桂花金烧胎烟', price: 300, summary: '烧胎冒金黄色烟', slotKey: 'smoke', patch: {smoke: 'osmanthus'}},
+  {id: 'mod:smoke_cinnabar', category: 'mod', name: '朱砂红烧胎烟', price: 300, summary: '烧胎冒朱红色烟', slotKey: 'smoke', patch: {smoke: 'cinnabar'}},
 ] as const
 
 export const EBIKE_SERVICE_CATALOG: Readonly<Record<EbikeServiceCatalogEntry['id'], EbikeServiceCatalogEntry>> = {
@@ -806,7 +966,7 @@ export const EBIKE_VISUALS_BY_ID: Readonly<Record<string, EbikeVisualCatalogEntr
 )
 
 export function isPersonalEbikeModelId(value: unknown): value is PersonalEbikeModelId {
-  return value === 'lijiang_light' || value === 'city_range' || value === 'xiangshan_gt'
+  return typeof value === 'string' && Object.hasOwn(PERSONAL_EBIKE_MODELS, value)
 }
 
 function clampUpgradeLevel(v: unknown, max: 0 | 1 | 2 | 3): 0 | 1 | 2 | 3 {
@@ -848,6 +1008,82 @@ export function isEbikeVisualApplied(visual: Readonly<PersistedEbikeVisual>, vis
   const vis = EBIKE_VISUALS_BY_ID[visualId]
   if (!vis) return false
   return Object.entries(vis.patch).every(([k, v]) => (visual as unknown as Record<string, unknown>)[k] === v)
+}
+
+const MOD_FIELD_STOCK: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(EBIKE_MOD_FIELD_VALUES).map(([k, values]) => [k, values[0]]),
+)
+
+/** 存档白名单：改装枚举字段只收合法值；原厂值不落盘（缺省即原厂）。 */
+export function sanitizeModFields(raw: Readonly<Record<string, unknown>>): Partial<PersistedEbikeVisual> {
+  const out: Record<string, unknown> = {}
+  for (const [k, values] of Object.entries(EBIKE_MOD_FIELD_VALUES)) {
+    if ((values as readonly unknown[]).includes(raw[k]) && raw[k] !== values[0]) out[k] = raw[k]
+  }
+  if (raw.demonEye === true) out.demonEye = true
+  return out as Partial<PersistedEbikeVisual>
+}
+
+/**
+ * 卸回原厂时写回的字段：该槽所有商品 patch 涉及的字段取车型出厂值（新槽取原厂枚举值）。
+ * 灯控槽只把灯控调回常亮，不关灯带（灯带归底盘霓虹槽）。
+ */
+export function stockPatchForSlot(modelId: PersonalEbikeModelId, slotKey: string): Partial<PersistedEbikeVisual> {
+  if (slotKey === 'glow') return {glowMode: 'steady'}
+  const def = PERSONAL_EBIKE_MODELS[modelId].defaultVisual as unknown as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const vis of EBIKE_VISUAL_CATALOG) {
+    if (vis.slotKey !== slotKey) continue
+    for (const k of Object.keys(vis.patch)) out[k] = k in def ? def[k] : (MOD_FIELD_STOCK[k] ?? false)
+  }
+  return out as Partial<PersistedEbikeVisual>
+}
+
+/** 私家车的车身外观：车身按车型定（停放、骑行、展台、车库一致），不再按颜色序号猜。 */
+export function personalBikeLook(modelId: PersonalEbikeModelId, visual: Readonly<PersistedEbikeVisual>) {
+  const body = PERSONAL_EBIKE_MODELS[modelId].body
+  return {...visual, bodyStyle: body === 'ebike_std' ? ('ebike' as const) : ('emoto' as const), modelId: body}
+}
+
+const PAINT_SLOT: Readonly<Record<PersonalEbikeModelId, number>> = {
+  lijiang_light: 0,
+  pebble_retro: 1,
+  city_range: 2,
+  guiwang_classic: 2,
+  guihuo_street: 3,
+  xiangshan_gt: 3,
+}
+
+/** 旧接口的颜色序号（只在外观没写漆色时兜底原厂漆）。 */
+export function personalPaintIndex(modelId: PersonalEbikeModelId): number {
+  return PAINT_SLOT[modelId] ?? 0
+}
+
+export interface EbikeHandlingMods {
+  gripMul: number
+  brakeMul: number
+  launchMul: number
+  smokeMul: number
+}
+
+/** 轮胎 / 刹车改装的手感：倒地角、刹车力、起步扭矩、烧胎烟量。 */
+export function ebikeHandling(visual: Readonly<Partial<PersistedEbikeVisual>>): EbikeHandlingMods {
+  const tire = visual.tire ?? 'stock'
+  return {
+    gripMul: tire === 'sport' ? 1.12 : tire === 'drag' ? 1.05 : 1,
+    brakeMul: visual.brake === 'caliper' ? 1.25 : 1,
+    launchMul: tire === 'drag' ? 1.15 : 1,
+    smokeMul: tire === 'drag' ? 2 : 1,
+  }
+}
+
+/** 骑行用的改装参数：电机 / 电控 / 电池等级加轮胎刹车手感，喂给 ride 的 setUpgrades。 */
+export function personalRideMods(vehicle: {
+  readonly upgrades: Readonly<PersistedEbikeUpgrades>
+  readonly visual: Readonly<PersistedEbikeVisual>
+}) {
+  const h = ebikeHandling(vehicle.visual)
+  return {...vehicle.upgrades, gripMul: h.gripMul, brakeMul: h.brakeMul, launchMul: h.launchMul}
 }
 
 /** 归一化车辆的已拥有外观：去重、去掉未知商品和该车型装不上的商品。 */

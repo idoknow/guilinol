@@ -2,6 +2,7 @@ import * as T from 'three'
 import {SHIELD_PROFILES, shieldPair, shieldPatch, shieldPlace, shieldPoint} from './scooter-shield'
 import {TWO_WHEEL_CATALOG, type TwoWheelModelId, type TwoWheelStyle} from './two-wheel-catalog'
 import type {StaticBikeVisualOptions} from './vehicle-model'
+import {type ModEmit, type ModJoint, modParts} from './ebike-mods'
 import {chamferBox, type V3} from './vehicle-parts'
 
 // IDOK-1042 两轮车改装件挂点（车身坐标，车头朝 −Z），按车型分流，挂点数据来自 two-wheel-catalog.ts 的 fit：
@@ -19,8 +20,8 @@ import {chamferBox, type V3} from './vehicle-parts'
 export const cowlLamp = {y: 1.106, z: -0.448}
 export const steeringZ = -0.43
 
-type Mount = 'front' | 'body' | 'glow'
-type Emit = (joint: Mount, geometry: T.BufferGeometry, color: number, alpha: number) => void
+type Mount = ModJoint
+type Emit = ModEmit
 /** Windscreen: bottom centre (yb, zb), lean from vertical, horizontal wrap radius, curl (rad) over the height. */
 export type Screen = {w: number; h: number; yb: number; zb: number; lean: number; radius: number; curl: number}
 
@@ -292,4 +293,5 @@ export function accessories(
       else box('glow', color, [0.012, 0.012, 0.24], [side * 0.135, 0.202, -0.22])
     }
   }
+  modParts(cfg, emit, style, modelId)
 }

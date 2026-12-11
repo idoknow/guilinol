@@ -124,8 +124,8 @@ test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图�
 
   assert.equal(
     GAMEPLAY_ICON_IDS.length,
-    32,
-    `预期 32 枚矢量图标（27 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+    33,
+    `预期 33 枚矢量图标（28 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
   )
 
   for (const iconId of GAMEPLAY_ICON_IDS) {
@@ -458,6 +458,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
     ebike_shop: ['spend'],
     clothing_shop: ['earn', 'spend'],
     smoke_shop: ['spend'],
+    mod_garage: ['earn', 'spend'],
     cards: ['earn', 'spend'],
     fishing: ['earn', 'spend'],
     scenic_photo: ['earn'],
@@ -478,6 +479,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
     fishing: 'fishing',
     scenic_photo: 'spot_bounty',
     traffic_duty: 'mission_errand:traffic_duty_jiefang',
+    mod_garage: 'mission_errand:street_show',
   }
   for (const c of GAMEPLAY_CATEGORIES.filter(c => c.money?.includes('earn'))) {
     if (c.id.startsWith('mission_'))

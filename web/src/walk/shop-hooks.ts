@@ -1,5 +1,7 @@
 // Walker: shop hint rings, showroom bikes, shop/garage/wardrobe overlay and its camera, free test rides (moved from walk/index.ts, IDOK-1128).
-import {getShop, listShops, nearestShopPhrase, shopOpensInAnyMode} from '../game/shops'
+import {getShop, listShops, MOD_GARAGE_SHOP_ID, nearestShopPhrase, shopOpensInAnyMode} from '../game/shops'
+import {flexTier} from '../game/emoto-flex'
+import {playBurnoutRev, playTierUp, playWrench} from '../mod-garage/sfx'
 import * as THREE from 'three'
 import {ebikeBodyStyleFor, vehicleModel} from './vehicle-model'
 import {twoWheelModelFor} from './two-wheel-models'
@@ -11,7 +13,7 @@ import {avatar} from '../look/avatar'
 import {soloServices, onPlayMode, getPlayMode} from '../game/play-mode'
 import {walkConfig as cfg} from './config'
 import {env} from '../look/time'
-import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
+import {PERSONAL_EBIKE_MODELS, personalPaintIndex} from '../game/catalog'
 import type {ShopCloseReason} from '../ui/shop-overlay'
 import {isModalOrOverlayOpen} from './input-guard'
 import {warmOutfit} from './outfit-warm'
@@ -20,6 +22,17 @@ import {createAssetsView, type AssetsViewController, type OpenAssetsOptions} fro
 import type {WalkCtx} from './walker-ctx'
 
 const assetsViews = new WeakMap<WalkCtx, AssetsViewController>()
+/** 改装台连着装：8 s 内每装一件扳手的「叮」升一级。 */
+const benchCombo = new WeakMap<WalkCtx, {at: number; step: number}>()
+const showcasePos = new THREE.Vector3()
+
+const benchPanelRect = () => document.querySelector('.shop-drawer')?.getBoundingClientRect()
+
+/** 改装台开着时的反馈句柄（火花、镜头对焦）；别的店返回 undefined。 */
+function benchFx(ctx: WalkCtx) {
+  const fx = ctx.modGarageStorefront?.bench()
+  return fx?.active ? fx : undefined
+}
 const assetsListeners = new WeakMap<WalkCtx, {assets: EventListener; garage: EventListener; wardrobe: EventListener}>()
 
 function ensureAssetsView(ctx: WalkCtx): AssetsViewController {
@@ -228,10 +241,13 @@ export function openSafeWardrobe(ctx: WalkCtx) {
   return ctx.shopOverlay?.openWardrobe()
 }
 
-export function syncShopShowcaseBike(ctx: WalkCtx) {
+/** `dt`：展台相机每帧更新时传进来（胎烟、轮子空转、灯效呼吸要走时间）；换车型、换件时同步一下传 0。 */
+export function syncShopShowcaseBike(ctx: WalkCtx, dt = 0) {
   if (!ctx.shopCam || !ctx.shopEbikeShowcaseRig.root.visible) return
+  const fx = benchFx(ctx)
+  const dy = fx?.bikeDy() ?? 0
   ctx.shopEbikeShowcaseRig.update({
-    pos: ctx.shopCam.stagePos,
+    pos: dy ? showcasePos.copy(ctx.shopCam.stagePos).setY(ctx.shopCam.stagePos.y + dy) : ctx.shopCam.stagePos,
     heading: ctx.shopCam.subjectYaw,
     groundPitch: 0,
     lean: 0,
@@ -240,15 +256,21 @@ export function syncShopShowcaseBike(ctx: WalkCtx) {
     speed: 0,
     headlight: env.night > 0.35 ? 'low' : 'off',
     night: env.night,
-    dt: 0,
+    burnout: fx?.burnout() ?? 0,
+    dt,
   })
 }
 
 export function updateShopShowcaseCamera(ctx: WalkCtx) {
   if (!ctx.shopCam) return
-  ctx.syncShopShowcaseBike()
+  const fx = benchFx(ctx)
+  const lookShift = fx?.step(ctx.shopCam, ctx.shopCam.stagePos)
+  const hold = fx?.burnoutBeat() ?? 0
+  if (hold > 0.3) playBurnoutRev(hold)
+  syncShopShowcaseBike(ctx, fx?.dt() ?? 0)
   const focusY = ctx.shopCam.stagePos.y + ctx.shopCam.targetHeightOffset
   ctx.shopLookTarget.set(ctx.shopCam.stagePos.x, focusY, ctx.shopCam.stagePos.z)
+  if (lookShift) ctx.shopLookTarget.add(lookShift)
   const cosP = Math.cos(ctx.shopCam.orbitPitch)
   ctx.shopCamDir
     .set(Math.sin(ctx.shopCam.orbitYaw) * cosP, Math.sin(ctx.shopCam.orbitPitch), Math.cos(ctx.shopCam.orbitYaw) * cosP)
@@ -283,7 +305,9 @@ export function updateShopShowcaseCamera(ctx: WalkCtx) {
   )
   if (shapeHit) dist = Math.min(dist, Math.max(0.75, shapeHit.time_of_impact - 0.05))
   ctx.camera.position.copy(ctx.shopLookTarget).addScaledVector(ctx.shopCamDir, dist)
+  fx?.shake(ctx.camera.position, ctx.shopLookTarget)
   ctx.camera.lookAt(ctx.shopLookTarget)
+  fx?.frame(ctx.camera, benchPanelRect)
 }
 
 export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay) {
@@ -356,6 +380,15 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
           ctx.figure.visible = false
           ctx.shopEbikeShowcaseRig.root.visible = true
         }
+        if (shop.shopId === MOD_GARAGE_SHOP_ID) {
+          const fx = ctx.modGarageStorefront?.bench(true)
+          if (fx) {
+            fx.reset()
+            ctx.shopEbikeShowcaseRig.clearSmoke()
+            fx.active = true
+            fx.focus('side')
+          }
+        }
         ctx.camera.fov = ctx.shopCam.fovDeg
         ctx.camera.updateProjectionMatrix()
         ctx.updateShopShowcaseCamera()
@@ -383,7 +416,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
       }
     },
     onPreviewEbike(preview) {
-      const paintIdx = preview.modelId === 'lijiang_light' ? 0 : preview.modelId === 'city_range' ? 2 : 3
+      const paintIdx = personalPaintIndex(preview.modelId)
       ctx.shopEbikeShowcaseRig.setVehicleType('normal', paintIdx)
       ctx.shopEbikeShowcaseRig.applyMods(preview.visual, paintIdx)
       const style = ebikeBodyStyleFor(paintIdx, false, preview.modelId)
@@ -405,6 +438,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
         return
       }
       if (!ctx.shopCam) return
+      benchFx(ctx)?.release()
       ctx.shopCam.orbitYaw -= dx * 0.008
       ctx.shopCam.orbitPitch = THREE.MathUtils.clamp(ctx.shopCam.orbitPitch + dy * 0.005, 0.04, 0.65)
       ctx.updateShopShowcaseCamera()
@@ -415,6 +449,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
         return
       }
       if (!ctx.shopCam) return
+      benchFx(ctx)?.release()
       ctx.shopCam.orbitRadius = THREE.MathUtils.clamp(
         ctx.shopCam.orbitRadius + delta * 0.003,
         ctx.shopCam.minRadius,
@@ -472,7 +507,40 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
     onSummonVehicle(vehicleId) {
       ctx.summonPersonalWithToast(vehicleId)
     },
+    onBenchFocus(focus) {
+      benchFx(ctx)?.focus(focus)
+    },
+    onBenchDemo(slot, visual) {
+      const fx = benchFx(ctx)
+      fx?.demo(slot === 'smoke' ? 'burnout' : null)
+      if (slot !== 'horn') return
+      const tone = visual?.horn ?? 'stock'
+      ctx.ebikeAudio.previewHorn(tone)
+      fx?.honk(tone === 'tune' ? [0, 0.12, 0.24] : [0, 0.21])
+    },
+    onModInstalled({before, after, focus}) {
+      const fx = benchFx(ctx)
+      const up = flexTier(after).min > flexTier(before).min
+      const now = performance.now()
+      const combo = benchCombo.get(ctx)
+      const step = combo && now - combo.at < 8000 ? combo.step + 1 : 0
+      benchCombo.set(ctx, {at: now, step})
+      fx?.focus(focus)
+      fx?.hit(focus, after - before, up)
+      playWrench(step, after < before)
+      if (up) playTierUp()
+      navigator.vibrate?.(up ? [18, 60, 32] : 12)
+    },
+    onStartStreetShow() {
+      ctx.streetShow?.begin()
+    },
     onAfterClose(_shopId, reason: ShopCloseReason) {
+      const fx = ctx.modGarageStorefront?.bench()
+      if (fx?.active) {
+        fx.active = false
+        fx.reset()
+        ctx.shopEbikeShowcaseRig.clearSmoke()
+      }
       const restored = ctx.savedStreetPose
       ctx.savedStreetPose = null
       const wasFitting = Boolean(ctx.fittingStage?.isActive())

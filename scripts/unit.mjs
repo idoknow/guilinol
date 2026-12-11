@@ -44,6 +44,8 @@ export const UNIT_TESTS = [
   'web/src/boutique/snap/snap.test.mjs',
   'scripts/test-street-wardrobe.mjs',
   'web/src/game/shop-branches.test.mjs',
+  'web/src/game/emoto-mod.test.mjs',
+  'web/src/mod-garage/street-show-score.test.mjs',
   'web/src/map/atlas.test.mjs',
   'web/src/bus/axle-pose.test.mjs',
   'web/src/city-upgrade/seat.test.mjs',

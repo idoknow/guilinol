@@ -253,6 +253,7 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       ctx.ebikeRig.root.visible = true
       ctx.ebikeRig.setVehicleType(vType, paint)
       ctx.ebikeRig.applyMods(visualMods ?? ctx.ebikeFx.customMods ?? ctx.ebikeFx.modPreset, paint)
+      ctx.ebikeAudio.setHornTone(vType === 'shared' ? 'stock' : (visualMods?.horn ?? 'stock'))
       // IDOK-1042: ridden body matches the parked one (shared → national-standard e-bike, personal → by model, street → by paint).
       const parkedStyle = ctx.mountedStaticBike?.userData.bodyStyle as TwoWheelStyle | undefined
       const riddenStyle =

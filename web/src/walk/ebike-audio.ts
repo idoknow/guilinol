@@ -45,6 +45,8 @@ export interface EbikeAudioSnapshot {
   counts: EbikeAudioCounts
 }
 
+export type EbikeHornTone = 'stock' | 'snail' | 'tune'
+
 export interface EbikeAudioEngine {
   readonly unlocked: boolean
   readonly muted: boolean
@@ -52,6 +54,10 @@ export interface EbikeAudioEngine {
   unlock: () => boolean
   setMuted: (muted: boolean) => void
   setHorn: (active: boolean, kind?: RideSoundKind) => void
+  /** Modded horn voice for the next press (docs/emoto-mod.md): stock twin-tone, low snail air horn, or a three-note tune. */
+  setHornTone: (tone: EbikeHornTone) => void
+  /** Mod bench audition: honk `tone` once (tap-tap for the twin and snail horns, the tune plays through). Ignored while H is held. */
+  previewHorn: (tone: EbikeHornTone) => void
   playPowerOn: (kind?: RideSoundKind) => void
   playParkToggle: (parked: boolean) => void
   playGearShift: (gear: number, kind?: RideSoundKind, label?: string) => void
@@ -77,6 +83,8 @@ export interface EbikeAudioEngine {
     parked: boolean
     leanRisk: number
     leanWarnThreshold?: number
+    /** 0..1 standing burnout (ebike-burnout.ts): motor screams, tyre squeals, release fires a launch whoosh. */
+    burnout?: number
     dt: number
   }) => void
   stopContinuous: () => void
@@ -123,6 +131,8 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   let hornOscB: OscillatorNode | null = null
   let hornActive = false
   let hornKind: RideSoundKind = 'bike'
+  let hornTone: EbikeHornTone = 'stock'
+  let prevBurnout = 0
   let bicycleBellTimer = 0
 
   // Continuous hub motor hum & tire scrub voice
@@ -322,15 +332,27 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   function startElectricHorn() {
     const ac = ensureContext()
     if (!ac || !bus || hornOscA) return
+    if (hornTone === 'tune') {
+      // Three-note rising tune: G5 – B5 – E6, square lead doubled an octave down on triangle.
+      const notes = [783.99, 987.77, 1318.5]
+      notes.forEach((f, i) => {
+        const last = i === notes.length - 1
+        toneBurst(f, f, last ? 0.26 : 0.1, 0.085, 'square', i * 0.12, 3400)
+        toneBurst(f / 2, f / 2, last ? 0.26 : 0.1, 0.06, 'triangle', i * 0.12, 2400)
+      })
+      noiseBurst(1650, 2.4, 0.02, 0.05)
+      return
+    }
+    const snail = hornTone === 'snail'
     const t = ac.currentTime
     hornGain = ac.createGain()
     hornGain.gain.setValueAtTime(0.0001, t)
-    hornGain.gain.linearRampToValueAtTime(0.12, t + 0.014)
+    hornGain.gain.linearRampToValueAtTime(snail ? 0.15 : 0.12, t + 0.014)
 
     const band = ac.createBiquadFilter()
     band.type = 'bandpass'
-    band.frequency.value = 1280
-    band.Q.value = 1.65
+    band.frequency.value = snail ? 880 : 1280
+    band.Q.value = snail ? 1.1 : 1.65
 
     const low = ac.createBiquadFilter()
     low.type = 'lowpass'
@@ -339,11 +361,11 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     // Classic Chinese e-scooter twin-tone disc horn (~425Hz + ~512Hz minor-3rd metallic rasp)
     hornOscA = ac.createOscillator()
     hornOscA.type = 'sawtooth'
-    hornOscA.frequency.setValueAtTime(426, t)
+    hornOscA.frequency.setValueAtTime(snail ? 311 : 426, t)
 
     hornOscB = ac.createOscillator()
-    hornOscB.type = 'square'
-    hornOscB.frequency.setValueAtTime(514, t)
+    hornOscB.type = snail ? 'sawtooth' : 'square'
+    hornOscB.frequency.setValueAtTime(snail ? 392 : 514, t)
 
     const bGain = ac.createGain()
     bGain.gain.value = 0.72
@@ -385,6 +407,39 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     }
   }
 
+  let previewTimers: ReturnType<typeof setTimeout>[] = []
+  function cancelPreview() {
+    for (const id of previewTimers) clearTimeout(id)
+    previewTimers = []
+  }
+  function previewHorn(tone: EbikeHornTone) {
+    if (isDisposed || muted || hornActive || !ensureContext()) return
+    cancelPreview()
+    stopElectricHorn()
+    const blip = (atMs: number, lenMs: number) => {
+      previewTimers.push(
+        setTimeout(() => {
+          if (hornActive || muted || isDisposed) return
+          const ride = hornTone
+          hornTone = tone
+          startElectricHorn()
+          hornTone = ride
+        }, atMs),
+      )
+      if (lenMs <= 0) return
+      previewTimers.push(
+        setTimeout(() => {
+          if (!hornActive) stopElectricHorn()
+        }, atMs + lenMs),
+      )
+    }
+    if (tone === 'tune') blip(0, 0)
+    else {
+      blip(0, 130)
+      blip(210, 400)
+    }
+  }
+
   function unlock() {
     if (isDisposed || muted) return false
     const ac = ensureContext()
@@ -396,6 +451,8 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     if (muted) {
       setHorn(false)
       stopContinuous()
+      cancelPreview()
+      stopElectricHorn()
     }
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL * masterVolume(), ctx.currentTime, 0.02)
@@ -409,6 +466,11 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     if (active === hornActive) return
     hornActive = active
     if (active) {
+      // 试听还在响就让位给真按的喇叭（换回骑行音色）
+      if (previewTimers.length) {
+        cancelPreview()
+        stopElectricHorn()
+      }
       counts.hornOn++
       if (kind === 'bicycle') {
         bicycleBellTimer = 0.42
@@ -597,10 +659,18 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     parked: boolean
     leanRisk: number
     leanWarnThreshold?: number
+    burnout?: number
     dt: number
   }) {
     const cdt = Math.min(0.12, Math.max(0, params.dt))
     const absSpd = Math.abs(params.speed)
+    const burn = params.active && params.rideKind === 'bike' ? (params.burnout ?? 0) : 0
+    if (prevBurnout > 0.45 && burn === 0) {
+      // Launch: motor whoosh up + a fat tyre bark.
+      toneBurst(170, 540, 0.34, 0.075, 'sawtooth', 0, 1900)
+      noiseBurst(760, 1.1, 0.26, 0.1)
+    }
+    prevBurnout = burn
     const thresh = params.leanWarnThreshold ?? 0.74
 
     // Repeat brass bicycle bell smoothly when H is held
@@ -632,20 +702,26 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
 
     // Continuous hub motor pitch & tire scrub noise telemetry
     const targetMotorHz =
-      params.active && !params.parked && params.rideKind === 'bike' && absSpd > 0.2
-        ? 68 + Math.min(220, absSpd * 13.5 + Math.max(0, params.throttle) * 28)
-        : 0
+      burn > 0
+        ? 92 + burn * 290
+        : params.active && !params.parked && params.rideKind === 'bike' && absSpd > 0.2
+          ? 68 + Math.min(220, absSpd * 13.5 + Math.max(0, params.throttle) * 28)
+          : 0
     const targetMotorGain =
-      targetMotorHz > 0
-        ? Math.min(0.014, 0.004 + Math.min(1, absSpd / 14) * 0.0065 + Math.max(0, params.throttle) * 0.0045)
-        : 0
+      burn > 0
+        ? 0.012 + burn * 0.01
+        : targetMotorHz > 0
+          ? Math.min(0.014, 0.004 + Math.min(1, absSpd / 14) * 0.0065 + Math.max(0, params.throttle) * 0.0045)
+          : 0
 
     const scrubLevel =
-      params.active && !params.parked && absSpd > 2.4 && params.leanRisk > 0.68
-        ? Math.min(0.06, ((params.leanRisk - 0.68) / 0.32) * 0.05 * Math.min(1.2, absSpd / 8))
-        : params.active && params.braking && absSpd > 5.0
-          ? Math.min(0.035, ((absSpd - 5) / 10) * 0.028)
-          : 0
+      burn > 0
+        ? 0.045 + burn * 0.05
+        : params.active && !params.parked && absSpd > 2.4 && params.leanRisk > 0.68
+          ? Math.min(0.06, ((params.leanRisk - 0.68) / 0.32) * 0.05 * Math.min(1.2, absSpd / 8))
+          : params.active && params.braking && absSpd > 5.0
+            ? Math.min(0.035, ((absSpd - 5) / 10) * 0.028)
+            : 0
 
     currentMotorHz = targetMotorHz
     currentMotorGain = targetMotorGain
@@ -674,7 +750,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
       motorGain.gain.setTargetAtTime(targetMotorGain, now, 0.05)
     }
     if (scrubGainNode && scrubFilter) {
-      scrubFilter.frequency.setTargetAtTime(750 + params.leanRisk * 680, now, 0.04)
+      scrubFilter.frequency.setTargetAtTime(burn > 0 ? 1250 + burn * 1500 : 750 + params.leanRisk * 680, now, 0.04)
       scrubGainNode.gain.setTargetAtTime(scrubLevel, now, 0.04)
     }
   }
@@ -714,6 +790,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   window.addEventListener(VOLUME_EVENT, syncVolume)
   function dispose() {
     window.removeEventListener(VOLUME_EVENT, syncVolume)
+    cancelPreview()
     isDisposed = true
     stopContinuous()
     try {
@@ -749,6 +826,10 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     unlock,
     setMuted,
     setHorn,
+    setHornTone(tone: EbikeHornTone) {
+      hornTone = tone
+    },
+    previewHorn,
     playPowerOn,
     playParkToggle,
     playGearShift,

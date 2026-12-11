@@ -5,7 +5,7 @@
 > 代码入口：`web/src/game/shops.ts`、`web/src/game/shop-branches.ts`、`web/src/play/branch-storefronts.ts`、`web/src/game/shop-branches.test.mjs`
 > 最后核对：2026-12-10
 
-服饰、电驴行、烟铺三个本地品牌都是十字街一家总店 + 全城 7 家分店，另设全城 8 家桂柳棋牌室，共 32 家。商铺注册表 `shops.ts` 是唯一来源：进店仲裁、地图徽章、兴趣点列表、搜索、无人机货箱、店门光圈都从 `listShops()` 读，加店只改数据。
+服饰、电驴行、烟铺三个本地品牌都是十字街一家总店 + 全城 7 家分店，另设全城 8 家桂柳棋牌室，共 32 家。乐群路另有一家电摩改装店（`shop_lequn_modgarage`），见 [电摩改装](emoto-mod.md)。商铺注册表 `shops.ts` 是唯一来源：进店仲裁、地图徽章、兴趣点列表、搜索、无人机货箱、店门光圈都从 `listShops()` 读，加店只改数据。
 
 ## 怎么用
 

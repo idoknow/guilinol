@@ -32,13 +32,23 @@ import {
   equipOutfitPreset,
   executePurchase,
   quotePurchasePrice,
+  revertEbikeSlot,
   selectActivePersonalVehicle,
   setAutoHelmetOnRide,
 } from '../game/commerce'
-import {getShop, nearestShopPhrase, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
+import {getShop, MOD_GARAGE_SHOP_ID, nearestShopPhrase, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
 import {emit, getState, onState, setActiveShop, type GameState} from '../game/state'
 import {buildCards, isOutfitShelf, type RenderCard, type ShelfQuery} from './shop/cards'
 import {cardElement, contextHtml, sectionElement} from './shop/card-view'
+import {
+  BENCH_TABS,
+  type BenchFocus,
+  benchCards,
+  benchFlex,
+  benchFocusOf,
+  canRevert,
+  renderBenchHead,
+} from './shop/mod-bench'
 import {
   craftSwatchHtml,
   fmtMoney,
@@ -70,6 +80,14 @@ export interface ShopOverlayHooks {
   onPreviewEbike?: (preview: {modelId: PersonalEbikeModelId; visual: PersistedEbikeVisual}) => void
   onStartTestRide?: (shopId: string, modelId: PersonalEbikeModelId) => void
   onSummonVehicle?: (vehicleId?: string) => void
+  /** 改装台：选中一件时镜头看向哪儿。 */
+  onBenchFocus?: (focus: BenchFocus) => void
+  /** 改装台：选中一件后的试演（烧胎烟循环试烧胎、喇叭响一声）；`slot` 为空表示停。 */
+  onBenchDemo?: (slot: string | undefined, visual?: PersistedEbikeVisual) => void
+  /** 改装台：装上 / 卸下一件之后（前后炫酷值，给火花、扳手声、升档）。 */
+  onModInstalled?: (info: {before: number; after: number; focus: BenchFocus}) => void
+  /** 改装台表头「出街炸街」（抽屉已关）。 */
+  onStartStreetShow?: () => void
   /** 服装店（漓尚）专用：把一身预编译进渲染器，换装不卡帧。 */
   onWarmOutfit?: (equipped: EquippedOutfit) => Promise<void>
   /** 服装店街拍局：舞台调色 / 微震 / 截下一帧。 */
@@ -232,6 +250,23 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   let statusMessage = ''
   let statusTone: 'ok' | 'warn' = 'ok'
   let facingBack = false
+
+  /** 乐群路桂火改装：同一个电驴店抽屉，换成改装台的页签、表头和反馈。 */
+  const isBench = () => mode === 'shop' && currentShop?.shopId === MOD_GARAGE_SHOP_ID
+
+  /** 改装台装上 / 卸下之后：表头数字闪一下，3D 侧放火花和扳手声。 */
+  function benchInstalled(before: number, card: RenderCard): void {
+    hooks.onModInstalled?.({before, after: benchFlex(getState()), focus: benchFocusOf(card)})
+    contextEl.classList.remove('mb-flash')
+    void contextEl.offsetWidth
+    contextEl.classList.add('mb-flash')
+  }
+
+  contextEl.addEventListener('click', ev => {
+    if (!isBench() || !(ev.target as HTMLElement).closest('[data-act="street"]')) return
+    close('user')
+    hooks.onStartStreetShow?.()
+  })
 
   function syncViewButtons(): void {
     const outfitMode = isOutfitMode()
@@ -498,6 +533,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       ]
     }
     if (mode === 'service') return [{id: 'service', label: '充电维修'}]
+    if (isBench()) return [...BENCH_TABS]
     return [
       {id: 'models', label: '选车'},
       {id: 'upgrades', label: '改动力'},
@@ -555,6 +591,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         if (visDef) Object.assign(baseVisual, visDef.patch)
       }
       hooks.onPreviewEbike?.({modelId: baseModelId, visual: baseVisual})
+      if (isBench()) {
+        hooks.onBenchFocus?.(benchFocusOf(card))
+        hooks.onBenchDemo?.(card.itemType === 'ebike_visual' ? card.slotKey : undefined, baseVisual)
+      }
       previewingLabel = `方案预览：${card.name}`
       emit({type: 'shop:preview', shopId, itemType: 'ebike_mod', itemId: card.itemId})
     } else if (card.itemType === 'ebike_service') {
@@ -627,6 +667,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           syncViewButtons()
           hooks.onStageTabChange?.(activeTab)
         }
+        if (isBench()) hooks.onBenchDemo?.(undefined)
         // Outfit tabs land on the draft's piece for that slot, so switching 上衣 → 下装 never drops the try-on.
         selectedKey = draftKeyForTab()
         revealSelected = true
@@ -637,10 +678,15 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     }
 
     const query = shelfQuery()
-    const ctx = contextHtml(query, s)
-    contextEl.hidden = !ctx
-    contextEl.innerHTML = ctx
-    const allCards = buildCards(query, s)
+    const bench = isBench()
+    if (!bench) {
+      const ctx = contextHtml(query, s)
+      delete contextEl.dataset.bench
+      contextEl.classList.remove('mb-flash')
+      contextEl.hidden = !ctx
+      contextEl.innerHTML = ctx
+    }
+    const allCards = bench ? benchCards(activeTab, s) : buildCards(query, s)
     renderStyleFilter(allCards)
     renderOutfitBar(s)
     const cards =
@@ -649,6 +695,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         : allCards
     if (!selectedKey || !cards.some(c => c.key === selectedKey)) {
       selectedKey = cards[0]?.key ?? null
+    }
+    if (bench) {
+      contextEl.hidden = false
+      renderBenchHead(contextEl, s, cards.find(c => c.key === selectedKey) ?? null)
     }
 
     const keepScroll = listEl.scrollTop
@@ -772,6 +822,25 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         close('testride')
         hooks.onStartTestRide?.(shopId, modelId)
       }
+    } else if (isBench() && canRevert(activeCard, s)) {
+      secondaryBtn.hidden = false
+      secondaryBtn.textContent = '卸回原厂'
+      secondaryBtn.disabled = busyPurchasing
+      secondaryBtn.onclick = () => {
+        const before = benchFlex(getState())
+        const vehicleId = activeCard.targetVehicleId ?? ''
+        if (!revertEbikeSlot(vehicleId, activeCard.slotKey ?? '')) {
+          setStatus('没卸下来，再点一次试试', 'warn')
+          return
+        }
+        const veh = getState().garage.vehicles[vehicleId]
+        if (veh) hooks.onPreviewEbike?.({modelId: veh.modelId, visual: {...veh.visual}})
+        previewingLabel = ''
+        previewBannerEl.hidden = true
+        benchInstalled(before, activeCard)
+        setStatus(`卸回原厂：${activeCard.name}（件还是你的，随时免费装回）`, 'ok')
+        render()
+      }
     } else {
       secondaryBtn.hidden = true
       secondaryBtn.onclick = null
@@ -813,13 +882,18 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           }
         }
       } else if (activeCard.itemType === 'ebike_visual' && activeCard.targetVehicleId) {
-        primaryBtn.textContent = activeCard.active ? '正在使用' : '装上（已买过，不收费）'
+        primaryBtn.textContent = activeCard.active
+          ? isBench()
+            ? (activeCard.ownedLabel ?? '已装上')
+            : '正在使用'
+          : '装上（已买过，不收费）'
         primaryBtn.disabled = busyPurchasing || activeCard.active
         primaryBtn.onclick = () => {
           if (busyPurchasing) return
           busyPurchasing = true
           primaryBtn.disabled = true
           try {
+            const before = benchFlex(getState())
             const shopId = currentShop?.shopId ?? mode
             const res = executePurchase({
               shopId,
@@ -832,6 +906,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
             if (res.code === 'ALREADY_OWNED') {
               previewingLabel = ''
               previewBannerEl.hidden = true
+              if (isBench()) benchInstalled(before, activeCard)
               setStatus(`已装上：${activeCard.name}（已拥有，不再收费）`, 'ok')
             } else {
               setStatus(`操作未完成（${res.code}）`, 'warn')
@@ -863,6 +938,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         busyPurchasing = true
         primaryBtn.disabled = true
         try {
+          const before = benchFlex(getState())
           const shopId = currentShop?.shopId ?? mode
           const quoted = quotePurchasePrice(activeCard.itemType, activeCard.itemId, activeCard.targetVehicleId)
           const res = executePurchase({
@@ -885,6 +961,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
               previewingLabel = ''
               previewBannerEl.hidden = true
               hooks.onPreviewRollback?.(committed)
+              if (isBench()) benchInstalled(before, activeCard)
             }
             setStatus(
               activeCard.itemType === 'cigarette_pack'
@@ -920,7 +997,13 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     currentShop = shop
     activeTab =
       initialTab ??
-      (nextMode === 'service' ? 'service' : shop?.kind === 'ebike' || nextMode === 'garage' ? 'models' : 'presets')
+      (shop?.shopId === MOD_GARAGE_SHOP_ID
+        ? 'body'
+        : nextMode === 'service'
+          ? 'service'
+          : shop?.kind === 'ebike' || nextMode === 'garage'
+            ? 'models'
+            : 'presets')
     previewSnapshot = {...getState().wardrobe.equipped}
     previewDraft = {...previewSnapshot}
     styleFilter = 'all'
@@ -933,6 +1016,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
     root.dataset.mode = nextMode
     root.dataset.kind = shop?.kind ?? nextMode
+    if (isBench()) root.dataset.bench = '1'
+    else delete root.dataset.bench
     root.classList.toggle('wardrobe-overlay', nextMode === 'wardrobe')
     root.classList.toggle('garage-overlay', nextMode === 'garage')
     root.classList.toggle('shop-overlay--fitting', isOutfitMode())
@@ -970,6 +1055,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     root.classList.remove('show', 'wardrobe-overlay', 'garage-overlay', 'shop-overlay--fitting')
     delete root.dataset.mode
     delete root.dataset.kind
+    delete root.dataset.bench
     stageViewsEl.hidden = true
     delete document.body.dataset.shopOpen
 

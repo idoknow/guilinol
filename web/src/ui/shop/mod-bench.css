@@ -1,0 +1,247 @@
+/* 乐群路桂火改装的改装台：抽屉顶上的炫酷值表头 + 卡片上的「+N」增量（结构见 mod-bench.ts）。
+   颜色只走 theme.css 令牌：金色 --ui-flex 只给炫酷值；朱砂留给底栏「装上」，「出街炸街」用浅底白字。 */
+
+@property --flex {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.shop-context[data-bench="1"] {
+  gap: 12px;
+  padding: 10px 14px 11px;
+  align-items: stretch;
+}
+
+.mb-flex {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.mb-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mb-score small {
+  font-size: 10.5px;
+  color: var(--shop-dim);
+  letter-spacing: 0.04em;
+}
+
+.mb-num {
+  counter-reset: flex var(--flex);
+  font-family: var(--shop-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ui-fs-xl);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ui-text);
+  transition: --flex 0.75s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mb-num::after {
+  content: counter(flex);
+}
+
+.mb-gain {
+  font-style: normal;
+  font-family: var(--shop-num);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ui-flex);
+}
+
+.mb-gain[hidden] {
+  display: none;
+}
+
+.mb-tier {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ui-flex);
+  white-space: nowrap;
+}
+
+.mb-tier.up {
+  animation: mb-stamp 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes mb-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.9) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+  }
+}
+
+.mb-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--shop-track);
+}
+
+.mb-fill,
+.mb-ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  transition:
+    width 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mb-fill {
+  background: var(--ui-flex);
+}
+
+.mb-ghost {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--ui-flex) 55%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.mb-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* 本车炫酷上限：小车改满也到不了的地方在这根线右边 */
+.mb-cap {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ui-text-2);
+}
+
+.mb-next {
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--shop-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mb-next.hot {
+  color: var(--ui-flex);
+  font-weight: 600;
+}
+
+.mb-street {
+  flex: none;
+  min-height: 44px;
+  min-width: 92px;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-fill-2);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    transform 0.12s;
+}
+
+.mb-street b {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.mb-street small {
+  font-family: var(--shop-num);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ui-flex);
+}
+
+.mb-street:hover {
+  border-color: var(--ui-line-hover);
+  background: var(--ui-surface-2);
+}
+
+.mb-street:active {
+  transform: scale(0.97);
+}
+
+.mb-street:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+/* 装上一件：数字闪一下金 */
+.shop-context.mb-flash .mb-num {
+  animation: mb-flash 0.6s ease-out;
+}
+
+@keyframes mb-flash {
+  0% {
+    color: var(--ui-flex);
+    transform: scale(1.12);
+  }
+  100% {
+    color: var(--ui-text);
+    transform: none;
+  }
+}
+
+.mb-num {
+  display: inline-block;
+  transform-origin: left bottom;
+}
+
+.shop-card-flex {
+  flex: none;
+  font-style: normal;
+  font-family: var(--shop-num);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-flex);
+}
+
+.shop-card.is-locked .shop-card-flex {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-num,
+  .mb-fill,
+  .mb-ghost {
+    transition: none;
+  }
+  .mb-tier.up,
+  .shop-context.mb-flash .mb-num {
+    animation: none;
+  }
+}
