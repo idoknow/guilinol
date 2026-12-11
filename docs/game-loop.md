@@ -105,7 +105,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 `npm run check:raf` 统计 `web/src` 中直接调用 `requestAnimationFrame` 或 `setAnimationLoop` 的文件和次数，与 `scripts/check-raf.mjs` 的白名单比对。新文件出现调用、或已登记文件的次数增加时失败；次数减少时提醒收紧上限。白名单分四类：
 
 - `main`：`shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`；`main.ts` 在主画布丢上下文、主循环停摆时起一条兜底帧，只调用 `playModules.pausedFrame`，恢复即停。
-- `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
+- `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。笑满天直达（`?merryland=direct`，测服直测园区用）不启动主城，也没有 `createGameLoop`，园区由 `merryland/direct.ts` 的独立帧驱动。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
 - `bounded`：有时长或队列上限的短循环，例如金额滚动、地标解码队列、分块时间切片。
 - `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘；`boot/viewer.ts` 的 `viewer.freeze()`（`?verify`）等一帧后停主循环。
 
