@@ -700,6 +700,12 @@ export async function vehicles(
     if (best && nearBike === best) nearBike = null
   }
 
+  /** 下车开门播完（或离开步行）：开着门的车换回批次记录；就近目标指着换下来的 Mesh 时清掉，等下一帧重扫。 */
+  function releaseParkedCars() {
+    const released = parking.releaseHeld()
+    if (nearBike && released.includes(nearBike)) nearBike = null
+  }
+
   function reset(opts?: {rollingCar?: boolean; keepSharedOccupancy?: boolean}) {
     if (route >= 0) vessels[route].position.fromArray(routes[route].path[0])
     freeBoats?.reset()
@@ -1612,6 +1618,7 @@ export async function vehicles(
     show(on: boolean, keepTestRide = false) {
       if (!on && !keepTestRide && getState().garage.activeTestRide) endTestRide('mode_switch')
       reset()
+      releaseParkedCars()
       interactRing.visible = false
       document.body.removeAttribute('data-aboard')
       delete document.body.dataset.ebikeTier
@@ -1673,6 +1680,8 @@ export async function vehicles(
     dismountDownedBike,
     relocateParkedBike,
     parkRolledCar,
+    holdParkedCar: parking.hold,
+    releaseParkedCars,
     summonPersonalBike,
     locateBike(x:number,z:number) {
       const owned=isSoloActive() && lastRidden(getState().garage.vehicles)

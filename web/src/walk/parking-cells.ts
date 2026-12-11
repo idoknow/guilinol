@@ -2,6 +2,7 @@
 // 格里的车平时是轻量记录（Object3D，带 parkedModel），由 ParkedBatches 按车型合批绘制；
 // 要单独画的（倒地、溜车、摔坏、个人车、别人的车）留成 Mesh 记录，批次跳过它们。
 // 停着的汽车各有一个交通碰撞实体（traffic/contact 的 pickups），格子没载入时也在。
+// 刚下车、车门还开着的车先留成 Mesh（门套件挂在它上面），开门动画播完再换回记录（hold / releaseHeld）。
 // 拥有：格子、各格的合批视图、模型零件缓存、汽车碰撞句柄。电动车状态（bikeStates）归 vehicles.ts，这里只按记录搬运。
 import * as T from 'three'
 import {pickups, type Solid} from '../traffic/contact'
@@ -24,6 +25,7 @@ export type ParkingCell = {pending: ParkingSpawn[]; group?: T.Group}
 export const bikeCoordKey = (x: number, z: number) => `${Math.round(x * 10)},${Math.round(z * 10)}`
 
 const CELL_SIZE = 128
+const NONE: readonly T.Object3D[] = []
 
 export interface ParkingDeps<S> {
   /** 可见格子挂到这里。 */
@@ -47,6 +49,8 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
   const pickupHandles = new WeakMap<T.Object3D, () => void>()
   const pickupSolids = new WeakMap<T.Object3D, Solid>()
   const models = new Map<string, ReturnType<typeof parkedParts>>()
+  /** 下车开门期间保持 Mesh 形态的车。 */
+  const held = new Set<T.Object3D>()
 
   /** 格子的合批视图（格子组建出来时就有）。 */
   function batchesOf(cell: T.Group) {
@@ -77,6 +81,7 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
 
   function takeRecord(record: T.Object3D) {
     pickupHandles.get(record)?.()
+    held.delete(record)
     if (record instanceof T.Mesh) return record
     const mesh = deps.makeMesh(record.name, record.userData.paint, {shared: record.userData.shared})
     mesh.position.copy(record.position)
@@ -131,8 +136,12 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
     cell.add(mesh)
   }
 
+  /** 摘出格子，连同汽车的碰撞实体（溜车停下后在新位置重挂，原地不留实体）。 */
   function detachMeshFromCells(mesh: T.Mesh | null) {
     if (!mesh) return
+    pickupHandles.get(mesh)?.()
+    pickupHandles.delete(mesh)
+    pickupSolids.delete(mesh)
     const oldKey = mesh.userData.coordKey as string | undefined
     if (oldKey) bikeCoordStates.delete(oldKey)
     const curKey = bikeCoordKey(mesh.position.x, mesh.position.z)
@@ -149,25 +158,55 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
     group.add(cell, batchesOf(cell).view)
   }
 
+  const batchable = (mesh: T.Object3D) =>
+    !!mesh.userData.parkedModel && !mesh.userData.downed && !mesh.userData.rolling && !mesh.userData.damaged
+
+  /** 单画的 Mesh 换成同位置、同状态的批次记录；Mesh 从格里摘掉。 */
+  function toRecord(mesh: T.Object3D) {
+    const record = marker(mesh.name, mesh.userData.paint, mesh.userData.shared)
+    const parkedModel = record.userData.parkedModel
+    record.position.copy(mesh.position)
+    record.quaternion.copy(mesh.quaternion)
+    Object.assign(record.userData, mesh.userData)
+    record.userData.parkedModel = parkedModel
+    const saved = bikeStates.get(mesh)
+    if (saved) bikeStates.set(record, saved)
+    mesh.removeFromParent()
+    return record
+  }
+
   function attachMeshToCell(mesh: T.Mesh) {
-    let record: T.Object3D = mesh
-    if (mesh.userData.parkedModel && !mesh.userData.downed && !mesh.userData.rolling && !mesh.userData.damaged) {
-      record = marker(mesh.name, mesh.userData.paint, mesh.userData.shared)
-      const parkedModel = record.userData.parkedModel
-      record.position.copy(mesh.position)
-      record.quaternion.copy(mesh.quaternion)
-      Object.assign(record.userData, mesh.userData)
-      record.userData.parkedModel = parkedModel
-      const saved = bikeStates.get(mesh)
-      if (saved) bikeStates.set(record, saved)
-      mesh.removeFromParent()
-    }
+    const record = batchable(mesh) && !held.has(mesh) ? toRecord(mesh) : mesh
     resetReparkedCarGroundState(record)
     deps.rebind(record)
     store(record)
     const cell = record.parent as T.Group
     if (deps.isActive()) showCell(cell)
     refreshBatch(cell)
+  }
+
+  /**
+   * 开门动画播完：hold 过、还停在格里的车换回批次记录，碰撞实体原样转给记录（不新建、不漏删）。
+   * 返回换下来的 Mesh；已被摘走（重新上车、交给共乘）的只从集合里去掉。
+   */
+  function releaseHeld(): readonly T.Object3D[] {
+    if (held.size === 0) return NONE
+    const released: T.Object3D[] = []
+    for (const mesh of held) {
+      const cell = mesh.parent as T.Group | null
+      if (!cell || !parkedCells.has(cell) || !batchable(mesh)) continue
+      const pickup = pickupHandles.get(mesh)
+      const solid = pickupSolids.get(mesh)
+      pickupHandles.delete(mesh)
+      pickupSolids.delete(mesh)
+      const record = toRecord(mesh)
+      deps.rebind(record)
+      store(record, pickup, solid)
+      refreshBatch(cell)
+      released.push(mesh)
+    }
+    held.clear()
+    return released
   }
 
   function loadParkingCell(cell: ParkingCell) {
@@ -198,6 +237,11 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
     store,
     detachMeshFromCells,
     attachMeshToCell,
+    /** 下车开门期间这辆车留成 Mesh 单画（门套件挂在它上面），releaseHeld 时再换回批次记录。 */
+    hold(mesh: T.Object3D | null) {
+      if (mesh instanceof T.Mesh) held.add(mesh)
+    },
+    releaseHeld,
     /** 所有格子（含还没载入的 pending 生成点）。 */
     cells: () => cells.values(),
     /** 远景等额外车型的零件（批次用），第一次用到时生成。 */
@@ -228,6 +272,7 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
       if (!best) return null
       const cell = best.parent as T.Group
       pickupHandles.get(best)?.()
+      held.delete(best)
       cell.remove(best)
       refreshBatch(cell)
       return best

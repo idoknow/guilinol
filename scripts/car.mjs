@@ -113,15 +113,32 @@ try {
     })
   }
 
+  // 下车：开门、出车、关门播完。期间记车门铰链最大开角（只算挂在场景里、父链都可见的门套件），播完再走一帧，场景里不能留门套件。
   async function finishMountAnim() {
     return page.evaluate(() => {
-      const {walk} = window.viewer
+      const {walk, camera} = window.viewer
+      let root = camera
+      while (root.parent) root = root.parent
+      const shown = o => {
+        for (; o; o = o.parent) if (!o.visible) return false
+        return true
+      }
+      const kits = () => {
+        const found = []
+        root.traverse(o => {
+          if (o.name === 'car-door-kit' && shown(o)) found.push(o)
+        })
+        return found
+      }
       let frames = 0
+      let door = 0
       while (frames < 180 && walk.probe().mountBusy) {
         walk.tick(1 / 60)
         frames++
+        for (const kit of kits()) door = Math.max(door, Math.abs(kit.children[0]?.rotation.y ?? 0))
       }
-      return frames
+      walk.tick(1 / 60)
+      return {frames, door: +door.toFixed(3), kitsLeft: kits().length}
     })
   }
 
@@ -138,7 +155,13 @@ try {
       {timeout: 20000},
     )
     await page.keyboard.press('f')
-    if (expectedText === '下车') assert((await finishMountAnim()) < 180, 'car dismount animation never finished')
+    if (expectedText === '下车') {
+      const anim = await finishMountAnim()
+      assert(anim.frames < 180, `car dismount animation never finished: ${JSON.stringify(anim)}`)
+      // IDOK-1227：挂 P 落锁正常下车，车身收进停车批次前门也要推开再关上。
+      assert(anim.door >= 1 && anim.kitsLeft === 0, `car door must swing open then close on dismount: ${JSON.stringify(anim)}`)
+      console.log('car dismount door:', anim)
+    }
   }
 
   async function steerCarTo(target, maxFrames = 1400, arrive = 4.0) {

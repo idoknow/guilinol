@@ -42,6 +42,7 @@ export function loadRides(ctx: WalkCtx) {
                 ctx.rides.car.userData.waterRescued = {heading: rHeading}
                 ctx.facing = rHeading + avatar.yaw
                 ctx.driverPose.startDismount(new THREE.Vector3(rx, ry, rz), rHeading, ctx.active, found, ctx.rides.car)
+                ctx.rides.holdParkedCar(ctx.rides.car)
                 ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
                 notifyDismountBlocked('已将你和车送回岸边')
               } else {
@@ -59,6 +60,8 @@ export function loadRides(ctx: WalkCtx) {
             }
             ctx.facing = bikeHeading + avatar.yaw
             ctx.driverPose.startDismount(prevCarPos, bikeHeading, ctx.active, found, parkedCar)
+            // 门要画出来：这辆车先别收进停车批次，开门动画播完（tick 里 releaseParkedCars）再收。
+            ctx.rides?.holdParkedCar(parkedCar)
             ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
             ctx.input.clearRun()
             return true
