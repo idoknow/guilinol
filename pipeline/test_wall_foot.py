@@ -84,18 +84,33 @@ class WallFootTest(unittest.TestCase):
             # a second run finds the wall foot clear
             self.assertIn('nothing to do', wall_foot.apply(world, {'params': PARAMS}))
 
-    def test_ground_beside_a_street_is_never_cut(self):
+    def _footway_cut(self, ctrl):
         g = np.full((CELLS, CELLS), 1500)
         g[:, 26:] = 1510
-        # a 2 m footway along x = 113-115 m, right beside the east wall: the ground there meets its kerb
+        # a 2 m footway along x = 113-115 m, right beside the east wall, with control level `ctrl` m
         footway = [[1, [[11300, 0], [11500, 0], [11500, 25600], [11300, 25600]]]]
+        streets = [footway, [], [], None, [], None if ctrl is None else [round(ctrl * 1000), [0] * 35 * 35]]
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
-            pack(world, g, [footway, [], [], None, [], None])
+            pack(world, g, streets)
             wall_foot.apply(world, {'params': PARAMS})
-            cut = ground(world)
-            self.assertTrue((cut[:, 28] == 1510).all())  # x = 112 m: its triangles reach the footway
-            self.assertEqual(cut[26, 26], 1501)  # x = 104 m, mid-building: more than 1.5 m from the footway
+            return ground(world)
+
+    def test_ground_a_street_is_held_up_to_is_never_cut(self):
+        # the footway's control level is the bank's (151 m): the grading brought the ground up to its kerb
+        for ctrl in (151.0, None):  # no control grid: the street level is not known, leave the ground
+            cut = self._footway_cut(ctrl)
+            # x = 112 m along the building and beyond (z 88-120 m): its triangles reach the footway
+            self.assertTrue((cut[22:31, 28] == 1510).all(), (ctrl, cut[22:31, 28]))
+        self.assertEqual(cut[26, 26], 1501)  # x = 104 m, mid-building: more than 1.5 m from the footway
+
+    def test_ground_a_street_lies_on_comes_down_with_the_cut_to_its_control_level(self):
+        # control level 149 m: the worker draws the footway on the 151 m bank, and on the cut ground once it is cut
+        cut = self._footway_cut(149.0)
+        self.assertTrue((cut[24:29, 28] == 1501).all(), cut[22:31, 28])
+        # control level 150.6 m: the cut stops there, so the footway does not stand over the ground
+        cut = self._footway_cut(150.6)
+        self.assertTrue((cut[24:29, 28] == 1510).all(), cut[22:31, 28])
 
     def test_a_building_buried_deeper_than_max_cut_is_left_alone(self):
         g = np.full((CELLS, CELLS), 1500)

@@ -282,7 +282,7 @@ def group_relief(reach, group, by_name):
         if cut is None or len(cut[0]) != len(part['foot'][0]):
             return None
         cuts.append(cut)
-    stacked = tuple(np.concatenate([cut[k] for cut in cuts]) for k in range(3))
+    stacked = tuple(np.concatenate([cut[k] for cut in cuts]) for k in range(len(cuts[0])))
     base = group[0]['key'][1]
     return lambda fg, dm: reach.relief(stacked, fg, base, dm)
 
