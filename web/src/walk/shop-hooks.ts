@@ -14,6 +14,7 @@ import {env} from '../look/time'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import type {ShopCloseReason} from '../ui/shop-overlay'
 import {isModalOrOverlayOpen} from './input-guard'
+import {warmOutfit} from './outfit-warm'
 import {setGarageMenuProvider} from '../ui/interaction-menu'
 import {createAssetsView, type AssetsViewController, type OpenAssetsOptions} from '../ui/assets-view'
 import type {WalkCtx} from './walker-ctx'
@@ -424,6 +425,22 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
     onPreviewOutfit(equipped) {
       ctx.outfitController.setPreview(equipped)
       if (ctx.fittingStage?.isActive()) ctx.fittingStage.pulseSwap()
+    },
+    onWarmOutfit(equipped) {
+      const stage = ctx.fittingStage
+      return stage?.isActive() ? warmOutfit(ctx.figure, stage, equipped) : Promise.resolve()
+    },
+    onStageMood(mood) {
+      ctx.fittingStage?.setMood(mood)
+    },
+    onStageKick(strength) {
+      ctx.fittingStage?.kick(strength)
+    },
+    onStageCapture(cb) {
+      const stage = ctx.fittingStage
+      if (!stage?.isActive()) return false
+      stage.captureNext(cb)
+      return true
     },
     onPreviewRollback(equipped) {
       ctx.outfitController.clearPreview()

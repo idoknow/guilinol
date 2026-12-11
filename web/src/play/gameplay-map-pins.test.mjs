@@ -451,7 +451,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   assert.deepEqual(tagged, {
     drinks: ['earn', 'spend'],
     ebike_shop: ['spend'],
-    clothing_shop: ['spend'],
+    clothing_shop: ['earn', 'spend'],
     smoke_shop: ['spend'],
     cards: ['earn', 'spend'],
     fishing: ['earn', 'spend'],
@@ -468,6 +468,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   // 入账来源必须在服务端登记过，否则这个「能赚钱」是假的
   const source = {
     drinks: 'mission_errand:mixue_staff_shift',
+    clothing_shop: 'mission_errand:lishang_street_snap',
     cards: 'cards',
     fishing: 'fishing',
     scenic_photo: 'spot_bounty',

@@ -40,7 +40,7 @@
 | `menu` | 不上图，从 `L` 菜单进 | `mission_noodle`、`mission_errand`、`mission_race`、`mission_taxi` |
 | `anywhere` | 随地可玩，没有点位 | `drone`、`taxi_ride` |
 
-`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。类别上的 `money`（`'earn' | 'spend'`）只算进出服务端钱包的钱：能赚钱的必须有 `lib/economy.ts` 的 `REWARD_RULES` 或任务表入账来源（单测检查），能消费的是 purchase / service 扣费；米粉店经营用店内资金（`mifen/state.ts` 的 `funds`），不进钱包，不标。现有标记：茶饮店（当店员 / 点单）、钓点（卖鱼 / 买饵）、桂柳牌局赚钱又消费；三家商铺、观光直升机、公交、打车只消费；景册打卡、劝导站、四类任务只赚钱。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
+`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。类别上的 `money`（`'earn' | 'spend'`）只算进出服务端钱包的钱：能赚钱的必须有 `lib/economy.ts` 的 `REWARD_RULES` 或任务表入账来源（单测检查），能消费的是 purchase / service 扣费；米粉店经营用店内资金（`mifen/state.ts` 的 `funds`），不进钱包，不标。现有标记：茶饮店（当店员 / 点单）、钓点（卖鱼 / 买饵）、桂柳牌局、漓尚服饰（街拍局酬劳 / 买衣服）赚钱又消费；电驴行、烟铺、观光直升机、公交、打车只消费；景册打卡、劝导站、四类任务只赚钱。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
 
 ### 5 大矿物家族与 26 类玩法 · 31 枚图标
 
