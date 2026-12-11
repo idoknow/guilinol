@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {REWARD_RULES} from '../../../lib/economy.ts'
-import {emptyStreetShow, mergeStreetShow, readStreetShow, recordShow} from './save-block.ts'
+import {emptyStreetShow, mergeStreetShow, readStreetShow, recordShow, showDay, showPayable} from './save-block.ts'
 import {
   COMBO_WINDOW,
   HORN_EXTEND,
@@ -146,5 +146,40 @@ test('存档块：坏字段清洗、合并只增不减、破纪录才记车型',
   assert.equal(b.bestModel, 'guihuo_street')
   assert.equal(b.plays, 2)
   const m = mergeStreetShow(b, {...emptyStreetShow(), best: 7000, bestModel: 'xiangshan_gt', plays: 1, lastAt: 5})
-  assert.deepEqual(m, {version: 1, best: 7000, bestModel: 'xiangshan_gt', plays: 2, lastAt: 20})
+  assert.deepEqual(m, {...emptyStreetShow(), best: 7000, bestModel: 'xiangshan_gt', plays: 2, lastAt: 20})
+})
+
+test('领奖：存档块记当日已领，按服务端间隔与日上限核，不足整档按余量发', () => {
+  const rule = REWARD_RULES['mission_errand:street_show']
+  const gap = rule.minGapMs + 1500
+  const t0 = Date.UTC(2026, 11, 11, 4) // 北京时间 12:00
+  const b = emptyStreetShow()
+  assert.deepEqual(showPayable(b, [], 1500, t0, rule), {pay: 1500, waitMs: 0, full: false})
+  recordShow(b, 18000, 'guihuo_street', t0, 1500)
+  assert.equal(showPayable(b, [], 1500, t0 + 20_000, rule).waitMs, gap - 20_000)
+  assert.equal(showPayable(b, [], 1500, t0 + gap, rule).pay, 1500)
+  // 领到只剩 ¥700：高档也只发 700；领满后先报领满，不让人白等冷却
+  b.paidToday = rule.maxPerDay - 700
+  assert.equal(showPayable(b, [], 1500, t0 + gap, rule).pay, 700)
+  b.paidToday = rule.maxPerDay
+  assert.deepEqual(showPayable(b, [], 1500, t0 + 1000, rule), {pay: 0, waitMs: 0, full: true})
+  // 过了北京时间零点重新计
+  const tomorrow = Date.UTC(2026, 11, 11, 16, 5)
+  assert.equal(showDay(tomorrow), showDay(t0) + 1)
+  assert.equal(showPayable(b, [], 1500, tomorrow, rule).pay, 1500)
+  recordShow(b, 3000, 'guihuo_street', tomorrow, 200)
+  assert.equal(b.paidToday, 200)
+  // 存档块没记、流水里有的老记录照样算；未来时间（调过时钟）不锁间隔
+  const fresh = emptyStreetShow()
+  assert.equal(showPayable(fresh, [{at: t0, delta: rule.maxPerDay}], 1500, t0 + gap, rule).full, true)
+  assert.equal(showPayable(fresh, [{at: t0 + 86_400_000 * 3, delta: 200}], 1500, t0, rule).pay, 1500)
+  // 合并：同一天取大，跨天取新的一天
+  const a = {...emptyStreetShow(), paidDay: 10, paidToday: 900, paidAt: 5}
+  assert.deepEqual(
+    [
+      mergeStreetShow(a, {...a, paidToday: 1500}).paidToday,
+      mergeStreetShow(a, {...a, paidDay: 11, paidToday: 200}).paidToday,
+    ],
+    [1500, 200],
+  )
 })

@@ -1050,12 +1050,13 @@ export function takeFromPack(brand: string): boolean {
 }
 
 /** 记一趟「炸街」（只记战绩，奖金另走钱包）：返回是否破纪录。 */
-export function recordStreetShow(score: number, modelId: string): boolean {
+export function recordStreetShow(score: number, modelId: string, paid = 0, at = Date.now()): {best: boolean; saved: boolean} {
   const next = cloneSave(getActiveSaveSnapshot())
   const block = readStreetShow(next.streetShow)
-  const best = recordShow(block, score, modelId, Date.now())
+  const best = recordShow(block, score, modelId, at, paid)
   next.streetShow = block
-  next.updatedAt = Date.now()
-  // 没写进去就不报新纪录
-  return persistSaveSync(next) && best
+  next.updatedAt = at
+  // 没写进去就不报新纪录、不发奖金
+  const saved = persistSaveSync(next)
+  return {best: saved && best, saved}
 }

@@ -13,7 +13,7 @@ import {getShop, MOD_GARAGE_SHOP_ID} from '../game/shops'
 import {getState} from '../game/state'
 import {playModules, type PlayModule} from '../play-module'
 import type {WalkCtx} from '../walk/walker-ctx'
-import {readStreetShow} from './save-block'
+import {readStreetShow, showPayable} from './save-block'
 import {playBank, playBust, playCount, playFinale, playRoar, playTrick} from './sfx'
 import {HOTSPOTS} from './site'
 import {createShowHud, type ResultView, type ShowHud} from './street-show-hud'
@@ -91,7 +91,6 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
   let spotDist = 0
   const spotPos = new THREE.Vector3()
   let spotGrounded = false
-  let lastPaidAt = 0
   /** 战报出来时人在不在车上：从「不在」变成「在」= 骑走了，收掉战报。 */
   let resultMounted = false
   const camDir = new THREE.Vector3()
@@ -252,38 +251,30 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     if (left <= 0 || offT > OFF_BIKE_END || Math.hypot(pos.x - CENTER.x, pos.z - CENTER.z) > AREA_RADIUS) finish()
   }
 
-  /**
-   * 这趟能领多少。服务端同一来源两笔要隔 `minGapMs`、每天有上限（按北京时间日），
-   * 赶不上就这趟不发、战报写明原因；不排队补发（补发要跨刷新、跨账号保存，容易丢或发错人）。
-   */
-  function payable(amount: number): {pay: number; why: string} {
-    const rule = REWARD_RULES['mission_errand:street_show']
-    if (!rule) return {pay: 0, why: ''}
-    const now = Date.now()
-    const day = (at: number) => Math.floor((at + 8 * 3_600_000) / 86_400_000)
-    let last = lastPaidAt
-    let dayTotal = 0
-    for (const tx of getActiveSaveSnapshot().economy.txHistoryRing) {
-      if (!tx.idempotencyKey.startsWith('street_show:')) continue
-      last = Math.max(last, tx.at)
-      if (day(tx.at) === day(now)) dayTotal += tx.delta
-    }
-    const wait = (rule.minGapMs ?? 0) + 1500 - (now - last)
-    if (wait > 0) return {pay: 0, why: `奖金隔 1 分钟才发一笔，${Math.ceil(wait / 1000)} 秒后再跑才有`}
-    if (dayTotal + amount > rule.maxPerDay) return {pay: 0, why: '今天的炸街奖金已经领满'}
-    return {pay: amount, why: ''}
-  }
-
   function finish() {
     for (const ev of score.flush()) onEvent(ev)
     const final = score.score
     const tier = showTierIndex(final)
     const prize = tier >= 0 ? SHOW_TIERS[tier].reward : 0
-    const {pay: reward, why} = prize > 0 ? payable(prize) : {pay: 0, why: ''}
-    const newBest = recordStreetShow(final, modelId)
+    // 服务端同一来源两笔要隔开、每天有上限：结算时先按存档里的领奖记录核，够不上就这趟不发（不延后补发，免得刷新丢单、切账号发错人）
+    const rule = REWARD_RULES['mission_errand:street_show']
+    const now = Date.now()
+    const snap = getActiveSaveSnapshot()
+    const ledger = snap.economy.txHistoryRing.filter(tx => tx.idempotencyKey.startsWith('street_show:'))
+    const quote =
+      prize > 0 && rule
+        ? showPayable(readStreetShow(snap.streetShow), ledger, prize, now, rule)
+        : {pay: 0, waitMs: 0, full: false}
+    const {best: newBest, saved} = recordStreetShow(final, modelId, quote.pay, now)
     const best = readStreetShow(getActiveSaveSnapshot().streetShow).best
+    const reward = saved ? quote.pay : 0
+    let why = ''
+    if (quote.full) why = '今天的炸街奖金已经领满'
+    else if (quote.waitMs > 0)
+      why = `奖金每 ${Math.round((rule?.minGapMs ?? 0) / 1000)} 秒发一笔，${Math.ceil(quote.waitMs / 1000)} 秒后再跑才有`
+    else if (quote.pay > 0 && !saved) why = '存档没写进去，这趟奖金没发'
+    else if (reward > 0 && reward < prize) why = `今天的额度只剩 ¥${fmt(reward)}，按余额发`
     if (reward > 0) {
-      lastPaidAt = Date.now()
       creditReward({
         source: 'mission_errand',
         refId: 'street_show',
