@@ -207,11 +207,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '服饰',
     tier: 1,
     placement: 'fixed',
-    money: ['spend'], // game/shops 买衣服 executePurchase
+    money: ['earn', 'spend'], // boutique 买衣服 executePurchase；街拍局酬劳 mission_errand:lishang_street_snap
     carousel: '漓尚服饰',
-    modulePath: 'web/src/game/shops.ts',
-    actionHint: '换装',
-    keywords: '服饰 服装 买衣服 换装 衣橱 分店',
+    modulePath: 'web/src/boutique/index.ts',
+    actionHint: '换装 · 街拍局',
+    keywords: '服饰 服装 买衣服 换装 衣橱 分店 街拍 搭配 拍照',
   }),
   cat({
     id: 'smoke_shop',

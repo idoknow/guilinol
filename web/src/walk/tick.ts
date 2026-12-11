@@ -141,6 +141,7 @@ export function* tickWalk(
     ctx.net?.tick(dt)
     ctx.smoking?.setFirstPerson(false)
     ctx.smokeMeter?.hide()
+    ctx.shopOverlay.tick(safeDt)
     if (ctx.fittingStage?.isActive()) {
       ctx.mixer.update(safeDt)
       ctx.avatarRig.syncPose()

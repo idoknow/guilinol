@@ -51,7 +51,22 @@ export interface FittingStageHandle {
   update(dt: number): void
   render(renderer: THREE.WebGLRenderer): boolean
   getProbe(): FittingStageProbe
+  /** Backdrop grade for a street-snap brief (`null` = the plain boutique studio); eased over ~0.4 s. */
+  setMood(mood: FittingMood | null): void
+  /** Camera shake impulse 0..1 (shutter, decays in ~0.25 s). */
+  kick(strength: number): void
+  /** Hands the canvas to `cb` right after the next studio frame is drawn (same task: the drawing buffer is intact). */
+  captureNext(cb: (canvas: HTMLCanvasElement) => void): void
+  /** Compiles `object`'s programs for this studio (lights, no fog, no tone mapping) without stalling a frame. */
+  precompile(object: THREE.Object3D): Promise<boolean>
   dispose(): void
+}
+
+export interface FittingMood {
+  /** Multiplies the backdrop (linear). */
+  readonly tint: string
+  /** Light added where the studio wash falls. */
+  readonly wash: string
 }
 
 const FRONT_YAW = 0.28
@@ -99,6 +114,15 @@ float fbm(vec2 p){
     a *= 0.5;
   }
   return s;
+}
+`
+
+const MOOD_GLSL = /* glsl */ `
+uniform vec3 uMoodTint, uMoodWash;
+uniform float uMoodAmt;
+vec3 moodGrade(vec3 col, float glow) {
+  // tint 定整体时段（夜里压成藏青），wash 只在灯位附近给一圈光，不铺满整面墙
+  return mix(col, col * uMoodTint * 1.15 + uMoodWash * glow * 0.25, uMoodAmt);
 }
 `
 
@@ -259,12 +283,22 @@ export function createFittingStage(): FittingStageHandle {
   const uWarmth = {value: 1}
   const uPulse = {value: 0}
   const uAccent = {value: new THREE.Color('#c49a4a')}
+  // Boutique street-snap moods: a grade on the cyclorama / floor / screen only — garments keep true colour.
+  const mood = {
+    uMoodTint: {value: new THREE.Color(1, 1, 1)},
+    uMoodWash: {value: new THREE.Color(0, 0, 0)},
+    uMoodAmt: {value: 0},
+  }
+  const moodTint = new THREE.Color(1, 1, 1)
+  const moodWash = new THREE.Color(0, 0, 0)
+  let moodTarget = 0
 
   // 1. Seamless warm ink-celadon boutique cyclorama dome (zero hard horizon line; harmonizes with 山水印 --ui-surface #16211e)
   const backdropMat = new THREE.ShaderMaterial({
     uniforms: {
       uWarmth,
       uAccent,
+      ...mood,
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -278,6 +312,7 @@ export function createFittingStage(): FittingStageHandle {
       /* glsl */ `
       uniform float uWarmth;
       uniform vec3 uAccent;
+`+MOOD_GLSL+/* glsl */`
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -301,6 +336,7 @@ export function createFittingStage(): FittingStageHandle {
         float grain = vnoise(vec2(az * 20.0, d.y * 30.0)) - 0.5;
         col += grain * 0.006;
 
+        col = moodGrade(col, pow(spot, 2.2) * 0.55 + 0.08);
         gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
       }
     `,
@@ -316,7 +352,7 @@ export function createFittingStage(): FittingStageHandle {
   // 2. Seamless cyclorama floor shadow-catcher & warm studio pool (alpha-fades into backdrop -> ZERO hard horizon seam!)
   const FLOOR_Y = -0.115
   const floorMat = new THREE.ShaderMaterial({
-    uniforms: {uWarmth},
+    uniforms: {uWarmth, ...mood},
     vertexShader: /* glsl */ `
       varying vec3 vW;
       void main() {
@@ -329,6 +365,7 @@ export function createFittingStage(): FittingStageHandle {
       NOISE_GLSL +
       /* glsl */ `
       uniform float uWarmth;
+`+MOOD_GLSL+/* glsl */`
       varying vec3 vW;
       void main() {
         float r = length(vW.xz);
@@ -346,6 +383,7 @@ export function createFittingStage(): FittingStageHandle {
         col *= 1.0 - 0.46 * exp(-screenDist * screenDist * 9.5);
         // Seamless radial alpha fade into the cyclorama backdrop (completely eliminates any horizon edge!)
         float alpha = 1.0 - smoothstep(3.6, 13.5, r);
+        col = moodGrade(col, exp(-r * r * 0.18) * 0.32);
         gl_FragColor = linearToOutputTexel(vec4(col, alpha));
       }
     `,
@@ -364,7 +402,7 @@ export function createFittingStage(): FittingStageHandle {
   alcoveGroup.position.set(0, FLOOR_Y, 2.35)
 
   const alcovePanelMat = new THREE.ShaderMaterial({
-    uniforms: {uWarmth, uAccent},
+    uniforms: {uWarmth, uAccent, ...mood},
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -377,6 +415,7 @@ export function createFittingStage(): FittingStageHandle {
       /* glsl */ `
       uniform float uWarmth;
       uniform vec3 uAccent;
+`+MOOD_GLSL+/* glsl */`
       varying vec2 vUv;
       void main() {
         // Warm Xuan-paper / celadon-silk screen ground (medium luminance so clothes always dominate cleanly)
@@ -427,6 +466,7 @@ export function createFittingStage(): FittingStageHandle {
 
         // Fine silk-paper weave grain
         col += (vnoise(vUv * 54.0) - 0.5) * 0.009;
+        col = moodGrade(col, topWash * 0.9 + 0.06);
         gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
       }
     `,
@@ -563,6 +603,10 @@ export function createFittingStage(): FittingStageHandle {
   let popT = 1
   let swapPulse = 0
   let lastDist = 4.2
+  let shake = 0
+  let shakeT = 0
+  let lastRenderer: THREE.WebGLRenderer | null = null
+  const captures: ((canvas: HTMLCanvasElement) => void)[] = []
 
   const tmpSize = new THREE.Vector2()
   const savedClearColor = new THREE.Color()
@@ -611,12 +655,12 @@ export function createFittingStage(): FittingStageHandle {
     }
     let top = r.top + 8
     let bottom = r.bottom - 8
-    const topBar = stageEl.querySelector<HTMLElement>('.shop-stage-top')
+    const topBar = stageEl.querySelector<HTMLElement>('.shop-stage-top,[data-stage-top]')
     if (topBar) {
       const tr = topBar.getBoundingClientRect()
       if (tr.height > 0) top = Math.max(top, tr.bottom + 10)
     }
-    const footBar = stageEl.querySelector<HTMLElement>('.shop-stage-foot')
+    const footBar = stageEl.querySelector<HTMLElement>('.shop-stage-foot,[data-stage-foot]')
     if (footBar) {
       const fr = footBar.getBoundingClientRect()
       if (fr.height > 0) bottom = Math.min(bottom, fr.top - 14)
@@ -636,6 +680,12 @@ export function createFittingStage(): FittingStageHandle {
     const cosP = Math.cos(pitch)
     camera.position.set(0, focusY + Math.sin(pitch) * solved.dist, -cosP * solved.dist)
     camera.lookAt(0, focusY, 0)
+    if (shake > 0.002) {
+      // Deterministic jitter, replay-safe: two detuned sines per axis.
+      const a = shake * shake * 0.022 * solved.dist
+      camera.translateX(a * (Math.sin(shakeT * 91) + 0.5 * Math.sin(shakeT * 157)))
+      camera.translateY(a * (Math.sin(shakeT * 113 + 1.7) + 0.5 * Math.sin(shakeT * 199)))
+    }
     camera.updateMatrixWorld(true)
   }
 
@@ -699,6 +749,10 @@ export function createFittingStage(): FittingStageHandle {
       }
       subjectPivot.scale.setScalar(1)
       subjectPivot.rotation.set(0, 0, 0)
+      moodTarget = 0
+      mood.uMoodAmt.value = 0
+      shake = 0
+      captures.length = 0
       resetCharacterLight()
     },
 
@@ -817,6 +871,12 @@ export function createFittingStage(): FittingStageHandle {
         swapPulse = Math.max(0, swapPulse - step * 2.2)
       }
 
+      const km = reducedMotion ? 1 : 1 - Math.exp(-step * 6)
+      mood.uMoodAmt.value += (moodTarget - mood.uMoodAmt.value) * km
+      mood.uMoodTint.value.lerp(moodTint, km)
+      mood.uMoodWash.value.lerp(moodWash, km)
+      shakeT += step
+      shake = reducedMotion ? 0 : shake * Math.exp(-step * 16)
       uPulse.value = swapPulse
       subjectPivot.rotation.set(0, subjectYaw, 0)
       const popScale =
@@ -848,8 +908,10 @@ export function createFittingStage(): FittingStageHandle {
       renderer.toneMapping = THREE.NoToneMapping
       renderer.toneMappingExposure = 1
       renderer.setClearColor(0x16211e, 1)
+      lastRenderer = renderer
       try {
         renderer.render(scene, camera)
+        if (captures.length) for (const cb of captures.splice(0)) cb(renderer.domElement)
       } finally {
         atmo.uNight.value = prevNight
         renderer.toneMapping = prevTone
@@ -862,6 +924,38 @@ export function createFittingStage(): FittingStageHandle {
           // Ignore if WebGL context lost mid-frame
         }
       }
+      return true
+    },
+
+    setMood(next) {
+      moodTarget = next ? 1 : 0
+      if (next) {
+        moodTint.set(next.tint)
+        moodWash.set(next.wash)
+      }
+    },
+
+    kick(strength) {
+      if (!active || reducedMotion) return
+      shake = Math.min(1, Math.max(shake, strength))
+    },
+
+    captureNext(cb) {
+      captures.push(cb)
+    },
+
+    async precompile(object) {
+      const r = lastRenderer
+      if (!r) return false
+      const prevTone = r.toneMapping
+      r.toneMapping = THREE.NoToneMapping
+      let pending: Promise<unknown>
+      try {
+        pending = r.compileAsync(object, camera, scene)
+      } finally {
+        r.toneMapping = prevTone
+      }
+      await pending
       return true
     },
 
