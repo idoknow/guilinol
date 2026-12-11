@@ -130,6 +130,34 @@ class ApplyTest(unittest.TestCase):
         self.assertFalse((filled < FLOOR_DM).any())
         self.assertGreater(int(filled[64, 18]), 1900)
 
+    def test_a_seam_pit_is_judged_by_the_tile_s_own_copy(self):
+        # the shared seam sample [0, 18] of the tile and [64, 18] of the tile to its north are two copies: the tile's
+        # own copy is a 108 m pit, the neighbour's is on the plateau. The tile writes its own copy, so it is judged by it
+        plateau = np.full((65, 65), 2000, dtype='<i2')
+        own = plateau.copy()
+        own[10:12, 10:12] = -32768
+        own[0, 18] = 917
+        tiles = [(f'{dx}_{dz}.glc', dx, dz, own if (dx, dz) == (0, 0) else plateau.copy())
+                 for dx in (-256, 0, 256) for dz in (-256, 0, 256)]
+        folder = _world(tiles)
+        ground_nodata.apply(folder, {'params': {'floor': 50.0, 'iterations': 3000}})
+        self.assertGreater(int(_terrain(folder, '0_0.glc')[0, 18]), 1900)
+
+    def test_a_tile_with_holes_in_its_underlay_only_is_filled(self):
+        terrain = np.full((65, 65), 1570, dtype='<i2')
+        underlay = terrain.copy()
+        underlay[30:33, 30:33] = -32768
+        folder = Path(tempfile.mkdtemp())
+        gz = _tile_bytes(terrain, underlay=underlay)
+        (folder / '0_0.glc').write_bytes(gz)
+        (folder / 'manifest.json').write_text(json.dumps({'version': 4, 'chunks': [
+            {'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': len(gz)}]}), encoding='utf-8')
+        ground_nodata.apply(folder, {'params': {'floor': 50.0, 'iterations': 3000}})
+        raw = gzip.decompress((folder / '0_0.glc').read_bytes())
+        filled = np.frombuffer(raw[-65 * 65 * 2:], '<i2').reshape(65, 65)
+        self.assertFalse((filled < FLOOR_DM).any())
+        self.assertEqual(int(filled[31, 31]), 1570)
+
     def test_clean_tile_untouched(self):
         plateau = np.full((65, 65), 1570, dtype='<i2')
         folder = _world([('0_0.glc', 0, 0, plateau)])

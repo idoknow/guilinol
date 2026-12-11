@@ -52,16 +52,21 @@ def holes(tile, floor_dm):
 
 
 def _window(tiles, name, floor_dm):
-    """The 3x3-tile window of one grid as float (NaN below the floor) and its dry mask."""
+    """The 3x3-tile window of one grid as float (NaN below the floor) and its dry mask. A seam sample takes the centre
+    tile's own copy where that is valid (the copy fill() judges and writes), else a neighbour's (the first one listed),
+    so a filled no-data seam sample takes the value its neighbour already holds."""
     size = 3 * (CELLS - 1) + 1
     field = np.full((size, size), np.nan)
     drywin = np.zeros((size, size), dtype=bool)
-    for (dx, dz), tile in tiles.items():
+    for (dx, dz), tile in sorted(tiles.items(), key=lambda item: item[0] == (0, 0)):
         grid = getattr(tile, name) if getattr(tile, name) is not None else tile.terrain
         r0, c0 = (dz + CHUNK) // GRID, (dx + CHUNK) // GRID
         valid = np.where(grid < floor_dm, np.nan, grid.astype(np.float64))
         window = field[r0:r0 + CELLS, c0:c0 + CELLS]
-        field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(window), valid, window)
+        if (dx, dz) == (0, 0):  # its own valid copy; a no-data one takes the neighbour's, so the copies agree
+            field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(valid), window, valid)
+        else:
+            field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(window), valid, window)
         drywin[r0:r0 + CELLS, c0:c0 + CELLS] = tile.water == DRY
     return field, drywin
 
@@ -115,7 +120,8 @@ def fill(world, manifest, entry, floor_dm, iterations, passes=4):
 
 
 def apply(world, fix):
-    """Fix step for fixes/zzz-ground-nodata.json (see pipeline/fixes.py)."""
+    """Fix step for fixes/zzz-ground-nodata.json (see pipeline/fixes.py). A tile is filled where its terrain or its
+    underlay holds no-data cells."""
     world = Path(world)
     params = fix.get('params', {})
     floor_dm = round(params.get('floor', 50.0) * 10)
@@ -123,11 +129,11 @@ def apply(world, fix):
     manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
     fixed = []
     for entry in manifest['chunks']:
-        raw = gzip.decompress((world / entry['file']).read_bytes())
-        terrain = np.frombuffer(raw, '<i2', CELLS * CELLS, 24)
-        count = int((terrain < floor_dm).sum())
-        if count:
-            count = int(holes(Tile(world, entry), floor_dm).sum())
+        tile = Tile(world, entry)
+        below = tile.terrain < floor_dm
+        if tile.underlay is not None:
+            below = below | (tile.underlay < floor_dm)
+        count = int(holes(tile, floor_dm).sum()) if below.any() else 0
         if not count:
             continue
         fill(world, manifest, entry, floor_dm, iterations)
