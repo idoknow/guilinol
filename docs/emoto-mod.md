@@ -56,8 +56,8 @@
 ### 钱包与存档
 
 - 买车、买件走钱包 `executePurchase`；卸回原厂走 `revertEbikeSlot(vehicleId, slotKey)`，只改外观不动钱，事件 `garage:mod`。
-- 炸街奖金走 `creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: 'street_show:<开场时间戳>'})`，服务端规则登记在 `lib/economy.ts` 的 `REWARD_RULES['mission_errand:street_show']`：单笔 ≤ ¥1,500、单日 ≤ ¥12,000、两笔间隔 ≥ 60 s。结算时先核间隔和当天（北京时间）已领总额（`showPayable`，存档块的领奖记录为准，本地流水补老记录）：今天领满就不发；离上一笔不到 61.5 s 就不发，战报写「N 秒后再跑才有」；当日余量不足整档按余量发。不延后补发：补发要跨刷新、跨账号保存，容易丢单或发错人。
-- 存档顶层字段 `streetShow`（`SAVE_V2_FIELDS` 已登记，样本 `scripts/fixtures/saves/v2-current.json`）：`{version: 1, best, bestModel, plays, lastAt, paidAt, paidDay, paidToday}`。战绩加领奖记录（`paidDay` 是北京时间日序号 `showDay`），`recordStreetShow(score, modelId, paid)` 写盘，返回 `{best, saved}`：没写进去不报新纪录、不发奖金。云端合并只增不减（`mergeStreetShow`；领奖额同一天取大、跨天取新的一天）。
+- 炸街奖金走 `creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: 'street_show:<开场时间戳>'})`，服务端规则登记在 `lib/economy.ts` 的 `REWARD_RULES['mission_errand:street_show']`：单笔 ≤ ¥1,500、单日 ≤ ¥12,000、两笔间隔 ≥ 60 s。结算时先核间隔和当天（北京时间）已领总额（`showPayable`，只读存档块的领奖记录：钱包流水只留最近 64 笔，不够算当日已领）：今天领满就不发；离上一笔不到 61.5 s 就不发，战报写「N 秒后再跑才有」；当日余量不足整档按余量发。不延后补发：补发要跨刷新、跨账号保存，容易丢单或发错人。
+- 存档顶层字段 `streetShow`（`SAVE_V2_FIELDS` 已登记，样本 `scripts/fixtures/saves/v2-current.json`）：`{version: 1, best, bestModel, plays, lastAt, paidAt, paidDay, paidToday}`。战绩加领奖记录（`paidDay` 是北京时间日序号 `showDay`），`recordStreetShow(score, modelId, paid)` 写盘，返回 `{best, saved}`：没写进去不报新纪录、不发奖金。云端合并只增不减（`mergeStreetShow`；领奖额同一天取大、跨天取新的一天；比当前时间还新的领奖记录先丢掉）。
 
 ### 「炸街」模块
 

@@ -154,25 +154,27 @@ test('领奖：存档块记当日已领，按服务端间隔与日上限核，�
   const gap = rule.minGapMs + 1500
   const t0 = Date.UTC(2026, 11, 11, 4) // 北京时间 12:00
   const b = emptyStreetShow()
-  assert.deepEqual(showPayable(b, [], 1500, t0, rule), {pay: 1500, waitMs: 0, full: false})
+  assert.deepEqual(showPayable(b, 1500, t0, rule), {pay: 1500, waitMs: 0, full: false})
   recordShow(b, 18000, 'guihuo_street', t0, 1500)
-  assert.equal(showPayable(b, [], 1500, t0 + 20_000, rule).waitMs, gap - 20_000)
-  assert.equal(showPayable(b, [], 1500, t0 + gap, rule).pay, 1500)
+  assert.equal(showPayable(b, 1500, t0 + 20_000, rule).waitMs, gap - 20_000)
+  assert.equal(showPayable(b, 1500, t0 + gap, rule).pay, 1500)
   // 领到只剩 ¥700：高档也只发 700；领满后先报领满，不让人白等冷却
   b.paidToday = rule.maxPerDay - 700
-  assert.equal(showPayable(b, [], 1500, t0 + gap, rule).pay, 700)
+  assert.equal(showPayable(b, 1500, t0 + gap, rule).pay, 700)
   b.paidToday = rule.maxPerDay
-  assert.deepEqual(showPayable(b, [], 1500, t0 + 1000, rule), {pay: 0, waitMs: 0, full: true})
+  assert.deepEqual(showPayable(b, 1500, t0 + 1000, rule), {pay: 0, waitMs: 0, full: true})
   // 过了北京时间零点重新计
   const tomorrow = Date.UTC(2026, 11, 11, 16, 5)
   assert.equal(showDay(tomorrow), showDay(t0) + 1)
-  assert.equal(showPayable(b, [], 1500, tomorrow, rule).pay, 1500)
+  assert.equal(showPayable(b, 1500, tomorrow, rule).pay, 1500)
   recordShow(b, 3000, 'guihuo_street', tomorrow, 200)
   assert.equal(b.paidToday, 200)
-  // 存档块没记、流水里有的老记录照样算；未来时间（调过时钟）不锁间隔
-  const fresh = emptyStreetShow()
-  assert.equal(showPayable(fresh, [{at: t0, delta: rule.maxPerDay}], 1500, t0 + gap, rule).full, true)
-  assert.equal(showPayable(fresh, [{at: t0 + 86_400_000 * 3, delta: 200}], 1500, t0, rule).pay, 1500)
+  // 调过系统时钟留下的未来 paidAt：不锁冷却；真实时间发一笔后被覆盖，冷却照常
+  const skew = {...emptyStreetShow(), paidAt: t0 + 86_400_000 * 3}
+  assert.equal(showPayable(skew, 1500, t0, rule).pay, 1500)
+  recordShow(skew, 3000, 'guihuo_street', t0, 200)
+  assert.equal(skew.paidAt, t0)
+  assert.equal(showPayable(skew, 1500, t0 + 20_000, rule).waitMs, gap - 20_000)
   // 合并：同一天取大，跨天取新的一天
   const a = {...emptyStreetShow(), paidDay: 10, paidToday: 900, paidAt: 5}
   assert.deepEqual(

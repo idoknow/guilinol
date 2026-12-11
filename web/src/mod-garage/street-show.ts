@@ -260,10 +260,9 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     const rule = REWARD_RULES['mission_errand:street_show']
     const now = Date.now()
     const snap = getActiveSaveSnapshot()
-    const ledger = snap.economy.txHistoryRing.filter(tx => tx.idempotencyKey.startsWith('street_show:'))
     const quote =
       prize > 0 && rule
-        ? showPayable(readStreetShow(snap.streetShow), ledger, prize, now, rule)
+        ? showPayable(readStreetShow(snap.streetShow), prize, now, rule)
         : {pay: 0, waitMs: 0, full: false}
     const {best: newBest, saved} = recordStreetShow(final, modelId, quote.pay, now)
     const best = readStreetShow(getActiveSaveSnapshot().streetShow).best

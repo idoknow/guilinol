@@ -38,21 +38,23 @@ export function readStreetShow(raw: unknown): StreetShowSave {
   return out
 }
 
-/** 云合并：只增不减。 */
-export function mergeStreetShow(local: StreetShowSave, cloud: StreetShowSave): StreetShowSave {
+/** 云合并：只增不减。领奖记录里比 `now` 还新的（调过系统时钟）先丢掉，免得卡住今天的冷却和额度。 */
+export function mergeStreetShow(local: StreetShowSave, cloud: StreetShowSave, now = Date.now()): StreetShowSave {
   const top = local.best >= cloud.best ? local : cloud
+  const today = showDay(now)
+  const at = (b: StreetShowSave) => (b.paidAt <= now ? b.paidAt : 0)
+  const day = (b: StreetShowSave) => (b.paidDay <= today ? b.paidDay : 0)
+  const l = day(local),
+    c = day(cloud)
   return {
     version: 1,
     best: top.best,
     bestModel: top.bestModel,
     plays: Math.max(local.plays, cloud.plays),
     lastAt: Math.max(local.lastAt, cloud.lastAt),
-    paidAt: Math.max(local.paidAt, cloud.paidAt),
-    paidDay: Math.max(local.paidDay, cloud.paidDay),
-    paidToday: Math.max(
-      local.paidDay >= cloud.paidDay ? local.paidToday : 0,
-      cloud.paidDay >= local.paidDay ? cloud.paidToday : 0,
-    ),
+    paidAt: Math.max(at(local), at(cloud)),
+    paidDay: Math.max(l, c),
+    paidToday: Math.max(l && l >= c ? local.paidToday : 0, c && c >= l ? cloud.paidToday : 0),
   }
 }
 
@@ -74,25 +76,17 @@ export interface ShowQuote {
 
 /**
  * 这趟能领多少：先看当日余量（不足整档按余量发），再看离上一笔的间隔（多留 `slackMs` 抵同步延迟）。
- * 存档块为准；`ledger` 是本地流水里的炸街奖金，补没进块的老记录（流水只留最近 64 笔，不能单靠它）。
- * 时间在 `now` 之后的记录（调过系统时钟）不算间隔，免得锁死。
+ * 只读存档块（钱包流水只留最近 64 笔，不能靠它算当日已领）。比 `now` 还新的 `paidAt`（调过系统时钟）不算间隔。
  */
 export function showPayable(
   block: StreetShowSave,
-  ledger: readonly {at: number; delta: number}[],
   amount: number,
   now: number,
   rule: ShowPayRule,
   slackMs = 1500,
 ): ShowQuote {
-  const today = showDay(now)
-  let last = block.paidAt <= now ? block.paidAt : 0
-  let ledgerToday = 0
-  for (const tx of ledger) {
-    if (tx.at <= now) last = Math.max(last, tx.at)
-    if (showDay(tx.at) === today) ledgerToday += tx.delta
-  }
-  const paid = Math.max(block.paidDay === today ? block.paidToday : 0, ledgerToday)
+  const last = block.paidAt <= now ? block.paidAt : 0
+  const paid = block.paidDay === showDay(now) ? block.paidToday : 0
   const room = Math.min(rule.maxPerTx, rule.maxPerDay - paid)
   if (room <= 0) return {pay: 0, waitMs: 0, full: true}
   const gap = rule.minGapMs ? rule.minGapMs + slackMs : 0
@@ -113,7 +107,8 @@ export function recordShow(block: StreetShowSave, score: number, modelId: string
       block.paidToday = 0
     }
     block.paidToday += count(Math.round(paid))
-    block.paidAt = Math.max(block.paidAt, count(at))
+    // 直接覆盖：调过系统时钟留下的未来时间要被真实时间冲掉
+    block.paidAt = count(at)
   }
   if (s <= block.best) return false
   block.best = s
