@@ -9,7 +9,7 @@
 | `entry.ts` | 懒加载入口（只有类型导入与调度） | 主城首屏 chunk |
 | `runtime.ts` | 时刻表驱动、站台/大巴、交互、换场、探针 | 首次步行 2.5 s 后 / `?merryland` |
 | `station.ts` `bus.ts` `led.ts` | 主城站台、LED 站牌、3D 大巴 | 同 runtime |
-| `ui.ts` `merryland-ui.css` | 山水印 UI：去站台签、时刻卡、票根遮罩、园区 HUD、触屏摇杆 | 同 runtime（CSS 用 `<link>` 注入） |
+| `ui.ts` `merryland-ui.css` | 山水印 UI：时刻卡、票根遮罩、园区 HUD、触屏摇杆 | 同 runtime（CSS 用 `<link>` 注入） |
 | `park/*` | 园区 Scene + Camera、地形、片区、玩家 | 上车时（`import('./park/index.ts')`） |
 | `contract.ts` `schedule.ts` `collision.ts` | 纯数据 / 纯函数（零 THREE、零 DOM） | 随 runtime；单测直接导入 |
 
@@ -17,14 +17,14 @@
 
 - 每日 **16:00** 发车：`schedule.ts` `departHour = 16`。
 - 14:30 专线进站（`arriveLeadH 1.5`，驶入 `approachH 0.25`）→ 14:45 开门候客 → 15:45 检票催登（`lastCallH 0.25`）→ 15:55 关门（`closeH 5/60`）→ 16:00 发车 → 16:21 驶出视野（`leaveH 0.35`）。现实时间：候客窗口约 70 s。
-- 13:00 起显示「去站台」签（`pillLeadH 3`）。
+- 发车前 3 游戏小时（现实 3 分钟）主城弹一次发车提醒吐司（`pillLeadH 3`，每班一次；站台 32 m 内不弹）。主城不再挂可点的「去站台」小签。
 - `?merryland=bus` / 探针 `setRehearsalOffset()`：只平移本地时刻表（默认 80 s 后发车），不碰 `sky.ts` 的锚定时钟。
 
 ## 主城站台
 
 - 世界坐标 `(-828.2, 175.0)`，中心广场北沿铺装环内；站台局部 +x 沿广场 E 轴（`MLD_STOP.yaw`）。
 - 落点（局部）`(0.8, 0.4)`，面朝落客道；返程脚踩铺装面 `grade + 0.12`，走 `walker.resumeAt` 原地续步。
-- 半径：F 交互 7.5 m、自动弹时刻卡 13 m、去站台签隐藏 32 m、3D 可见 950 m。
+- 半径：F 交互 7.5 m、自动弹时刻卡 13 m、免发车提醒 32 m、3D 可见 950 m。
 - 碰撞：`merryland-stop`（站台 / 候车亭背板 / 长椅 / 站牌立柱 / 花池）+ 停靠时 `merryland-bus`。
 - 地图地标：`play/map-landmarks.ts` `merryland-express`（'中区'，tier 2）。
 

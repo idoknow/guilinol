@@ -1,5 +1,5 @@
 /**
- * 笑满天旅游专线 UI（山水印）：主城「去站台」小签 + 站台时刻表卡、票根换场幕、园区 HUD 与触屏操控。
+ * 笑满天旅游专线 UI（山水印）：主城站台时刻表卡、票根换场幕、园区 HUD 与触屏操控。
  *
  * - 样式表按 xiaoxianggang 的做法用 <link> 懒挂（Node --experimental-strip-types 下导入本模块不会撞 CSS 导入）。
  * - 只读 theme.css 令牌；画布上方不开 backdrop-filter。
@@ -18,7 +18,6 @@ import { mldKeys } from './keys.ts'
 import { mountSoundPop } from './sound-pop.ts'
 
 export interface MldUiHandlers {
-  goToStop(): void
   board(): void
   confirmReturn(): void
   interact(): void
@@ -59,13 +58,6 @@ export interface ClockBarView {
     readonly custom: boolean
     readonly paused: boolean
   } | null
-}
-
-export interface PillView {
-  title: string
-  detail: string
-  countdown: string
-  urgent: boolean
 }
 
 export interface TimelineItem {
@@ -130,7 +122,6 @@ export interface TicketHandle {
 }
 
 export interface MldUi {
-  setPill(view: PillView | null): void
   setCard(view: CardView | null): void
   ticket(direction: 'go' | 'back', instant: boolean): TicketHandle
   showPark(on: boolean): void
@@ -307,19 +298,6 @@ export function createMerrylandUi(h: MldUiHandlers, o: MldUiOptions = {}): MldUi
       r.style.removeProperty('visibility')
     }
   })
-
-  // ── 主城：去站台小签 ─────────────────────────────────────────────────
-  const pill = el('button', 'mld-pill')
-  pill.type = 'button'
-  pill.hidden = true
-  const pillSeal = el('span', 'mld-seal mld-pill__seal', '游')
-  const pillText = el('span', 'mld-pill__text')
-  const pillTitle = el('b', 'mld-pill__title')
-  const pillDetail = el('em', 'mld-pill__detail')
-  pillText.append(pillTitle, pillDetail)
-  const pillCount = el('span', 'mld-pill__count')
-  pill.append(pillSeal, pillText, pillCount)
-  pill.addEventListener('click', () => h.goToStop())
 
   // ── 主城：站台时刻表卡 ───────────────────────────────────────────────
   const card = el('section', 'mld-card')
@@ -643,7 +621,7 @@ export function createMerrylandUi(h: MldUiHandlers, o: MldUiOptions = {}): MldUi
 
   park.append(vignette, layer, zone, moodBar, timePop, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet, postcard)
 
-  cityRoot.append(pill, card)
+  cityRoot.append(card)
   root.append(park, veil)
   document.body.append(cityRoot, root)
 
@@ -1060,28 +1038,11 @@ export function createMerrylandUi(h: MldUiHandlers, o: MldUiOptions = {}): MldUi
   document.addEventListener('mousemove', onMouseMove)
 
   // ── 视图写入 ─────────────────────────────────────────────────────────
-  let lastPill = ''
   let lastCard = ''
   let lastHud = ''
   let hudLay = -1
 
   return {
-    setPill(view) {
-      if (!view) {
-        setHidden(pill, true)
-        lastPill = ''
-        return
-      }
-      const key = `${view.title}|${view.detail}|${view.countdown}|${view.urgent}`
-      if (key === lastPill && !pill.hidden) return
-      lastPill = key
-      setText(pillTitle, view.title)
-      setText(pillDetail, view.detail)
-      setText(pillCount, view.countdown)
-      pill.dataset.urgent = view.urgent ? '1' : '0'
-      pill.setAttribute('aria-label', `${view.title}，${view.detail}，${view.countdown}`)
-      setHidden(pill, false)
-    },
     setCard(view) {
       if (!view) {
         setHidden(card, true)
@@ -1150,9 +1111,8 @@ export function createMerrylandUi(h: MldUiHandlers, o: MldUiOptions = {}): MldUi
       parkOn = on
       setHidden(park, !on)
       if (on) {
-        setHidden(pill, true)
         setHidden(card, true)
-        lastPill = lastCard = ''
+        lastCard = ''
         relayoutTouch()
       } else {
         openTimePop(false)

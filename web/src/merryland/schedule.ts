@@ -25,7 +25,7 @@ export const MLD_SCHEDULE = {
   closeH: 5 / 60,
   /** 驶离耗时。 */
   leaveH: 0.35,
-  /** 发车前多少游戏小时开始在主城 HUD 显示「去站台」小签。 */
+  /** 发车前多少游戏小时（= 现实分钟）在主城弹一次发车提醒。 */
   pillLeadH: 3,
   /** `?merryland=bus` / setRehearsalOffset() 默认把发车挪到多少秒之后（落在进站末段，马上开门候客）。 */
   rehearsalLeadS: 80,
@@ -52,7 +52,7 @@ export interface MldScheduleSnapshot {
   readonly boardable: boolean
   /** 站内（或进出站路上）有车。 */
   readonly busPresent: boolean
-  /** 主城 HUD 是否该亮「去站台」小签。 */
+  /** 处在主城发车提醒窗口（发车前 pillLeadH 起至关门前）。 */
   readonly pillWindow: boolean
   /** 本阶段名（站牌与卡片用）。 */
   readonly label: string

@@ -134,6 +134,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   const busSnapNow = () => scheduleAt(worldNow(), offsetMs, Date.now(), bjTimeOverride)
   let snap = busSnapNow()
   let lastPhase: MldBusPhase = snap.phase
+  /** 已弹过发车提醒的那一班（发车时刻）。 */
+  let remindedDepart = -1
 
   // ── 主城站台 ─────────────────────────────────────────────────────────
   const station = createStation({ groundAt: (x, z, refY) => ctx.groundAt(x, z, refY) })
@@ -362,9 +364,6 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   window.addEventListener('mld:wish-snap', onWishSnap)
 
   const ui = (opts.createUi ?? createMerrylandUi)({
-    goToStop: () => {
-      void teleportToStop()
-    },
     board: () => {
       void board({})
     },
@@ -570,16 +569,15 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     const showCard = ready && nearStop !== null && (nearStop <= S.cardRadius || cardPinned)
     ui.setCard(showCard ? cardView(near) : null)
 
-    const showPill = ready && (snap.pillWindow || localAnytime) && nearStop !== null && nearStop > S.pillHideRadius
-    if (showPill) {
-      const st = statusLine(snap)
-      ui.setPill({
-        title: `${MLD_LINE.short} · 去站台`,
-        detail: snap.phase === 'idle' ? `${pad2(departHour)}:00 发车 · ${MLD_LINE.from}` : `${st.title} · ${MLD_LINE.from}`,
-        countdown: st.countdown,
-        urgent: snap.phase === 'lastCall',
-      })
-    } else ui.setPill(null)
+    // 发车前 3 分钟（pillLeadH 游戏小时 = 现实分钟）起每班只提醒一次；已在站台附近不提醒。
+    // 执勤 / 室内 / 拍照 / 弹层期间先不弹，回到主城可交互态且仍未发车时补上。
+    if (worldReady && !busy && nearStop !== null && snap.pillWindow && snap.msToDepart > 0 && remindedDepart !== snap.departAtMs && !isModalOrOverlayOpen()) {
+      remindedDepart = snap.departAtMs
+      if (nearStop > S.pillHideRadius) {
+        const min = Math.ceil(snap.msToDepart / 60_000)
+        toast(`${MLD_LINE.name}${min > 1 ? ` ${min} 分钟后发车` : '即将发车'} · 请到${MLD_LINE.from}北沿站台候车`, 5200)
+      }
+    }
   }
 
   /** 刚下车就站在车门边：先走开一次，返程提示和 F 上车才生效，免得一落地就被问「回桂林？」。 */
@@ -782,7 +780,6 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     busy = true
     state = 'aboard'
     const t0 = performance.now()
-    ui.setPill(null)
     ui.setCard(null)
     cardPinned = false
     if (document.pointerLockElement) document.exitPointerLock()
