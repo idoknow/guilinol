@@ -17,8 +17,12 @@ Rule, per building part the audit measures (same skips: hidden, raised, walk-pla
   stands more than `clear` m over the base comes down to base + `clear`, if that is at most `maxCut` m down (a
   building buried deeper is a data error to look at, left as it is) and the vertex lies within `reach` m of the footprint (the cut stays at the wall, it does not dig a pit across an 8 m
   triangle).
-- A vertex never comes down where its ground triangles come within `streetReach` m of a walkable street (the grading
-  brought that ground up to the street edge, or the street is drawn on it: a cut would open the kerb), nor where its
+- Where its ground triangles come within `streetReach` m of a walkable street, a vertex comes down no lower than that
+  street's control level (rounded up to whole decimetres): the worker draws a street at max(control level, ground),
+  so above that level the street lies on the ground and comes down with the cut, below it the street would stand
+  over the cut with an open kerb (the grading brought the ground up to the street edge there). A street whose level
+  does not follow the ground (no control grid, a sunken path, a station road, within 8 m of a bridge deck, the 解放桥
+  bridgehead tile) keeps the ground near it at any height. A vertex never comes down where its
   triangles come within `landmarkReach` m of a landmark model's footprint (its edge would stand over the cut), nor on water, on a tile border (drawn from the 32 m
   edge nodes), or within the `skip` places of z-road-terrain-grade. Where two buildings ask, the lower target wins.
   Every landmark model the manifest lists must be in public/landmarks: a missing one stops the step before it writes
@@ -38,7 +42,7 @@ params (pipeline/fixes/zzzz-2b-wall-foot.json; the defaults below apply to a mis
     clear          0.05 m  a cut vertex comes down to base + clear (rounded up to whole decimetres)
     maxCut         2.5 m   the deepest a vertex is cut, from the ground before this step
     reach          6.0 m   a cut vertex lies within this distance of the building footprint
-    streetReach    1.5 m   no cut where a ground triangle comes this close to a walkable street
+    streetReach    1.5 m   a ground triangle this close to a walkable street is cut no lower than its control level
     landmarkReach  2.0 m   no cut where a ground triangle comes this close to a landmark model footprint
     edgeStep       0.5 m   spacing of the wall-foot samples along each outline edge
 
@@ -51,7 +55,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import distance_transform_edt, grey_dilation
 from shapely import Point, Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,21 +86,55 @@ def wall_samples(rings, step):
     return (np.concatenate(xs), np.concatenate(zs)) if xs else (np.zeros(0), np.zeros(0))
 
 
+HELD = np.inf  # a street level that does not follow the ground: no cut near it at all
+DECK_REACH = 8.0  # street-worker.ts deckCells: a street this close to a bridge deck keeps its landing level
+JIEFANG_TILE = (-512, -256)  # road-divider-profiles.ts jiefangBridgeheadBaseLevel reshapes the street level there
+
+
 def pinned_vertices(tile, streets, reach):
-    """Mesh vertex ids (tile-local) of every ground triangle within `reach` m of a walkable street pixel: the grading
-    brought that ground up to the street edge (or the street is drawn on it), and a cut there would open the kerb."""
+    """{mesh vertex id (tile-local): lowest cut target, dm} for every ground triangle within `reach` m of a walkable
+    street pixel. The worker draws a street at max(control level, ground) (street-worker.ts rawBaseLevel): where the
+    ground stands over the control level the street lies on it and comes down with a cut, so a vertex may come down
+    to the highest control level near it; below that the street would stand over the cut ground with an open kerb (the
+    grading brought the ground up to it there). A street whose level does not follow the ground (no control grid, a
+    sunken path, a station road, a deck landing, the 解放桥 bridgehead) pins its vertices at any height (HELD)."""
     walk = np.zeros((SIZE, SIZE), bool)
     for section in ab.PATH_SECTIONS:
         for path in (streets[section] if section < len(streets) and streets[section] else []):
             if path and len(path) >= 2 and path[0] in ab.KERB:
                 walk |= ab.raster(path[1:])
     if not walk.any():
-        return set()
+        return {}
+    zs, xs = np.nonzero(walk)
+    if tile.ctrl is None or (tile.x, tile.z) == JIEFANG_TILE:
+        level = np.full(len(xs), HELD)
+    else:
+        level = np.ceil(rtg.eval_ctrl(tile.ctrl, xs + .5, zs + .5) * 10 - 1e-9)
+        held = np.zeros(len(xs), bool)
+        if tile.lowered is not None:
+            held |= tile.lowered[zs, xs] >= 0
+        for ax, az, bx, bz, width in (seg[:5] for seg in tile.station_segments):
+            dx, dz = bx - ax, bz - az
+            t = np.clip(((xs + .5 - ax) * dx + (zs + .5 - az) * dz) / (dx * dx + dz * dz or 1), 0, 1)
+            held |= np.hypot(xs + .5 - ax - t * dx, zs + .5 - az - t * dz) < width
+        if len(tile.decks):
+            deck = np.zeros((SIZE, SIZE), bool)
+            corners = np.floor(tile.decks.reshape(-1, 3)[:, [2, 0]]).astype(int)
+            corners = corners[((corners >= 0) & (corners < SIZE)).all(1)]
+            deck[corners[:, 0], corners[:, 1]] = True
+            if deck.any():
+                held |= distance_transform_edt(~deck)[zs, xs] < DECK_REACH
+        level[held] = HELD
+    field = np.full((SIZE, SIZE), -np.inf)
+    field[zs, xs] = level
     k = math.ceil(reach)
     yy, xx = np.mgrid[-k:k + 1, -k:k + 1]
-    zs, xs = np.nonzero(binary_dilation(walk, structure=(xx ** 2 + yy ** 2) <= reach * reach))
+    field = grey_dilation(field, footprint=(xx ** 2 + yy ** 2) <= reach * reach, mode='constant', cval=-np.inf)
+    zs, xs = np.nonzero(np.isfinite(field) | (field == HELD))
     ids, _ = rtg.triangles_at(tile.step, xs + .5, zs + .5)
-    return set(np.unique(ids).tolist())
+    floor = np.full((SIZE // tile.step + 1) ** 2, -np.inf)
+    np.maximum.at(floor, ids, np.repeat(field[zs, xs], 3).reshape(-1, 3))
+    return {int(v): float(floor[v]) for v in np.flatnonzero(floor > -np.inf)}
 
 
 def near_landmark(x, z, reach):
@@ -155,6 +193,8 @@ def plan(world, p, grade, entries, origin):
                     continue  # deeper than maxCut: a building sunk that far is a data error to look at, not a cut
                 if not cuttable(p, tile, gidx, int(vertex), pinned, free, (lo, hi, footprint)):
                     continue
+                if target < pinned.get(int(vertex), -np.inf):
+                    continue  # a street lies on this ground: it comes down with the cut only to its control level
                 want[a] = min(want.get(a, target), target)
                 asked = True
             parts += asked
@@ -163,14 +203,15 @@ def plan(world, p, grade, entries, origin):
 
 def cuttable(p, tile, gidx, vertex, pinned, free, near):
     """Whether mesh vertex `vertex` of `tile` may come down at all (plan's rules that do not depend on the base):
-    a grid sample of its own (not an edge node), off the tile border, not by a street, dry and not frozen, within
+    a grid sample of its own (not an edge node), off the tile border, not by a street that does not follow the ground
+    (the street's control level, a lower bound on the target, is plan()'s and Reach.relief's), dry and not frozen, within
     `reach` m of the footprint (`near`: box low, box high, footprint) and clear of landmark models."""
     a, b = gidx[vertex]
     stride = SIZE // tile.step + 1
     line, column = divmod(vertex, stride)
     vx, vz = column * tile.step, line * tile.step
     lo, hi, footprint = near
-    if (a != b or vertex in pinned or not free[a] or line in (0, stride - 1) or column in (0, stride - 1)
+    if (a != b or pinned.get(vertex, -np.inf) == HELD or not free[a] or line in (0, stride - 1) or column in (0, stride - 1)
             or not (lo[0] <= vx <= hi[0] and lo[1] <= vz <= hi[1])):
         return False
     if footprint.distance(Point(vx, vz)) > p['reach']:
@@ -195,7 +236,8 @@ class Reach:
 
     def part(self, entry, n):
         """Under part `n` of the tile `entry`, per wall-foot sample in the audit's order: (grid sample ids (k, 3),
-        weights (k, 3), ground dm (k, 3) where the vertex may be cut and -32768 where not), or None."""
+        weights (k, 3), ground dm (k, 3) where the vertex may be cut and -32768 where not, the lowest target dm
+        (k, 3) a street on that ground allows, -inf where none), or None."""
         key = (entry['x'], entry['z'])
         tile = self.grade.tiles.get(key)
         if tile is None:
@@ -217,16 +259,18 @@ class Reach:
         ok = {int(v): cuttable(self.p, tile, gidx, int(v), self.pinned[key], self.free, near) for v in np.unique(ids)}
         grid = gidx[ids][..., 0]
         g = np.where(np.vectorize(ok.get)(ids), self.flat[grid], rtg.DRY)
-        return grid, bary, g
+        pins = self.pinned[key]
+        floor = np.vectorize(lambda v: pins.get(int(v), -np.inf), otypes=[np.float64])(ids)
+        return grid, bary, g, floor
 
     def relief(self, cuts, fg, base, dm):
         """Metres the cut takes off the ground at each wall-foot sample (`fg`, m over `base` dm, the `part` results
         `cuts` stacked in the same order) once the building is moved by `dm` decimetres: plan()'s rule for one
         building - every cuttable vertex of a buried sample's triangle comes down to the new base + `clear`, unless
-        that is more than `maxCut` down."""
-        grid, bary, g = cuts
+        that is more than `maxCut` down or below the control level of a street lying on that ground."""
+        grid, bary, g, floor = cuts
         target = base + dm + math.ceil(self.p['clear'] * 10 - 1e-9)
-        can = (g > target) & (g - target <= round(self.p['maxCut'] * 10))
+        can = (g > target) & (g - target <= round(self.p['maxCut'] * 10)) & (target >= floor)
         buried = fg - dm / 10 > self.p['cutAbove']
         hit = np.isin(grid, np.unique(grid[buried[:, None] & can])) & can
         return (bary * np.where(hit, g - target, 0)).sum(1) / 10
