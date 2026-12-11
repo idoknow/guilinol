@@ -383,6 +383,8 @@ class Grade:
         self.p = {**DEFAULTS, **(params or {})}
         self.manifest_text = (self.world / 'manifest.json').read_text(encoding='utf-8')
         self.manifest = json.loads(self.manifest_text)
+        from fixes import check_paths
+        check_paths(self.world, self.manifest)  # every step that grades through Grade, also when run directly
         left, top, width, depth = self.manifest['extent']
         self.left, self.top = left, top
         self.cols, self.rows = width // GRID + 1, depth // GRID + 1
@@ -434,6 +436,9 @@ class Grade:
         self.original = self.raw
         self.g = self.g0.copy()
         self.write_domain = None  # tile keys write() may change (a step's scoped run); None: every loaded tile
+        # a step that cuts the drawn ground (wall_foot) lowers section 3 and the overview heights with it; grading only
+        # raises, and there section 3 keeps the higher terrain where it already stood above the drawn ground
+        self.lower_terrain = False
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
         # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
         # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
@@ -865,7 +870,12 @@ class Grade:
                 terrain = np.where(back, old - self.restored[key], terrain)
             if tile.has_underlay:
                 data[len(data) - FIELD:] = new.astype('<i2').tobytes()
+                below = terrain
                 terrain = np.where(new != old, np.maximum(terrain, new), terrain)
+                if self.lower_terrain:
+                    # the walk collider stands on max(section 3, drawn ground): a cut takes section 3 down to the cut
+                    # where it stood higher, and leaves it where it already stood lower
+                    terrain = np.where(new < old, np.minimum(below, new), terrain)
             else:
                 terrain = np.where(new != old, new, terrain)
             data[24:24 + FIELD] = terrain.astype('<i2').tobytes()
@@ -960,8 +970,10 @@ class Grade:
             path = self.world / overview[key]['file']
             grid = np.frombuffer(path.read_bytes(), '<i2').reshape(old.shape).astype(np.int32)
             hit = changed & (grid == old)
-            if key == 'heights':  # only raised, except where restore() took an old lift off
+            if key == 'heights':  # only raised, except where restore() took an old lift off or a cut lowered it
                 hit = changed & ((grid <= new) | (self.restored_at[sub] & (grid == old)))
+                if self.lower_terrain:
+                    hit |= changed & (new < old)
             grid = np.where(hit, new, grid)
             path.write_bytes(grid.astype('<i2').tobytes())
             if key == 'underlay' and overview.get('packedUnderlay'):

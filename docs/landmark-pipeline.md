@@ -34,7 +34,7 @@
 世界数据的缺陷（桥头悬空、街块下沉、路沿把车道挤窄、行道树太密等）在管线里修，烘焙进世界包，不在客户端加载后再补。每一类修补是一个数据文件加一个处理步骤：
 
 - 数据文件 `pipeline/fixes/<名字>.json`：要修哪些地方、参数是多少。非程序员和标注工具（IDOK-932）只改这里。
-- 处理步骤 `pipeline/<模块>.py`：读数据文件、改世界目录里的分块。模块导出 `apply(world: Path, fix: dict) -> str`，只改它负责的分块文件和清单里这些分块的 `bytes`，其余字节保持不变。
+- 处理步骤 `pipeline/<模块>.py`：读数据文件、改世界目录里的分块。模块导出 `apply(world: Path, fix: dict) -> str`，只改它负责的分块文件和清单里这些分块的 `bytes`，其余字节保持不变。改地面的步骤（经 `road_terrain_grade.Grade.write()` 写盘）另外同步概览高度图（清单 `overview` 的 `heights`、`underlay` 及其 `bytes`），让远景地面和兜底碰撞与分块一致。
 - 执行顺序：按数据文件名排序。各类修补互相独立；确需在另一类之后执行的，起一个排在它后面的名字。没有单独的登记表，并行的修补 PR 不会互相冲突。
 
 ```sh
@@ -46,6 +46,8 @@ npm run test:fixes                                             # check + 格式�
 ```
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
+
+`apply` 在执行每一类修补之前，先用 `fixes.check_paths` 核对清单里每个文件路径（各块的 `file`、`grade`、`grass`，以及概览、地标等资源的 `file`）都在世界目录里：绝对路径、含 `..` 或经符号链接越出世界目录的，整个包拒绝处理，什么都不写。经 `road_terrain_grade.Grade` 改地面的步骤直接运行时也做同样的核对。
 
 街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`、`lizeMedian`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
@@ -65,9 +67,10 @@ npm run test:fixes                                             # check + 格式�
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
+- `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离路面 1.5 m 和地标 2 m 以外，单个顶点超过 2.5 m 的不压），只改地面，排在店面重落地之前；
 - `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
 
-这三步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c。
+这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离路面和地标都有距离的地面，不动建筑、街道和桥面，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 

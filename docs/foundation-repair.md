@@ -39,7 +39,7 @@
      | T 抬地平台 | 3,673 | 1,105 | 铁路路堑块（仍为 8 m 网格）和无控制网格块 |
    - 口径变化：D 的竖墙只算水面以上，有结构竖面覆盖的岸段记已收口；T 不计湿格点（坡脚垫缓）。按同一新口径，加护岸前 D 为 801。
    - B 比 P2-3 后多 6 条，都是 `cliff-open`。可能是 4 m 网格把路边抬地收窄后露出的原有地形台阶，尚未逐条核对。
-   - 建筑审计：被埋 118、街面高于底面 2、悬空 138、压车行道 7（建筑审计 v5，按未取整的重叠面积；v4 记 9，多出的 2 栋重叠 1.96 m²）、压人行道 0。
+   - 建筑审计：被埋 118（P1d 墙脚下挖后 16）、街面高于底面 2、悬空 138、压车行道 7（建筑审计 v5，按未取整的重叠面积；v4 记 9，多出的 2 栋重叠 1.96 m²）、压人行道 0。
    - 其余阶段（P2-4 小路贴地、P3-1/P3-2、P3-3 下水台阶与公园岸、P4 引道与桥台、P5–P7）按第 5、6 节交给执行者。
 
 ---
@@ -332,7 +332,7 @@ uv run --locked python pipeline/test_building_seat.py
 
 **仍需执行者完成**
 - `floating` 新增的 46 栋：逐栋用 `report.json` 的视角链接看，确认 `hangingFoundations` 已补墙；补不上的登记进 `places`。
-- 门前与墙脚地面（原计划第 5 步：外墙 2 m 内高于底面的地面压到底面 + 0.05 m）**未做**。它要改段 3/11 和 `.grade`，应与 P2-1 的地面"坡化"一起做，在 `road_terrain_grade` 的约束求解里加"墙脚上限"约束，不要单独再加一层。
+- 门前与墙脚地面（原计划第 5 步）：墙脚部分已由 P1d 做成落座之后的单独一步（不改 `.grade`）；门前地面仍以路沿为准，不压。
 - `distantBuildings`（远景建筑包）不跟着落座，远景楼仍按旧底面画；高差 ≤ 6 m 远看不明显，但 P6 收尾时要么重生成，要么让远景读同一张移动表。
 - 客户端顶点游标遇到孤儿顶点会错位：开发包 41 块、1,039 个部件，屋面标记和覆盖高度写到了无主顶点上，真正的墙被跳过。已修：`web/src/roof-cap.ts`（`roofCapStart`，与 `vertex_ranges` 同一规则），`buildings.ts` 在每个部件的屋面前调用。需要在这些块上截图确认墙色、窗、店面恢复正常。
 - 全城包复跑，把数字补进本节和第 2.3 节。
@@ -394,6 +394,25 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
   - manifest `seat` 记 `"reground":true`，再跑一次输出 `already regrounded`。
   - 客户端 `applySeat` 支持 `drop`（按加载时的序号和高度核对，最后统一过滤）和 `from=null` 的 `g`，单测在 `web/src/city-upgrade/seat.test.mjs`。
 - **排查**：`STOREFRONT_PROBLEMS=<文件> npm run audit:storefronts` 输出全部问题条目。
+
+### P1d 墙脚地面下挖 —— 已实现
+
+修补 `pipeline/fixes/zzzz-2b-wall-foot.json`（步骤 `pipeline/wall_foot.py`，单测 `pipeline/test_wall_foot.py`），排在 `zzzz-2-building-clearance` 之后、`zzzz-3-storefront-reground` 之前。
+
+```sh
+uv run --locked python pipeline/fixes.py apply WORLD_DIR --only zzzz-2b-wall-foot
+uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
+```
+
+- **问题**：落座让门口对齐街面，坡上最多只往上抬 `stepUp`（0.5 m），所以坡地上坡一侧的墙脚仍被地面埋住（开发包落座后还有 118 栋，多为四分之一到一半的墙脚埋约 1 m）。再抬楼会让门口悬在街面上方；该改的是地面：坡地上的房子本来就站在挖出来的平台里。
+- **规则**：沿每个部件的墙脚每 0.5 m 取客户端画出的地面（与建筑审计同一量法，跳过的部件也相同）。高出底面 `cutAbove`（0.2 m）的地方，把那块地面三角形里高出底面的顶点压到底面 + `clear`（取整到 1 dm）。
+  - 只压离建筑轮廓 `reach`（6 m，按到轮廓多边形的距离，不按外包框）以内的顶点；要压超过 `maxCut`（2.5 m，从本步骤之前的地面算起）的不压，埋那么深的是数据错误。
+  - 不压的顶点：地面三角形离步行/车行路面 `streetReach`（1.5 m）以内（地面已抬到路沿，或路面直接画在地面上）、离地标模型 `landmarkReach`（2 m）以内（模型边缘会露出来）、水面、块边界、`z-road-terrain-grade` 的 `skip` 地点。
+  - 两栋楼都要压同一个顶点时取较低值；两栋楼合起来也不会把一个顶点压过 `maxCut`。分轮规划到某一轮不再压低任何顶点为止，所以重跑不改任何东西；`MAX_ROUNDS`（32）轮内没收敛就报错退出、不写盘，`fixes.py` 也不会记入 `bakedFixes`（开发包两轮收敛）。清单列出的地标模型在 `public/landmarks` 里缺任何一个，同样报错退出、不写盘（缺了模型就避不开它）。
+  - 改画出的地面（段 11），有段 11 的块把段 3 一起压到挖后高度（步行碰撞取两者较高的一个，段 3 不降人会站在原高度）；128 m 概览高度图在被压的样点上同步降低（远景地面和兜底碰撞）。树和草跟着地面走；建筑、街道、桥面和 `.grade` 不动。这些都由 `Grade.write()` 在 `lower_terrain` 打开时完成，只有本步骤打开它。
+- **结果（开发包从头重放，同第 1 节流程）**：压了 29,119 个地面格点（最深 2.5 m），涉及 5,485 个建筑部件、300 块。建筑审计被埋 118 → 16，其余（街面高于底面 2、底面高于门前街面 137、压车行道 5）不变；衔接审计各类不变（A 14、B 48、C 23、D 112、E 17、F 5、T 1,105、L 434）；`audit:storefronts` 前后相同（695 条，被埋 5、过高 17、地坪不符 0）。第一版没避开地标模型时地标边缝多 13 条，加了 `landmarkReach` 后消失。
+- **段 3 与轮廓距离**：按上面的段 3、`reach`、`maxCut` 规则在上一轮重放包上单独重跑本步骤，被压样点里段 3 高于挖后地面的从 13,320 个降到 0；被埋仍 16，衔接审计各类不变，重跑不改任何东西。
+- **仍需执行者**：浏览器截图看坡地上的挖方观感（墙外最多 6 m 的斜坡，8 m 网格块上更宽）；剩下 16 栋逐栋看（多数紧贴路面、地标或埋深超过 2.5 m）。
 
 ---
 
@@ -533,7 +552,7 @@ uv run --locked python pipeline/building_clearance.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 

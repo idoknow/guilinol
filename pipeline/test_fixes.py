@@ -78,6 +78,39 @@ class FixFilesTest(unittest.TestCase):
         self.assertEqual(twice.replace(',"bakedFixes":["block-lifts","bridge-landings"]', ''), text)
 
 
+class ManifestPathsTest(unittest.TestCase):
+    def test_paths_outside_the_world_are_refused(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp) / 'world'
+            world.mkdir()
+            good = {'chunks': [{'file': '1_2.glc', 'grade': '1_2.grade', 'grass': 'grass/1_2.bin'}],
+                    'overview': {'heights': {'file': 'overview.i16'}}, 'landmarks': [{'file': 'landmarks/a.glb'}]}
+            fixes.check_paths(world, good)
+            self.assertEqual(len(fixes.manifest_paths(good)), 5)
+            (world / 'out').symlink_to(Path(tmp))
+            for bad in ('../1_2.glc', '/etc/passwd', 'a/../../1_2.glc', 'out/1_2.glc'):
+                for where in (lambda m: m['chunks'][0].__setitem__('file', bad),
+                              lambda m: m['chunks'][0].__setitem__('grass', bad),
+                              lambda m: m['overview']['heights'].__setitem__('file', bad)):
+                    manifest = copy.deepcopy(good)
+                    where(manifest)
+                    with self.assertRaises(fixes.FixError, msg=bad):
+                        fixes.check_paths(world, manifest)
+
+    def test_apply_refuses_the_pack_before_running_a_step(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            text = '{"chunks":[{"x":0,"z":0,"file":"../elsewhere.glc","bytes":1}]}'
+            (world / 'manifest.json').write_text(text, encoding='utf-8')
+            with self.assertRaises(fixes.FixError):
+                fixes.apply(world, only=['zzzz-2b-wall-foot'])
+            self.assertEqual((world / 'manifest.json').read_text(encoding='utf-8'), text)
+
+
 class BlockLiftsTest(unittest.TestCase):
     def test_tile_selection_keeps_declared_missing_file_an_error(self):
         import tempfile
