@@ -67,10 +67,10 @@ npm run test:fixes                                             # check + 格式�
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。选底面时计入后面墙脚下挖能挖掉的地面（`wall_foot.Reach`），挖后不留问题的坡地临街楼门口齐街，不再悬在街面上方。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
-- `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离路面 1.5 m 和地标 2 m 以外，单个顶点超过 2.5 m 的不压），只改地面，排在店面重落地之前；
+- `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离地标 2 m 以外，单个顶点超过 2.5 m 的不压；离路面 1.5 m 内的最低压到该路的控制高程，路贴着地面画、会跟着下来，高度不跟地面走的路旁边不压），只改地面，排在店面重落地之前；
 - `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
 
-这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离路面和地标都有距离的地面，不动建筑、街道和桥面，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c、P1d、P1e。
+这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离地标有距离的地面（路旁的只压到贴地路面的控制高程为止，路面跟着地面下来但不会悬空），不改建筑、街道和桥面数据，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c、P1d、P1e。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 
