@@ -28,7 +28,7 @@
     "test:save": "node --import tsx --test scripts/test-save-schema.mjs scripts/test-cloud-resolve.mjs scripts/test-cloud-settle-guard.mjs",
     "test:ebike-visual-ownership": "node scripts/test-ebike-visual-ownership.mjs",
     "test:unit": "node scripts/unit.mjs",
-    "test:authority": "node --test scripts/input-v5-test.mjs scripts/snapshot-v5-test.mjs scripts/test-sim-clock.mjs scripts/test-sim-core.mjs scripts/test-authority-locomotion.mjs scripts/test-authority-vehicles.mjs scripts/test-authority-collision.mjs && node --test web/src/net-authority.test.mjs web/src/net-authority-transport.test.mjs web/src/net-prediction.test.mjs web/src/net-motion.test.mjs web/src/walk/command-input.test.mjs",
+    "test:authority": "node --test scripts/input-v5-test.mjs scripts/snapshot-v5-test.mjs scripts/motion-v5-test.mjs scripts/test-sim-clock.mjs scripts/test-sim-core.mjs scripts/test-authority-locomotion.mjs scripts/test-authority-vehicles.mjs scripts/test-authority-collision.mjs && node --test web/src/net-authority.test.mjs web/src/net-authority-transport.test.mjs web/src/net-prediction.test.mjs web/src/net-motion.test.mjs web/src/walk/command-input.test.mjs",
     "test:gameplay-map-pins": "node --import tsx --test web/src/play/gameplay-map-pins.test.mjs",
     "test:economy": "node --import tsx --test scripts/test-economy.mjs",
     "test:economy-server": "node --import tsx --test scripts/test-economy-server.mjs",

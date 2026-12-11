@@ -22,6 +22,16 @@
 - `sample(id, nowMs, delayMs)`：逐实体播放头，在相邻样本间线性插值，yaw 走最短弧；样本不足时停在最新样本，**不外推**。
 - 统计：`accepted / expired / rejected / keyframes / resets / removed`，用来判断“是网络丢了，还是服务端没发”。
 
+## 线上格式
+
+| 帧 | magic | 内容 |
+|---|---|---|
+| 状态/快照 | `0x53` | tick、base、full/delta、逐实体行与离场（现有 v5） |
+| 运动样本 | `0x56` | tick、keyframe 标志、逐实体 `x/y/z/yaw/v`（f32，可整帧丢弃） |
+
+服务端默认每 2 个 tick（100ms）发一帧 `0x56`，每 40 个 tick（2s）标一次关键帧；
+只有 join 时声明 `motion5` 的客户端才会收到。客户端迟到样本按 TTL 丢弃，绝不回放。
+
 ## 传输载体（分两步，不一次赌死）
 
 1. **现在**：继续用可靠 WebSocket 承载两类帧。运动帧只是更小、更频繁，客户端仍按 TTL 丢弃迟到样本 —— 丢包语义由“应用层样本过期”实现。
