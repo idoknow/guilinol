@@ -3,8 +3,10 @@ import { ll2xz } from './projection'
 // 游戏 bug（IDOK-219）：功能故障、卡住、显示错误等，不需要实景照片，截图可选。
 export const BUG = '游戏 bug'
 export const APPEAL = '封禁申诉'
-export const kinds = ['缺失建筑', '位置或朝向不对', '外观不像', '道路水系', BUG, APPEAL, '其他']
-export const photosOptional = (kind?: string | null) => kind === BUG || kind === APPEAL
+export const OTHER = '其他'
+export const kinds = ['缺失建筑', '位置或朝向不对', '外观不像', '道路水系', BUG, APPEAL, OTHER]
+// 「其他」多为建议许愿，不强制截图（IDOK-737）。
+export const photosOptional = (kind?: string | null) => kind === BUG || kind === APPEAL || kind === OTHER
 /** 位置由提交人决定是否附带的类型（IDOK-663）：实景类必须带位置，申诉从不带，bug 可关。 */
 export const placeOptional = (kind?: string | null) => kind === BUG
 /** Gzipped input recording attached to a game-bug report (docs/replay.md); ~60 s of walking is about 20 KiB. */

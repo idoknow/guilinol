@@ -15,6 +15,7 @@ import {
   buildFeedbackDraftPayload,
   clampFeedbackPosition,
   describeFeedbackMedia,
+  feedbackTextHints,
   safeFeedbackLocation,
   shouldUploadDefaultShotPhoto,
   shouldUploadFeedbackViewShot,
@@ -1549,12 +1550,9 @@ export async function openFeedback(
           describeField!.querySelector('span')!.textContent = '申诉说明（必填）'
         } else {
           if (name.value.trim() === APPEAL) name.value = ''
-          name.placeholder = bug
-            ? '一句话说明，例如：骑车过桥时卡住了'
-            : '一句话说明，例如：逍遥楼屋顶颜色不对'
-          description.placeholder = bug
-            ? '发生了什么、如何触发、使用的是电脑还是手机？'
-            : '补充细节（可选，不填标题也会自动按位置命名）'
+          const hints = feedbackTextHints(current)
+          name.placeholder = hints.name
+          description.placeholder = hints.description
           description.required = bug
           describeField!.querySelector('span')!.textContent = bug ? '描述（必填）' : '描述（可选）'
         }

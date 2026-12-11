@@ -58,7 +58,7 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 - **附带位置**：实景类必带；「游戏 bug」有开关，关掉后不传坐标、朝向和视角（`lat/lon` 存投影原点，用 `hasPlace()` 判断）；封禁申诉从不带。
 - **类型**：缺失建筑 / 位置或朝向不对 / 外观不像 / 道路水系 / 其他。
 - **标题**（≤40 字）+ **描述**（≤2000 字）。
-- **照片**：1–20 张，单张 ≤12 MB，jpg/png/webp/heic；界面鼓励“正面、两侧、背面、远景、细节”多个视角，每张可选填“拍摄视角”标签。客户端先压到长边 ≤3072 px、去掉 EXIF，**但先读出 EXIF 的 GPS/方向/拍摄时间单独上传**（建模定位要用，存为字段，不随图片公开）。
+- **照片**：1–20 张，单张 ≤12 MB，jpg/png/webp/heic；界面鼓励“正面、两侧、背面、远景、细节”多个视角，每张可选填“拍摄视角”标签。客户端先压到长边 ≤3072 px、去掉 EXIF，**但先读出 EXIF 的 GPS/方向/拍摄时间单独上传**（建模定位要用，存为字段，不随图片公开）。「游戏 bug」「封禁申诉」「其他」照片可选（`photosOptional`，「其他」自 IDOK-737 起放开，描述必填），其余类型须附游戏画面截图用于定位。
 - 每个已验证用户 24 小时内最多 5 条反馈（防刷，控制建模成本）。
 
 ### 状态
@@ -148,4 +148,4 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 
 新草稿的 `view` 使用 `lib/feedback-contract.ts` 中的 `FeedbackView`。朝向、俯仰、FOV 都是角度；世界坐标为实际相机位置（米），不记录步行角色位置。`target` 是中心射线命中点，无命中为 `null`。
 
-提交前须同时上传用户照片、`PUT /api/feedback/:id/view-shot`（JPEG，≤2 MiB）。补充资料可不改视角；若重新取景，同时用 `X-Feedback-View` 传新的 JSON，上传量与照片合计。详情返回 `view` 和 `has_view_shot`；同路径 GET 需与原照片相同的权限。旧记录无视角时仍可查看。上传中草稿的 `shot_state` 为 2；上传者 5 分钟内没有任何上传记录时视为上传已中断，可以重传或删除草稿（`npm run test:backend-consistency`）。深链接 `/?view=<base64url(JSON)>` 复现镜头而不恢复角色，不包含私有照片或用户信息。
+照片可选类型（「游戏 bug」「封禁申诉」「其他」）之外的反馈，提交前须同时上传用户照片、`PUT /api/feedback/:id/view-shot`（JPEG，≤2 MiB）。补充资料可不改视角；若重新取景，同时用 `X-Feedback-View` 传新的 JSON，上传量与照片合计。详情返回 `view` 和 `has_view_shot`；同路径 GET 需与原照片相同的权限。旧记录无视角时仍可查看。上传中草稿的 `shot_state` 为 2；上传者 5 分钟内没有任何上传记录时视为上传已中断，可以重传或删除草稿（`npm run test:backend-consistency`）。深链接 `/?view=<base64url(JSON)>` 复现镜头而不恢复角色，不包含私有照片或用户信息。
