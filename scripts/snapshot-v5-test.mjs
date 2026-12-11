@@ -166,7 +166,7 @@ test('decoder rejects malformed rows, duplicate ids, and unknown modes', () => {
   for (const [offset, value, pattern] of [
     [24, 0, /id length/],
     [67, 2, /grounded/],
-    [68, 1, /mode/],
+    [68, 2, /mode/],
   ]) {
     const invalid = bytes.slice()
     invalid[offset] = value

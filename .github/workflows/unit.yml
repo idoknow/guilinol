@@ -24,5 +24,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm run test:unit
+      - run: npm run test:authority
       - run: npm run check:random
       - run: npm run test:replay

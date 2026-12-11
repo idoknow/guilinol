@@ -54,7 +54,7 @@ export function requestRescueNow(minutes:number):Promise<RescueReply>{
 export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>,walkerAuthority?:WalkerAuthorityAdapter|Promise<WalkerAuthorityAdapter>) {
   const peers=players(scene,clips,camera)
   let authorityClient:ReturnType<typeof createAuthorityClient>|undefined
-  let authorityUnsupported=false,authorityOnlineCount=0
+  let authorityUnsupported=false,authorityDeclared=false,authorityOnlineCount=0
   const authorityMetadata=new Map<string,Player>(),authorityPoses=new Set<string>()
   function noteAuthorityPlayer(player:Player){if(player&&typeof player.id==='string'&&player.id)authorityMetadata.set(player.id,{...player})}
   function syncAuthorityPeers(poses:AuthorityPose[]){
@@ -212,7 +212,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const authorityAdapter=walkerAuthority?await walkerAuthority:undefined
       if(version!==generation)return
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
-      const useAuthority=!!authorityAdapter&&!authorityUnsupported
+      const useAuthority=!!authorityAdapter&&!authorityUnsupported&&authorityDeclared
       const previous=socket
       if(authorityClient){authorityClient.disconnect();authorityClient=undefined}
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
@@ -255,6 +255,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       if(!useAuthority)ws.onmessage=pump
       const handle=(event:MessageEvent):Promise<void>|void=>{
         if(version!==generation)return
+        // 只有服务端明确下发 authority_welcome 才启用预测/回滚；旧服务器永远走 legacy。
+        if(!useAuthority&&!authorityClient&&authorityAdapter&&!authorityDeclared&&event.data&&typeof event.data==='string'&&event.data.includes('authority_welcome')){
+          try{const probe=JSON.parse(event.data);if(probe?.t==='authority_welcome'&&probe?.v===5){authorityDeclared=true;setTimeout(()=>{if(version===generation)void connect(true)},0);return}}catch{}
+        }
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
         // 解码放在 Worker 里，主线程只收解析好的结构。
         // IDOK-1164：0x54 开头的是服务端车流帧（rt-feed.ts），其余二进制仍是位置快照
