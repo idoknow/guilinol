@@ -75,6 +75,7 @@ export function mountAmbience(ctx: {
           szj.isIndoor() ||
           aptHall.isIndoor() ||
           hospital.isIndoor() ||
+          Boolean(live.merryland?.isActive()) ||
           mifen.getProbe()?.getState?.().insideShop ||
           live.drinks?.getProbe()?.getState?.().insideShop,
       ),
@@ -150,7 +151,8 @@ export function mountAmbience(ctx: {
       !xxg.isIndoor() &&
       !szj.isIndoor() &&
       !aptHall.isIndoor() &&
-      !hospital.isIndoor()
+      !hospital.isIndoor() &&
+      !live.merryland?.isActive()
     squareFlag?.tick(dt, live.walker?.active ? live.walker.footPosition : undefined, camera.position, onFoot)
   }
   // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
@@ -176,7 +178,7 @@ export function mountAmbience(ctx: {
     squareScreen?.tick(
       live.walker?.active ? live.walker.footPosition : undefined,
       camera,
-      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor(),
+      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor() || !!live.merryland?.isActive(),
       !!live.walker?.active && live.walker.vehicle === 'foot' && !heli.active && !cityBus.active && !taxiRide.active,
     )
   }

@@ -341,16 +341,15 @@ export async function vehicles(
   }
 
   function store(mesh: T.Object3D, pickup?: () => void, solid?: Solid) {
-    if (mesh.name === 'car') {
-      const carSolid = solid ?? {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y, halfWidth: .9 * CAR_SCALE, halfLength: 2.12 * CAR_SCALE, height: 1.5}
-      pickupSolids.set(mesh, carSolid)
+    // IDOK-1226：停放的电动车/自行车也有碰撞体积（滑行中的除外）；倒地车高度降到 .5 可跳越。
+    if (mesh.name === 'car' || ((mesh.name === 'bike' || mesh.name === 'bicycle') && !mesh.userData.rolling)) {
+      const car = mesh.name === 'car'
+      const carSolid = solid ?? {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y, halfWidth: car ? .9 * CAR_SCALE : .33, halfLength: car ? 2.12 * CAR_SCALE : .85, height: car ? 1.5 : mesh.userData.downed ? .5 : 1.15}
+      pickupHandles.get(mesh)?.(); pickupSolids.set(mesh, carSolid)
       pickupHandles.set(mesh, pickup ?? pickups.add(carSolid))
     }
     const cell = parkingCell(mesh.position.x, mesh.position.z)
-    if (!cell.group) {
-      cell.group = new T.Group()
-      parkedCells.set(cell.group, new ParkedBatches())
-    }
+    if (!cell.group) { cell.group = new T.Group(); parkedCells.set(cell.group, new ParkedBatches()) }
     mesh.updateMatrix()
     cell.group.add(mesh)
   }
@@ -678,6 +677,7 @@ export async function vehicles(
   function attachMeshToCell(mesh: T.Mesh) {
     let record: T.Object3D = mesh
     if (mesh.userData.parkedModel && !mesh.userData.downed && !mesh.userData.rolling && !mesh.userData.damaged) {
+      pickupHandles.get(mesh)?.()
       record = marker(mesh.name, mesh.userData.paint, mesh.userData.shared)
       const parkedModel = record.userData.parkedModel
       record.position.copy(mesh.position)

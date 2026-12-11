@@ -19,6 +19,7 @@ import {FREE_DOCKS} from '../walk/free-docks'
 import {spots, waterDocks} from './spots'
 import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
+import {mapLandmarks} from './map-landmarks'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
 
@@ -35,6 +36,7 @@ export type GameplayCategoryId =
   | 'flag_raise'
   | 'square_screen'
   | 'cards'
+  | 'merryland'
   | 'boat_dock'
   | 'fishing'
   | 'scenic_photo'
@@ -221,11 +223,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '服饰',
     tier: 1,
     placement: 'fixed',
-    money: ['spend'], // game/shops 买衣服 executePurchase
+    money: ['earn', 'spend'], // boutique 买衣服 executePurchase；街拍局酬劳 mission_errand:lishang_street_snap
     carousel: '漓尚服饰',
-    modulePath: 'web/src/game/shops.ts',
-    actionHint: '换装',
-    keywords: '服饰 服装 买衣服 换装 衣橱 分店',
+    modulePath: 'web/src/boutique/index.ts',
+    actionHint: '换装 · 街拍局',
+    keywords: '服饰 服装 买衣服 换装 衣橱 分店 街拍 搭配 拍照',
   }),
   cat({
     id: 'smoke_shop',
@@ -314,6 +316,18 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/cards',
     actionHint: '打牌麻将',
     keywords: '棋牌室 桂柳棋牌室 牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳 分店',
+  }),
+  cat({
+    id: 'merryland',
+    family: 'city_life',
+    iconId: 'merryland',
+    label: '笑满天主题乐园',
+    shortLabel: '笑满天',
+    tier: 1,
+    placement: 'fixed',
+    modulePath: 'web/src/merryland',
+    actionHint: '搭专线进园',
+    keywords: '笑满天 乐园 游乐园 主题乐园 旅游专线 大巴 兴安 过山车 摩天轮',
   }),
   cat({
     id: 'fishing',
@@ -675,6 +689,20 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       landmarkId: 'renmin-hospital',
     }),
   )
+  // 笑满天在兴安，主城地图上只有中心广场北沿的旅游专线站台（坐标同 map-landmarks 的 merryland-express 与 merryland/contract.ts 的 MLD_STOP.world）。
+  const mldStop = mapLandmarks.find(l => l.id === 'merryland-express')
+  if (mldStop)
+    out.push(
+      pin('merryland', {
+        id: 'merryland',
+        name: '笑满天旅游专线站台',
+        shortName: '笑满天专线',
+        sub: '中心广场北沿 · 每日 16:00 发车往兴安笑满天',
+        x: mldStop.x,
+        z: mldStop.z,
+        landmarkId: 'merryland-express',
+      }),
+    )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
   out.push(
     pin('shizijie_b1', {
@@ -950,7 +978,7 @@ export function landmarksReplacedByPins(pins: readonly GameplayPin[]): Map<strin
   return out
 }
 
-/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，26 类一个不漏）。 */
+/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，27 类一个不漏）。 */
 export const REGISTERED_GAMEPLAY_MODULES: readonly {path: string; categories: readonly GameplayCategoryId[]}[] =
   (() => {
     const byPath = new Map<string, GameplayCategoryId[]>()

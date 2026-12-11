@@ -28,6 +28,7 @@ import type {EquippedOutfit, WardrobeState, PersonalEbikeModelId} from '../game/
 import type {vehicles} from './vehicles'
 import type {FittingStageHandle} from './fitting-stage'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import type {TrafficDutyController} from '../traffic-duty'
 import type {
   RiderJoints,
@@ -192,6 +193,7 @@ export interface WalkCtx {
   trafficVolunteerActive: boolean
   fittingStage: FittingStageHandle | undefined
   drinksBridge: {getCandidate(): DrinksInteractCandidate | null; interact(): boolean} | null
+  merrylandBridge: {getCandidate(): MldInteractCandidate | null; interact(): boolean} | null
   trafficDutyRef: TrafficDutyController | null
   readonly syncWalkOutfit: (w?: WardrobeState) => ReturnType<typeof appearance.syncWalkOutfit>
   readonly avatarMeshKey: (a: Avatar) => string

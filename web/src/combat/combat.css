@@ -238,22 +238,18 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row-reverse; }
   .cb-st { --st-cell-w: 34px; --st-cell-h: 7px; height: auto; padding: 0 5px; }
 }
-/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组），体力匣接在它右侧。
-   360 屏预算：左 10 → 气血匣 ≈170（血槽 88）+ 3 + 体力匣 46 → 右缘 ≈229，让开远近键左缘 236 / 表情键 296；高仍 22，顶 +83 离「上车」+96 留 13px */
+/* 竖屏（IDOK-1226）：气血 / 体力贴屏幕最底边——物品栏去了右上、摇杆上方让给载具匾。
+   匣高随 --k 缩到 20k（摇杆底边在 24k），任何按键缩放下都严格落在摇杆与拇指键底边之下，零重叠。 */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
   .cb-vitals {
-    left: calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
+    left: calc(12px + env(safe-area-inset-left));
     right: auto; transform: none;
-    bottom: calc(var(--stick-top, 130px) + 12px);
+    bottom: env(safe-area-inset-bottom);
   }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(var(--stick-top, 130px) + 61px); }
-  body[data-thumb-hand=left] .cb-vitals {
-    left: auto;
-    right: calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
-  }
+  .cb-hp { height: calc(20px * var(--k, 1)); }
   .cb-hp-track { width: 88px; }
 }
-/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠）。
+/* 横屏：气血匣居中贴底（IDOK-1226 物品栏去右上后不再抬 53px），严守 drinks-hold-hud 76px 下方零重叠。
    体力匣朝摇杆一侧外挂：定位盒的外侧边钉在「屏幕中线 ± 气血匣半宽 92px」，气血匣仍居中、宽度变化只往摇杆侧长，
    640 / 667 窄横屏也让得开右下叫车键（中线 + 92 之外），体力匣左缘离摇杆右缘还有 40px+ */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
@@ -263,7 +259,6 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
     bottom: calc(8px + env(safe-area-inset-bottom));
   }
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row; right: auto; left: calc(50% - 92px); }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(53px + env(safe-area-inset-bottom)); }
   .cb-hp { height: 21px; padding: 0 7px 0 6px; gap: 6px; }
   .cb-hp-track { width: 102px; height: 6.5px; }
   .cb-st { --st-cell-w: 40px; --st-cell-h: 6.5px; }

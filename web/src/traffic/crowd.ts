@@ -1,6 +1,7 @@
 import {backgroundSlot} from '../after-entry'
 import {worldNow} from '../global-time'
-import {streetSeason,streetTemplateIndex,streetTemplateCount,streetWardrobe} from './street-wardrobe'
+import {streetLook,streetSeason,streetTemplateIndex,type StreetAge} from './street-wardrobe'
+import type {AvatarOutfit} from '../../../lib/avatar'
 import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {clampOutsideShizijieNoPedZone} from '../shizijie-zone.ts'
@@ -17,7 +18,8 @@ export {blendPasserbyWeights, syncPasserbyActions}
 // pedestrians stay in the traffic BatchedMesh as one-draw stand-ins.
 
 type Walker = {id?:string,x:number,y:number,z:number,yaw:number,speed:number,scale:number,down:number,kind:string,leaving:boolean,squeeze?:number,laneCompliant?:boolean,encroachmentKind?:string}
-export type PasserbyTemplate = {scene:THREE.Object3D,clips:THREE.AnimationClip[]}
+/** `dress` re-dresses the template in place (no recompile: NPC cloth shares one program); clones made before keep their accessories. */
+export type PasserbyTemplate = {scene:THREE.Object3D,clips:THREE.AnimationClip[],dress?:(outfit:Readonly<AvatarOutfit>)=>void}
 type Template = PasserbyTemplate
 /** One cloned passer-by and its walk/idle clips. */
 export type PasserbyGait = {instance:THREE.Object3D,mixer:THREE.AnimationMixer,walk?:THREE.AnimationAction,idle?:THREE.AnimationAction,moving:boolean,walkWeight:number}
@@ -61,7 +63,8 @@ export const AGE_PROFILES:Record<Age,Profile>={
   elder:{w:2,looks:{chinese:5,knit:4,basic:3,outdoor:3},hair:{m:['m_buzz','m_crop','m_part'],f:['f_bun','f_lob']},height:[.92,.97],girth:1.05,hairTint:['#8d8a84','#b3afa7','#d3d0c8']},
 }
 
-export function randomPasserby(random:()=>number,age?:Age):Avatar&{age:Age,height:number,girth:number,hairTint?:string}{
+/** 路人外形：年龄段决定发型、身高、体态；衣服从路人搭配册按当季抽（street-wardrobe.ts，不含玩家初始装）。 */
+export function randomPasserby(random:()=>number,age?:Age):Avatar&{age:Age,height:number,girth:number,hairTint?:string,npc?:boolean}{
   const r=(n:number)=>Math.floor(random()*n)
   age??=weighted(Object.fromEntries(Object.entries(AGE_PROFILES).map(([key,p])=>[key,p.w])) as Record<Age,number>,random())
   const profile=AGE_PROFILES[age],body=random()<.5?'m':'f'
@@ -70,7 +73,8 @@ export function randomPasserby(random:()=>number,age?:Age):Avatar&{age:Age,heigh
   const [lo,hi]=profile.height
   return {v:1,body,skin:[0,1,1,2,2,2,3,3,4][r(9)],face:r(faceNames.length),brows:r(browNames.length),eyes:r(eyeNames.length),
     hair:(styles[r(styles.length)]??hairStyles[body][0]) as Avatar['hair'],hairColor:[0,0,0,1,1,2,3][r(7)],look,createdAt:1,
-    age,height:(lo+random()*(hi-lo))*(body==='f'?.96:1),girth:profile.girth,hairTint:profile.hairTint?.[r(profile.hairTint.length)]}
+    age,height:(lo+random()*(hi-lo))*(body==='f'?.96:1),girth:profile.girth,hairTint:profile.hairTint?.[r(profile.hairTint.length)],
+    outfit:{...streetLook(age,streetSeason(worldNow()),r(1000))},npc:true}
 }
 
 const BACKPACK_PALETTES = [
@@ -158,9 +162,16 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
 export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>):Promise<PasserbyTemplate>{
   const mod=await import('../walk/character')
   await backgroundSlot()
-  const model=await mod.previewCharacter(look,undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'})
+  const model=await mod.previewCharacter({...look,npc:true},undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'})
   const hairMesh=model.scene.userData.creatorHair as THREE.Object3D|undefined
+  // userData is emptied so clones don't JSON-copy the hair library; re-dressing needs the skin and body back for a moment.
+  const {characterSkin,creatorBody}=model.scene.userData
   model.scene.userData={}
+  const dress=(outfit:Readonly<AvatarOutfit>)=>{
+    model.scene.userData={characterSkin,creatorBody}
+    model.outfitController.applyEquipped(outfit)
+    model.scene.userData={}
+  }
   // 老人白发 / 花白：发型网格的顶点色是相对底色的比例，换底色即可
   if(look.hairTint)hairMesh?.traverse(node=>{if(node instanceof THREE.Mesh)(node.material as THREE.MeshStandardMaterial).color.set(look.hairTint!)})
   // 身高与体型：绕脚底缩放（角色原点在脚底），不改贴地
@@ -170,7 +181,7 @@ export async function buildPasserby(look:ReturnType<typeof randomPasserby>,rando
     if(torso)torso.add(createRoundedBackpack(Math.floor(random()*BACKPACK_PALETTES.length)))
   }
   await warm?.(model.scene)
-  return {scene:model.scene,clips:model.animations}
+  return {scene:model.scene,clips:model.animations,dress}
 }
 
 /** Clones a passer-by with walk and idle clips at random phases, already posed (never the bind T-pose). */
@@ -211,7 +222,9 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
-  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=streetTemplateCount,PREWARM=mobile?0:10
+  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=mobile?21:28,PREWARM=mobile?0:10
+  // 槽位轮换：没人用的模板每隔 REDRESS_EVERY 秒换一套搭配册里的下一套（只改顶点色和 uniform，不重编译）。
+  const REDRESS_EVERY=mobile?6:2.5
   const MAX_CLONES_PER_SELECT=3,MAX_FREE_POOL=LIMIT+6
   const templates:(Promise<Template>|undefined)[]=new Array(POOL),ready:(Template|undefined)[]=new Array(POOL)
   const active=new Map<Walker,View>()
@@ -219,6 +232,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   let freeTotal=0
   const frustum=new THREE.Frustum(),proj=new THREE.Matrix4(),bound=new THREE.Sphere()
   const season=streetSeason(worldNow())
+  const slotAge:StreetAge[]=new Array(POOL),slotGen=new Array<number>(POOL).fill(0),dressedAt=new Array<number>(POOL).fill(0)
+  let clock=0,redressAcc=0,redressing=false
   let buildingMobileTemplate=false
   function template(index:number){
     if(!templates[index]){
@@ -226,9 +241,9 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       if(mobile)buildingMobileTemplate=true
       let seed=Math.imul(index+1,2654435761)>>>0
       const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32}
-      const {style,outfit}=streetWardrobe(index,season)
-      const age=style==='student'?'student':weighted({young:4,middle:3,elder:2},random())
-      const look={...randomPasserby(random,age),outfit}
+      const age=weighted({student:2,young:4,middle:3,elder:2},random())
+      slotAge[index]=age
+      const look={...randomPasserby(random,age),outfit:{...streetLook(age,season,index)}}
       templates[index]=buildPasserby(look,random,warm).then(t=>(ready[index]=t)).finally(()=>{buildingMobileTemplate=false})
       templates[index]!.catch(error=>{templates[index]=undefined;console.warn('passer-by unavailable',error)})
     }
@@ -251,6 +266,32 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       return
     }
     disposeView(view)
+  }
+  /** Home slot unless someone near already wears it; then the next free built slot (no twins walking side by side). */
+  function pickSlot(home:number){
+    const used=new Set<number>()
+    for(const view of active.values())used.add(view.template)
+    if(!used.has(home))return home
+    for(let k=1;k<POOL;k++){const slot=(home+k)%POOL;if(!used.has(slot)&&ready[slot])return slot}
+    return home
+  }
+  function redressIdle(){
+    const used=new Set<number>()
+    for(const view of active.values())used.add(view.template)
+    let pick=-1
+    for(let i=0;i<POOL;i++)if(ready[i]?.dress&&!used.has(i)&&(pick<0||dressedAt[i]<dressedAt[pick]))pick=i
+    if(pick<0)return
+    redressing=true
+    void backgroundSlot().then(()=>{
+      const t=ready[pick]
+      for(const view of active.values())if(view.template===pick)return
+      if(!t?.dress)return
+      for(const view of freePool[pick])disposeView(view)
+      freeTotal-=freePool[pick].length;freePool[pick].length=0
+      slotGen[pick]++
+      t.dress(streetLook(slotAge[pick],season,pick+slotGen[pick]*POOL))
+      dressedAt[pick]=clock
+    }).finally(()=>{redressing=false})
   }
   function takePooled(preferredIndex:number,walker:Walker):View|undefined{
     const view=freePool[preferredIndex].pop()
@@ -280,7 +321,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   }
   function build(walker:Walker,allowClone:boolean):{view?:View,cloned:boolean}{
     if(!walker.id)return {cloned:false}
-    const index=streetTemplateIndex(walker.id)
+    const index=pickSlot(streetTemplateIndex(walker.id,POOL))
     const pooled=takePooled(index,walker)
     if(pooled)return {view:pooled,cloned:false}
     if(!allowClone)return {cloned:false}
@@ -329,7 +370,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       for(const walker of near){
         if(active.has(walker)){hideFromBatch.add(walker);continue}
         // 手机端：屏幕外的行人只能复用已建好的模板，不为它们新建模板（转身时 12 m 环内仍有真人模型）
-        if(mobile&&!isVisible?.(walker)&&!(walker.id&&ready[streetTemplateIndex(walker.id)]))continue
+        if(mobile&&!isVisible?.(walker)&&!(walker.id&&ready[streetTemplateIndex(walker.id,POOL)]))continue
         const res=build(walker,clonesThisStep<MAX_CLONES_PER_SELECT)
         if(res.cloned)clonesThisStep++
         if(res.view)hideFromBatch.add(walker)
@@ -338,6 +379,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     },
     /** Every frame: extrapolate along the heading between 20 Hz sim steps, blend walk/idle, advance clips. */
     animate(dt:number,lag:number){
+      clock+=dt;redressAcc+=dt
+      if(redressAcc>=REDRESS_EVERY&&!redressing){redressAcc=0;redressIdle()}
       if(!active.size)return
       const alpha=1-Math.exp(-18*dt)
       const cx=camera.position.x,cz=camera.position.z

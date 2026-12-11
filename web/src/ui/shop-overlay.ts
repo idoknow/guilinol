@@ -9,6 +9,8 @@
 
 import './shop/outfit-craft.css'
 import './shop-overlay.css'
+import {mountBoutique} from '../boutique'
+import type {FittingMood} from '../walk/fitting-stage'
 import {getActiveSaveSnapshot} from '../game/save'
 import {brandOf} from '../smoke/data'
 import {
@@ -86,6 +88,12 @@ export interface ShopOverlayHooks {
   onModInstalled?: (info: {before: number; after: number; focus: BenchFocus}) => void
   /** 改装台表头「出街炸街」（抽屉已关）。 */
   onStartStreetShow?: () => void
+  /** 服装店（漓尚）专用：把一身预编译进渲染器，换装不卡帧。 */
+  onWarmOutfit?: (equipped: EquippedOutfit) => Promise<void>
+  /** 服装店街拍局：舞台调色 / 微震 / 截下一帧。 */
+  onStageMood?: (mood: FittingMood | null) => void
+  onStageKick?: (strength: number) => void
+  onStageCapture?: (cb: (canvas: HTMLCanvasElement) => void) => boolean
 }
 
 export interface ShopOverlayHandle {
@@ -98,6 +106,8 @@ export interface ShopOverlayHandle {
   setFacingBack: (back: boolean) => void
   close: (reason?: ShopCloseReason) => void
   isOpen: () => boolean
+  /** 店开着时主循环每帧调用（服装店街拍局计时）。 */
+  tick: (dt: number) => void
   dispose: () => void
 }
 
@@ -129,6 +139,7 @@ function buyLabel(card: RenderCard): string {
 }
 
 export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandle {
+  const boutique = mountBoutique(hooks)
   const root = document.createElement('section')
   root.className = 'shop-overlay'
   root.setAttribute('role', 'dialog')
@@ -980,6 +991,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
   function openInternal(nextMode: ShopOverlayMode, shop: ShopTriggerDef | null, initialTab?: string): boolean {
     if (open) close('user')
+    boutique.close('user')
     mode = nextMode
     packStage.hidden = mode !== 'smoke'
     currentShop = shop
@@ -1036,6 +1048,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   }
 
   function close(reason: ShopCloseReason = 'user'): void {
+    boutique.close(reason)
     if (!open) return
     const closedShopId = currentShop?.shopId ?? mode
     open = false
@@ -1166,6 +1179,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     openShop(shopId: string, initialTab?: string) {
       const shop = getShop(shopId)
       if (!shop) return false
+      if (shop.kind === 'clothing') {
+        if (open) close('user')
+        return boutique.open(shop, initialTab)
+      }
       return openInternal('shop', shop, initialTab)
     },
     openServiceBay(shopId: string) {
@@ -1186,15 +1203,18 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       return openInternal('garage', null, 'models')
     },
     setFacingBack(back: boolean) {
+      boutique.setFacingBack(back)
       if (!open || !isOutfitMode()) return
       if (facingBack === back) return
       facingBack = back
       syncViewButtons()
     },
     close,
-    isOpen: () => open,
+    isOpen: () => open || boutique.isOpen(),
+    tick: dt => boutique.tick(dt),
     dispose() {
       close('user')
+      boutique.dispose()
       offState()
       window.removeEventListener('keydown', onKeyDown, {capture: true})
       root.remove()

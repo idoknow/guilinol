@@ -27,6 +27,7 @@ import {
   type ResolvedEbikeProfile,
 } from '../walk/tuning'
 import type {TwoWheelModelId} from '../walk/two-wheel-catalog'
+import {generateFashion, type FashionCutMeta} from './fashion'
 
 export type OutfitSlot = 'top' | 'bottom' | 'shoes' | 'hat' | 'bag'
 export type EquippedOutfit = Record<OutfitSlot, string>
@@ -180,7 +181,7 @@ const STARTER_TONE: Readonly<Record<string, string>> = {
   bottom_starter_denim: '#28305a', // 深靛 raw indigo instead of #26282c graphite
 }
 
-export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
+const BASE_OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   ...looks.slice(1).flatMap((look,i) => (['top','bottom','shoes'] as const).map((slot,j) => ({
     id:slot+'_starter_'+look, slot, name:lookNames[i+1]+['上装','下装','鞋'][j], tier:0 as const, price:0,
     colorHex:STARTER_TONE[slot+'_starter_'+look] ?? lookPalette[i+1][j], accentHex:lookPalette[i+1][3], description:'初始穿搭', defaultOwned:true,
@@ -257,6 +258,17 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'hat_traffic_cap', slot: 'hat', name: '桂林志愿劝导帽', tier: 0, price: 0, colorHex: '#1b2636', accentHex: '#e2f524', description: '深蓝荧光黄滚边交通劝导帽（原创合规志愿样式）', defaultOwned: true},
   {id: 'bag_traffic_flag', slot: 'bag', name: '劝导小黄旗腰包', tier: 0, price: 0, colorHex: '#1d2735', accentHex: '#f5d226', description: '志愿反光腰包与随身劝导小黄旗', defaultOwned: true},
 ] as const
+
+/** 漓尚服饰在售：标价、非 NPC 制服、非玩偶服。程序化目录按「目标件数 − 手调成品在售件数」补齐（game/fashion）。 */
+export const isBoutiqueStock = (item: OutfitItemDef): boolean => item.price > 0 && !item.npcOnly && !item.costume
+const onSale = (slot: OutfitSlot) => BASE_OUTFIT_ITEMS.filter(item => item.slot === slot && isBoutiqueStock(item)).length
+const FASHION = generateFashion({top: onSale('top'), bottom: onSale('bottom'), shoes: onSale('shoes')})
+const FASHION_PIECES = [...FASHION.tops, ...FASHION.bottoms, ...FASHION.shoes]
+export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [...BASE_OUTFIT_ITEMS, ...FASHION_PIECES.map(piece => piece.item)]
+/** 程序化件的款 / 色归属（款 id、款名、色键、款式族）；手调成品款没有条目。 */
+export const FASHION_META: Readonly<Record<string, FashionCutMeta>> = Object.freeze(
+  Object.fromEntries(FASHION_PIECES.map(piece => [piece.item.id, piece.meta])),
+)
 
 export {starterOutfit, DEFAULT_OWNED_OUTFIT_ITEM_IDS, DEFAULT_OWNED_OUTFIT_PRESET_IDS}
 export const DEFAULT_EQUIPPED_OUTFIT: Readonly<EquippedOutfit> = starterOutfit('basic')
@@ -370,6 +382,7 @@ export const TOP_CRAFT: Readonly<Record<string, TopCraft>> = Object.freeze({
   top_daily_utility: topCraft(['canvas', 'shirt', 'snaps', 'utility', 'setin', 'binding', 'none', 'none', 'none'], ['#e3cf9f', '#3a3128', '#c9b48a', '~.88']),
   top_daily_neochinese: topCraft(['linen', 'mandarin', 'cross', 'none', 'setin', 'binding', 'none', 'none', 'none'], ['~1.18', '#2f4740', '#d9c48f', '~.9'], .8),
   top_daily_knitpolo: topCraft(['pique', 'polo', 'henley', 'none', 'setin', 'rib', 'tipping', 'none', 'none'], ['~.86', '#f3ede2', '#f3ede2', '~.92'], undefined, 'short'),
+  ...Object.fromEntries(FASHION.tops.map(piece => [piece.item.id, piece.craft])),
 })
 
 export const BOTTOM_CRAFT: Readonly<Record<string, BottomCraft>> = Object.freeze({
@@ -406,6 +419,7 @@ export const BOTTOM_CRAFT: Readonly<Record<string, BottomCraft>> = Object.freeze
   // brighter so its larger cap + bevel ring read on the sandstone at display-wall distance.
   bottom_daily_cargo_five: bottomCraft(['canvas', 'fly', 'cargoFront', 'none', 'turnup', 'none', 'none', .05], ['~.6', '~.78', '#6e4f2b', '~.9'], {thigh: .05}, undefined, 'knee'),
   bottom_daily_cream_straight: bottomCraft(['twill', 'fly', 'welt', 'none', 'plain', 'none', 'none', .1], ['~.78', '~.86', '#cdbf9f', '~.95'], undefined, .8, undefined, {crotch: .7}),
+  ...Object.fromEntries(FASHION.bottoms.map(piece => [piece.item.id, piece.craft])),
 })
 
 /**
@@ -424,6 +438,34 @@ export const FEMALE_SKIRT: Readonly<Record<string, SkirtCut>> = Object.freeze({
   bottom_starter_outdoor: skirtCut({pattern: 'plain', color: '#72776d', line: '#5b6057', flare: 1}),
   bottom_starter_knit: skirtCut({pattern: 'pleat', color: '#7d604c', line: '#5c4536', flare: 1.04}),
   bottom_daily_plaid_campus: skirtCut({pattern: 'check', color: '#2f4a3f', line: '#c9a85e', band: '#5a2f36', flare: 1.06}),
+  ...Object.fromEntries(FASHION.bottoms.flatMap(piece => (piece.skirt ? [[piece.item.id, piece.skirt]] : []))),
+})
+
+/**
+ * 鞋型：布料着色器在鞋面（clothZone 3）画的结构，全是 uniform（换鞋不重编）。`lift` 0..1 是鞋面下沿画出的中底带高度。
+ * 没有条目的鞋（初始款、执勤鞋）保持原样。
+ */
+export type ShoeKind = 'court' | 'hightop' | 'hoop' | 'runner' | 'chunky' | 'trail' | 'slipon' | 'derby' | 'loafer' | 'chelsea' | 'workboot' | 'cloth' | 'sandal'
+export interface ShoeCraft {
+  kind: ShoeKind
+  /** 包头 / 侧标 / 后跟 / 围条 / 缝线 */ trim: string
+  /** 中底带 */ sole: string
+  /** 鞋带 */ lace: string
+  lift: number
+}
+export const SHOE_KIND_ID: Readonly<Record<ShoeKind, number>> = Object.freeze({
+  court: 1, hightop: 2, hoop: 3, runner: 4, chunky: 5, trail: 6, slipon: 7, derby: 8, loafer: 9, chelsea: 10, workboot: 11, cloth: 12, sandal: 13,
+})
+const shoeCraft = (kind: ShoeKind, trim: string, sole: string, lace: string, lift: number): ShoeCraft => Object.freeze({kind, trim, sole, lace, lift})
+export const SHOE_CRAFT: Readonly<Record<string, ShoeCraft>> = Object.freeze({
+  shoes_guilin_canvas: shoeCraft('court', '#35424a', '#8a5b36', '#efece4', .34),
+  shoes_linen_loafer: shoeCraft('slipon', '#694b36', '#dfd3bd', '#694b36', .3),
+  shoes_rider_boots: shoeCraft('workboot', '#7d858c', '#14171a', '#2a2d30', .26),
+  shoes_lijiang_trail: shoeCraft('trail', '#20d6c1', '#1a1f22', '#3b2f27', .5),
+  shoes_guochao_sneaker: shoeCraft('court', '#d8b46a', '#4a3121', '#d8b46a', .6),
+  shoes_night_moto: shoeCraft('chelsea', '#2a2d30', '#ffc53d', '#2a2d30', .2),
+  shoes_starter_sport: shoeCraft('sandal', '#211f1a', '#c49a6c', '#211f1a', 0),
+  ...Object.fromEntries(FASHION.shoes.map(piece => [piece.item.id, piece.craft])),
 })
 
 /**

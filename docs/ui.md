@@ -207,7 +207,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
    - 匾（`--ui-plaque*`，`::after` 内衬印框）：`.hud-me`、时辰天气栏 `.sky-ui`、物品栏 `.hotbar`、读数条 `.hud-stats`。侧边快捷键列表 `.keys-card` 不再是匾，改用深色圆角半透明底（见下文「侧边快捷键列表」）。匾内键悬停 `--ui-wash-hover`，按下 `--ui-wash-press` + `--ui-press`（`--ui-press-t` 快压）。
    - 签：选中 / 开着的状态一律宣纸签——时辰天气的当前时辰与天气、物品栏手上拿着的那格（只有这一格露名字，香烟格「丢弃」态照常露字；未选中格只露小像）、香烟包数角标（`--ui-num`）、拇指键的蹲 / 远近 / 翘头 / 压弯。
    - 印：`[F]` 交互键 `.vehicle-action`（上车 / 上船 / 进店 / 共享电驴不再各配描边或霓虹底）和抽烟下一步 `.btn-smoke` 是 `--ui-mask-bar` 残边朱印，按下 `--ui-press-seal`，焦点环 `outline-offset:-5px` 收进印内；桌面 `[F]` 键帽是 `::before` 读 `aria-keyshortcuts` 的宣纸小方块（`--ui-key` / `--ui-fs-key`），不加子节点、不改 `textContent`。
-   - 主动作避让（IDOK-981）：手机上 `.vehicle-action` 的基准位置仍由 CSS 给（竖屏摇杆列上方居中、横屏底边中段）；`web/src/ui/primary-action-place.ts` 在键位偏好、自定义键位、旋转、按钮文案变化时量一次真实盒子，求最小平移写到按钮的 `--va-dx` / `--va-dy`（`hud.css` 用独立的 `translate` 属性叠加，不改 `transform`、不靠 z-index）。规则：与拇指键、道具栏、顶边 HUD 留 6px，留在屏内，不进屏幕中央保留区（宽 30%–70%、高 22%–60%）；横挪优先于上下挪。纯函数 `placePrimaryAction` 的单测在 `web/src/ui/mobile-layout-editor.test.mjs`，按 `walk.css` 的槽位表覆盖 3 种布局 × 左右手 × 缩放 0.8–1.2 × 320/390 宽 × 横竖屏。
+   - 主动作避让（IDOK-981 → IDOK-1226）：触屏 `.vehicle-action`（上车 / 下车 / 上岸 / 起身红字印）基准位收归右手常用位——竖屏右缘 `bottom: 286px`、横屏 `bottom: 186px`（`vehicle-controls.css` 末尾 `html[data-input-mode="touch"]` 块，左手模式镜像到左缘），不再占屏幕底中；倒地 / 翻车（`data-kd-down` / `data-td-knockdown`）时移到右手 A 黄金位并放大、纸底红字。`web/src/ui/primary-action-place.ts` 仍在键位偏好、自定义键位、旋转、按钮文案变化时量一次真实盒子，求最小平移写到按钮的 `--va-dx` / `--va-dy`（`hud.css` 用独立的 `translate` 属性叠加，不改 `transform`、不靠 z-index）。规则：与拇指键、道具栏、顶边 HUD 留 6px，留在屏内，不进屏幕中央保留区（宽 30%–70%、高 22%–60%）；横挪优先于上下挪。纯函数 `placePrimaryAction` 的单测在 `web/src/ui/mobile-layout-editor.test.mjs`，按 `walk.css` 的槽位表覆盖 3 种布局 × 左右手 × 缩放 0.8–1.2 × 320/390 宽 × 横竖屏。
    - 拇指键：底色仍是 `var(--ui-glass)`、字体仍是 Noto Serif SC（`scripts/walk-quick.mjs` 逐键量），`::after` 叠一道离边 3px 的细圆印框，外沿套 `--ui-mask-round` 咬出崩口；选中态框线随纸底换墨线。
    - 摇杆是青玉罗盘：平的半透墨青盘面（不做径向渐变）+ 青玉细圈 + 四向刻度，摇杆头是宣纸圆片内衬青玉圈。远近滑轨是实色墨青刻度尺（不开 `backdrop-filter`），当前视距是一枚朱砂小圆印。
    - 刻线小像：`web/src/ui/ico-*.svg`，24 网格、黑 = 亮部，阴刻细线用 SVG `<mask>` 挖空，单枚 ≤ 2.5KB，**文件里不能出现 `--`（注释也不行）**，否则 CSS `mask` 整张失效。时辰 `ico-sky-dawn/noon/dusk/night`（晨 = 半日出地平线、午 = 高日照峰林、昏 = 日落峰后、夜 = 新月孤星），天气 `ico-sky-clear/mist/rain`，流转 `ico-flow-play`（暂停时显示）/ `ico-flow-pause`（两根竹节，流转时显示），物品栏 `ico-hand/camera/smoke/card/rod/remote`。时辰栏按 `sky.ts` 写的 `data-sky` 选图，物品栏按 `data-slot` / `data-act` 选图；字留在键里（`font-size:0` 或 `aria-label`）。圆印遮罩 `seal-round.svg` 外沿贴满 24 网格、三处崩口。
@@ -240,7 +240,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 ### 桌面（键鼠）与手机（触屏）双端兼容硬性要求
 
 1. **以真实输入动态切换（单一事实来源）**：严禁仅依赖静态 `@media (pointer: coarse)` 锁死交互模式；所有端差异统一由 `web/src/ui/input-mode.ts` 维护并同步到 `html[data-input-mode="desktop" | "touch"]`（兼写 `data-touch="1"`）。用户一旦产生键盘输入、鼠标移动/点击或滚轮操作立即切换为 `desktop`；一旦手指触摸屏幕立即切换为 `touch`（并忽略触控后 650ms 内的兼容模拟鼠标事件）。
-2. **同等功能双端可达**：任何通过快捷键、鼠标滚轮或悬停触发的功能，在 `html[data-input-mode="touch"]` 下都必须有显式可点入口（例如顶部「互动」「菜单」按钮、底部「物品」轻触切换钮）。
+2. **同等功能双端可达**：任何通过快捷键、鼠标滚轮或悬停触发的功能，在 `html[data-input-mode="touch"]` 下都必须有显式可点入口（例如顶部「互动」「菜单」按钮、右上「物品」竖排药丸）。
 3. **触屏人体工学布局**：手机端保持左下摇杆、右下拇指操作区、右上小地图的布局（避免拇指遮挡雷达），`[F]` 主交互按钮遵循 `primary-action-place.ts` 自动避让规则；所有触屏可点热区 ≥ `42px`（`--ui-hit`），互动菜单列表行高 ≥ `44px`。
 4. **键帽与提示按端显隐**：`html[data-input-mode="touch"]` 下自动隐藏 `<kbd>` 键盘键帽和键盘底栏提示；`html[data-input-mode="desktop"]` 下自动隐藏虚拟摇杆与触屏专属按钮。
 5. **防穿透与输入冲突守卫**：所有新增浮层/菜单/按钮必须在 `web/src/walk/input-guard.ts` 的 `TOUCH_UI_SELECTOR` 中登记，防止触屏点击穿透到 3D 视角旋转；模态暂停层必须在 `BASE_MODAL_OVERLAY_SELECTOR` 中登记，防止打开期间误触移动或世界热键。
@@ -273,6 +273,17 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 - 宽 ≤ 600px 的横屏把气血匣收窄（血条槽 44px、中线偏移 ±70px），让开右下寻车键；高 ≤ 360px 时聊天面板展开会盖到底部，气血匣先隐藏。
 - 余额放到小地图 dock 下方（见「右上余额」）。
 - 验收：手机尺寸进城后在控制台逐对比较可见 HUD 控件的 `getBoundingClientRect()`，除调试横幅外不应有相交。
+
+### 触屏右手精简与物品栏竖排（IDOK-1226）
+
+本批只动 `html[data-input-mode="touch"]`（桌面五区不变），核心是「左手摇杆全自动、右手只留必要键、底边让给气血」：
+
+- **汽车右手精简**（`vehicle-controls.css`）：左摇杆已全自动前进 / 刹车（`walk.ts` 的 `rawForward` 叠加摇杆 + `car-gearbox.ts` 的 `pedals()` 自动刹车 / 倒挡），故收起油门 / 刹车两枚拇指键（`.vc-thumb--gas/--brake` 不再 `display:grid`），右手只留**手刹**（`.btn-wheelie` 挪到 A 黄金位，`syncCar` 写「手刹」中文小字 `.vc-wheelie-t`）与**视野**键。汽车功能匾 `.ride-hud` 上移到原气血位（竖屏摇杆正上方 `--stick-top + 12px`、横屏 `bottom: 76px`）。
+- **物品栏右上竖排**（`hud-zones.css` + `hotbar.ts`）：入口是一枚竖排药丸「物品」（`writing-mode: vertical-rl`，只露两字，`aria-label` 带当前手持物），站在右上 dock / 余额 / 工具册页正下方——`hotbar.ts` 的 `placePill()` 量真实盒子写 `--hb-top`（`money-hud.ts` 同款 `ResizeObserver` + `MutationObserver` + resize + 懒加载重试）。点击展开的物品列在药丸正下方**竖排**（`flex-direction: column`），格子 ≥ 42px 热区；横屏整列左移到表情键左缘之外，矮屏限高 `overflow-y:auto` 防出屏；展开瞬间叫车键（H 槽）先藏。桌面仍由 `!important` 强制底中横排。
+- **气血 / 体力贴底**（`combat.css`）：物品栏让出底边后，竖屏 `.cb-vitals` 贴屏幕最底边（`bottom: env(safe-area-inset-bottom)`，匣高 `20px * --k` 严格落在摇杆 / 拇指键底边之下），横屏仍居中贴底 `bottom: 8px`。
+- **红字印右手位**：上车 / 下车 / 上岸 / 起身统一右手常用位（见上「主动作避让」）；倒地 / 翻车起身印放大、纸底红字。
+- **停放电动车碰撞**（`walk/vehicles.ts` 的 `store()`）：未骑乘的电动车 / 自行车也注册碰撞 `Solid`（滑行中的除外），玩家不再穿过去；倒地车高度降到 `.5m` 可跳越。停放入格 / 倒地车转标记时先注销旧碰撞把手，防幽灵体积泄漏。
+- 验收：`npm run verify:hud-layout`（含 `--ride car` / `--ride bike`）逐对量盒子零重叠；实拍 ≤ 3 张、宽 ≤ 1024px。
 
 ### 右上余额
 
