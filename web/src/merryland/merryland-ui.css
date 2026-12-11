@@ -129,21 +129,16 @@ body[data-merryland-active="1"] > .toast {
   display: none !important;
 }
 
-/* 拍照、小香港 / 上海街（含换场与室内）期间：城中小签与时刻表卡零残留。 */
+/* 拍照、小香港 / 上海街（含换场与室内）期间：城中时刻表卡零残留。 */
 body[data-photo="on"] .mld-city-ui,
-body[data-photo="on"] .mld-pill,
 body[data-photo="on"] .mld-card,
 body[data-xxg-active="1"] .mld-city-ui,
-body[data-xxg-active="1"] .mld-pill,
 body[data-xxg-active="1"] .mld-card,
 body[data-xxg-indoor="1"] .mld-city-ui,
-body[data-xxg-indoor="1"] .mld-pill,
 body[data-xxg-indoor="1"] .mld-card,
 body[data-szj-active="1"] .mld-city-ui,
-body[data-szj-active="1"] .mld-pill,
 body[data-szj-active="1"] .mld-card,
 body[data-szj-indoor="1"] .mld-city-ui,
-body[data-szj-indoor="1"] .mld-pill,
 body[data-szj-indoor="1"] .mld-card {
   display: none !important;
 }
@@ -277,7 +272,6 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 }
 
 .mld-btn:focus-visible,
-.mld-pill:focus-visible,
 .mld-touch:focus-visible {
   outline: var(--mld-focus-w) solid var(--mld-focus);
   outline-offset: 3px;
@@ -358,77 +352,6 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 @keyframes mld-rise {
   from { opacity: 0; transform: translateY(var(--mld-rise)); }
   to { opacity: 1; transform: none; }
-}
-
-/* ── 主城：去站台小签（右上，整块 .dock 小地图 + 起飞 / 工具 下方） ──────
-   桌面 .dock 占 top 12..236：小签与时刻表卡都从 246 起，与 dock 零重叠。 */
-
-.mld-pill {
-  position: fixed;
-  right: calc(14px + env(safe-area-inset-right));
-  top: calc(246px + env(safe-area-inset-top));
-  display: flex;
-  align-items: center;
-  gap: var(--mld-s-2);
-  height: 44px;
-  max-width: calc(100vw - 28px);
-  padding: 0 var(--mld-s-3) 0 7px;
-  border: 1px solid var(--mld-line-strong);
-  border-radius: var(--mld-r-sm);
-  background: var(--mld-plate);
-  color: var(--mld-on-plate);
-  font-family: var(--mld-font);
-  text-align: left;
-  cursor: pointer;
-  pointer-events: auto;
-  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
-  transition: background-color var(--mld-fast) var(--mld-ease), border-color var(--mld-fast) var(--mld-ease);
-}
-
-.mld-pill:hover {
-  background: var(--mld-plate-hi);
-  border-color: var(--mld-line-hover);
-}
-
-.mld-pill:active {
-  transform: scale(var(--mld-press));
-}
-
-.mld-pill__text {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.mld-pill__title {
-  font-size: var(--mld-fs-sm);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: var(--mld-track);
-  white-space: nowrap;
-}
-
-.mld-pill__detail {
-  overflow: hidden;
-  font-size: var(--mld-fs-xs);
-  font-style: normal;
-  line-height: 1;
-  color: var(--mld-on-plate-2);
-  letter-spacing: var(--mld-track-body);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.mld-pill__count {
-  padding-left: var(--mld-s-2);
-  border-left: 1px solid var(--mld-line);
-  font: 500 var(--mld-fs-md) / 1 var(--mld-num);
-  font-variant-numeric: tabular-nums;
-  color: var(--mld-bulb);
-}
-
-.mld-pill[data-urgent="1"] .mld-pill__count {
-  color: var(--mld-red-lt);
 }
 
 /* ── 主城：站台时刻表卡（宣纸） ─────────────────────────────────────── */
@@ -1792,23 +1715,12 @@ body[data-merryland-active="1"] > .toast::after {
 
 /* 横屏手机（844×390 实测宿主占区）：左上 hud-me 12..268 × 12..54、sky-ui 至 y94、render-entry 至 y133、
    cb-hp 14..182 × 214..238；右上 dock 595..832 × 12..84；底中 hotbar 300..545 × 318..378；右下触控 600..832 × 200..378。
-   小签与时刻表卡移到顶部正中净空列（x 270..574，top 58）：卡片 border-box 宽 ≤ 304、总高 ≤ 136（底边 ≤ 194），
+   时刻表卡移到顶部正中净空列（x 270..574，top 58）：卡片 border-box 宽 ≤ 304、总高 ≤ 136（底边 ≤ 194），
    收起路线副标、时间轴与备注，四面零重叠。
    水平居中用 left/right: 0 + margin-inline: auto，不占 transform——mld-rise 的 translateY 与 :active 的 scale 都不会冲掉居中。 */
 @media (max-height: 480px) {
   .mld-park {
     --mld-map: 88px;
-  }
-
-  .mld-pill {
-    left: 0;
-    right: 0;
-    top: calc(58px + env(safe-area-inset-top));
-    box-sizing: border-box;
-    width: fit-content;
-    max-width: min(304px, calc(100vw - 340px));
-    height: 38px;
-    margin-inline: auto;
   }
 
   .mld-card {
@@ -1904,7 +1816,6 @@ body[data-merryland-active="1"] > .toast::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mld-pill,
   .mld-card,
   .mld-zone,
   .mld-return,

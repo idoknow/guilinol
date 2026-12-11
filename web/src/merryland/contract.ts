@@ -64,7 +64,7 @@ export const MLD_STOP = {
   platform: { minX: -6.2, maxX: 6.9, minZ: -1.75, maxZ: 1.95 },
   /** 电子站牌立柱（站台局部）。 */
   pylon: { x: 5.6, z: -0.55 },
-  /** F 交互 / 自动弹卡 / 去站台小签隐藏 / 3D 可见的半径（米）。 */
+  /** F 交互 / 自动弹卡 / 免发车提醒（已在站台附近）/ 3D 可见的半径（米）。 */
   interactRadius: 7.5,
   cardRadius: 13,
   pillHideRadius: 32,
