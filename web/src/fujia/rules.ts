@@ -1,5 +1,5 @@
 /**
- * 富甲天下规则：纯逻辑，不碰画面和主城钱包；淘汰只剩一家或打满 40 轮打烊结算。
+ * 富甲天下规则：纯逻辑，不碰画面和主城钱包；淘汰只剩一家或打满 40 回打烊结算。
  */
 import {CARDS, HAND_MAX, ITEM_NAME, type CardDef, type Carrier, type Item} from './cards'
 import {LUDI, TILES, type CardDeck, type SeatDef, type TileDef, type Weather} from './contract'
@@ -38,7 +38,7 @@ export {CARDS}
 
 export const round5 = (n: number) => Math.round(n / 5) * 5
 
-/** 涨价倍率（作用于所有过路钱）：第 1–6 轮 1；第 7 轮起每 3 轮 +0.3。400 局全 AI 模拟中位数 19 轮、90% 分位 28 轮 */
+/** 涨价倍率（作用于所有过路钱）：第 1–6 回 1；第 7 回起每 3 回 +0.3。400 局全 AI 模拟中位数 19 回、90% 分位 28 回 */
 export const inflation = (round: number) =>
   round < 7 ? 1 : Math.round((1 + 0.3 * Math.floor((round - 4) / 3)) * 10) / 10
 
@@ -58,13 +58,15 @@ export interface SeatState extends SeatDef {
   /** 手牌，最多 HAND_MAX 张，可重复 */
   items: Item[]
   role: RoleId
-  /** 绝技上次在第几轮用的；等于 g.round 就是这一轮用过了，0 = 还没用过 */
-  usedRound: number
+  /** 过了几次十字街（往前走经过或停在十字街、领工资那一下）：一圈攒回一次绝技 */
+  laps: number
+  /** 绝技在第几圈用的；等于 laps 就是这一圈用过了，过十字街才能再用；-1 = 还没用过 */
+  usedLap: number
   /** 罗汉果郎中「妙手回春」用过了（一局一次） */
   saved: boolean
   /** 第几个破产（名次用）；没破产为 0 */
   outOrder: number
-  /** 上次主动发起交易是第几轮（AI 限频用），没发起过为 0 */
+  /** 上次主动发起交易是第几回（AI 限频用），没发起过为 0 */
   lastTrade: number
 }
 
@@ -90,12 +92,12 @@ export interface Game {
   owners: (Owned | null)[]
   /** 当前座位 */
   turn: number
-  /** 第几轮，从 1 起 */
+  /** 第几回（四人各走一次算一回），从 1 起 */
   round: number
   weather: Weather
   over: boolean
   winner: number
-  /** 打满 CLOSE_ROUND 轮打烊收场 */
+  /** 打满 CLOSE_ROUND 回打烊收场 */
   closed: boolean
   rng: () => number
   /** 每副牌下一张的下标（洗过的顺序） */
@@ -150,7 +152,8 @@ export function newGame(seats: readonly (SeatDef & {role?: RoleId})[], seed: num
       stuck: 0,
       out: false,
       items: [],
-      usedRound: 0,
+      laps: 0,
+      usedLap: -1,
       saved: false,
       outOrder: 0,
       lastTrade: 0,
@@ -172,7 +175,7 @@ export function newGame(seats: readonly (SeatDef & {role?: RoleId})[], seed: num
   }
 }
 
-/** 钟点：第 1 轮 6 点，每轮 +1.2 小时，日夜循环 */
+/** 钟点：第 1 回 6 点，每回 +1.2 小时，日夜循环 */
 export const hourOf = (round: number) => (6 + 1.2 * (round - 1)) % 24
 export const isNight = (hour: number) => hour >= 19 || hour < 5
 export const isDay = (hour: number) => hour >= 8 && hour <= 16
@@ -208,9 +211,9 @@ export function bail(g: Game): boolean {
   return true
 }
 
-/** 掷骰：三颗骰掷 3 颗、定点骰第一颗定为 fixed；不再自己用道具 */
+/** 掷骰：平时一颗，两颗骰道具掷 2 颗；定点骰第一颗定为 fixed；不再自己用道具 */
 export function rollDice(g: Game): number[] {
-  const n = g.fx.triple ? 3 : 2
+  const n = g.fx.triple ? 2 : 1
   const dice: number[] = []
   if (g.fx.fixed > 0) dice.push(g.fx.fixed)
   while (dice.length < n) dice.push(1 + Math.floor(g.rng() * 6))
@@ -254,6 +257,7 @@ export function advance(g: Game, n: number): Advance {
     path.push(pos)
   }
   s.pos = pos
+  if (passedStart) s.laps++
   const salary = passedStart ? salaryOf(g, g.turn) : 0
   if (salary) s.cash += salary
   return {path, passedStart, salary}
@@ -285,7 +289,7 @@ export function rentOf(g: Game, tile: number, diceSum: number): number {
   }
   if (t.kind === 'industry') {
     const n = g.tiles.filter((x, i) => x.kind === 'industry' && g.owners[i]?.owner === o.owner).length
-    return Math.max(5, round5(diceSum * (n > 1 ? 10 : 4) * inf))
+    return Math.max(5, round5(diceSum * (n > 1 ? 20 : 8) * inf))
   }
   let rent = t.price * RENT_MULT[o.level]
   if (groupComplete(g, tile)) rent *= 2
@@ -645,7 +649,7 @@ export function standing(g: Game): number[] {
   return [...up, ...down]
 }
 
-/** 下一个没破产的座位；绕回 0 号座位进下一轮、换天气、每 4 轮换季，打满 CLOSE_ROUND 轮打烊 */
+/** 下一个没破产的座位；绕回 0 号座位进下一回、换天气、每 4 回换季，打满 CLOSE_ROUND 回打烊 */
 export function endTurn(g: Game): {newRound: boolean; weatherChanged: boolean; seasonChanged: boolean} {
   if (g.over) return {newRound: false, weatherChanged: false, seasonChanged: false}
   if (alive(g).length <= 1) {
@@ -848,7 +852,10 @@ export function applyCard(g: Game, card: CardDef): CardResult {
     const passed = tile !== me.pos && (tile === 0 || tile < me.pos)
     me.pos = tile
     b.push({t: 'warp', tile, by})
-    if (passed) b.gain(seat, salaryOf(g, seat))
+    if (passed) {
+      me.laps++
+      b.gain(seat, salaryOf(g, seat))
+    }
     reland = tile !== 0
   }
   switch (e.kind) {

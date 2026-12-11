@@ -1,5 +1,5 @@
 /**
- * 富甲天下角色绝技结算：每轮限用一次，外加天气、被困、目标这些能不能用的条件。
+ * 富甲天下角色绝技结算：一圈（过一次十字街）限用一次，外加天气、被困、目标这些能不能用的条件。
  * 只改规则状态、返回画面要播的拍；怎么演在 flow.ts + scene/skills.ts。
  */
 import {CARDS, DECK_NAME, HAND_MAX, type CardDeck} from './cards'
@@ -73,11 +73,17 @@ export const oracleView = (g: Game): Record<CardDeck, number[]> => ({
   venture: g.decks.venture.slice(0, 3),
 })
 
-/** 绝技现在为什么用不了；能用返回 null。不看时机，只看本轮次数、天气、被困和有没有目标 */
+/** 绝技这一圈用过了：过了十字街才能再用（开局那一圈也能先用一次） */
+export function skillSpent(g: Game, seat: number): boolean {
+  const s = g.seats[seat]
+  return !!s && s.usedLap === s.laps
+}
+
+/** 绝技现在为什么用不了；能用返回 null。不看时机，只看这一圈用没用过、天气、被困和有没有目标 */
 export function skillBlock(g: Game, seat: number): string | null {
   const s = g.seats[seat]
   if (!s || s.out) return '已出局'
-  if (s.usedRound === g.round) return '这一轮用过了'
+  if (skillSpent(g, seat)) return '这一圈用过了，过十字街再用'
   const role: RoleId = s.role
   if (role === 'cave' && g.weather === 'rain') return '下雨天洞里涨水'
   if (role === 'cormorant' && g.weather === 'mist') return '起雾了，鸬鹚找不着路'
@@ -111,10 +117,10 @@ export function canSkill(g: Game, seat: number, when: SkillWhen): boolean {
   return skillBlock(g, seat) === null
 }
 
-/** 记下这一轮用过了 */
+/** 记下这一圈用过了 */
 export function spendSkill(g: Game, seat: number): void {
   const s = g.seats[seat]
-  if (s) s.usedRound = g.round
+  if (s) s.usedLap = s.laps
 }
 
 const can = (g: Game, role: RoleId, when: SkillWhen = 'before') =>

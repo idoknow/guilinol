@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import {mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type {Shared} from './board'
+import {gableGeo} from './popup'
 import {fbm, noise, rng} from './util'
 
 /** glow：0 不亮；1 夜里窗格亮；2 夜里整面泛光（塔、洞口、灯笼） */
@@ -78,85 +79,8 @@ export class Parts {
     ry = 0,
     eave = 0.22,
   ): void {
-    const W = w / 2 + eave,
-      D = d / 2 + eave
-    const v = [
-      -W,
-      0,
-      -D,
-      W,
-      0,
-      -D,
-      W,
-      h,
-      0,
-      -W,
-      0,
-      -D,
-      W,
-      h,
-      0,
-      -W,
-      h,
-      0,
-      -W,
-      0,
-      D,
-      -W,
-      h,
-      0,
-      W,
-      h,
-      0,
-      -W,
-      0,
-      D,
-      W,
-      h,
-      0,
-      W,
-      0,
-      D,
-      -W,
-      0,
-      -D,
-      -W,
-      h,
-      0,
-      -W,
-      0,
-      D,
-      W,
-      0,
-      -D,
-      W,
-      0,
-      D,
-      W,
-      h,
-      0,
-      -W,
-      0,
-      -D,
-      -W,
-      0,
-      D,
-      W,
-      0,
-      D,
-      -W,
-      0,
-      -D,
-      W,
-      0,
-      D,
-      W,
-      0,
-      -D,
-    ]
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3))
-    this.add(g, color, 0, x, y, z, ry)
+    // 三角形朝外、底板朝下：材质只画正面，底板朝上会和楼顶面贴在同一高度抢深度
+    this.add(gableGeo(w, d, h, eave), color, 0, x, y, z, ry)
   }
 
   /** 翘檐：上小下大的薄台，sides 4 = 歇山感，8 = 塔 */
@@ -272,10 +196,18 @@ export function glowMaterial(
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .59, .11))) * .9, uDead);
         if (vGlow > .5 && vGlow < 1.5) {
           vec3 q = vWp * vec3(1.7, 2.4, 1.7);
-          float wx = step(.3, fract(q.x + q.z)) * step(fract(q.x + q.z), .72);
-          float wy = step(.35, fract(q.y)) * step(fract(q.y), .78);
-          float lit = step(.3, gh(vec3(floor(q.x + q.z), floor(q.y), 0.)));
-          totalEmissiveRadiance += vec3(1., .62, .28) * wx * wy * lit * on * 2.2;
+          float u = q.x + q.z;
+          // 窗只开在立面上：平顶、楼板顶、墙头这些朝天的面不画，不然屋顶上一片斜条纹跟着镜头闪
+          vec3 nW = normalize(cross(dFdx(vWp), dFdy(vWp)));
+          float upright = 1. - smoothstep(.3, .5, abs(nW.y));
+          // 窗格按像素宽度柔边；远到一格不足两三个像素时退成平均亮度，不然镜头一动满城窗户爬闪。
+          // 宽度给个下限：smoothstep 两端相等时结果未定义，有的显卡会出噪点
+          float fu = max(fwidth(u), 1e-4), fv = max(fwidth(q.y), 1e-4);
+          float wx = smoothstep(.3 - fu, .3 + fu, fract(u)) * (1. - smoothstep(.72 - fu, .72 + fu, fract(u)));
+          float wy = smoothstep(.35 - fv, .35 + fv, fract(q.y)) * (1. - smoothstep(.78 - fv, .78 + fv, fract(q.y)));
+          float lit = step(.3, gh(vec3(floor(u), floor(q.y), 0.)));
+          float win = mix(wx * wy * lit, .126, smoothstep(.3, .8, max(fu, fv)));
+          totalEmissiveRadiance += vec3(1., .62, .28) * win * upright * on * 2.2;
         } else if (vGlow > 1.5) {
           totalEmissiveRadiance += diffuseColor.rgb * on * (vGlow - 1.) * 1.3;
         }`,

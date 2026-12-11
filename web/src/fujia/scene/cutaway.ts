@@ -1,12 +1,11 @@
 import * as THREE from 'three'
 
 /**
- * 透视挖空：跟拍时，镜头和人之间的山、树、楼、灯杆按屏幕抖点挖掉，人永远看得见。
- * 一组全局 uniform，所有打过补丁的材质共用；strength 为 0 时整段跳过。
+ * 贴脸淡出：入盘后镜头贴着山、树、楼、灯杆时，离镜头 2.2–3.4 内的部分按屏幕抖点淡掉，镜头不会钻进山里满屏是墙。
+ * 不朝人挖洞：挡住就挡住，镜头换人时不透视。一组全局 uniform，所有打过补丁的材质共用；strength 为 0 时整段跳过。
  */
 export const cut = {
   cam: {value: new THREE.Vector3()},
-  target: {value: new THREE.Vector3()},
   strength: {value: 0},
 }
 
@@ -19,20 +18,12 @@ const VERT_BODY = `
   vCutW = (modelMatrix * cutP).xyz;`
 
 const FRAG_HEAD = `
-uniform vec3 uCutCam, uCutTarget;
+uniform vec3 uCutCam;
 uniform float uCut;
 varying vec3 vCutW;`
 const FRAG_BODY = `
   if (uCut > .001) {
-    vec3 ab = uCutTarget - uCutCam;
-    float raw = dot(vCutW - uCutCam, ab) / max(dot(ab, ab), 1e-4);
-    float t = clamp(raw, 0., 1.);
-    float d = length(vCutW - (uCutCam + ab * t));
-    // 镜头那头窄、人那头宽的锥：屏幕上是一个稳定的圆洞
-    float r = mix(.9, 2.7, t);
-    float hole = (1. - smoothstep(r * .78, r, d)) * step(raw, .96);
-    // 贴脸的东西整片淡掉，免得镜头钻进山里
-    hole = max(hole, 1. - smoothstep(2.2, 3.4, distance(vCutW, uCutCam)));
+    float hole = 1. - smoothstep(2.2, 3.4, distance(vCutW, uCutCam));
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
     if (n < hole * uCut) discard;
   }`
@@ -45,7 +36,6 @@ export function seeThrough<M extends THREE.Material>(mat: M): M {
   mat.onBeforeCompile = (sh, r) => {
     base(sh, r)
     sh.uniforms.uCutCam = cut.cam
-    sh.uniforms.uCutTarget = cut.target
     sh.uniforms.uCut = cut.strength
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)

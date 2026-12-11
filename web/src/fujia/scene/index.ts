@@ -14,8 +14,9 @@ import {pureChunks} from './chunks'
 import {cut} from './cutaway'
 import {createDrama} from './drama'
 import {createFestoon} from './festoon'
+import {createFreeView} from './free-view'
 import {createFx} from './fx'
-import {FLOOR_Y, HALL_ROOM, HALL_SPOTS, HALL_SUN, LAMP_X, LAMP_Y, buildHall} from './hall'
+import {FLOOR_Y, HALL_PORCH, HALL_ROOM, HALL_SPOTS, HALL_SUN, LAMP_X, LAMP_Y, buildHall} from './hall'
 import {buildScenery} from './landmarks'
 import {LOT_POS, OUTLINE, PLINTH_BOTTOM, TILE_DIR, TILE_POS, heightAt} from './layout'
 import {newSky, skyAt} from './light'
@@ -42,9 +43,11 @@ const SHOP_FOV = 32,
 const HALL_T = new THREE.Vector3(0, TABLE_Y + 0.28 * HALL_K, 0)
 const HALL_AZ = -0.35,
   HALL_EL = 0.4
-/** 推镜起点：门口进来，略偏东 */
-const ENTER_AZ = 0.32,
-  ENTER_EL = 0.12
+/** 门外廊下：平视门扇，看门心 1.6 m 高 */
+const DOOR_EL = 0.03,
+  DOOR_Y = 1.6
+/** 刚进门时的俯角：用来算进门那一刻离桌心多远 */
+const ENTER_EL = 0.12
 const HALL_SUN_COL = new THREE.Color(1, 0.76, 0.5)
 const HALL_SKY = new THREE.Color(1, 0.88, 0.74)
 const HALL_GROUND = new THREE.Color(0.32, 0.2, 0.12)
@@ -52,9 +55,31 @@ const HALL_FOG = new THREE.Color(0x2a1d14)
 const TAU = Math.PI * 2
 const wrap = (a: number) => a - TAU * Math.floor((a + Math.PI) / TAU)
 
+const SNAP_UP = new THREE.Vector3(0, 1, 0)
+const snapR = new THREE.Vector3()
+const snapU = new THREE.Vector3()
+const snapD = new THREE.Vector3()
+/** 光空间里把点取整到阴影纹素格（基向量与 three 阴影相机 lookAt 一致），结果写进 out。 */
+function snapToTexel(p: THREE.Vector3, sunDir: THREE.Vector3, span: number, size: number, out: THREE.Vector3): void {
+  snapD.copy(sunDir).normalize()
+  snapR.crossVectors(SNAP_UP, snapD)
+  if (!span || !size || snapR.lengthSq() < 1e-8) {
+    out.copy(p)
+    return
+  }
+  snapR.normalize()
+  snapU.crossVectors(snapD, snapR)
+  const t = (2 * span) / size
+  const a = Math.round(p.dot(snapR) / t) * t
+  const b = Math.round(p.dot(snapU) / t) * t
+  out.copy(snapD).multiplyScalar(p.dot(snapD)).addScaledVector(snapR, a).addScaledVector(snapU, b)
+}
+
 function pickTier(opt?: number): {at: number; locked: boolean} {
   const q = new URLSearchParams(location.search).get('cardgfx')
   if (q !== null && /^[0-4]$/.test(q)) return {at: Number(q), locked: true}
+  // a0–a4：从这档起步但照常调速（验收调速逻辑用）
+  if (q !== null && /^a[0-4]$/.test(q)) return {at: Number(q[1]), locked: false}
   if (opt !== undefined) return {at: clamp(Math.round(opt), 0, 4), locked: true}
   let main: string | null = null
   try {
@@ -65,7 +90,8 @@ function pickTier(opt?: number): {at: number; locked: boolean} {
   const small = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700
   const cores = navigator.hardwareConcurrency || 8
   const weak = cores <= 4 || ((navigator as {deviceMemory?: number}).deviceMemory ?? 8) <= 4
-  const auto = small ? (weak ? 3 : 2) : cores <= 4 ? 1 : 0
+  // 桌面默认 1 档：0 档（移轴 + 2048 阴影）多花一截显卡换来的差别很小，想要自己在设置里开
+  const auto = small ? (weak ? 3 : 2) : cores <= 4 ? 2 : 1
   const at = navigator.webdriver ? 3 : main === 'low' ? 3 : main === 'mid' ? Math.max(1, auto) : auto
   return {at, locked: false}
 }
@@ -82,9 +108,19 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     stencil: false,
     powerPreference: 'high-performance',
   })
-  const ratioOf = () => Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio)
+  let W = 1,
+    H = 1
+  /** 动态分辨率：掉帧先把像素比往下压（最低 0.65 倍），压到底还慢才降档 */
+  let dyn = 1
+  const ratioOf = () => {
+    const budget = Math.sqrt((tier.px * 1e6) / (W * H))
+    const base = Math.max(0.75, Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio, budget))
+    return Math.max(0.6, base * dyn)
+  }
   renderer.setPixelRatio(ratioOf())
   renderer.outputColorSpace = THREE.SRGBColorSpace
+  // 一帧里后期要画好几遍，自己在帧头清零，读到的才是整帧的数
+  renderer.info.autoReset = false
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -229,8 +265,11 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     followNear = 1
   let flying = true
   let running: {back: boolean} | null = null
-  let W = 1,
-    H = 1
+  // 自由视角：入盘后才生效；轮到 home 座位（本机）自动收回跟随
+  const free = createFreeView()
+  let home = 0
+  let viewCb: ((free: boolean) => void) | null = null
+  const freeOn = () => free.on && inside > 0.99 && hallK === 0 && !flying
 
   const fitPts: THREE.Vector3[] = []
   for (let i = 0; i < OUTLINE.length; i += 6) {
@@ -274,12 +313,13 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     const h = Math.min(sx > 1e-3 ? (HALL_ROOM.x * HALL_K) / sx : 1e9, sz > 1e-3 ? (HALL_ROOM.z * HALL_K) / sz : 1e9)
     return Math.min(dist, h / Math.cos(el))
   }
-  /** 门口的推镜起点 */
+  /** 开场起点：门外廊下，两扇格扇门关着；加载时就停在这里 */
   function enterPose(): void {
-    cam.target.copy(HALL_T).setY(FLOOR_Y + 1.15 * HALL_K)
-    cam.az = ENTER_AZ
-    cam.el = ENTER_EL
-    cam.dist = roomFit(1600, ENTER_AZ, ENTER_EL)
+    cam.target.copy(HALL_T).setY(FLOOR_Y + DOOR_Y * HALL_K)
+    cam.az = 0
+    cam.el = DOOR_EL
+    cam.dist = ((HALL_PORCH + (W < H ? 1.6 : 0)) * HALL_K) / Math.cos(DOOR_EL)
+    hall.doors(0)
   }
   /** 跟拍方位：人身后，偏到没有房子的那一侧，房子和前路都在画里 */
   function chaseAz(tile: number): number {
@@ -307,6 +347,24 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     Object.assign(window, {
       __fujiaLook: (t: number | null, near?: number) =>
         near === undefined ? api.look(t) : follow(t === null ? null : LOT_POS[t].clone(), near),
+      __fujiaGL: {renderer, scene, camera},
+      /** 看一帧花了多少：档位、像素比、绘制次数；传 fps 可临时放开帧率上限测余量 */
+      __fujiaPerf: (fps?: number) => {
+        if (fps) tier = {...tier, fps}
+        const i = renderer.info.render
+        return {
+          tier: tierAt,
+          fps: tier.fps,
+          ratio: renderer.getPixelRatio(),
+          dyn,
+          quiet,
+          drawn,
+          w: W,
+          h: H,
+          calls: i.calls,
+          tris: i.triangles,
+        }
+      },
     })
   /** look(tile)：镜头看着的那块地和那个点 */
   let looking: number | null = null
@@ -319,7 +377,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     const lotYaw = Math.atan2(lot.x - p.x, lot.z - p.z)
     return az + clamp(wrap(lotYaw - az), -0.62, 0.62)
   }
-  const actors = createActors({tweens, fx, board, tiles, seats, bin, follow, faceYaw})
+  const actors = createActors({tweens, fx, board, tiles, seats, bin, follow, faceYaw, sound: opts.sound})
   const pieces = createPieces({
     scene,
     camera,
@@ -333,6 +391,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     actors,
     smoke: scenery.smoke,
     follow,
+    sound: opts.sound,
   })
   const carriers = createCarriers({tweens, fx, bin, group: fx.group, actors, follow})
   const card3d = createCard3d({camera, tweens, bin, from: seat => actors.head(seat)})
@@ -414,16 +473,21 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     pinch0 = 0,
     zoom0 = 1
   let pickCb: ((tile: number) => void) | null = null
+  let two: {ang: number; y: number; dist: number; az: number; el: number} | null = null
+  const noMenu = (e: Event) => e.preventDefault()
+  /** 补历史快放时的补间倍速（开场镜头播完会把速度放回这个值） */
+  let rushSpeed = 1
   const elBase = () => (mode === 'chase' ? CHASE_EL : mode === 'hall' ? HALL_EL : overEl)
   const onDown = (e: PointerEvent) => {
     canvas.setPointerCapture(e.pointerId)
-    if (skippable) tweens.speed = 4
+    if (skippable) tweens.speed = Math.max(4, rushSpeed)
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY})
     moved = 0
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()]
       pinch0 = Math.hypot(a.x - b.x, a.y - b.y)
       zoom0 = userZoom
+      two = {ang: Math.atan2(b.y - a.y, b.x - a.x), y: (a.y + b.y) / 2, dist: free.dist, az: free.az, el: free.el}
     }
   }
   const onMove = (e: PointerEvent) => {
@@ -434,6 +498,21 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     p.x = e.clientX
     p.y = e.clientY
     moved += Math.abs(dx) + Math.abs(dy)
+    if (freeOn()) {
+      // 自由视角：单指 / 左键拖平移，右键或 Shift 拖转向；双指捏合缩放、拧转、上下推改仰角
+      if (pointers.size === 1) {
+        if (e.buttons & 2 || e.shiftKey) free.turn(-dx * 0.005, dy * 0.004)
+        else free.pan(dx, dy, H, camera.fov)
+      } else if (pointers.size === 2 && pinch0 > 0 && two) {
+        const [a, b] = [...pointers.values()]
+        free.dist = two.dist
+        free.zoom(pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))
+        free.az = two.az - wrap(Math.atan2(b.y - a.y, b.x - a.x) - two.ang)
+        free.el = two.el
+        free.turn(0, ((a.y + b.y) / 2 - two.y) * 0.004)
+      }
+      return
+    }
     if (pointers.size === 1) {
       const span = mode === 'chase' ? Math.PI : mode === 'hall' ? 1.4 : AZ_SPAN
       userAz = clamp(userAz - dx * 0.005, -span, span)
@@ -464,10 +543,14 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       }
       if (best >= 0) pickCb(best)
     }
-    if (pointers.size < 2) pinch0 = 0
+    if (pointers.size < 2) {
+      pinch0 = 0
+      two = null
+    }
   }
   const onWheel = (e: WheelEvent) => {
     e.preventDefault()
+    if (freeOn()) return free.zoom(Math.exp(e.deltaY * 0.0012))
     userZoom = clamp(userZoom * Math.exp(e.deltaY * 0.0012), 0.45, 1.8)
   }
   const onDbl = () => {
@@ -480,6 +563,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   canvas.addEventListener('pointercancel', onUp)
   canvas.addEventListener('wheel', onWheel, {passive: false})
   canvas.addEventListener('dblclick', onDbl)
+  canvas.addEventListener('contextmenu', noMenu)
   canvas.style.touchAction = 'none'
 
   // ── 镜头每帧 ──
@@ -490,15 +574,24 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     const fov = lerp(lerp(SHOP_FOV, hallFov, hallLens * hallK), IN_FOV, inside)
     // 大厅 18 × 22 m，窗外山景在 17 m 外：远裁剪面拉远
     const far = hallK * (1 - inside) > 0.01 ? 7000 : 3200
-    if (Math.abs(fov - lens) < 0.01 && far === camera.far) return
+    // 近裁剪面随镜头远近走：拉远时抬高，远处屋顶、墙头的深度精度够用，不抢深度
+    const near = Math.max(lerp(1, 0.25, inside), Math.min(1.2, cam.dist * 0.04 * inside))
+    if (Math.abs(fov - lens) < 0.01 && far === camera.far && Math.abs(near - camera.near) < camera.near * 0.08) return
     lens = fov
     camera.fov = fov
     camera.far = far
-    camera.near = lerp(1, 0.25, inside)
+    camera.near = near
     camera.updateProjectionMatrix()
   }
   function updateCamera(dt: number): void {
-    if (mode === 'chase') {
+    const fv = freeOn()
+    if (fv) {
+      free.update(dt)
+      want.target.copy(free.target)
+      want.dist = free.dist
+      want.az = free.az
+      want.el = free.el
+    } else if (mode === 'chase') {
       const a = actors.list[active]
       const p = followP ?? a.root.position
       want.target.set(p.x, p.y + (followP ? 0.6 : 1.05), p.z)
@@ -525,19 +618,20 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       want.az = overAz + userAz
       want.el = overEl + userEl
     }
-    if (!flying) {
-      const k = 1 - Math.exp(-dt * (mode === 'chase' ? 3.4 : 2.6))
+    // 开场推镜之前镜头停在门外不动
+    if (!flying && staged) {
+      // 自由视角跟手：缓得快些
+      const k = 1 - Math.exp(-dt * (fv ? 12 : mode === 'chase' ? 3.4 : 2.6))
       cam.target.lerp(want.target, k)
       cam.dist = lerp(cam.dist, want.dist, k)
       userAz += orbit * dt
-      cam.az += wrap(want.az - cam.az) * (1 - Math.exp(-dt * (mode === 'chase' ? 1.8 : 3)))
-      cam.el = lerp(cam.el, want.el, 1 - Math.exp(-dt * 3))
+      cam.az += wrap(want.az - cam.az) * (1 - Math.exp(-dt * (fv ? 12 : mode === 'chase' ? 1.8 : 3)))
+      cam.el = lerp(cam.el, want.el, 1 - Math.exp(-dt * (fv ? 12 : 3)))
     }
     place(camera, cam.target, cam.dist, cam.az, cam.el)
-    // 跟拍时把挡在镜头和人之间的山树楼挖空
+    // 入盘后贴着镜头的山树楼淡掉（不朝人挖洞）
     cut.cam.value.copy(camera.position)
-    cut.target.value.copy(cam.target)
-    cut.strength.value = lerp(cut.strength.value, mode === 'chase' ? inside : 0, 1 - Math.exp(-dt * 4))
+    cut.strength.value = lerp(cut.strength.value, mode === 'chase' || fv ? inside : 0, 1 - Math.exp(-dt * 4))
     // 太阳和影子跟着镜头看的地方；大厅里太阳钉在西窗外，影子罩住整间屋
     const inHall = hallK * (1 - inside) > 0.5
     if (inHall) {
@@ -546,12 +640,14 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       // 暖灯挂在东边那盏宫灯里：漆桌上的高光正好是那盏灯的倒影，跟西窗斜阳一左一右
       warm.position.set(LAMP_X * HALL_K, FLOOR_Y + (LAMP_Y + 0.1) * HALL_K, 0)
     } else {
-      sun.target.position.copy(cam.target)
-      sun.position.copy(cam.target).addScaledVector(sky.sun, 300)
-      warm.position.copy(cam.target).y += mode === 'chase' ? 12 : 28
+      // 影子中心吸到阴影贴图的纹素格上：镜头平移时楼房的影子边不再一帧一抖
+      snapToTexel(cam.target, sky.sun, shadowSpan, sun.shadow.mapSize.x, sun.target.position)
+      sun.position.copy(sun.target.position).addScaledVector(sky.sun, 300)
+      warm.position.copy(cam.target).y += mode === 'chase' || fv ? 12 : 28
     }
     const span = inHall ? 1650 : clamp(cam.dist * 0.75, 26, 190)
-    if (Math.abs(span - shadowSpan) > 2) {
+    // 按比例换档并留回差：推拉镜头时阴影分辨率不再每帧跳
+    if (!shadowSpan || Math.abs(Math.log(span / shadowSpan)) > 0.12) {
       shadowSpan = span
       const sc = sun.shadow.camera
       sc.left = sc.bottom = -span
@@ -562,32 +658,75 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     }
   }
 
-  // ── 掉帧降档 ──
+  // ── 帧时调速 ──
+  // 每 0.8 秒看一次：去掉最慢的一成帧取平均（不让偶发卡顿带偏），慢了先压像素比，压到底再降档；
+  // 连着 4 次都宽裕、离上次压低超过 12 秒，再试着回升一级。锁了档（?cardgfx、设置指定）不动
+  const DYN_MIN = 0.65
+  const gaps: number[] = []
   let acc = 0,
-    frames = 0,
-    spent = 0,
-    warmUp = 0
-  function watch(gap: number): void {
+    win = 0,
+    skip = 2,
+    roomy = 0,
+    clock = 0,
+    holdUp = 0
+  const applyRes = () => {
+    renderer.setPixelRatio(ratioOf())
+    renderer.setSize(W, H, false)
+    post.setSize(W, H, ratioOf())
+  }
+  function govern(gap: number, target: number): void {
+    clock += gap
     if (picked.locked || gap > 0.25) return
-    if (warmUp < 45) {
-      warmUp++
+    gaps.push(gap)
+    win += gap
+    if (win < 0.8) return
+    gaps.sort((a, b) => a - b)
+    const keep = Math.max(1, Math.floor(gaps.length * 0.9))
+    let sum = 0
+    for (let i = 0; i < keep; i++) sum += gaps[i]
+    const load = sum / keep / target
+    gaps.length = 0
+    win = 0
+    if (skip > 0) {
+      skip--
       return
     }
-    frames++
-    spent += gap * tier.fps
-    if (frames < 100) return
-    const slow = spent / frames > 1.45
-    frames = spent = 0
-    if (slow && tierAt < TIERS.length - 1) {
-      warmUp = 0
-      tierAt++
-      tier = TIERS[tierAt]
-      renderer.setPixelRatio(ratioOf())
-      renderer.setSize(W, H, false)
-      post.setTier(tier)
-      post.setSize(W, H, ratioOf())
-      applyShadow()
-    }
+    if (load > 1.18) {
+      roomy = 0
+      holdUp = clock + 12
+      if (dyn > DYN_MIN + 1e-3) dyn = Math.max(DYN_MIN, dyn - (load > 1.7 ? 0.2 : 0.1))
+      else if (tierAt < TIERS.length - 1) {
+        tierAt++
+        tier = TIERS[tierAt]
+        dyn = 1
+        post.setTier(tier)
+        applyShadow()
+      } else return
+      applyRes()
+      skip = 1
+    } else if (load < 1.06 && dyn < 1 && clock > holdUp) {
+      if (++roomy < 4) return
+      roomy = 0
+      dyn = Math.min(1, dyn + 0.1)
+      applyRes()
+      skip = 1
+    } else roomy = 0
+  }
+
+  // ── 静下来降帧 ──
+  // 回合制桌游大半时间在等人拿主意：镜头不动、没有补间、没人拖拽时，1.2 秒后降到 30 帧，手机省电也不烫
+  const lastPos = new THREE.Vector3()
+  const lastQuat = new THREE.Quaternion()
+  let quiet = 0,
+    drawn = 0
+  function settle(dt: number): void {
+    const moved =
+      camera.position.distanceTo(lastPos) > Math.max(0.004, cam.dist * 0.02) * dt ||
+      camera.quaternion.angleTo(lastQuat) > 0.03 * dt
+    lastPos.copy(camera.position)
+    lastQuat.copy(camera.quaternion)
+    const busy = moved || flying || running || tweens.busy > 0 || pointers.size > 0 || orbit !== 0
+    quiet = busy ? 0 : quiet + dt
   }
 
   const litTo = (tile: number, v: number, ms: number) => {
@@ -617,7 +756,12 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   let gearCache: Promise<Partial<Record<RoleId, string>>> | null = null
   const api: FujiaScene = {
     ready: Promise.resolve(),
-    async hall() {
+    rush(on) {
+      rushSpeed = on ? 30 : 1
+      tweens.speed = rushSpeed
+    },
+
+    async hall(quick = false) {
       // 四个人围桌站好；镜头从门口推进来，绕到桌子西南，0 号（你）冲着镜头挥手
       await api.ready
       if (disposed) return
@@ -633,19 +777,31 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
         a.root.visible = true
       })
       enterPose()
-      const tg0 = cam.target.clone(),
-        d0 = cam.dist
-      const d1 = roomFit(hallDist, HALL_AZ, HALL_EL)
       flying = skippable = true
-      await tweens.add(calm ? 600 : 5600, k => {
-        const e = easeInOut(k)
-        cam.target.lerpVectors(tg0, HALL_T, e)
-        cam.dist = roomFit(lerp(d0, d1, e), cam.az, cam.el)
-        cam.az = lerp(ENTER_AZ, HALL_AZ, easeInOut(Math.min(1, k * 1.1)))
-        cam.el = lerp(ENTER_EL, HALL_EL, e)
+      // 一条镜头：门外停半拍 → 两扇门往里推开 → 穿过门洞 → 绕到桌子西南俯下来。
+      // 距离按路程匀着收，过门那一下不减速；进了屋才开始绕、才按房间收距离
+      const y0 = cam.target.y,
+        d0 = cam.dist,
+        dIn = roomFit(1600, 0, ENTER_EL),
+        d1 = roomFit(hallDist, HALL_AZ, HALL_EL)
+      const pA = clamp((d0 - dIn) / (d0 - d1), 0.2, 0.8)
+      let heard = quick
+      await tweens.add(quick ? 1 : calm ? 1200 : 6800, k => {
+        const o = clamp((k - 0.07) / 0.19)
+        if (o > 0 && !heard) {
+          heard = true
+          opts.sound?.door()
+        }
+        hall.doors(1 - (1 - easeInOut(o)) ** 2)
+        const p = easeInOut(clamp((k - 0.12) / 0.88))
+        const q = clamp((p - pA) / (1 - pA))
+        cam.az = HALL_AZ * smooth(0, 1, q)
+        cam.el = lerp(DOOR_EL, HALL_EL, p * p)
+        cam.target.y = lerp(y0, HALL_T.y, smooth(0, 1, p))
+        cam.dist = p < pA ? lerp(d0, dIn, p / pA) : roomFit(lerp(dIn, d1, q), cam.az, cam.el)
       })
       skippable = false
-      tweens.speed = 1
+      tweens.speed = rushSpeed
       hallT = userAz = userEl = 0
       userZoom = 1
       flying = false
@@ -700,7 +856,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
         }
       })
       skippable = false
-      tweens.speed = 1
+      tweens.speed = rushSpeed
       hallK = 0
       inside = 1
       mist = weatherMist
@@ -740,7 +896,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       active = seat
       running = {back: !!back}
       try {
-        await actors.move(seat, path, back, calm ? 300 : seats[seat].ai ? 340 : 440)
+        await actors.move(seat, path, back, calm ? 300 : seats[seat].ai ? 380 : 440)
       } finally {
         running = null
       }
@@ -785,6 +941,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       await pieces.bankrupt(seat, owned)
     },
     async victory(seat) {
+      api.freeView(false)
       active = seat
       followP = null
       void actors.cheer(seat)
@@ -870,6 +1027,24 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     setActive(seat) {
       if (seat !== active) userAz = 0
       active = seat
+      if (seat === home) api.freeView(false)
+    },
+    freeView(on) {
+      if (on === free.on) return
+      if (on) free.enter(cam.target, cam.dist, cam.az, cam.el, fitDist() * 1.1)
+      else {
+        // 回到跟随：先前拖出来的偏移一并清掉
+        userAz = userEl = 0
+        userZoom = 1
+      }
+      free.on = on
+      viewCb?.(on)
+    },
+    onView(cb) {
+      viewCb = cb
+    },
+    setHome(seat) {
+      home = seat
     },
     tileScreen(tile) {
       tv.copy(tileP(tile)).project(camera)
@@ -913,9 +1088,10 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     frame(dt) {
       if (disposed) return
       acc += dt
-      if (acc < 1 / tier.fps - 0.004) return
+      const fps = quiet > 1.2 ? Math.min(tier.fps, 30) : tier.fps
+      if (acc < 1 / fps - 0.004) return
       const step = Math.min(acc, 0.1)
-      watch(acc)
+      govern(acc, 1 / fps)
       acc = 0
       tweens.tick(step)
       applySky()
@@ -947,7 +1123,10 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       const golden = clamp(1 - Math.abs(hour - 18) / 2.5) + clamp(1 - Math.abs(hour - 6.5) / 1.5) * 0.6
       post.setMood(lerp(sky.night, 0.45, hk), lerp(golden, 0.85, hk))
       post.setTilt((1 - inside * 0.85) * (1 - hallLens * hk * 0.85))
+      renderer.info.reset()
       post.render()
+      drawn++
+      settle(step)
     },
     dispose() {
       if (disposed) return
@@ -959,6 +1138,8 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       canvas.removeEventListener('pointercancel', onUp)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('dblclick', onDbl)
+      canvas.removeEventListener('contextmenu', noMenu)
+      free.dispose()
       festoon.dispose()
       skills.dispose()
       // 角色模型的几何体、贴图和主城共用缓存：交给角色管线自己放

@@ -26,7 +26,7 @@
 .fj-role:empty{display:none}
 .fj :is(.fj-rail,.fj-atlas-seats) .fj-items{grid-column:2;margin-top:1px}
 
-/* 绝技这一轮还能用：角色名转漆金，前面一枚小金菱 */
+/* 绝技这一圈还能用：角色名转漆金，前面一枚小金菱 */
 .fj-rail li.ready .fj-role{color:var(--ui-ochre)}
 .fj-rail li.ready .fj-role::before{content:'';display:inline-block;width:5px;height:5px;margin:0 7px 2px 1px;
   background:var(--ui-ochre);transform:rotate(45deg);vertical-align:middle}

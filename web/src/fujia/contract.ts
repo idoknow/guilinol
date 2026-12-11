@@ -98,6 +98,18 @@ export interface SeatDef {
   role?: RoleId
 }
 
+/** 场景在动画的准确时刻报声音（音效层接） */
+export interface SceneSound {
+  /** 跳到下一格落地；left 还剩几格（0 = 到了），water 落在水上 */
+  hop(left: number, water: boolean): void
+  /** 第 i 颗骰子第 bounce 次砸到桌面（1 起），height 是这次弹起的高度 */
+  diceHit(i: number, bounce: number, height: number): void
+  /** 第 i 枚铜钱落到（n 枚中），bank 是飞回钱庄 */
+  coin(i: number, n: number, bank: boolean): void
+  /** 开场大厅的两扇门开始推开 */
+  door(): void
+}
+
 export interface SceneOptions {
   canvas: HTMLCanvasElement
   tiles: readonly TileDef[]
@@ -106,6 +118,7 @@ export interface SceneOptions {
   tier?: number
   /** 系统减少动态效果：开场和镜头飞行缩短，粒子减半 */
   reducedMotion?: boolean
+  sound?: SceneSound
 }
 
 /**
@@ -115,8 +128,11 @@ export interface SceneOptions {
 export interface FujiaScene {
   /** 角色模型、贴图、几何体就绪 */
   ready: Promise<void>
-  /** 开场 CG：桌游馆大厅里四个人围着桌上的棋盘站好，镜头从门口推到桌边，之后慢慢摇着等入座 */
-  hall(): Promise<void>
+  /** 开场 CG：桌游馆大厅里四个人围着桌上的棋盘站好，镜头从门口推到桌边，之后慢慢摇着等入座。
+   * quick：人已经在店里（联机开桌后按房间座位重搭一桌），不推门，直接站到桌边 */
+  hall(quick?: boolean): Promise<void>
+  /** 回到一桌补历史时快放：补间加速，补完放回 */
+  rush(on: boolean): void
   /** 入局：镜头升到桌顶俯看棋盘 → 扎进去 → 天地亮起来 → 四个人从天上落到十字街（没放过 hall 先放） */
   intro(): Promise<void>
   /** 昼夜过渡到 hour，ms 为过渡时长 */
@@ -168,8 +184,14 @@ export interface FujiaScene {
   gearShots(): Promise<Partial<Record<RoleId, string>>>
   /** 镜头看一块地（拍卖、交易、选目标时给人看）；null 回到当前行动的人 */
   look(tile: number | null): void
-  /** 当前行动的座位：镜头跟他，脚下光环 */
+  /** 当前行动的座位：镜头跟他，脚下光环；轮到本机座位时自由视角自动收回 */
   setActive(seat: number): void
+  /** 自由视角（true）/ 跟随视角（false，默认）：自由时镜头不再跟人，拖动平移、转向、缩放随便看 */
+  freeView(on: boolean): void
+  /** 视角变了（含轮到本机自动收回、终局拉远）通知界面 */
+  onView(cb: (free: boolean) => void): void
+  /** 本机座位：单机是 0，联机是自己坐的那座 */
+  setHome(seat: number): void
   /** 某格在画布上的像素坐标（界面标签对位用），格子在背面或屏外返回 null */
   tileScreen(tile: number): {x: number; y: number} | null
   /** 点格子回调（看地契） */

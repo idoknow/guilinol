@@ -31,6 +31,7 @@
     "test:gameplay-map-pins": "node --import tsx --test web/src/play/gameplay-map-pins.test.mjs",
     "test:economy": "node --import tsx --test scripts/test-economy.mjs",
     "test:economy-server": "node --import tsx --test scripts/test-economy-server.mjs",
+    "test:fujia-rooms": "node --import tsx --test scripts/test-fujia-rooms.mjs",
     "test:backend-consistency": "node --import tsx --test scripts/test-backend-consistency.mjs",
     "test:checkpoints": "node --import tsx --test scripts/test-checkpoints.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",

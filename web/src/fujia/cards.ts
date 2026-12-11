@@ -49,7 +49,7 @@ export const DECK_NAME: Record<CardDeck, string> = {chance: '机会', venture: '
 export const ITEM_NAME: Record<Item, string> = {
   escape: '出洞符',
   freeRent: '免单金牌',
-  tripleDice: '三颗骰',
+  tripleDice: '两颗骰',
   fixedDie: '定点骰',
   halfRent: '半价帖',
   fengshui: '风水罗盘',
@@ -57,7 +57,7 @@ export const ITEM_NAME: Record<Item, string> = {
 export const ITEM_TIP: Record<Item, string> = {
   escape: '困在芦笛岩时打出，马上出洞照常掷骰',
   freeRent: '掷骰前打出：这回合过路钱一分不给',
-  tripleDice: '掷骰前打出：这回合掷三颗骰',
+  tripleDice: '掷骰前打出：这回合掷两颗骰',
   fixedDie: '掷骰前打出：一颗骰由你定点',
   halfRent: '掷骰前打出：这回合过路钱减半',
   fengshui: '掷骰前打出：对手一处房子降一层',
@@ -240,8 +240,8 @@ export const CARDS: readonly CardDef[] = [
   {
     id: 'three-dice',
     deck: 'venture',
-    title: '三颗骰',
-    text: '收进手牌：打出后这回合掷三颗骰',
+    title: '两颗骰',
+    text: '收进手牌：打出后这回合掷两颗骰',
     effect: {kind: 'item', item: 'tripleDice'},
   },
   {

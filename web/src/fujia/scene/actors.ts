@@ -4,7 +4,7 @@
  * 选了角色的人身上挂那件标志配饰（gear.ts）。
  */
 import * as THREE from 'three'
-import type {SeatDef, TileDef} from '../contract'
+import type {SceneSound, SeatDef, TileDef} from '../contract'
 import type {RoleId} from '../roles'
 import {type AvatarRig, ensureAvatarRig} from '../../walk/avatar-rig'
 import {characterModel, disposeCharacterParts, styleCharacter} from '../../walk/character'
@@ -40,6 +40,7 @@ export interface ActorsCtx {
   tiles: readonly TileDef[]
   seats: readonly SeatDef[]
   bin: Bin
+  sound?: SceneSound
   follow(p: THREE.Vector3 | null, near?: number): void
   /** 落定后朝哪：冲着跟拍镜头、略偏向自家地块 */
   faceYaw(tile: number): number
@@ -331,8 +332,8 @@ export function createActors(ctx: ActorsCtx) {
   }
   /** 梯形速度：起步加速、末段收一点 */
   function profile(k: number): number {
-    const a = 0.14,
-      d = 0.06
+    const a = 0.16,
+      d = 0.14
     const v = 1 / (1 - a / 2 - d / 2)
     if (k < a) return (v * k * k) / (2 * a)
     if (k < 1 - d) return v * (a / 2 + (k - a))
@@ -533,6 +534,7 @@ export function createActors(ctx: ActorsCtx) {
   function passTile(a: Actor, g: Seg, left: number): void {
     a.tile = g.b
     setCount(a, left)
+    ctx.sound?.hop(left, isWater(g.b))
     if (g.last) return
     const p = TILE_POS[g.b]
     fx.burst(tv1.set(p.x, board.tileTop[g.b] + 0.05, p.z), isWater(g.b) ? '#e8f1ee' : '#e6d6b0', 7, {
@@ -549,8 +551,8 @@ export function createActors(ctx: ActorsCtx) {
     const a = actors[seat]
     if (!path.length) return
     ctx.follow(a.root.position, 1.15)
-    // 步数越多跑得越快；AI 再快一点
-    const speed = (16 + path.length * 2.3) * (440 / ms)
+    // 步数越多跑得越快；AI 再快一点。整体比原来慢约四分之一，每一跳都看得清
+    const speed = (12 + path.length * 1.8) * (440 / ms)
     await run(a, path, speed, back)
     await settle(a)
     ctx.follow(null)

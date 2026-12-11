@@ -13,6 +13,11 @@ export interface Env {
   economyAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>
   /** IDOK-934 物品所有权核对（server/ownership.mjs）：按购买流水过滤上传的存档。 */
   ownership?:(user:string,prev:unknown,next:any)=>Promise<{save:any;removed:string[]}>
+  fujiaRooms?:{
+    list:(user:string)=>Promise<unknown>
+    act:(user:SessionAccount,body:unknown)=>Promise<unknown>
+    poll:(user:string,id:string,after:number,v:number,wait:number,idle:number)=>Promise<unknown>
+  }
   fishing?:{record:(user:string,body:unknown)=>Promise<unknown>,boards:(zone:string|null)=>Promise<unknown>}
   updateCards?:(request:Request, path:string)=>Promise<Response>
   mpAdmin?:(path:string,request:Request,actor:string)=>Promise<Response>

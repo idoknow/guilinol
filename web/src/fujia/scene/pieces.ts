@@ -1,7 +1,7 @@
 /** 青玉骰、铜钱、朱印旗、折纸弹出的房子（人在 actors.ts，卡在 card-art.ts）。 */
 import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import type {SeatDef, TileDef} from '../contract'
+import type {SceneSound, SeatDef, TileDef} from '../contract'
 import type {Actors} from './actors'
 import type {Board, Shared} from './board'
 import type {Fx} from './fx'
@@ -22,6 +22,7 @@ export interface PiecesCtx {
   bin: Bin
   shared: Shared
   actors: Actors
+  sound?: SceneSound
   /** 炊烟源（fx 每隔一会儿挑一个冒烟）：厂子的烟囱买下后加进来、拆了拿走 */
   smoke: THREE.Vector3[]
   /** 镜头盯住一个点（每帧跟） */
@@ -579,6 +580,7 @@ export function createPieces(ctx: PiecesCtx) {
             m.compose(p, q.setFromEuler(e), s.setScalar(Math.max(0.001, sc)))
             coinMesh.setMatrixAt(slotI, k >= 1 ? zero : m)
             coinMesh.instanceMatrix.needsUpdate = true
+            if (k >= 1) ctx.sound?.coin(i, n, to < 0)
             if (k >= 1 && i % 3 === 0) fx.burst(b, '#ffd27a', 6, {speed: 2.4, up: 2, life: 0.5, size: 0.26})
           },
           i * 55,
@@ -704,6 +706,7 @@ export function createPieces(ctx: PiecesCtx) {
               y = bi === 0 ? (start.y - end.y) * (1 - u * u) : hgt * 4 * u * (1 - u)
               if (bi > hit - 1 && u > 0 && bi >= 1 && hit < bi) {
                 hit = bi
+                ctx.sound?.diceHit(i, bi, hgt)
                 fx.burst(end.clone().setY(end.y - 0.8), '#e8f6ee', 10, {
                   speed: 3,
                   up: 1.2,

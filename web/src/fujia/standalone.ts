@@ -13,6 +13,7 @@ const fujia = createFujia(document.body, {
   },
   // 只在本地开发时可跳过茶位，线上构建里恒为 false
   free: import.meta.env.DEV && params.has('free'),
+  lobby: params.has('lobby'),
   seed: params.has('seed') ? Number(params.get('seed')) : undefined,
 })
 playModules.enter(fujia, undefined)

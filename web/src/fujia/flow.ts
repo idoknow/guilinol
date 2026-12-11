@@ -74,7 +74,7 @@ export async function playGame(t: Table, human: number): Promise<'over' | 'leave
     if (!told && g.seats[human].out && !g.over) {
       told = true
       const place = g.seats.length - g.seats[human].outOrder + 1
-      const pick = await t.step(t.p.out(place, g.round))
+      const pick = await t.step(t.p.out(place, g.round, !t.online))
       if (pick === 'leave') return 'leave'
       if (pick === 'skip') {
         for (let i = 0; !g.over && i < g.seats.length * (CLOSE_ROUND + 2); i++) aiTurn(g)
@@ -97,6 +97,7 @@ async function turn(t: Table): Promise<void> {
   const seat = g.turn,
     me = g.seats[seat]
   if (me.out) return
+  if (me.ai) await t.mark(seat)
   startTurn(g)
   s.setActive(seat)
   t.refresh()
@@ -116,7 +117,7 @@ async function nextTurn(t: Table): Promise<void> {
   const r = endTurn(g)
   t.refresh()
   if (g.over || !r.newRound) return
-  const lines = [`第 ${g.round} 轮`]
+  const lines = [`第 ${g.round} 回`]
   const tasks: Promise<void>[] = [s.setClock(hourOf(g.round), t.calm ? 500 : 2200)]
   if (r.weatherChanged) {
     s.setWeather(g.weather)
@@ -129,7 +130,7 @@ async function nextTurn(t: Table): Promise<void> {
   const inf = inflation(g.round)
   if (inf > before) lines.push(`物价涨到 ×${inf}`)
   const left = CLOSE_ROUND - g.round + 1
-  if (left === 5 || left === 1) lines.push(left === 1 ? '最后一轮，打完就打烊' : '还有 5 轮打烊')
+  if (left === 5 || left === 1) lines.push(left === 1 ? '最后一回，打完就打烊' : '还有 5 回打烊')
   h.say(lines.join(' · '))
   await t.step(Promise.all(tasks))
 }
@@ -143,20 +144,21 @@ async function stuck(t: Table, seat: number): Promise<boolean> {
   const has = hasItem(g, seat, 'escape')
   const herb = me.role === 'doctor' && canSkill(g, seat, 'before')
   type Out = 'herb' | 'escape' | 'bail' | 'wait'
-  let pick: Out
-  if (me.ai) pick = herb ? 'herb' : has ? 'escape' : me.cash >= BAIL + 200 ? 'bail' : 'wait'
-  else {
-    h.say(me.stuck > 1 ? `困在芦笛岩里，还要停 ${me.stuck} 回合` : '困在芦笛岩里')
-    pick = await t.step(
-      p.choose<Out>([
+  const pick = await t.ask<Out>(
+    seat,
+    'jail',
+    () => {
+      h.say(me.stuck > 1 ? `困在芦笛岩里，还要停 ${me.stuck} 回合` : '困在芦笛岩里')
+      return p.choose<Out>([
         ...(me.role === 'doctor' ? [{label: '抓药出洞', value: 'herb' as const, off: !herb, main: herb}] : []),
         {label: '出洞符', value: 'escape', off: !has, main: has && !herb},
         {label: `付 ${BAIL} 出洞`, value: 'bail', off: me.cash < BAIL, main: !has && !herb},
         {label: '等一回合', value: 'wait'},
-      ]),
-    )
-  }
-  if (pick === 'herb') {
+      ])
+    },
+    () => (herb ? 'herb' : has ? 'escape' : me.cash >= BAIL + 200 ? 'bail' : 'wait'),
+  )
+  if (pick === 'herb' && herb) {
     h.say(`${me.name} · ${ROLES.doctor.skill.name}`)
     const r = skillHerb(g)
     await t.step(s.skill(seat, 'doctor'))
@@ -164,7 +166,7 @@ async function stuck(t: Table, seat: number): Promise<boolean> {
     t.refresh()
     return false
   }
-  if (pick === 'escape') {
+  if (pick === 'escape' && has) {
     await playCard(t, seat, 'escape')
     h.say(`${me.name}亮出出洞符，钻出芦笛岩`)
     return false
@@ -183,24 +185,32 @@ async function stuck(t: Table, seat: number): Promise<boolean> {
 
 // ───────── 掷骰前 ─────────
 
-/** 你的掷骰前：行动栏转一圈，直到点掷骰。穿洞不掷骰，返回 true */
+/** 真人的掷骰前：行动栏转一圈，直到点掷骰。穿洞不掷骰，返回 true。中途被托管就交给 AI */
 async function humanBefore(t: Table, seat: number): Promise<boolean> {
   const {g, h, p} = t
   const me = g.seats[seat]
   const role = ROLES[me.role]
   for (;;) {
     if (g.over || me.out) return false
-    const tips = [g.fx.freeRent ? '免单金牌在手' : '', g.fx.halfRent ? '半价帖在手' : ''].filter(Boolean)
-    h.say(tips.length ? `到你了 · ${tips.join(' · ')}` : '到你了')
-    const pick: MenuPick = await t.step(
-      p.menu({
-        main: g.fx.triple ? '掷三颗' : g.fx.fixed ? `掷骰 · 定 ${g.fx.fixed}` : '掷骰',
-        manage: g.owners.some(o => o?.owner === seat),
-        trade: g.owners.some(o => !!o && !g.seats[o.owner].out),
-        hand: me.items.length,
-        skill: {name: role.skill.name, ready: skillBlock(g, seat) === null, note: skillBlock(g, seat) ?? undefined},
-      }),
+    const pick = await t.ask<MenuPick | 'ai'>(
+      seat,
+      'menu',
+      () => {
+        const tips = [g.fx.freeRent ? '免单金牌在手' : '', g.fx.halfRent ? '半价帖在手' : ''].filter(Boolean)
+        h.say(tips.length ? `到你了 · ${tips.join(' · ')}` : '到你了')
+        return p.menu({
+          main: g.fx.triple ? '掷两颗' : g.fx.fixed ? `掷骰 · 定 ${g.fx.fixed}` : '掷骰',
+          dice: g.fx.triple ? 2 : 1,
+          fixed: g.fx.fixed,
+          manage: g.owners.some(o => o?.owner === seat),
+          trade: g.owners.some(o => !!o && !g.seats[o.owner].out),
+          hand: me.items.length,
+          skill: {name: role.skill.name, ready: skillBlock(g, seat) === null, note: skillBlock(g, seat) ?? undefined},
+        })
+      },
+      () => 'ai',
     )
+    if (pick === 'ai') return aiBefore(t, seat)
     if (pick === 'roll') return false
     if (pick === 'manage') await manage(t, seat)
     else if (pick === 'trade') await trade(t, seat)
@@ -239,22 +249,30 @@ async function aiBefore(t: Table, seat: number): Promise<boolean> {
 async function hand(t: Table, seat: number): Promise<void> {
   const {g, s, p} = t
   const me = g.seats[seat]
-  const cards: HandCard[] = me.items.map(item => ({
-    item,
-    name: ITEM_NAME[item],
-    tip: ITEM_TIP[item],
-    can: canPlay(g, seat, item),
-    target: ITEM_TARGET[item],
-  }))
-  const lands: RivalLand[] = g.owners.flatMap((o, i) =>
-    o && o.owner !== seat && !g.seats[o.owner].out && TILES[i].kind === 'land' && o.level >= 2
-      ? [{tile: i, name: TILES[i].name, owner: o.owner, level: LEVEL_NAME[o.level]}]
-      : [],
+  const r = await t.ask(
+    seat,
+    'hand',
+    async () => {
+      const cards: HandCard[] = me.items.map(item => ({
+        item,
+        name: ITEM_NAME[item],
+        tip: ITEM_TIP[item],
+        can: canPlay(g, seat, item),
+        target: ITEM_TARGET[item],
+      }))
+      const lands: RivalLand[] = g.owners.flatMap((o, i) =>
+        o && o.owner !== seat && !g.seats[o.owner].out && TILES[i].kind === 'land' && o.level >= 2
+          ? [{tile: i, name: TILES[i].name, owner: o.owner, level: LEVEL_NAME[o.level]}]
+          : [],
+      )
+      const r = await p.hand(cards, lands, tile => s.look(tile))
+      s.look(null)
+      return r
+    },
+    () => null,
   )
-  const r = await t.step(p.hand(cards, lands, tile => s.look(tile)))
-  s.look(null)
   const item = r ? me.items[r.index] : undefined
-  if (item) await playCard(t, seat, item, r?.arg)
+  if (item && canPlay(g, seat, item)) await playCard(t, seat, item, r?.arg)
 }
 
 async function playCard(t: Table, seat: number, item: Item, arg?: number): Promise<void> {
@@ -265,6 +283,17 @@ async function playCard(t: Table, seat: number, item: Item, arg?: number): Promi
 
 /** 绝技弹层：掷骰前用的直接施展；撑一篙、对山歌到时候再问 */
 async function skillSheet(t: Table, seat: number): Promise<boolean> {
+  const {g} = t
+  const r = await t.ask(
+    seat,
+    'skill',
+    () => skillPanel(t, seat),
+    () => null,
+  )
+  return r && skillBlock(g, seat) === null ? useSkill(t, seat, r.arg) : false
+}
+
+async function skillPanel(t: Table, seat: number): Promise<{arg?: number} | null> {
   const {g, s, p} = t
   const me = g.seats[seat]
   const role = ROLES[me.role]
@@ -299,9 +328,9 @@ async function skillSheet(t: Table, seat: number): Promise<boolean> {
       }))
     }
   }
-  const r = await t.step(p.skill(v, tile => s.look(tile)))
+  const r = await p.skill(v, tile => s.look(tile))
   s.look(null)
-  return r ? useSkill(t, seat, r.arg) : false
+  return r
 }
 
 /** 穿洞去的那个洞是什么情况 */
@@ -410,19 +439,21 @@ async function rollMove(t: Table, seat: number): Promise<number> {
   if (canSkill(g, seat, 'afterRoll') && (poleOk(g, seat, steps, -1) || poleOk(g, seat, steps, 1))) {
     const len = TILES.length
     const at = (d: number) => TILES[(me.pos + steps + d + len) % len].name
-    let d = 0
-    if (me.ai) {
-      const k = aiSkill(g, seat, 'afterRoll', {dice: steps})
-      d = k.use ? (k.arg ?? 0) : 0
-    } else
-      d = await t.step(
+    const d = await t.ask(
+      seat,
+      'pole',
+      () =>
         p.choose<number>([
           {label: '少一篙', hint: at(-1), value: -1, off: !poleOk(g, seat, steps, -1)},
           {label: '照走', hint: at(0), value: 0, main: true},
           {label: '多一篙', hint: at(1), value: 1, off: !poleOk(g, seat, steps, 1)},
         ]),
-      )
-    if (d && skillPole(g, d, steps)) {
+      () => {
+        const k = aiSkill(g, seat, 'afterRoll', {dice: steps})
+        return k.use ? (k.arg ?? 0) : 0
+      },
+    )
+    if ((d === 1 || d === -1) && poleOk(g, seat, steps, d) && skillPole(g, d, steps)) {
       h.say(`${me.name}撑一篙，${d > 0 ? '多' : '少'}走一步`)
       await t.step(s.skill(seat, 'raft'))
       steps += d
@@ -457,7 +488,13 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
       const name = TILES[l.tile].name
       const can = me.cash >= l.price
       const want =
-        can && (me.ai ? aiWants(g, l) : await t.step(h.offer(deedOf(g, l.tile, seat, 1), l.price, '买下', seat)))
+        can &&
+        (await t.ask(
+          seat,
+          'buy',
+          () => h.offer(deedOf(g, l.tile, seat, 1), l.price, '买下', seat),
+          () => aiWants(g, l),
+        )) === true
       if (!want) {
         if (!can) h.say(`${me.name}买不起${name}`)
         await auction(t, l.tile)
@@ -474,9 +511,13 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
     }
     case 'upgrade': {
       if (me.cash < l.cost) return
-      const want = me.ai
-        ? aiWants(g, l)
-        : await t.step(h.offer(deedOf(g, l.tile, seat, l.level), l.cost, `加盖${LEVEL_NAME[l.level]}`, seat))
+      const want =
+        (await t.ask(
+          seat,
+          'build',
+          () => h.offer(deedOf(g, l.tile, seat, l.level), l.cost, `加盖${LEVEL_NAME[l.level]}`, seat),
+          () => aiWants(g, l),
+        )) === true
       if (!want || !build(g, l.tile)) return
       h.say(`${me.name}在${TILES[l.tile].name}盖起${LEVEL_NAME[l.level]}`)
       await t.step(s.coins(seat, -1, l.cost))
@@ -506,28 +547,33 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
       await t.step(s.card(seat, c))
       // 解签先生：改签再抽一张，两张挑一张用
       if (me.role === 'oracle') {
-        const again =
-          me.ai ||
-          (await t.step(
+        const again = await t.ask(
+          seat,
+          'redraw',
+          () =>
             p.choose<boolean>([
               {label: '改签', hint: '再抽一张，两张挑一张', value: true, main: true},
               {label: '就这张', value: false},
             ]),
-          ))
-        const next = again ? redraw(g, c) : null
+          () => true,
+        )
+        const next = again === true ? redraw(g, c) : null
         if (next) {
           await t.step(s.card(seat, next))
-          const keep = me.ai
-            ? cardScore(next) > cardScore(c)
-            : await t.step(
-                p.choose<boolean>([
-                  {label: `用「${next.title}」`, value: true, main: true},
-                  {label: `用「${c.title}」`, value: false},
-                ]),
-              )
-          if (keep) c = next
+          const first = c
+          const keep = await t.ask(
+            seat,
+            'keep',
+            () =>
+              p.choose<boolean>([
+                {label: `用「${next.title}」`, value: true, main: true},
+                {label: `用「${first.title}」`, value: false},
+              ]),
+            () => cardScore(next) > cardScore(first),
+          )
+          if (keep === true) c = next
           h.say(`${me.name}改签，留下「${c.title}」`)
-          if (!keep) await t.step(s.card(seat, c))
+          if (keep !== true) await t.step(s.card(seat, c))
         }
       }
       h.say(`${c.title}：${c.text}`)
@@ -553,15 +599,17 @@ async function rent(t: Table, l: Extract<Landing, {type: 'rent'}>): Promise<void
   }
   // 山歌阿妹：对山歌，掷到 6 免付
   if (canSkill(g, seat, 'rent')) {
-    const sing = me.ai
-      ? aiSkill(g, seat, 'rent', {rent: l.amount}).use
-      : await t.step(
-          p.choose<boolean>([
-            {label: '对山歌', hint: '掷到 6 免付', value: true, main: true},
-            {label: `照付 ${num(l.amount)}`, value: false},
-          ]),
-        )
-    if (sing) {
+    const sing = await t.ask(
+      seat,
+      'sing',
+      () =>
+        p.choose<boolean>([
+          {label: '对山歌', hint: '掷到 6 免付', value: true, main: true},
+          {label: `照付 ${num(l.amount)}`, value: false},
+        ]),
+      () => aiSkill(g, seat, 'rent', {rent: l.amount}).use,
+    )
+    if (sing === true) {
       h.say(`${me.name}跟${owner.name}对山歌`)
       await t.step(s.skill(seat, 'singer'))
       const r = skillSong(g)

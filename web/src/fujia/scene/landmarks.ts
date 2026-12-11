@@ -12,6 +12,7 @@ import {
   TILE_POS,
   WATER_Y,
   anchorOf,
+  hamlet,
   heightAt,
   inCity,
   insideOutline,
@@ -152,7 +153,9 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
       if (!insideOutline(x, z, 2) || isWaterAt(x, z) || routeDist(x, z) < 2.8) continue
       if (ANCHORS.some(an => Math.hypot(an.x - x, an.z - z) < an.r + 0.8)) continue
       if (LOT_POS.some(l => Math.hypot(l.x - x, l.z - z) < 3.2)) continue
-      if (inCity(x, z) && r() < 0.85) continue
+      const city = inCity(x, z),
+        garden = city && hamlet(x, z) < 0.45
+      if (city && r() < (garden ? 0.25 : 0.88)) continue
       const nearWater = isWaterAt(x + 2, z) || isWaterAt(x - 2, z) || isWaterAt(x, z + 2) || isWaterAt(x, z - 2)
       const sc = (0.3 + r() * 0.38) * (routeDist(x, z) < 5 ? 0.75 : 1)
       e.set(0, r() * 6, (r() - 0.5) * 0.12)
@@ -162,7 +165,9 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
         bc.push(new THREE.Color().setHSL(0.24 + r() * 0.06, 0.45, 0.3 + r() * 0.1))
       } else {
         a.push(m.clone())
-        ac.push(new THREE.Color().setHSL(0.2 + r() * 0.1, 0.4 + r() * 0.15, 0.26 + r() * 0.12))
+        // 城边园子里四成是开花的桂花：深绿里透一点金
+        if (garden && r() < 0.4) ac.push(new THREE.Color().setHSL(0.15 + r() * 0.02, 0.5, 0.31 + r() * 0.05))
+        else ac.push(new THREE.Color().setHSL(0.2 + r() * 0.1, 0.4 + r() * 0.15, 0.26 + r() * 0.12))
       }
     }
     const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], cs?: THREE.Color[]) => {
@@ -180,7 +185,7 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
     inst(trunk, trunkMat, a)
   }
 
-  // ── 城区街坊：白墙灰瓦，越近中心越高 ──
+  // ── 城区街坊：白墙灰瓦，越近中心越高；只盖在老城中心和几簇小街坊里 ──
   for (let gx = -20; gx <= 40; gx++)
     for (let gz = -20; gz <= 30; gz++) {
       const x0 = -97.4 + gx * 5.2,
@@ -190,6 +195,7 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
         const x = x0 + (k ? 1.1 : -1.1) + (r() - 0.5) * 0.4,
           z = z0 + (r() - 0.5) * 2.6
         if (
+          hamlet(x, z) < 0.5 ||
           isWaterAt(x, z) ||
           routeDist(x, z) < 3.2 ||
           ANCHORS.some(a => Math.hypot(a.x - x, a.z - z) < a.r + 1.4) ||
@@ -205,9 +211,75 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
         const modern = floors >= 4
         town.box(w, h, d, modern ? '#d8d3c7' : WHITE, x, y, z, 0, 1)
         if (modern) town.box(w * 0.92, 0.12, d * 0.92, '#8b8f8c', x, y + h, z)
-        else town.gable(w, d, 0.55, r() < 0.8 ? TILE_GREY : ROOF2, x, y + h, z, r() < 0.5 ? 0 : Math.PI / 2)
+        else {
+          // 屋脊随机顺长边或短边；转 90° 时长宽对调，屋顶才盖得住楼身（不然平顶从山墙两头露出来）
+          const turn = r() < 0.5
+          town.gable(
+            turn ? d : w,
+            turn ? w : d,
+            0.55,
+            r() < 0.8 ? TILE_GREY : ROOF2,
+            x,
+            y + h,
+            z,
+            turn ? Math.PI / 2 : 0,
+          )
+        }
       }
     }
+
+  // ── 城边园子：荷塘、塘边小亭 ──
+  {
+    const ponds: {x: number; z: number; r: number}[] = []
+    for (let tries = 0; ponds.length < 7 && tries < 400; tries++) {
+      const x = CITY.x + (r() * 2 - 1) * CITY.rx,
+        z = CITY.z + (r() * 2 - 1) * CITY.rz,
+        R = 1.3 + r() * 0.9
+      if (!inCity(x, z) || hamlet(x, z) > 0.2 || routeDist(x, z) < R + 3.2 || isWaterAt(x, z)) continue
+      if (ANCHORS.some(a => Math.hypot(a.x - x, a.z - z) < a.r + R + 2)) continue
+      if (LOT_POS.some(l => Math.hypot(l.x - x, l.z - z) < R + 3.5)) continue
+      if (ponds.some(p => Math.hypot(p.x - x, p.z - z) < p.r + R + 7)) continue
+      let lo = Infinity,
+        hi = -Infinity
+      for (let k = 0; k < 8; k++) {
+        const h = H(x + Math.cos(k * 0.785) * (R + 0.4), z + Math.sin(k * 0.785) * (R + 0.4))
+        lo = Math.min(lo, h)
+        hi = Math.max(hi, h)
+      }
+      if (hi - lo > 0.25) continue
+      ponds.push({x, z, r: R})
+      const y = hi + 0.02
+      town.cyl(R + 0.42, R + 0.55, y - lo + 0.1, '#b8ab86', x, lo - 0.08, z, 18)
+      town.cyl(R, R, 0.03, '#4c7c76', x, y, z, 18)
+      const pads = 4 + Math.floor(r() * 4)
+      for (let k = 0; k < pads; k++) {
+        const t = r() * 6.28,
+          d = R * (0.25 + r() * 0.6),
+          px = x + Math.cos(t) * d,
+          pz = z + Math.sin(t) * d
+        town.cyl(0.2 + r() * 0.12, 0.2, 0.02, k % 2 ? '#6f9d47' : '#5d8c3f', px, y + 0.03, pz, 7)
+        if (r() < 0.45) town.ball(0.09, '#eb9db2', px, y + 0.1, pz, 0, 0.8)
+      }
+      // 一半的塘边有座小亭
+      if (r() < 0.55) {
+        const t = r() * 6.28,
+          ax = x + Math.cos(t) * (R + 1.2),
+          az = z + Math.sin(t) * (R + 1.2),
+          ay = H(ax, az) - 0.05
+        town.box(1.2, 0.14, 1.2, '#cfc4aa', ax, ay, az)
+        for (const [sx, sz] of [
+          [-0.45, -0.45],
+          [0.45, -0.45],
+          [-0.45, 0.45],
+          [0.45, 0.45],
+        ])
+          town.cyl(0.05, 0.05, 0.8, RED, ax + sx, ay + 0.14, az + sz, 5)
+        town.eave(1, 0.22, TILE_GREY, ax, ay + 0.94, az, 4)
+        town.cyl(0, 0.56, 0.36, TILE_GREY, ax, ay + 1.16, az, 4, 0, Math.PI / 4)
+        town.ball(0.07, '#c9962f', ax, ay + 1.54, az)
+      }
+    }
+  }
 
   // ── 地标 ──
   const at = (tile: number) => {
@@ -237,8 +309,10 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
     P.gable(3.4, 0.6, 0.4, '#2f3a3a', x, y + 1.9, z + 2)
     for (let k = 0; k < 3; k++)
       for (const sx of [-1, 1]) {
-        P.box(1.4, 1.6, 1.4, k % 2 ? '#e3d6bd' : '#d4c3a3', x + sx * 1.6, y, z - k * 1.5 + 0.6, 0, 1)
-        P.gable(1.4, 1.4, 0.45, TILE_GREY, x + sx * 1.6, y + 1.6, z - k * 1.5 + 0.6, Math.PI / 2)
+        // 中间那栋高一截：相邻两栋的出檐互相压着，一样高时两片坡面共面会抢深度
+        const hh = k === 1 ? 1.9 : 1.6
+        P.box(1.4, hh, 1.4, k % 2 ? '#e3d6bd' : '#d4c3a3', x + sx * 1.6, y, z - k * 1.5 + 0.6, 0, 1)
+        P.gable(1.4, 1.4, 0.45, TILE_GREY, x + sx * 1.6, y + hh, z - k * 1.5 + 0.6, Math.PI / 2)
       }
   }
   // 3 东西巷：青砖灰瓦合院
@@ -447,8 +521,8 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
     const {x, z, y} = at(16),
       P = lm(16)
     P.box(3, 0.14, 1.2, '#7a5a3c', x, Math.max(y, WATER_Y) + 0.1, z)
-    for (const sx of [-1, 1]) P.box(0.2, 1.8, 0.2, RED, x + sx * 1.3, Math.max(y, WATER_Y), z + 0.5)
-    P.box(2.8, 0.25, 0.25, '#e04a3a', x, Math.max(y, WATER_Y) + 1.7, z + 0.5, 0, 2)
+    for (const sx of [-1, 1]) P.box(0.2, 1.8, 0.2, RED, x + sx * 1.3, Math.max(y, WATER_Y), z + 0.45)
+    P.box(2.9, 0.25, 0.25, '#e04a3a', x, Math.max(y, WATER_Y) + 1.7, z + 0.45, 0, 2)
   }
   // 17 磨盘山码头：栈桥 + 两条漓江游船（泊着）
   {

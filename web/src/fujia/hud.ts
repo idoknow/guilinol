@@ -7,7 +7,7 @@ import './seats.css'
 import type {MapLive, MapShape, Weather} from './contract'
 import {type MapArt, type TileMark, createMapArt, mapCanvas} from './minimap'
 import type {PanelCtx} from './panels'
-import {type DeedView, type SeatDetail, button, el, fillDeed, fillRules, fillSeat} from './sheets'
+import {type DeedView, FJ_DISMISS, type SeatDetail, button, el, fillDeed, fillRules, fillSeat} from './sheets'
 
 export type {DeedView, SeatDetail, TileMark}
 
@@ -20,7 +20,7 @@ export interface SeatView {
   items?: readonly string[]
   /** 角色名（竹筏艄公…）；还没选为空 */
   role?: string
-  /** 绝技这一轮还能用 */
+  /** 绝技这一圈还能用 */
   ready?: boolean
   /** 困在芦笛岩还要停几回合 */
   stuck?: number
@@ -57,6 +57,9 @@ function faceOf(url: string | undefined, cls = 'fj-face'): HTMLElement {
   return face
 }
 
+/** 朱印落纸事件（冒泡），detail 是离落下还有几秒 */
+export const FJ_STAMP = 'fj:stamp'
+
 export function createHud(host: HTMLElement) {
   const root = el('div', 'fj fj-pre')
   const stage = el('div', 'fj-stage')
@@ -71,22 +74,37 @@ export function createHud(host: HTMLElement) {
   const rail = el('ol', 'fj-rail')
   tl.append(clock, rail)
 
-  // 右上：小地图 + 玩法 / 离桌
+  // 右上：小地图 + 跟随 / 自由视角 + 玩法 / 离桌
   const tr = el('div', 'fj-tr')
   const mini = el('button', 'fj-mini')
   mini.type = 'button'
   mini.setAttribute('aria-label', '全图')
   const tools = el('div', 'fj-tools')
+  const view = el('div', 'fj-view')
+  view.setAttribute('role', 'group')
+  view.setAttribute('aria-label', '视角')
+  const followBtn = button('跟随'),
+    freeBtn = button('自由')
+  followBtn.title = '镜头跟着行动的人'
+  freeBtn.title = '拖动平移、右键转向、滚轮缩放；键盘 WASD 走、Q E 转。轮到你时自动回到跟随'
+  view.append(followBtn, freeBtn)
   const rulesBtn = button('玩法')
   const leave = button('离桌')
-  tools.append(rulesBtn, leave)
+  tools.append(view, rulesBtn, leave)
   tr.append(mini, tools)
 
   const bottom = el('footer', 'fj-bottom')
   const say = el('p', 'fj-say')
   say.setAttribute('aria-live', 'polite')
   const act = el('div', 'fj-act')
-  bottom.append(say, act)
+  // 联机时本机这座被托管：挂一条「接回」
+  const takeover = el('div', 'fj-takeover')
+  takeover.hidden = true
+  const backBtn = button('接回', true)
+  takeover.append(el('span', undefined, 'AI 正替你打'), backBtn)
+  let onBack: (() => void) | null = null
+  backBtn.addEventListener('click', () => onBack?.())
+  bottom.append(takeover, say, act)
   const deed = el('section', 'fj-deed')
   deed.hidden = true
   root.append(stage, tl, tr, deed, bottom)
@@ -117,12 +135,23 @@ export function createHud(host: HTMLElement) {
   let lastLive: MapLive | null = null
   let lastDraw = 0
   leave.addEventListener('click', () => onLeave())
+  let onView: (free: boolean) => void = () => {}
+  const showView = (free: boolean) => {
+    followBtn.setAttribute('aria-pressed', String(!free))
+    freeBtn.setAttribute('aria-pressed', String(free))
+  }
+  showView(false)
+  followBtn.addEventListener('click', () => onView(false))
+  freeBtn.addEventListener('click', () => onView(true))
 
   function clearAct(): void {
     act.replaceChildren()
   }
 
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  /** 印砸到纸上那一刻（动画 60% 处）报一声，音效层在模块入口接 */
+  const thud = (at: HTMLElement) =>
+    at.dispatchEvent(new CustomEvent(FJ_STAMP, {bubbles: true, detail: still() ? 0 : 0.23}))
 
   function showDeed(v: DeedView): HTMLElement {
     fillDeed(deed, v)
@@ -138,6 +167,7 @@ export function createHud(host: HTMLElement) {
     const seal = el('i', 'fj-stamp', [...(names[seat] ?? '契')][0])
     seal.style.setProperty('--c', colors[seat] ?? '')
     card.append(seal)
+    thud(card)
     if (still()) return
     card.animate(
       [
@@ -163,6 +193,7 @@ export function createHud(host: HTMLElement) {
     const mark = el('i', 'fj-stamp', glyph ?? [...(names[seat] ?? '契')][0])
     mark.style.setProperty('--c', colors[seat] ?? '')
     host.append(mark)
+    thud(host)
     if (still()) return
     await mark.animate(
       [
@@ -282,7 +313,7 @@ export function createHud(host: HTMLElement) {
     }
     const ready = !!s.ready && !s.out && !!role
     row.li.classList.toggle('ready', ready)
-    row.role.title = ready ? '绝技这一轮还能用' : ''
+    row.role.title = ready ? '绝技这一圈还能用' : ''
     const left = s.out ? 0 : Math.max(0, s.stuck ?? 0)
     const tag = left ? `困${left}` : ''
     if (row.stuck.textContent !== tag) {
@@ -332,6 +363,12 @@ export function createHud(host: HTMLElement) {
     onLeave(cb: () => void) {
       onLeave = cb
     },
+    /** 点了跟随 / 自由视角 */
+    onView(cb: (free: boolean) => void) {
+      onView = cb
+    },
+    /** 当前视角（场景收回跟随时也走这里） */
+    view: showView,
     onSeat(cb: (seat: number) => SeatDetail) {
       seatInfo = cb
     },
@@ -373,11 +410,11 @@ export function createHud(host: HTMLElement) {
       })
     },
     status(r: number, h: number, w: Weather, list: readonly SeatView[], now: number, c?: ClockView): void {
-      round.textContent = `第 ${r} 轮`
+      round.textContent = `第 ${r} 回`
       hour.textContent = `${String(Math.floor(h)).padStart(2, '0')}:00 · ${WEATHER[w]}`
       const bits = c ? [`旺季 ${c.season}`, `下季 ${c.next}`] : []
       if (c && c.inflation > 1) bits.push(`物价 ×${c.inflation}`)
-      if (c && c.left <= 5) bits.push(`${c.left} 轮后打烊`)
+      if (c && c.left <= 5) bits.push(`${c.left} 回后打烊`)
       trend.textContent = bits.join(' · ')
       turn = now
       list.forEach((s, i) => {
@@ -510,57 +547,6 @@ export function createHud(host: HTMLElement) {
       })
     },
 
-    /** 入座：茶位费从主城钱包扣。返回 true 表示点了入座 */
-    gate(
-      fee: number,
-      wallet: number,
-      enough: boolean,
-    ): {next(): Promise<boolean>; fail(msg: string): void; close(): void} {
-      const panel = overlay('fj-gate')
-      const name = el('h1', undefined, '甲天下桌游馆')
-      const game = el('p', 'fj-sub', '富甲天下 · 桂林游线三十二格')
-      const dl = el('dl')
-      dl.append(
-        el('dt', undefined, '茶位'),
-        el('dd', undefined, `¥${num(fee)}`),
-        el('dt', undefined, '钱包'),
-        el('dd', undefined, `¥${num(wallet)}`),
-      )
-      const msg = el('p', 'fj-msg', enough ? '' : '钱包不够，回主城赚点再来')
-      const no = button('改天'),
-        yes = button('付茶位入座', true)
-      yes.disabled = !enough
-      const row = el('div', 'fj-row')
-      row.append(no, yes)
-      panel.append(name, game, dl, msg, row)
-      const veil = panel.parentElement as HTMLElement
-      let pending: ((v: boolean) => void) | null = null
-      const answer = (v: boolean) => {
-        const p = pending
-        pending = null
-        p?.(v)
-      }
-      no.addEventListener('click', () => answer(false))
-      yes.addEventListener('click', () => {
-        yes.disabled = true
-        answer(true)
-      })
-      return {
-        next: () =>
-          new Promise<boolean>(done => {
-            pending = done
-          }),
-        fail(m: string) {
-          msg.textContent = m
-          yes.disabled = false
-        },
-        close() {
-          veil.classList.add('fj-out')
-          setTimeout(() => veil.remove(), 320)
-        },
-      }
-    },
-
     end(title: string, rank: readonly RankView[], fee: number): Promise<boolean> {
       clearAct()
       while (sheets.length) sheets[sheets.length - 1]()
@@ -591,10 +577,28 @@ export function createHud(host: HTMLElement) {
     },
 
     /** 对局面板要用的外壳 */
-    panelCtx(): PanelCtx {
+    /** 本机这座被托管时底部挂一条「接回」 */
+    takeover(on: boolean, back?: () => void): void {
+      takeover.hidden = !on
+      onBack = back ?? null
+    },
+
+    /** 本机这座被托管：收起正开着的面板（等着的那一步由 AI 接手） */
+    dismiss(): void {
+      for (const close of [...sheets].reverse()) close()
+      // 收不起的弹层（凑钱、对方来谈）自己听这一声
+      root.querySelectorAll('.fj-veil').forEach(v => {
+        v.dispatchEvent(new Event(FJ_DISMISS))
+      })
+      if (deed.querySelector('.fj-deed-act')) deed.hidden = true
+      clearAct()
+    },
+
+    panelCtx(me = 0): PanelCtx {
       return {
         root,
         act,
+        me,
         sheet,
         overlay,
         face: (seat, cls) => faceOf(faces[seat], cls),

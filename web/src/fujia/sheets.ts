@@ -27,6 +27,9 @@ export function passiveList(list: readonly {name: string; text: string; good: bo
   return ul
 }
 
+/** 本机这座被托管：开着的弹层收到这一声自己收起 */
+export const FJ_DISMISS = 'fj:dismiss'
+
 export function button(text: string, main = false): HTMLButtonElement {
   const b = el('button', main ? 'fj-btn fj-main' : 'fj-btn', text)
   b.type = 'button'
@@ -108,8 +111,8 @@ const PAGES: {tab: string; lines: Line[]}[] = [
     lines: [
       ['开局', `四家各带 ${num(START_CASH)} 桂花币、各当一个桂林角色，从十字街出发`],
       ['赢', '别家全破产，只剩你一家'],
-      ['物价', '第 9 轮起每 4 轮过路钱再涨 0.25 倍，越往后越难撑'],
-      ['打烊', `打满 ${CLOSE_ROUND} 轮还没分出来，身家最高的赢`],
+      ['物价', '第 7 回起每 3 回过路钱再涨 0.3 倍，越往后越难撑'],
+      ['打烊', `打满 ${CLOSE_ROUND} 回还没分出来，身家最高的赢`],
       ['茶位', '桂花币只在桌上用；入座 ¥500 不退'],
     ],
   },
@@ -120,7 +123,7 @@ const PAGES: {tab: string; lines: Line[]}[] = [
       ['工资', `每次路过十字街领 ${SALARY}`],
       ['下雨', '落在漓江水路格，顺流多漂一格'],
       ['芦笛岩', `被送进去：打出洞符、付 ${BAIL}，或者等一回合`],
-      ['旺季', '每 4 轮换一个片区当旺季，那里过路钱 ×1.5'],
+      ['旺季', '每 4 回换一个片区当旺季，那里过路钱 ×1.5'],
     ],
   },
   {
@@ -154,7 +157,7 @@ const PAGES: {tab: string; lines: Line[]}[] = [
   {
     tab: '时辰',
     lines: [
-      ['钟点', '6 点开局，每轮走 1.2 小时，日夜轮转'],
+      ['钟点', '6 点开局，每回走 1.2 小时，日夜轮转'],
       ['白天', '8–16 点，山、岩、江上各站和梯田过路钱翻倍'],
       ['夜里', '19 点后，步行街、东西巷、双塔、榕杉湖、西街翻倍'],
       ['景点', '银子岩落脚领 100；夜里到两江四湖夜游领 80'],

@@ -25,15 +25,15 @@ for (let seed = 1; seed <= N; seed++) {
     roles.map((role, i) => ({name: `p${i}`, color: '#000', ai: true, role})),
     seed,
   )
-  const last = g.seats.map(() => 0)
+  const last = g.seats.map(() => -1)
   let turns = 0
   while (!g.over && turns < 4 * (CLOSE_ROUND + 1)) {
     aiTurn(g)
     turns++
     g.seats.forEach((s, i) => {
-      if (s.usedRound !== last[i]) {
+      if (s.usedLap !== last[i]) {
         used[s.role]++
-        last[i] = s.usedRound
+        last[i] = s.usedLap
       }
     })
   }
@@ -44,7 +44,7 @@ for (let seed = 1; seed <= N; seed++) {
   })
 }
 rounds.sort((a, b) => a - b)
-console.log(`局数 ${N}，轮数中位 ${rounds[N >> 1]}，90% 分位 ${rounds[Math.floor(N * 0.9)]}`)
+console.log(`局数 ${N}，回数中位 ${rounds[N >> 1]}，90% 分位 ${rounds[Math.floor(N * 0.9)]}`)
 for (const r of ROLE_IDS)
   console.log(
     `${r.padEnd(10)} 胜率 ${((wins[r] / seats[r]) * 100).toFixed(1)}%  在场 ${seats[r]} 局  每局绝技 ${(used[r] / seats[r]).toFixed(1)} 次`,

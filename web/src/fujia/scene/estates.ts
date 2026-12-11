@@ -41,8 +41,9 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
     const d = w * 0.78
     P.box(w / 2, 0.05, d, '#efe6d2', -w / 4, 0, 0, {pivot: [0, 0, 0], axis: [0, 0, 1], angle: -Math.PI * 0.92})
     P.box(w / 2, 0.05, d, '#efe6d2', w / 4, 0, 0, {pivot: [0, 0, 0], axis: [0, 0, 1], angle: Math.PI * 0.92})
-    P.box(w + 0.08, 0.03, 0.08, '#c9a04f', 0, 0.02, d / 2, {lift: 0})
-    P.box(w + 0.08, 0.03, 0.08, '#c9a04f', 0, 0.02, -d / 2, {lift: 0})
+    // 金边比书页高出一点：顶面和书页齐平会抢深度
+    P.box(w + 0.08, 0.04, 0.08, '#c9a04f', 0, 0.02, d / 2, {lift: 0})
+    P.box(w + 0.08, 0.04, 0.08, '#c9a04f', 0, 0.02, -d / 2, {lift: 0})
   }
   const walls = (
     w: number,

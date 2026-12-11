@@ -8,6 +8,7 @@
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {HALL_K as K, TABLE_D, TABLE_H, TABLE_W, TABLE_Y} from './board'
+import {buildHallDoors} from './hall-door'
 import {type Bin, rng} from './util'
 
 export const FLOOR_Y = TABLE_Y - TABLE_H * K
@@ -25,6 +26,8 @@ export const HALL_SPOTS: readonly (readonly [number, number])[] = [
   [1.5, 0.85],
   [-1.6, 0.25],
 ]
+/** 开场镜头站在门外廊下：离桌心（米，往南）；竖屏再退 1.6 m，两扇门整个进画 */
+export const HALL_PORCH = HZ + 5
 /** 镜头可以待的范围（米）：离墙、离书架留 1 m */
 export const HALL_ROOM = {x: HX - 1.1, z: HZ - 1}
 /** 窗外斜阳（指向光源）：仰角约 22°，从西窗穿过亮子正好落在桌上 */
@@ -794,6 +797,8 @@ export interface Hall {
   group: THREE.Group
   /** 大厅渐暗：0 正常，1 全黑（入盘时淡出） */
   dim(k: number): void
+  /** 南门两扇：0 关着，1 推开 */
+  doors(k: number): void
 }
 
 export function buildHall(bin: Bin): Hall {
@@ -812,6 +817,25 @@ export function buildHall(bin: Bin): Hall {
   for (const s of [-1, 1]) shell.box(0.3, 3.4, 0.9, s * 1.45, 1.7, HZ + 0.75, WOOD)
   shell.box(2.6, 0.3, 0.9, 0, 3.55, HZ + 0.75, WOOD)
   shell.box(3.2, 0.1, 1.2, 0, -0.04, HZ + 0.75, DARK)
+  // 门外一段廊：开场镜头站在这里看门推开。廊宽 3.2 m、深 6.4 m，尽头挂门帘通街
+  const PZ0 = HZ + 1.2,
+    PZ1 = HZ + 7.6,
+    PC = (PZ0 + PZ1) / 2,
+    PL = PZ1 - PZ0
+  shell.box(3.2, 0.1, PL, 0, -0.05, PC, 0x2a1a10)
+  // 廊墙和顶从南墙外皮接起，不在门套两侧漏缝
+  const WL = PZ1 - HZ - T,
+    WC = (PZ1 + HZ + T) / 2
+  for (const s of [-1, 1]) {
+    shell.box(T, 3.9, WL, s * (1.6 + T / 2), 1.95, WC, PLASTER)
+    shell.box(0.05, 1.1, PL, s * 1.575, 0.55, PC, WOOD)
+    shell.box(0.08, 0.05, PL, s * 1.56, 1.12, PC, GOLD)
+  }
+  shell.box(3.2 + 2 * T, 0.2, WL, 0, 4.0, WC, BEAM)
+  for (const bz of [PZ0 + 1.6, PZ0 + 3.6, PZ0 + 5.6]) shell.box(3.2, 0.22, 0.24, 0, 3.79, bz, BEAM)
+  shell.box(3.2 + 2 * T, 3.9, T, 0, 1.95, PZ1 + T / 2, PLASTER)
+  for (const s of [-1, 1]) shell.box(0.3, 3.4, 0.2, s * 1.45, 1.7, PZ1 - 0.1, WOOD)
+  shell.box(3.2, 0.5, 0.2, 0, 3.65, PZ1 - 0.1, WOOD)
   // 西墙：窗台下、窗顶上两道通长，窗间墙垛
   shell.box(T, 0.6, 2 * HZ, -HX - T / 2, 0.3, 0, WOOD)
   shell.box(T, CEIL - 5.4, 2 * HZ, -HX - T / 2, 5.4 + (CEIL - 5.4) / 2, 0, PLASTER)
@@ -883,6 +907,19 @@ export function buildHall(bin: Bin): Hall {
   const LANTERNS: [number, number][] = []
   for (const x of [-6.3, 6.3]) for (let i = 0; i < 7; i++) LANTERNS.push([x, -8.25 + i * 2.75])
   for (const z of [-9.6, -6.9, 6.9, 9.6]) LANTERNS.push([0, z])
+  // 廊下两盏，夹着门挂；开场第一眼门和两盏灯都在画里，镜头从中间穿过去
+  const PORCH_LANTERNS: [number, number][] = [
+    [-1.1, HZ + 1.5],
+    [1.1, HZ + 1.5],
+  ]
+  // 比厅里的小一号（× 0.72）
+  const PY = 2.8
+  for (const [x, z] of PORCH_LANTERNS) {
+    shell.cyl(0.13, 0.17, 0.05, x, PY + 0.22, z, GOLD, 12)
+    shell.cyl(0.17, 0.13, 0.05, x, PY - 0.22, z, GOLD, 12)
+    shell.box(0.045, 0.26, 0.045, x, PY - 0.38, z, 0x9c2216)
+    shell.box(0.015, 3.9 - (PY + 0.25), 0.015, x, (3.9 + PY + 0.25) / 2, z, 0x1a120c)
+  }
   const LY = 5.1
   for (const [x, z] of LANTERNS) {
     shell.cyl(0.18, 0.24, 0.07, x, LY + 0.31, z, GOLD, 12)
@@ -980,8 +1017,9 @@ export function buildHall(bin: Bin): Hall {
   // ── 不受光：窗外山水、门洞走廊、灯笼、吊灯纸罩 ──
   const glow = new Faces()
   glow.plane(LAND, 56, 28, -HX - 8, 12, 0, Math.PI / 2)
-  glow.plane(DOOR, 2.6, 3.4, 0, 1.7, HZ + 1.2, Math.PI)
+  glow.plane(DOOR, 2.6, 3.4, 0, 1.7, HZ + 7.38, Math.PI)
   for (const [x, z] of LANTERNS) glow.lantern(LANTERN, 0.3, 0.55, x, LY, z)
+  for (const [x, z] of PORCH_LANTERNS) glow.lantern(LANTERN, 0.22, 0.4, x, PY, z)
   for (const lx of [-LAMP_X, LAMP_X]) {
     for (const s of [-1, 1]) {
       glow.plane(LAMP, 1.5, 0.38, lx + 0.25 * s, ly, 0, s * (Math.PI / 2))
@@ -1004,7 +1042,8 @@ export function buildHall(bin: Bin): Hall {
   floorMesh.receiveShadow = true
   floorMesh.name = 'hall-floor'
 
-  group.add(floorMesh, shellMesh, furnMesh, litMesh, glowMesh)
+  const doors = buildHallDoors(bin, FLOOR_Y, HZ + 0.15)
+  group.add(floorMesh, shellMesh, furnMesh, litMesh, glowMesh, doors.group)
 
   // 文字图集等字体就绪再画一遍（匾额）
   void document.fonts?.ready.then(() => {
@@ -1026,6 +1065,8 @@ export function buildHall(bin: Bin): Hall {
       litMat.color.copy(white).multiplyScalar(v)
       floorMat.color.copy(white).multiplyScalar(v)
       glowMat.color.copy(glowBase).multiplyScalar(v)
+      doors.dim(k)
     },
+    doors: k => doors.open(k),
   }
 }

@@ -918,9 +918,8 @@ const PICS: Record<string, Pic> = {
     for (let i = 0; i < 5; i++) sparkle(g, 200 + Math.cos(i * 1.26) * 60, 52 + Math.sin(i * 1.26) * 16, 7, C.gold2)
   },
   'three-dice'(g) {
-    die(g, 130, 170, 42, 6, -0.2)
-    die(g, 210, 128, 46, 5, 0.12)
-    die(g, 284, 190, 40, 4, 0.3)
+    die(g, 158, 158, 50, 6, -0.18)
+    die(g, 258, 176, 46, 5, 0.26)
     for (const [x, y, s] of [
       [80, 90, 9],
       [330, 100, 8],

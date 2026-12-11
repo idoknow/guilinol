@@ -4,6 +4,7 @@
  * 角色上 'fujia' 锁。离桌：退出模块、摘标记、放锁，人还站在门口。
  */
 import type * as THREE from 'three'
+import {holdCityAudio} from '../city-audio'
 import {playModules} from '../play-module'
 import type {PlayModule} from '../play-module'
 import type {ObstacleVolumeSpec} from '../walk/obstacle-volumes'
@@ -37,6 +38,7 @@ export function createFujiaDoor(
     const mod = open
     open = null
     if (mod) playModules.exit(mod)
+    if (mod) holdCityAudio(false)
     delete document.body.dataset.fujiaOpen
     hooks.hold(false)
   }
@@ -66,6 +68,8 @@ export function createFujiaDoor(
         const mod = createFujia(document.body, {onLeave: leave})
         open = mod
         document.body.dataset.fujiaOpen = '1'
+        // 馆里有自己的配乐：主城的环境声、车声先停
+        holdCityAudio(true)
         playModules.enter(mod, undefined)
       } catch (error) {
         console.error('[fujia] open failed', error)

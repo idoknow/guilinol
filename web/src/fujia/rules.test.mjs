@@ -148,7 +148,7 @@ test('200 局全 AI 模拟：必结束、非打烊局仅剩一家并输出分布
   const median = (rounds[99] + rounds[100]) / 2
   const p90 = rounds[Math.floor(rounds.length * 0.9) - 1]
   console.log(
-    `[200局模拟] 轮数中位数=${median}, 90%分位=${p90}, 打烊局数=${closedCount}, 平均破产人数=${(totalOut / 200).toFixed(2)}`,
+    `[200局模拟] 回数中位数=${median}, 90%分位=${p90}, 打烊局数=${closedCount}, 平均破产人数=${(totalOut / 200).toFixed(2)}`,
   )
 })
 
@@ -407,17 +407,25 @@ test('角色被动：工资、过路钱、卖楼、保底、配饰相关被动',
   assert.equal(g11.seats[1].cash, o1 - SIGN_FEE + 80)
 })
 
-test('角色绝技：每轮限一次，十套各验一条', () => {
-  // 米粉阿姐：每位对手付 TREAT；同一轮第二次不行，下一轮又能用
+test('角色绝技：一圈限一次，十套各验一条', () => {
+  // 米粉阿姐：每位对手付 TREAT；没过十字街再用不行（换几回也不行），往前过了十字街又能用
   const g = newGame(makeSeats(['mifen', 'keeper', 'cave', 'ball']), 2)
   assert.equal(canSkill(g, 0, 'before'), true)
   skillTreat(g)
   assert.equal(g.seats[0].cash, START_CASH + 3 * TREAT)
   assert.equal(g.seats[1].cash, START_CASH - TREAT)
   assert.equal(canSkill(g, 0, 'before'), false)
-  assert.equal(skillBlock(g, 0), '这一轮用过了')
-  g.round++
+  assert.match(skillBlock(g, 0), /过十字街再用/)
+  g.round += 3
+  assert.equal(canSkill(g, 0, 'before'), false)
+  g.seats[0].pos = TILES.length - 2
+  advance(g, 3)
+  assert.equal(g.seats[0].laps, 1)
   assert.equal(canSkill(g, 0, 'before'), true)
+  // 倒着路过十字街不算一圈
+  g.seats[0].pos = 1
+  advance(g, -3)
+  assert.equal(g.seats[0].laps, 1)
 
   // 溶洞向导：前方 8 格内最近的溶洞；够不着、下雨都用不了
   g.turn = 2
@@ -431,7 +439,7 @@ test('角色绝技：每轮限一次，十套各验一条', () => {
   assert.equal(cave.tile, 8)
   assert.equal(g.seats[2].pos, 8)
   assert.equal(g.seats[2].cash, c2)
-  g.round++
+  g.seats[2].laps++
   g.weather = 'rain'
   assert.equal(canSkill(g, 2, 'before'), false)
   g.weather = 'clear'
@@ -472,7 +480,7 @@ test('角色绝技：每轮限一次，十套各验一条', () => {
   gd.seats[0].stuck = 1
   assert.equal(skillHerb(gd).freed, true)
   assert.equal(gd.seats[0].stuck, 0)
-  gd.round++
+  gd.seats[0].laps++
   const cd = gd.seats[0].cash
   skillHerb(gd)
   assert.equal(gd.seats[0].cash, cd - HERB_COST)
@@ -492,7 +500,7 @@ test('角色绝技：每轮限一次，十套各验一条', () => {
   skillCormorant(gk, 2)
   assert.deepEqual(gk.seats[0].items, ['freeRent'])
   assert.equal(gk.seats[2].items.length, 0)
-  gk.round++
+  gk.seats[2].laps++
   gk.seats[1].items.push('escape')
   gk.weather = 'mist'
   assert.equal(canSkill(gk, 0, 'before'), false)
@@ -503,6 +511,13 @@ test('角色绝技：每轮限一次，十套各验一条', () => {
   skillOracle(go, 'venture', 2)
   assert.equal(go.decks.venture[0], third)
   assert.equal(go.decks.venture.length, CARDS.filter(c => c.deck === 'venture').length)
+  // 求签和别人一样一圈一次：没过十字街摇不了第二签，过了又能摇
+  assert.equal(skillOracle(go, 'venture', 1).length, 0)
+  go.round += 5
+  assert.equal(skillOracle(go, 'chance', 0).length, 0)
+  go.seats[0].pos = TILES.length - 1
+  advance(go, 1)
+  assert.ok(skillOracle(go, 'chance', 0).length > 0)
 
   // 艄公：撑一篙只能 ±1，撑完要停在漓江水路格（17–22）
   const gr = newGame(makeSeats(['raft', 'mifen', 'cave', 'keeper']), 3)
@@ -543,7 +558,7 @@ test('手牌：满 3 张改领 50、定点骰、风水罗盘', () => {
   assert.ok(beats.some(b => b.t === 'demolish' && b.tile === 5 && b.level === 1))
 })
 
-test('后期涨价 inflation 与旺季每 4 轮轮换', () => {
+test('后期涨价 inflation 与旺季每 4 回轮换', () => {
   assert.equal(inflation(1), 1)
   assert.equal(inflation(6), 1)
   assert.equal(inflation(7), 1.3)

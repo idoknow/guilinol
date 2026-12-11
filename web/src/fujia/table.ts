@@ -29,6 +29,7 @@ import {
   sellLevel,
   sellValue,
 } from './rules'
+import type {Seats} from './net/sync'
 import {GROUP_NAME, bandOf} from './sheets'
 
 export const LEVEL_NAME = ['空地', '吊脚楼', '骑楼', '客栈', '地标']
@@ -43,14 +44,15 @@ export const KIND_NAME: Record<string, string> = {
 export const ITEM_SHORT: Record<Item, string> = {
   escape: '符',
   freeRent: '免单',
-  tripleDice: '三骰',
+  tripleDice: '双骰',
   fixedDie: '定骰',
   halfRent: '半价',
   fengshui: '罗盘',
 }
 export const num = (n: number) => Math.round(n).toLocaleString('zh-CN')
 
-export interface Table {
+/** 对局流程共用的桌子；ask / live / mine 是真人拿主意的通道（单机、联机各一套，见 net/sync.ts） */
+export interface Table extends Seats {
   g: Game
   s: FujiaScene
   h: Hud

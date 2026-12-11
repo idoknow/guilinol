@@ -16,14 +16,16 @@ export interface Tier {
   fps: number
   tilt: boolean
   density: number
+  /** 画面最多多少百万像素：大屏、高像素比的屏按这个压像素比，不让 2 倍屏把显卡填满 */
+  px: number
 }
 
 export const TIERS: Tier[] = [
-  {ratio: 2, bloom: true, shadow: 2048, fx: true, fps: 60, tilt: true, density: 1},
-  {ratio: 2, bloom: true, shadow: 1024, fx: true, fps: 60, tilt: false, density: 0.85},
-  {ratio: 1.5, bloom: true, shadow: 1024, fx: true, fps: 60, tilt: false, density: 0.65},
-  {ratio: 1.5, bloom: false, shadow: 1024, fx: false, fps: 30, tilt: false, density: 0.4},
-  {ratio: 1.25, bloom: false, shadow: 0, fx: false, fps: 24, tilt: false, density: 0.25},
+  {ratio: 2, bloom: true, shadow: 2048, fx: true, fps: 60, tilt: true, density: 1, px: 4.4},
+  {ratio: 2, bloom: true, shadow: 1024, fx: true, fps: 60, tilt: false, density: 0.85, px: 3.2},
+  {ratio: 1.5, bloom: true, shadow: 1024, fx: true, fps: 60, tilt: false, density: 0.65, px: 2.2},
+  {ratio: 1.5, bloom: false, shadow: 1024, fx: false, fps: 30, tilt: false, density: 0.4, px: 1.5},
+  {ratio: 1.25, bloom: false, shadow: 0, fx: false, fps: 24, tilt: false, density: 0.25, px: 0.9},
 ]
 
 /** 线性空间里调色：压一点青、抬暖高光、四角压暗。 */
@@ -139,7 +141,8 @@ export function createPost(
   function build(): void {
     const target = new THREE.WebGLRenderTarget(W * R, H * R, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      // 像素比高了锯齿本来就细，2 倍采样够；1 倍屏才要 4 倍
+      samples: R >= 1.4 ? 2 : 4,
       depthTexture: new THREE.DepthTexture(W * R, H * R),
     })
     composer = new EffectComposer(renderer, target)

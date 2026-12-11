@@ -1,7 +1,8 @@
 /**
  * 富甲天下：甲天下桌游馆里的桂林游线桌游。副玩法模块，自带渲染器。
  * 玩家在主城捏的人、穿的衣服进到棋盘小世界里走格子；局内用桂花币，入座扣主城钱包 ¥500（纯消费不退）。
- * 三家对手按种子各当一个桂林角色先入座，你在剩下的角色里挑；回合流程在 flow.ts。
+ * 推门进馆后是大厅（lobby.ts）：一个人开一局（三家对手按种子各当一个桂林角色先入座，你挑剩下的），
+ * 或者开桌、进桌约人打（联机同步见 net/）。回合流程在 flow.ts。
  */
 import './fujia.css'
 import {type Avatar, defaultAvatar, starterOutfit} from '../../../lib/avatar'
@@ -9,12 +10,17 @@ import {chargeFujiaEntry} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import type {PlayModule} from '../play-module'
 import {currentAvatar} from '../walk/character'
+import {type FujiaAudio, createFujiaAudio} from './audio'
 import {TILES, type SeatDef, type SeatLook} from './contract'
 import {playGame} from './flow'
-import {type ClockView, type Hud, type SeatDetail, type SeatView, type TileMark, createHud} from './hud'
-import {type Panels, createPanels} from './panels'
+import {type ClockView, FJ_STAMP, type Hud, type SeatDetail, type SeatView, type TileMark, createHud} from './hud'
+import {openLobby} from './lobby'
+import {type Room, roomAct} from './net/api'
+import {type Link, LinkLost, openLink} from './net/link'
+import {netSeats, soloSeats} from './net/sync'
+import {type Panels, type RoleCard, createPanels} from './panels'
 import {ROLES, ROLE_IDS, type RoleId} from './roles'
-import {skillBlock} from './skills'
+import {skillBlock, skillSpent} from './skills'
 import {
   CLOSE_ROUND,
   START_CASH,
@@ -79,13 +85,29 @@ export function fujiaSeats(seed: number): SeatDef[] {
   ]
 }
 
+/** 联机一桌的四个座：有人的照房间坐，空位按种子从剩下的角色里抽 AI（各端抽得一样） */
+export function roomSeats(room: Room, seed: number): SeatDef[] {
+  const rng = seededRng(seed ^ 0x5f3759df)
+  const pool = ROLE_IDS.filter(r => !room.seats.some(x => x?.role === r))
+  return room.seats.map((x, i): SeatDef => {
+    if (x?.role) {
+      const role = x.role
+      const look = i === room.me ? myLook() : (x.look ?? CAST[role].look())
+      return {name: i === room.me ? '你' : x.name, color: CAST[role].color, ai: false, role, look}
+    }
+    const role = pool.splice(Math.floor(rng() * pool.length), 1)[0]
+    return {name: ROLES[role].name, color: CAST[role].color, ai: true, role, look: CAST[role].look()}
+  })
+}
+
 class Cancelled extends Error {}
 
 export interface FujiaOptions {
   /** 离桌：直达页回主城，主城里关面板 */
   onLeave(): void
-  /** 只给本地开发验收：不扣茶位 */
+  /** 只给本地开发验收：不扣茶位；不带 lobby 时也不进大厅，直接一个人开局 */
   free?: boolean
+  lobby?: boolean
   seed?: number
 }
 
@@ -94,6 +116,12 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
   let scene: ReturnType<typeof createScene> | null = null
   let dead = false
   let observer: ResizeObserver | null = null
+  let audio: FujiaAudio | null = null
+  // 按钮一点一声轻响；朱印落纸一声闷响
+  const onTap = (e: PointerEvent) => {
+    if ((e.target as Element | null)?.closest?.('button:not(:disabled), [role="button"]')) audio?.sfx.tap()
+  }
+  const onStamp = (e: Event) => audio?.sfx.seal((e as CustomEvent<number>).detail)
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
   /** 每个 await 之后都过一下：模块退出了就停掉整条流程 */
@@ -102,7 +130,9 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
     if (dead) throw new Cancelled()
     return v
   }
-  const sleep = (ms: number) => step(new Promise<void>(r => setTimeout(r, ms)))
+  /** 回到打了一半的桌、正在快放补历史 */
+  let rushing = false
+  const sleep = (ms: number) => step(new Promise<void>(r => setTimeout(r, rushing ? 0 : ms)))
   // 界面只在 dispose 后才为空：那时整条流程都该停
   const ui = () => {
     if (!hud) throw new Cancelled()
@@ -110,12 +140,14 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
   }
 
   let seatDefs: SeatDef[] = []
+  let link: Link | null = null
 
-  function newScene(seed: number): NonNullable<typeof scene> {
+  function newScene(seed: number, defs = fujiaSeats(seed)): NonNullable<typeof scene> {
     scene?.dispose()
     const canvas = ui().newCanvas()
-    seatDefs = fujiaSeats(seed)
-    const s = createScene({canvas, tiles: TILES, seats: seatDefs, reducedMotion: calm})
+    seatDefs = defs
+    const raw = createScene({canvas, tiles: TILES, seats: seatDefs, reducedMotion: calm, sound: audio?.sound})
+    const s = audio ? audio.wrap(raw, () => seatDefs, calm) : raw
     const {w, h} = ui().size()
     s.resize(w, h)
     scene = s
@@ -124,49 +156,77 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
     return s
   }
 
-  async function sitDown(): Promise<boolean> {
-    if (opts.free) return true
-    const wallet = getActiveSaveSnapshot().money
-    const g = ui().gate(FUJIA_FEE, wallet, wallet >= FUJIA_FEE)
-    const key = `fujia:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}` // rng:id
-    for (;;) {
-      const yes = await step(g.next())
-      if (!yes) {
-        g.close()
-        return false
-      }
-      const r = chargeFujiaEntry(key, FUJIA_FEE)
-      if (r.ok) {
-        g.close()
-        return true
-      }
-      g.fail(
-        r.code === 'INSUFFICIENT_FUNDS'
-          ? '钱包不够，回主城赚点再来'
-          : r.code === 'IN_FLIGHT'
-            ? '正在扣款，稍等'
-            : '没扣成，再点一次',
-      )
-    }
+  /** 扣茶位：扣不成返回原因 */
+  function charge(key: string): string | null {
+    if (opts.free) return null
+    const r = chargeFujiaEntry(key, FUJIA_FEE)
+    if (r.ok) return null
+    return r.code === 'INSUFFICIENT_FUNDS' ? '钱包不够，回主城赚点再来' : '没扣成，再点一次'
   }
 
   async function session(): Promise<void> {
     let seed = opts.seed ?? Date.now() & 0x7fffffff
+    let s = newScene(seed)
+    await step(s.ready)
+    await step(s.hall())
+    let note = ''
     for (;;) {
-      const s = newScene(seed)
+      const key = `fujia:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}` // rng:id
+      const pick =
+        opts.free && !opts.lobby
+          ? ({kind: 'solo'} as const)
+          : await step(
+              openLobby({
+                c: ui().panelCtx(),
+                fee: opts.free ? 0 : FUJIA_FEE,
+                wallet: () => getActiveSaveSnapshot().money,
+                look: myLook,
+                color: role => CAST[role].color,
+                role: taken => lobbyRole(s, taken),
+                solo: async () => charge(key),
+                note,
+              }),
+            )
+      note = ''
+      if (pick.kind === 'leave') return opts.onLeave()
+      let end: 'over' | 'leave' | 'lost'
+      if (pick.kind === 'solo') end = await play(s, seed++)
+      else {
+        const r = await playRoom(pick.room)
+        end = r.end
+        note = r.note
+      }
+      if (end === 'leave' || (end === 'over' && !(await endScreen()))) return opts.onLeave()
+      // 再来：重新摆一桌，人已经在店里，不再推门
+      s = newScene(seed)
       await step(s.ready)
-      await step(s.hall())
-      if (!(await sitDown())) {
-        opts.onLeave()
-        return
-      }
-      const end = await play(s, seed++)
-      if (end === 'leave' || !(await endScreen())) {
-        opts.onLeave()
-        return
-      }
+      await step(s.hall(true))
     }
   }
+
+  /** 大厅里选角色：别人选走的标上名字；收起返回 null */
+  async function lobbyRole(s: NonNullable<typeof scene>, taken: ReadonlyMap<RoleId, string>): Promise<RoleId | null> {
+    const faces = await step(s.gearShots())
+    const p = createPanels(ui().panelCtx())
+    const picked = await step(
+      p.pickRole(
+        roleCards(faces, id => ({takenBy: taken.get(id)})),
+        true,
+      ),
+    )
+    return (picked as RoleId) || null
+  }
+
+  const roleCards = (faces: Partial<Record<RoleId, string>>, extra: (id: RoleId) => Partial<RoleCard>): RoleCard[] =>
+    ROLE_IDS.map(id => ({
+      id,
+      name: ROLES[id].name,
+      gear: ROLES[id].gear,
+      passives: ROLES[id].passives,
+      skill: ROLES[id].skill,
+      face: faces[id],
+      ...extra(id),
+    }))
 
   let game: Game | null = null
   /** 界面上显示的现钱：卡的结算按拍跳，不一下子跳到底 */
@@ -203,6 +263,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
   function detailOf(g: Game, i: number): SeatDetail {
     const s = g.seats[i]
     const role = ROLES[s.role]
+    const note = skillSpent(g, i) ? '（这一圈用过了，过十字街再用）' : ''
     return {
       name: s.name,
       color: s.color,
@@ -214,7 +275,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
       items: [...s.items],
       role: {
         name: `${role.name} · ${role.gear}`,
-        skill: `${role.skill.name}${s.usedRound === g.round ? '（这一轮用过了）' : ''}：${role.skill.text}`,
+        skill: `${role.skill.name}${note}：${role.skill.text}`,
         passives: role.passives,
       },
       props: g.owners.flatMap((o, t) =>
@@ -254,23 +315,30 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
   async function pickRole(h: Hud, p: Panels, s: NonNullable<typeof scene>): Promise<RoleId> {
     const taken = new Map(seatDefs.flatMap((d, i) => (d.role ? [[d.role, i] as const] : [])))
     const faces = await step(s.gearShots())
-    const picked = await step(
-      p.pickRole(
-        ROLE_IDS.map(id => ({
-          id,
-          name: ROLES[id].name,
-          gear: ROLES[id].gear,
-          passives: ROLES[id].passives,
-          skill: ROLES[id].skill,
-          face: faces[id],
-          taken: taken.get(id),
-        })),
-      ),
-    )
+    const picked = await step(p.pickRole(roleCards(faces, id => ({taken: taken.get(id)}))))
     const role = picked as RoleId
     h.say(`你当${ROLES[role].name}`)
     await step(s.setRole(0, role))
     return role
+  }
+
+  /** 摆好一局：局面、胸像栏、全图、地契点选 */
+  function setup(h: Hud, s: NonNullable<typeof scene>, seed: number): Game {
+    const g = newGame(seatDefs, seed)
+    game = g
+    if (import.meta.env.DEV) Object.assign(window, {__fujiaGame: g})
+    shown = g.seats.map(x => x.cash)
+    h.seats(views(g))
+    h.faces(s.portraits())
+    h.map(s.mapShape())
+    h.onSeat(i => detailOf(g, i))
+    refresh()
+    s.setActive(0)
+    s.onPick(tile => h.deed(deedOf(g, tile)))
+    // 跟随 / 自由视角：界面点了交给场景，场景收回（轮到本机、终局）再告诉界面
+    h.onView(on => s.freeView(on))
+    s.onView(on => h.view(on))
+    return g
   }
 
   async function play(s: NonNullable<typeof scene>, seed: number): Promise<'over' | 'leave'> {
@@ -280,19 +348,77 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
     h.faces(s.portraits())
     h.wait('')
     seatDefs[0] = {...seatDefs[0], role: await pickRole(h, p, s)}
-    const g = newGame(seatDefs, seed)
-    game = g
-    shown = g.seats.map(x => x.cash)
-    h.seats(views(g))
-    h.faces(s.portraits())
-    h.map(s.mapShape())
-    h.onSeat(i => detailOf(g, i))
-    refresh()
-    s.setActive(0)
-    s.onPick(tile => h.deed(deedOf(g, tile)))
+    const g = setup(h, s, seed)
+    s.setHome(0)
     await step(s.intro())
-    const table: Table = {g, s, h, p, calm, step, sleep, show, refresh, lit: new Set()}
+    const table: Table = {g, s, h, p, calm, step, sleep, show, refresh, lit: new Set(), ...soloSeats(g, 0, step)}
     return playGame(table, 0)
+  }
+
+  /** 联机一桌：扣茶位 → 按房间座位重摆一桌 → 照事件记录打。断了回大厅，带一句原因 */
+  async function playRoom(room: Room): Promise<{end: 'over' | 'leave' | 'lost'; note: string}> {
+    const seed = room.seed ?? 1
+    // 一桌一人一回：key 按房间和种子记，重试不会重复扣
+    const why = charge(`fujia:room:${room.id}:${seed}`)
+    if (why) {
+      await roomAct({action: 'leave', id: room.id}).catch(() => null)
+      return {end: 'lost', note: `${why}，这一桌交给 AI 了`}
+    }
+    const me = room.me
+    const l = openLink(room)
+    link = l
+    if (import.meta.env.DEV) Object.assign(window, {__fujiaLink: l, __fujiaRush: () => rushing})
+    const h = ui()
+    const s = newScene(seed, roomSeats(room, seed))
+    await step(s.ready)
+    await step(s.hall(true))
+    const p = createPanels(h.panelCtx(me))
+    const g = setup(h, s, seed)
+    s.setHome(me)
+    const name = (i: number) => g.seats[i]?.name ?? ''
+    l.onRoom(r => h.takeover(r.stage === 'playing' && !!r.seats[me]?.gone, () => void l.back()))
+    const seats = netSeats(g, l, {
+      step,
+      humans: room.seats.map(Boolean),
+      notice: (i, on) =>
+        h.say(
+          i === me
+            ? on
+              ? '你离开太久，AI 先替你打'
+              : '接回来了'
+            : on
+              ? `${name(i)}离开了，AI 代打`
+              : `${name(i)}回来了`,
+        ),
+      waiting: i => h.wait(i >= 0 && !rushing ? `${name(i)}正在拿主意` : ''),
+      dismiss: () => h.dismiss(),
+      history: room.n,
+      rush: on => {
+        rushing = on
+        s.rush(on)
+        h.wait(on ? '正在补上这一桌的进度' : '')
+        if (on) return
+        refresh()
+        // 补的这一会儿没碰屏幕不算发呆
+        l.fresh()
+      },
+    })
+    try {
+      await step(s.intro())
+      const table: Table = {g, s, h, p, calm, step, sleep, show, refresh, lit: new Set(), ...seats}
+      const end = await playGame(table, me)
+      if (end === 'over') await roomAct({action: 'over', id: room.id}).catch(() => null)
+      return {end, note: ''}
+    } catch (err) {
+      if (!(err instanceof LinkLost)) throw err
+      h.dismiss()
+      return {end: 'lost', note: err.message === 'DESYNC' ? '这一桌对不上了，先散了' : '跟这一桌断了联系'}
+    } finally {
+      rushing = false
+      h.takeover(false)
+      l.close(true)
+      if (link === l) link = null
+    }
   }
 
   async function endScreen(): Promise<boolean> {
@@ -321,6 +447,10 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
     resources: {owner: 'module', renderer: 'own'},
     enter() {
       hud = createHud(host)
+      audio = createFujiaAudio()
+      if (import.meta.env.DEV) Object.assign(window, {__fujiaAudio: audio})
+      host.addEventListener('pointerdown', onTap, {capture: true, passive: true})
+      host.addEventListener(FJ_STAMP, onStamp)
       hud.onLeave(() => opts.onLeave())
       observer = new ResizeObserver(() => {
         if (!hud) return
@@ -336,15 +466,22 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
       const s = scene
       if (!s) return
       s.frame(dt)
+      audio?.update()
       hud?.tick(s.mapLive)
     },
     dispose() {
       dead = true
+      link?.close(true)
+      link = null
       observer?.disconnect()
       scene?.dispose()
       scene = null
       hud?.dispose()
       hud = null
+      host.removeEventListener('pointerdown', onTap, {capture: true})
+      host.removeEventListener(FJ_STAMP, onStamp)
+      audio?.dispose()
+      audio = null
     },
   }
 }

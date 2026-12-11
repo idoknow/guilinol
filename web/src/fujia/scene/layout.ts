@@ -297,6 +297,14 @@ export const YANGSHUO = {x: -18 * S, z: 50 * S, r: 13 * S}
 export const LONGJI = {x: -26 * S, z: 11 * S, r: 6 * S}
 export const AIRPORT = {x: -24 * S, z: 24 * S}
 export const inCity = (x: number, z: number) => ((x - CITY.x) / CITY.rx) ** 2 + ((z - CITY.z) / CITY.rz) ** 2 < 1
+/** 城区里成片住人的程度 0–1：老城中心一团，外圈几簇小街坊，其余是园子、菜地、荷塘 */
+export function hamlet(x: number, z: number): number {
+  const e = Math.hypot((x - CITY.x) / CITY.rx, (z - CITY.z) / CITY.rz)
+  if (e >= 1) return 0
+  const core = smooth(0.55, 0.35, e)
+  const blob = smooth(-0.04, 0.1, fbm(x * 0.045 + 11, z * 0.045 - 5, 3)) * smooth(1, 0.8, e)
+  return Math.max(core, blob)
+}
 
 // ───────────── 高度与地色 ─────────────
 
@@ -334,6 +342,7 @@ const GRASS = [C('#6f8f4b'), C('#7e9c55'), C('#66854a')]
 const FIELDS = [C('#a8b25a'), C('#86a24f'), C('#c4b673'), C('#6f9550'), C('#9fb866')]
 const CITY_GROUND = C('#bdb6a3')
 const STREET = C('#d9d1bd')
+const FIELD_PATH = C('#a89a72')
 const ROAD = C('#ddd3b8')
 const SAND = C('#cdbf98')
 const BED = C('#46685d')
@@ -352,10 +361,20 @@ export function groundAt(x: number, z: number, h: number): Ground {
   const farm = smooth(0.1, 0.5, fbm((x * 0.03) / S + 7, (z * 0.03) / S - 3)) * (1 - (inCity(x, z) ? 1 : 0))
   if (farm > 0.5) tmp.lerp(FIELDS[fieldPick], 0.85)
   if (inCity(x, z)) {
-    tmp.copy(CITY_GROUND)
-    const gx = Math.abs(((x + 400) % 5.2) - 2.6),
-      gz = Math.abs(((z + 400) % 6.3) - 3.15)
-    if (gx > 2.35 || gz > 2.9) tmp.copy(STREET)
+    if (hamlet(x, z) > 0.45) {
+      tmp.copy(CITY_GROUND)
+      const gx = Math.abs(((x + 400) % 5.2) - 2.6),
+        gz = Math.abs(((z + 400) % 6.3) - 3.15)
+      if (gx > 2.35 || gz > 2.9) tmp.copy(STREET)
+    } else if (fbm(x * 0.07 + 3, z * 0.07 - 9, 2) > -0.08) {
+      // 城边菜园：小块拼布，田埂一格宽
+      const px = Math.floor((x + 400) / 3.4),
+        pz = Math.floor((z + 400) / 2.6)
+      tmp.lerp(FIELDS[Math.abs((px * 7349 + pz * 1931) % 5)], 0.8)
+      const ex = Math.abs(((x + 400) % 3.4) - 1.7),
+        ez = Math.abs(((z + 400) % 2.6) - 1.3)
+      if (ex > 1.35 || ez > 1.05) tmp.copy(FIELD_PATH)
+    }
   }
   const t = terraceH(x, z)
   if (t > 0) {
