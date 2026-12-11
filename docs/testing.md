@@ -47,6 +47,7 @@
 | 全城分店（附加单测） | `web/src/game/shop-branches.ts`（每品牌 7 家、同类间距、安静区、店门朝向、提车位与试驾点、铺面落点与进店触发点），见 [商铺与全城分店](shops.md) | `web/src/game/shop-branches.test.mjs` |
 | 行走与车辆支撑（附加单测） | `web/src/walk/support.ts` 的取层竞争（人行道斜裙、立交、隧道、公交桥面、射线预算、桥头车行道高于桥模型踏步、水面按胜出层豁免），以及 `walk/ride.ts`、`walk/car.ts` 的上下车落点探针 | `web/src/walk/traffic-support.test.mjs`、`web/src/walk/mount-support.test.mjs`、`web/src/walk/collision-align.test.mjs` |
 | 上下车动画（附加单测） | `web/src/walk/mount-seq.ts`（下车速度门槛 0.3 m/s、汽车上下车阶段顺序、车门开度连续、两轮时长与 `vehicles.json` 一致、下车输入锁按固定步计数），见 [上下车动画](mount-anim.md) | `web/src/walk/mount-seq.test.mjs` |
+| 路边停车格（附加单测） | `web/src/walk/parking-cells.ts`（下车开门期间车身留单画网格、播完换回批次记录且碰撞实体不增不漏；中途重新上车、交给共乘时撤干净；溜车挪位后原地不留实体），见 [上下车动画](mount-anim.md) | `web/src/walk/parking-cells.test.mjs` |
 | 公交站桂花装饰（附加单测，IDOK-1212） | `web/src/traffic/bus-stop-osmanthus.ts` 纯数据/算法层（固定站命中、档位与多 seed 统计、确定性掷骰与 URL 覆盖、紧凑候车亭尺寸/碰撞体/让车净空、路缘切槽与护栏避让），不依赖 three.js / 世界包 | `scripts/test-bus-stop-osmanthus.mjs`（另可单跑 `npm run test:bus-stop-osmanthus`） |
 | 公交车身位姿（附加单测） | `web/src/bus/polyline.ts` 的 `samplePose`（自行车模型：后轴沿线路、车头外摆、朝向连续、直路即线路） | `web/src/bus/axle-pose.test.mjs` |
 | 服务端行人（附加单测） | `lib/traffic-core/sidewalks.mjs`、`city-peds.mjs`（人行道网连通且不压车行道、自由走动、停留掉头过街、回收）与 `wire.mjs` 行人航位推算，见 [行人与非机动车核心](traffic-pedestrians.md#服务端行人) | `scripts/test-city-peds.mjs` |

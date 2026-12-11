@@ -36,6 +36,7 @@ export const UNIT_TESTS = [
   'web/src/walk/shared-ebike-logic.test.mjs',
   'web/src/walk/stamina.test.mjs',
   'web/src/walk/mount-seq.test.mjs',
+  'web/src/walk/parking-cells.test.mjs',
   'web/src/combat/stamina-hud.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',

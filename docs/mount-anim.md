@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：汽车开门入座 / 推门下车、两轮车跨上跨下的动画阶段，下车速度门槛与输入锁，远端玩家的上下车重演
-> 代码入口：`web/src/walk/mount-seq.ts`、`web/src/walk/driver-pose.ts`、`web/src/walk/car-door.ts`、`web/src/walk/two-wheel-pose.ts`、`web/src/walk/remote-mount.ts`、`web/src/walk/interaction.ts`、`web/src/walk/rides-loader.ts`、`web/src/net-players.ts`
+> 代码入口：`web/src/walk/mount-seq.ts`、`web/src/walk/driver-pose.ts`、`web/src/walk/car-door.ts`、`web/src/walk/two-wheel-pose.ts`、`web/src/walk/remote-mount.ts`、`web/src/walk/interaction.ts`、`web/src/walk/rides-loader.ts`、`web/src/walk/parking-cells.ts`、`web/src/net-players.ts`
 > 最后核对：2026-12-10
 
 上车、下车不再瞬移：汽车走到车门、拉门、侧身入座、关门，下车反向；电驴、共享电单车、自行车先站到车左边扶把，再右腿从车座后面跨上去，下车反向。车还在走时不能下车。桌面（`F`）和触屏（上下车按钮）走同一个交互入口，表现一致。
@@ -42,6 +42,8 @@
 - 汽车：`driver-pose.ts` 的 `poseCarMount` / `poseCarDismount` 写人物位置、朝向和关节；拉门、关门时用 `helicopter/arms.ts` 的 IK 把手伸到门把手上。
 - 坐姿高度：每次上/下车开始时量一次人物头顶（头部挂点上的头发、帽子）和驾驶座正上方车顶外壳的高度（一条竖直射线打车身网格），`fitCarSink` 定下这次的坐姿下沉：默认人物原点在车底下 0.4 m，头顶离车顶不足 0.05 m 就再往下沉，最多 0.65 m。本机和远端重演都用它，矮车顶也不会让头发冒出车顶。
 - 车门：`car-door.ts` 的 `openCarDoor(mesh, side, unit)` 只在动画期间挂上：把车壳上的前门切下来挂到铰链上（最大 1.08 rad），补上门内板、车厢（地板、仪表台、方向盘、座椅），结束后还原车壳。上车挂玩家开的动态车，下车挂停下的静态车（溜车时挂动态车）。切好的几何按车壳缓存，换车漆时重切。
+- 下车时的静态车：路边车平时收进停车批次（`parking-cells.ts`，实例化绘制，没有自己的网格），门挂不上去。所以下车开始时 `rides-loader.ts` 调 `rides.holdParkedCar(车)`：这辆车停回车位后先留成单独绘制的网格，门挂在它上面；`tick.ts` 的子步在下车动画（含关门）播完后调 `rides.releaseParkedCars()`，再换回批次记录。换的时候交通碰撞实体（`traffic/contact.ts` 的 `pickups`）原样交给记录，不新建；离开步行时（`rides.show`）也会换回。
+- 下车动画中途车被摘走（重新上这辆车、交给共乘）时，它直接退出待换集合，碰撞实体随车一起撤掉，原地不留隐形墙。溜车停下后在新位置重挂碰撞实体，出发点的那个一并撤掉。
 - 两轮：`two-wheel-pose.ts` 的 `poseTwoWheelMount`（电驴在 `ebike-fx.ts`、自行车在 `follow.ts` 调用）和 `createTwoWheelDismount`。
 
 ### 联机
@@ -57,18 +59,19 @@
 
 - 车门套件只在动画期间存在：多 2 个 draw call（门扇 + 车厢），开车中零开销。远端同理。
 - `web/src/walk/ride.ts` 超过 1500 行，本功能不往里加代码；两轮跨下的展示在 `two-wheel-pose.ts`。
-- 已知问题：车停稳正常下车（挂 P 落锁）时，`vehicles.ts` 当场把车身收回停车批次（实例化绘制），挂在车身上的门不会画出来：人照常推门、跨出，但门扇不动。上车不受影响。修法是下车动画期间先不收回车身；`vehicles.ts` 超过 1500 行，要先拆出停车格逻辑再改。
+- 下车那 1.18 s 这辆车单独绘制（车模每个部件一个 draw call），播完收回批次，平时零开销。
+- 停车格逻辑在 `parking-cells.ts`（从 `vehicles.ts` 拆出，`vehicles.ts` 超过 1500 行，不往里加）。
 - 车门切割按轿车侧面轮廓（`car-models.ts` 的 `carSideProfile('sedan')`），出租车等同壳车型共用。
 
 ## 验收
 
 ```sh
-npm run test:unit          # 含 web/src/walk/mount-seq.test.mjs：门槛、阶段顺序、门开度连续、两轮时长一致、输入锁步数
-npm run verify:car         # 上车动画 40–180 帧、行驶中按 F 拒绝下车并出红字、停稳后下车（等动画走完再判落点）
+npm run test:unit          # 含 mount-seq.test.mjs（门槛、阶段顺序、门开度连续、两轮时长一致、输入锁步数）和 parking-cells.test.mjs（下车期间留网格、播完换回记录、碰撞实体不多不漏）
+npm run verify:car         # 上车动画 40–180 帧、行驶中按 F 拒绝下车并出红字、停稳后下车：门铰链开到 ≥ 1 rad、播完场景里不留门套件，再判落点
 npm run verify:ride        # 两轮上下车；撞墙下车时跨下动画逐帧位移 < 0.12 m、播完后蹲起和起步不跳
 npm run verify:walk
 ```
 
 验收脚本用 `window.viewer.walk.probe().mountBusy` 判断上下车动画（含关门、跨上跨下）是否还在播，播完再测起步和落点。
 
-通过标准：车速 0.3 m/s 以上按下车不下车且出现红字提示；停稳后下车 1.18 s 内门关好、人站在车旁 1.0–3.2 m；锁步行 0.82 s（汽车）/ 0.40 s（两轮）。
+通过标准：车速 0.3 m/s 以上按下车不下车且出现红字提示；停稳后下车门推开（铰链 ≥ 1 rad）、1.18 s 内门关好、人站在车旁 1.0–3.2 m；锁步行 0.82 s（汽车）/ 0.40 s（两轮）。

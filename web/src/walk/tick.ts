@@ -315,6 +315,7 @@ export function* tickWalk(
     ctx.elapsed += step
     ctx.dismountLock.advance(step)
     ctx.driverPose.advanceDismount(step)
+    if (!ctx.driverPose.busy) ctx.rides?.releaseParkedCars()
     const stepBeginBody = ctx.sim.body.translation()
     ctx.poseInterp.beginSubstep(
       stepBeginBody.x,
