@@ -96,6 +96,28 @@ class ApplyTest(unittest.TestCase):
         self.assertGreater(int(filled[25, 56]), 1500)  # spike raised to the plateau
         self.assertFalse((filled < FLOOR_DM).any())
 
+    def test_a_valley_crossing_the_tile_edge_is_not_a_pit(self):
+        # 109_40 on the dev pack: a bottom-edge cell 23 m under its five in-tile neighbours, where the ground goes on
+        # down into the tile to the south. The window fill (with the southern tile) leaves it; the check after the fill
+        # must judge it the same way and not stop the step
+        plateau = np.full((65, 65), 2000, dtype='<i2')
+        own = plateau.copy()
+        own[10:12, 10:12] = -32768  # a no-data hole elsewhere, so the tile is filled at all
+        own[64, 18] = 1762
+        south = plateau.copy()
+        south[0, 18] = 1762
+        south[1:4, 16:21] = 1700  # the valley continues south
+        tiles = []
+        for dx in (-256, 0, 256):
+            for dz in (-256, 0, 256):
+                grid = own if (dx, dz) == (0, 0) else south if (dx, dz) == (0, 256) else plateau.copy()
+                tiles.append((f'{dx}_{dz}.glc', dx, dz, grid))
+        folder = _world(tiles)
+        ground_nodata.apply(folder, {'params': {'floor': 50.0, 'iterations': 3000}})
+        filled = _terrain(folder, '0_0.glc')
+        self.assertFalse((filled < FLOOR_DM).any())
+        self.assertEqual(int(filled[64, 18]), 1762)
+
     def test_clean_tile_untouched(self):
         plateau = np.full((65, 65), 1570, dtype='<i2')
         folder = _world([('0_0.glc', 0, 0, plateau)])

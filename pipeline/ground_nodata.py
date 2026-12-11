@@ -88,7 +88,15 @@ def fill(world, manifest, entry, floor_dm, iterations):
         bad = (grid < floor_dm) | spike[r0:r0 + CELLS, c0:c0 + CELLS]
         grid[bad] = np.rint(local[bad]).astype('<i2')
     own = tiles[(0, 0)]
-    count = int(holes(own, floor_dm).sum())
+    # a cell on the tile edge is a spike or not by its neighbours across the seam too: the window above judged it with
+    # them, the tile alone sees only five of its eight (a valley crossing the seam would read as a pit). Edge cells are
+    # checked against the floor only
+    left = holes(own, floor_dm)
+    below = own.terrain < floor_dm
+    if own.underlay is not None:
+        below |= own.underlay < floor_dm
+    left[[0, -1], :], left[:, [0, -1]] = below[[0, -1], :], below[:, [0, -1]]
+    count = int(left.sum())
     if count:
         raise ValueError(f'{entry["file"]}: {count} cells still below the floor')
     own.raw[24:24 + 2 * CELLS * CELLS] = own.terrain.tobytes()
