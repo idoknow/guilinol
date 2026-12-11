@@ -1,0 +1,21 @@
+{
+  "fix": "liangjiang-underpass-deck",
+  "class": "B",
+  "step": "liangjiang_underpass_deck",
+  "summary": "两江大道跨线主路跨越 OSM way 1494511149 下穿洞西开口 approach（IDOK-1254）：clear_approach_paving 按 ramp buffer 切掉主路铺装，而该跨线路无 bridge=yes 故无桥面段，留下缺口使玩家摔到下穿路面。按洞轴 approach ramp buffer（裁到本地车行道范围）把 kind0 沥青铺装补回受影响的 41_53/42_53 块；路面高度取 max(roadCtrl, ground)，道路控制面在缺口处与主路同标高，补回的铺装即连续桥面并绑定共享街道材质。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "liangjiang-airport-underpass",
+      "issue": "IDOK-1254",
+      "osm": "way/1494511149",
+      "note": "去机场路上两江大道跨线主路下穿洞开口处路面缺口，玩家走到残留铺装尽头摔到下方下穿道路。",
+      "tiles": ["41_53", "42_53"],
+      "params": {
+        "portals": [[-16140.762333244726, 3614.111190000082], [-16081.856645730428, 3668.32562219999]],
+        "halfWidth": 4.0,
+        "approach": 28.019865690891347
+      }
+    }
+  ]
+}
