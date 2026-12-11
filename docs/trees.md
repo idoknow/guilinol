@@ -1,9 +1,9 @@
 # 桂林市区行道树与滨水树种调研及建模规范
 
 > 状态：现行
-> 负责范围：桂林行道树与滨水/山坡/院落树种考证、实拍参考档案、程序化植物图集与三维分枝冠层建模、全城生态分布与加载时疏减规则
-> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`pipeline/scatter.py`、`pipeline/tree_thinning.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`、`web/src/look/tree-distribution.ts`、`web/src/forest.ts`、`web/src/tree-thinning.ts`、`web/src/look/tree-near-slots.ts`
-> 最后核对：2026-12-06
+> 负责范围：路边花草灌木（品种、碰撞、挤开与穿过音效）；桂林行道树与滨水/山坡/院落树种考证、实拍参考档案、程序化植物图集与三维分枝冠层建模、全城生态分布与加载时疏减规则
+> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`pipeline/scatter.py`、`pipeline/tree_thinning.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`、`web/src/look/tree-distribution.ts`、`web/src/forest.ts`、`web/src/tree-thinning.ts`、`web/src/look/tree-near-slots.ts`、`pipeline/roadside_flora.py`、`web/src/flora/`
+> 最后核对：2026-12-10
 
 用途：支撑 M2.6-26（IDOK-71）及 **IDOK-1038（桂林四类标志性/原生树种写实重构）** 的树种考证、多级 LOD 程序化树模与植物图集生成（`pipeline/trees.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`）以及桂林生境分区布树（`pipeline/vegetation.json`、`pipeline/scatter.py`、`web/src/look/tree-distribution.ts`）。实拍考证图库归档于 `docs/refs/trees/`（共 30 张精选无水印参考图及 Wikimedia Commons 溯源表），仅作形态、色板、树皮纹理与分枝结构考证参考，运行时使用零外链 Canvas2D 程序化植物图集（`1024×1024` 反照率+透明通道与配套法线贴图），严禁引入外部贴图依赖。
 
@@ -198,3 +198,58 @@
    - **LOD2（远景，`340–1500 m`）**：从对应中景实色模型投影生成三张带透明剪影与模型法线的远景卡，每株 6 个三角面，至 1500 m 随雾消隐。
 3. **合批上限**：`web/src/forest.ts` 最多使用 `4` 个近景树种批次（严格移动端 `3` 个）+ `4` 个 `LOD1` 形态批次 + `4` 个 `LOD2` 形态批次（峰值 `≤ 12` 次 Draw Call），且 `InstancedMesh.raycast` 置空不干扰漫游地标拾取。
    - **近景名额按画面大小分配**（`web/src/look/tree-near-slots.ts`）：每次重排时，近景距离内每棵树给它的树种加 `scale² / max(d², 16 m²)`（≈ 投影面积），按树种求和取前 4 个（严格移动端 3 个）用细模；没拿到名额的树种即使在近景距离内也降为 `LOD1` 中景原型。上一轮已有名额的树种权重 ×`1.35`（滞回），权重相近时不随镜头微动来回换模型。这样跟前的一棵少数树种（如路口的银杏、桂花）不会被远处成排的香樟、榕树挤成低模团块；旧规则按 140 m 内棵数排序，会出现这种情况。单测：`node --import tsx --test web/src/look/tree-near-slots.test.mjs`（已加入 `npm run test:unit`）。
+
+---
+
+## 六、路边花草灌木（IDOK-1228）
+
+### 品种
+
+8 种，图集一格一种，单株尺寸是缩放 1 时的宽 × 高（m）。
+
+| 编号 | 品种 | 尺寸 | 形态 | 主要用在 |
+|---:|---|---|---|---|
+| 0 | 红花檵木 | 0.95 × 0.72 | 修剪球，紫红叶 | 中央带、绿篱色块 |
+| 1 | 金叶女贞 | 0.90 × 0.66 | 修剪球，黄绿叶 | 中央带、绿化带 |
+| 2 | 杜鹃 | 0.78 × 0.58 | 矮丘，粉花 | 中央带点缀、花箱 |
+| 3 | 海桐 | 1.05 × 0.86 | 修剪球，深绿 | 中央带、绿篱 |
+| 4 | 美人蕉 | 0.90 × 1.15 | 阔叶丛，红橙花穗 | 绿化带 |
+| 5 | 沿阶草 | 0.50 × 0.32 | 细叶丛 | 绿化带镶边 |
+| 6 | 三角梅 | 1.00 × 0.82 | 矮丘，玫红花 | 木花箱 |
+| 7 | 萱草 | 0.58 × 0.60 | 细叶丛，橙花 | 绿篱、花箱、绿化带 |
+
+配色按世界坐标分 5.5–6 m 一段，一段一种（或一对），同一条中央带相邻几段颜色成块；中央带以金叶女贞、海桐为底，红花檵木作色块，杜鹃偶尔出现。种类、缩放、朝向都由坐标哈希决定，每次加载、每个客户端一样。
+
+### 两个来源
+
+- **分隔带花坛里的植株**（中央绿化带 `median_green_trees`、路侧绿篱 `hedge_curb`、路侧木花箱 `tree_planter`）：street worker 画花坛时按规则一起种（`web/src/flora/planting.ts` 的 `plantStrip`），随街道几何一起交给主线程。花坛本身和斑马线开口都是运行时几何，所以这部分在客户端（C 类，登记见[地标管线](landmark-pipeline.md)）。
+- **抬高绿化带（街道路径 kind 4）上的植株**：管线修补 `zzzzz-roadside-flora`（`pipeline/roadside_flora.py`）读成品分块，在绿化带内 0.5 m 网格撒点，按品种间距疏减，避开铺装、建筑、桥面、树池（0.85 m）、树干（0.6 m）和客户端画的分隔带花坛（0.5 m），写 `<块>.flora`（格式见[分块格式](chunk-format.md)）。客户端 `web/src/flora/baked.ts` 在相机 200 m 内加载、420 m 外卸载。
+
+### 画法与开销
+
+- 一株 = 3 张竖向交叉卡 + 1 张顶面卡，全城一次实例化绘制（`web/src/flora/flora.ts`，`roadside-flora`），图集是启动时 Canvas2D 程序化画的 1024 × 640（`web/src/flora/atlas.ts`），不加载外部图片。
+- 容量：手机 7000 株、桌面 14000 株；只收焦点半径内的植株（低画质 60 m、手机 80 m、桌面 110 m），边缘 18 m 渐隐；焦点移动 4 m 以上或加载/卸载分块时重排。
+- 低画质也显示（只缩半径），不同于草地在低画质整体关闭。
+
+### 碰撞
+
+- 植株没有碰撞体，人、车、自行车都能穿过。
+- 花坛和路沿保留原碰撞：中央绿化带、绿篱、木花箱照旧由 `web/src/road-barriers.ts` 立约 1.1 m 高的挡墙，人不能踩上去、车不能穿过；绿化带（kind 4）本身是可走的抬高地面，植株在上面可以穿行。
+- 行道树树干碰撞（`web/src/walk/physics.ts`，步行 40 m 内挂圆柱）不变。
+
+### 挤开与回弹
+
+顶点着色器做，不加物理体、不加动画循环：
+
+- 主循环每帧把玩家脚底位置传给 `uFloraPush`（步行半径 0.8 m，骑车 1.05 m，开车和坐船关闭），另有一个 0.4 s 指数跟随的拖尾点 `uFloraTrail`（半径 × 0.85、强度 × 0.7），植株从两点向外推开、向下压最多 0.38 倍株高，人走过后随拖尾点慢慢回弹。
+- 风摆用全局 `uTime`；自定义 uniform 都带 `uFlora` 前缀，不和大气着色器重名。
+
+### 穿过音效
+
+`web/src/ambient/` 的环境音引擎在玩家脚底贴着植株（株冠半宽 + 0.3 m 内）、且步行或骑车移动时，按移动距离（每 0.6–1.6 m，越快越疏）触发一段程序化「沙沙」声（带通噪声 + 细碎叶片颗粒），密度越高越响；走进灌木和走在草上一样不改脚步声。随机用引擎自带的种子随机源，不用 `Math.random()`。
+
+### 验收
+
+- 画面：`npm run dev` 后跑 `node scripts/flora-shots.mjs <输出目录> http://127.0.0.1:5173/`（默认真 GPU 无头，`SWIFT=1` 改 SwiftShader；可加第三个参数传机位 JSON），默认拍中山中路 (-976, 150) 低机位、(-990, 190) 高机位、(-972, 78) 路侧近景。
+- 管线：`cd pipeline && uv run --locked python fixes.py check && uv run --locked python -m unittest test_roadside_flora`。
+- 客户端：`node --import tsx --test web/src/flora/flora.test.mjs`（已加入 `npm run test:unit`）；穿过音效 `node --import tsx --test web/src/ambient/ambient.test.mjs`。

@@ -59,7 +59,12 @@ try{
     }
     const button=page.locator('.vehicle-action')
     async function closeCard(){await page.evaluate(()=>document.querySelector('.spot-card.show .card-close')?.click())}
-    async function interact(label){await closeCard();await page.waitForFunction(label=>{const t=document.querySelector('.vehicle-action')?.textContent??'';return t&&!t.startsWith('F ')&&t.includes(label)},label);if(mobile)await button.tap();else await page.keyboard.press('f')}
+    // IDOK-1227：车速 ≥0.3 m/s 不让下车，先刹停；下车默认等跨下动画播完（finish=false 时由调用方自己逐帧量）。
+    async function settleRide(){await page.evaluate(()=>{const w=window.viewer.walk;let key=''
+      const hold=k=>{if(key===k)return;if(key)window.dispatchEvent(new KeyboardEvent('keyup',{code:key}));key=k;if(k)window.dispatchEvent(new KeyboardEvent('keydown',{code:k}))}
+      try{for(let i=0;i<600&&Math.abs(w.speed)>=.25;i++){hold(w.speed>0?'KeyS':'KeyW');w.tick(1/60)}}finally{hold('')}})}
+    async function finishMountAnim(){return page.evaluate(()=>{const w=window.viewer.walk;let frames=0;while(frames<120&&w.probe().mountBusy){w.tick(1/60);frames++}return frames})}
+    async function interact(label,finish=true){await closeCard();if(label==='下车')await settleRide();await page.waitForFunction(label=>{const t=document.querySelector('.vehicle-action')?.textContent??'';return t&&!t.startsWith('F ')&&t.includes(label)},label);if(mobile)await button.tap();else await page.keyboard.press('f');if(label==='下车'&&finish)assert((await finishMountAnim())<120,'dismount animation never finished')}
     async function shot(name){await closeCard();await page.screenshot({path:`${output}/${name}.png`})}
     async function timings(){return page.evaluate(async()=>{const samples=[];for(let frame=0;frame<24;frame++){await new Promise(requestAnimationFrame);samples.push(window.viewer.stats.ms)}return samples.sort((a,b)=>a-b)[12]})}
     const gate=[-588,-212]
@@ -133,7 +138,7 @@ try{
     }else{
       const mobileRideCheck=await page.evaluate(async()=>{
         const {walk}=window.viewer, joy=document.querySelector('.walk-ui .joystick')
-        for(let i=0;i<5;i++)walk.tick(.06)
+        for(let i=0;i<5||(walk.probe().mountBusy&&i<40);i++)walk.tick(.06)
         const jumpHidden=getComputedStyle(document.querySelector('.walk-ui .btn-jump')).display==='none'
         const runHidden=!document.querySelector('.walk-ui .btn-run')
         const aboard=document.body.hasAttribute('data-aboard')
@@ -246,9 +251,13 @@ try{
       })
       console.log('wall reverse escape',wallReverse);assert(wallReverse.speed<-.5&&wallReverse.moved>.5&&!wallReverse.inHouse,`wall reverse stuck: ${JSON.stringify(wallReverse)}`)
       const bikePos=await page.evaluate(()=>window.viewer.walk.position.toArray())
-      await interact('下车')
+      await interact('下车',false)
       const dismount=await page.evaluate(bp=>{
-        const w=window.viewer.walk,p0=w.probe(),fig0=p0.figPos
+        const w=window.viewer.walk
+        // IDOK-1227：跨下动画期间人物逐帧连续移动，不瞬移；播完后再测蹲起和起步。
+        let animFrames=0,animStep=0,animPrev=w.probe().figPos
+        while(animFrames<120&&w.probe().mountBusy){w.tick(1/60);animFrames++;const cur=w.probe().figPos;animStep=Math.max(animStep,Math.hypot(cur[0]-animPrev[0],cur[2]-animPrev[2]));animPrev=cur}
+        const p0=w.probe(),fig0=p0.figPos
         window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyC'}))
         window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyC'}))
         const figAfterC=w.probe().figPos
@@ -264,10 +273,10 @@ try{
         }
         window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW'}))
         const p1=w.probe(),endGap=Math.hypot(p1.figPos[0]-p1.x,p1.figPos[2]-p1.z)
-        return {dist:Math.hypot(p0.x-bp[0],p0.z-bp[2]),cJump,maxStep,endGap,stepWalk:Math.hypot(p1.x-p0.x,p1.z-p0.z),inHouse}
+        return {dist:Math.hypot(p0.x-bp[0],p0.z-bp[2]),animFrames,animStep,cJump,maxStep,endGap,stepWalk:Math.hypot(p1.x-p0.x,p1.z-p0.z),inHouse}
       },bikePos)
       // #110: walking at 1.65 m/s covers ~0.298 m in the first 12 frames; >0.29 catches one stalled frame.
-      console.log('wall dismount',dismount);assert(dismount.dist<=2.5&&dismount.cJump<.15&&dismount.maxStep<.3&&dismount.endGap<.05&&dismount.stepWalk>.29&&!dismount.inHouse,`dismount teleport/visual jump: ${JSON.stringify(dismount)}`)
+      console.log('wall dismount',dismount);assert(dismount.dist<=2.5&&dismount.animFrames>=10&&dismount.animFrames<120&&dismount.animStep<.12&&dismount.cJump<.15&&dismount.maxStep<.3&&dismount.endGap<.05&&dismount.stepWalk>.29&&!dismount.inHouse,`dismount teleport/visual jump: ${JSON.stringify(dismount)}`)
       await fixtureNear(43.8,360.7);await interact('骑');await steer([35,358.2],false,.8);await steer([36.2,356.2],false,.6)
       const parkedWall=await page.evaluate(()=>window.viewer.walk.position.toArray())
       assert(Math.hypot(parkedWall[0]-35.8,parkedWall[2]-356)<1.2,`wall-blocked bike parked off target: ${JSON.stringify(parkedWall)}`)

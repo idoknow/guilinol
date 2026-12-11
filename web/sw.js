@@ -262,6 +262,7 @@ function currentWorldHashes(bytes) {
       for (let offset = 0; offset < 4; offset++) hash += packed.charCodeAt(4 * index + offset).toString(16).padStart(2, '0')
       hashes.set(file, hash)
       hashes.set(file.replace(/\.glc$/, '.trees'), hash)
+      hashes.set(file.replace(/\.glc$/, '.flora'), hash)
     })
   } catch { /* Legacy manifests may not carry hash metadata. */ }
   return hashes

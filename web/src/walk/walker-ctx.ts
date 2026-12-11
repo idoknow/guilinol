@@ -7,7 +7,9 @@ import type {characterModel, styleCharacter} from './character'
 import type {createCameraRig} from './camera'
 import type {ensureAvatarRig, FootProbe} from './avatar-rig'
 import type {createRiderPose, TwoWheelCrashCause} from './ride'
-import type {createDriverPose} from './car'
+import type {DriverPose} from './driver-pose'
+import type {DismountLock} from './mount-seq'
+import type {TwoWheelDismount} from './two-wheel-pose'
 import type {createLocomotionAnimator} from './locomotion-anim'
 import type {createDutyProps} from '../gear/duty-props'
 import type {
@@ -129,7 +131,9 @@ export interface WalkCtx {
   readonly skinned: THREE.SkinnedMesh | undefined
   readonly traveller: THREE.Object3D<THREE.Object3DEventMap> | undefined
   readonly ridePose: ReturnType<typeof createRiderPose>
-  readonly driverPose: ReturnType<typeof createDriverPose>
+  readonly driverPose: DriverPose
+  /** 下车锁步行输入（汽车推门出车、两轮跨下），fixedUpdate 推进。 */
+  readonly dismountLock: DismountLock
   readonly locomotion: ReturnType<typeof createLocomotionAnimator>
   readonly dutyProps: ReturnType<typeof createDutyProps>
   dutyGearState: {hasWhistle: boolean; hasFlag: boolean}
@@ -194,6 +198,8 @@ export interface WalkCtx {
   appliedMeshKey: string
   appearanceVersion: number
   readonly riderJoints: RiderJoints
+  /** 两轮跨下展示（IDOK-1227）。 */
+  readonly twoWheelDismount: TwoWheelDismount
   readonly applyGripPose: ReturnType<typeof createEbikeGripPose>
   readonly ebikeRig: ReturnType<typeof createDynamicEbike>
   readonly bicycleRig: ReturnType<typeof createDynamicBicycle>

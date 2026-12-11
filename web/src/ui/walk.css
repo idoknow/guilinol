@@ -251,15 +251,12 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
   .ride-hud{box-sizing:border-box;left:calc(12px + env(safe-area-inset-left));transform:none;max-width:calc(100vw - 148px - env(safe-area-inset-left) - env(safe-area-inset-right));justify-content:flex-start}
 }
-/* IDOK-256 → IDOK-636 手机：同城与聊天已收拢至左上角；竖屏摇杆上方依次叠缩小道具栏与紧贴气血条；横屏道具栏与气血条紧贴底部正中。 */
+/* IDOK-256 → IDOK-636 → IDOK-1226 手机：同城与聊天已收拢至左上角；物品栏去右上竖排、气血贴底（hud-zones.css / combat.css），
+   红字提示去右手侧（vehicle-controls.css）。这里只留 --stick-top 量值与竖屏格子尺寸。 */
 @media (pointer:coarse) and (not (any-pointer:fine)){
   :root body{--stick-top:calc(env(safe-area-inset-bottom) + (var(--j-y) + var(--j-d))*var(--k))}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (min-height:501px){
-  :root body .hotbar{left:calc(env(safe-area-inset-left) + var(--edge,0px) + var(--j-x)*var(--k) - 6px);right:auto;transform:none;bottom:calc(var(--stick-top) + 12px)}
-  :root body[data-thumb-hand=left] .hotbar{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + var(--j-x)*var(--k) - 6px)}
-  /* 上车 / 上船提示站在道具栏 + 气血条上方，不再互相挤压。 */
-  :root body .vehicle-action,:root body[data-hotbar=on] .vehicle-action{bottom:calc(var(--stick-top) + 96px)}
   .hotbar{gap:4px;padding:4px}
   .hotbar-slot{width:38px;height:36px}
 }
@@ -269,7 +266,6 @@ body[data-home] :is(.ride-hud,.vehicle-action,.walk-ui){display:none!important}
   .hotbar-slot{width:34px;height:34px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  :root body[data-hotbar=on] .vehicle-action{bottom:calc(82px + env(safe-area-inset-bottom))}
   /* 载入街区的小角标挪到顶部中段下方（88..116px），严守 .sky-ui(≤82) 与 .td-entry(122) 之间净空。 */
   :root .ld-corner{left:50%;right:auto;bottom:auto;top:calc(88px + env(safe-area-inset-top));transform:translateX(-50%)}
 }

@@ -71,6 +71,12 @@ export function probe(ctx: WalkCtx) {
     wet: ctx.sim.wet(pos.x, pos.z),
     blockedWater: ctx.blockedWater,
     resets: ctx.resets,
+    /** 上下车动画（含关门、跨上跨下）还在播：验收脚本等它播完再测（IDOK-1227）。 */
+    mountBusy:
+      ctx.driverPose.busy ||
+      ctx.dismountLock.busy ||
+      ctx.twoWheelDismount.active ||
+      (!!ctx.rides?.bike && !ctx.ridePose.mounted),
     steps: ctx.steps,
     physicsMs: ctx.physicsMs,
     elapsed: ctx.elapsed,

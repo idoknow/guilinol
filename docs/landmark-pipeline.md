@@ -53,7 +53,7 @@ npm run test:fixes                                             # check + 格式�
 
 局部包允许缺少某个地点。B 类步骤先按地点声明的块和几何范围检查覆盖，几何范围保留一块宽的邻域供路肩、样条和桥端使用。完全不在包内的步骤打印 `skipped (not in pack)` 并登记已检查。逐块修补跳过清单未收录的目标块，清单声明存在而磁盘缺失的块仍报错。`block_lifts` 的空范围直接跳过。管线文本、JSON 和文本子进程显式使用 UTF-8，写文件保持 LF，Windows 上未启用 UTF-8 模式时 `fixes.py` 会给出提示。验收使用 `npm run test:fixes`，其中包含关闭 UTF-8 模式的读写回归。
 
-`zzz-ground-nodata`（IDOK-1214）回填冻结归档残留的 DEM 无数据格点，当前判定低于 50 m，以周围有效样点做调和插值。此步骤已烘入 `world-1b571597c4e0`，从锚点重放时也需执行。
+`zzz-ground-nodata`（IDOK-1214、IDOK-1242）回填冻结归档残留的 DEM 无数据格点，当前判定低于 50 m，以周围有效样点做调和插值。被抬格步骤 nudged 到 50 m 以上的残留无数据格点（如 114_11 台地上一格 91.7 m 的 65 m 深坑）绝对阈值漏掉，故在已有无数据洞的块内再把比所有有效八邻格都低 20 m 的干格点一并回填（只抬不降，无洞的干净块不碰）。此步骤已烘入 `world-1b571597c4e0`，从锚点重放时也需执行。
 
 地基修复（[地基修复方案](foundation-repair.md) P2、P3、P4）在这些步骤上另有五处：
 - `yy-street-seams`（`pipeline/street_seams.py`）排在 `z-road-terrain-grade` 之前，给旧归档里有路却没有道路控制网格（街道第 5 段）的块补一张，块边上与邻块同高同坡，消除块缝路面台阶；
@@ -127,6 +127,7 @@ npm run test:fixes                                             # check + 格式�
 |---|---|---|---|
 | `verge-notches.ts` | 中山中路 101_39 绿化带缺口 | B | 已删除客户端调用，烘焙于 `verge-notches` |
 | `aligned-crossings.ts` | 丽君路 × 信义路斑马线偏 11 m | B＋C | 已删除客户端调用，烘焙于 `aligned-crossings`（分块部分）。`median` 开口表和 `CROSSING_DIR` 为 C：中央隔离带开口要跟着 `road-markings.ts` 在运行时画出的斑马线走，管线里没有画好的斑马线位置；斑马线生成搬进管线后再迁 |
+| `flora/planting.ts`（street worker 的 `plantStrip`） | 中央绿化带、路侧绿篱、路侧木花箱里种的花草灌木（规则，每块都跑，IDOK-1228） | C | 花坛是 worker 运行时画的分隔带几何，斑马线开口也是运行时按 `road-markings.ts` 切的，管线里没有这些花坛的位置；绿化带（kind 4）上的植株已在管线烘焙（`zzzzz-roadside-flora`）。分隔带生成搬进管线后再迁 |
 | `jiefang-stairs.ts` | 解放桥东头台阶被打成平板、人行道伸进临江路；西头匝道口人行道碎片 | B | 已删除客户端调用，烘焙于 `jiefang-stairs` |
 | `ximen-bridge.ts`、`xinyi-bridge.ts` | 桥面车行道沥青；桥上的树 | B | 已删除客户端调用，烘焙于 `bridge-asphalt`、`tree-removals`（坡地树仍由客户端过滤） |
 | `ground-repair.ts` 的 `repairStreetPaths` | 人行横道 U 形缺口、被斑马线切断的路带、路口裸地、解放东路 103_38 中央隔离带（规则，每块都跑） | A | 已删除客户端调用，烘焙于 `worker-1-ground-repair`（结果写进街道列表段 21–23，worker 直接读） |

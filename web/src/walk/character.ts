@@ -7,7 +7,7 @@ import {createAvatarOutfitController, type VisualOutfitOptions} from './outfits'
 import {withMascotSuit} from './mascot-suit'
 import {sculptWeights} from '../../../lib/face-sculpt'
 import {facialFeatures} from './creator-face'
-import {addOutline, streetShading} from './creator-ink'
+import {addOutline, shareCraftProgram, streetShading} from './creator-ink'
 import {bakeStarterDetails} from './starter-details'
 import {OUTFIT_ITEMS_BY_ID, resolveOutfitItemDef, starterOutfit, type EquippedOutfit} from '../game/catalog'
 
@@ -376,9 +376,17 @@ export function resolveAvatarOutfit(a: Avatar, override?: Partial<EquippedOutfit
 }
 
 /** @param outfit 默认读取 `a.outfit` 并回退该外形的初始穿搭；封面主角传专属一套 */
-export async function previewCharacter(a: Avatar, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>) {
+/** NPC garments share one cloth program (construction as uniforms), so any street outfit or re-dress costs no compile. */
+export function shareNpcCraft(scene: T.Object3D) {
+  scene.traverse(node => {
+    if (node instanceof T.SkinnedMesh) shareCraftProgram(node.material as T.Material)
+  })
+}
+
+export async function previewCharacter(a: Avatar & {npc?: boolean}, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>) {
   const model = await characterModel(a),
     rig = ensureAvatarRig(model.scene)
+  if (a.npc) shareNpcCraft(model.scene)
   const outfitController = styleCharacter(model.scene, rig, a)
   outfitController.applyEquipped(resolveAvatarOutfit(a, outfit),options)
   return {...model, outfitController}

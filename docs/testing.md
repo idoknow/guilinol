@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
 > 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`、`.github/workflows/foundation.yml`
-> 最后核对：2026-12-09
+> 最后核对：2026-12-10
 
 本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
 
@@ -43,8 +43,11 @@
 | 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
 | 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法唯一点位登记表与定制 24×24 SVG 图标守卫、固定玩法必须上大地图、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
+| 服饰街拍 | `web/src/boutique/snap/rules.ts`、`game.ts`（街拍局出题保证有解、同种子可复现、评级与加时、酬劳上限与 `REWARD_RULES` 对齐、四类 bot 收入排序与一组时长、停表与读秒），见 [漓尚服饰](boutique.md) | `web/src/boutique/snap/snap.test.mjs` |
 | 全城分店（附加单测） | `web/src/game/shop-branches.ts`（每品牌 7 家、同类间距、安静区、店门朝向、提车位与试驾点、铺面落点与进店触发点），见 [商铺与全城分店](shops.md) | `web/src/game/shop-branches.test.mjs` |
 | 行走与车辆支撑（附加单测） | `web/src/walk/support.ts` 的取层竞争（人行道斜裙、立交、隧道、公交桥面、射线预算、桥头车行道高于桥模型踏步、水面按胜出层豁免），以及 `walk/ride.ts`、`walk/car.ts` 的上下车落点探针 | `web/src/walk/traffic-support.test.mjs`、`web/src/walk/mount-support.test.mjs`、`web/src/walk/collision-align.test.mjs` |
+| 上下车动画（附加单测） | `web/src/walk/mount-seq.ts`（下车速度门槛 0.3 m/s、汽车上下车阶段顺序、车门开度连续、两轮时长与 `vehicles.json` 一致、下车输入锁按固定步计数），见 [上下车动画](mount-anim.md) | `web/src/walk/mount-seq.test.mjs` |
+| 公交站桂花装饰（附加单测，IDOK-1212） | `web/src/traffic/bus-stop-osmanthus.ts` 纯数据/算法层（固定站命中、档位与多 seed 统计、确定性掷骰与 URL 覆盖、紧凑候车亭尺寸/碰撞体/让车净空、路缘切槽与护栏避让），不依赖 three.js / 世界包 | `scripts/test-bus-stop-osmanthus.mjs`（另可单跑 `npm run test:bus-stop-osmanthus`） |
 | 公交车身位姿（附加单测） | `web/src/bus/polyline.ts` 的 `samplePose`（自行车模型：后轴沿线路、车头外摆、朝向连续、直路即线路） | `web/src/bus/axle-pose.test.mjs` |
 | 服务端行人（附加单测） | `lib/traffic-core/sidewalks.mjs`、`city-peds.mjs`（人行道网连通且不压车行道、自由走动、停留掉头过街、回收）与 `wire.mjs` 行人航位推算，见 [行人与非机动车核心](traffic-pedestrians.md#服务端行人) | `scripts/test-city-peds.mjs` |
 
@@ -87,4 +90,4 @@ CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。
 npm run test:unit
 ```
 
-通过标准：退出码 0，四块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-07：经济 88 %、任务 98 %、违章判定 94 %、地图玩法 99.6 %，约 10 s）。
+通过标准：退出码 0，每块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-10：经济 86.6 %、任务 97.8 %、违章判定 94.4 %、地图玩法 99.6 %、落点铺装 98.1 %、服饰街拍 97.5 %，约 11 s）。

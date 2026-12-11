@@ -18,7 +18,14 @@ import {getCarFreeAt} from '../game/car-free'
 import {selectSlot} from '../ui/hotbar'
 import {env} from '../look/time'
 import type {WalkCtx} from './walker-ctx'
+import {canDismount, DISMOUNT_MOVING_HINT} from './mount-seq'
 
+/** 判断能不能下车用的车速（m/s）：汽车取纵向车速和平面速度里大的那个（甩尾横滑也算在走）。 */
+function vehicleSpeed(ctx: WalkCtx) {
+  const r = ctx.rides
+  if (!r) return 0
+  return r.car ? Math.max(Math.abs(r.speed), Math.hypot(r.carVelX, r.carVelZ)) : Math.abs(r.speed)
+}
 export function buildInteractionContext(ctx: WalkCtx) {
   const pos = ctx.rides?.boat?.position ?? ctx.sim.body.translation()
   const footY = ctx.rides?.boat ? pos.y : pos.y - cfg.height / 2
@@ -186,6 +193,21 @@ export function makeInteractArbiter(ctx: WalkCtx) {
     onVehicleOrBoatInteract() {
       // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
       if ((ctx.wasBike && !ctx.rides?.bike) || (ctx.wasCar && !ctx.rides?.car)) return
+      // 车在走就先给红字（入座后边关门边起步时也要提示），再看动画锁（IDOK-1227）。
+      if ((ctx.rides?.car || ctx.rides?.bike) && !canDismount(vehicleSpeed(ctx))) {
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: DISMOUNT_MOVING_HINT, ms: 1800, tone: 'warn'}}),
+        )
+        return
+      }
+      // 上下车动画（含关门、跨上）播完之前不接新的 F，免得门半开又被重开或人瞬移。
+      if (
+        ctx.driverPose.busy ||
+        ctx.dismountLock.busy ||
+        ctx.twoWheelDismount.active ||
+        (ctx.rides?.bike && !ctx.ridePose.mounted)
+      )
+        return
       if (ctx.rides?.car || ctx.rides?.bike) {
         const pNow = ctx.sim.body.translation()
         ctx.poseInterp.snap(pNow.x, pNow.y, pNow.z, ctx.rides.heading)

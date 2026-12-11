@@ -23,6 +23,7 @@ import {
 } from './city-upgrade/state'
 import {facadeDetailMaterial} from './city-upgrade/facade-details'
 import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
+import {addFloraTile, removeFloraTile, FLORA_STRIDE} from './flora/flora'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
   const o = index * 16
@@ -67,6 +68,8 @@ export interface TileBatchInput {
   sleeperStart?:number
   railLodCount:number
   parked:Float32Array
+  /** IDOK-1228 roadside plants, tile-local [x, y, z, species, scale, seed] until add() shifts them. */
+  flora?:Float32Array
 }
 
 interface IndexedSlice {
@@ -633,6 +636,7 @@ export class ChunkBatcher {
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
     addLamps(tile,input.furnitureMatrices)
+    if(input.flora){for(let i=0;i<input.flora.length;i+=FLORA_STRIDE){input.flora[i]+=tile.x;input.flora[i+2]+=tile.z}addFloraTile(tile,input.flora)}
     input.parked = filterExcludedParkedBikes(input.parked)
     this.items.set(tile,input)
     const key = bucketKey(tile)
@@ -677,6 +681,7 @@ export class ChunkBatcher {
     if(item?.tunnelLining||item?.galleryLining||item?.tunnelLights)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
     removeLamps(tile)
+    removeFloraTile(tile)
     const key = bucketKey(tile)
     const bucket = this.buckets.get(key)
     if(!bucket) return

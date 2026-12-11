@@ -347,7 +347,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {base,peaks}=await guarded(scenery)
   endOpening()
   if(terrain){scene.add(base.mesh,peaks);stream.setTerrainLayer(base)}
-  let grassTick:ReturnType<typeof lawnGrass>|undefined
+  let grassTick:ReturnType<typeof lawnGrass>|undefined,floraTick:ReturnType<typeof floraRenderer>|undefined,floraBake:ReturnType<typeof bakedFlora>|undefined
+  const coarsePointer=matchMedia('(pointer:coarse)').matches
   checkpoint()
   stream.onPendingChange=streamIndicator(()=>stream.pending.size+(stream.updateLandmarks?.pendingCount()??0))
   let surfaceTransitCount=0
@@ -710,6 +711,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         const showGrass=outdoorFrame&&gfx.quality!=='low'
         if(stats.readyMs&&showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
         grassTick?.(walker?.active?walker.position:camera.position,frameNow/1000,showGrass)
+        // IDOK-1228 roadside shrubs part around the walker or rider; a car never parts them.
+        floraTick??=floraRenderer(scene,{mobile:coarsePointer})
+        if(stats.readyMs){floraBake??=bakedFlora(manifest.chunks);floraBake(camera.position.x,camera.position.z)}
+        const floraPush=!walker?.active?0:walker.vehicle==='foot'?.8:walker.vehicle==='car'||walker.vehicle==='boat'?0:1.05
+        floraTick(walker?.active?walker.footPosition:camera.position,camera.position,dt,outdoorFrame,gfx.quality==='low'?60:coarsePointer?80:110,floraPush)
         presentAtmosphere(frameNow,dt*1000)
         ambience.ambient?.step(Math.min(.1,dt))
         tickFarProps(camera.position)
@@ -859,6 +865,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 }
 export const boot=start
 import {lawnGrass} from './lawn-grass'
+import {floraRenderer} from './flora/flora'
+import {bakedFlora} from './flora/baked'
 import {showDraftMarks} from './world-draft-marks'
 import type {BootLive} from './boot/live'
 import {exposeAchievementsDebug} from './boot/achievements-debug'

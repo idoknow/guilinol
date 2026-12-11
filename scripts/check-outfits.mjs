@@ -274,20 +274,48 @@ try {
     check('v7 GLSL has no constant smoothstep with edge0 >= edge1', descending.length === 0, descending.map(m => m[0]).join(' '))
   }
   {
-    const tops = catalogMod.OUTFIT_ITEMS.filter(i => i.slot === 'top' && i.id !== 'top_traffic_volunteer').map(i => i.id).sort()
-    const bottoms = catalogMod.OUTFIT_ITEMS.filter(i => i.slot === 'bottom' && i.id !== 'bottom_traffic_duty').map(i => i.id).sort()
-    const topKeys = Object.keys(catalogMod.TOP_CRAFT).sort(), bottomKeys = Object.keys(catalogMod.BOTTOM_CRAFT).sort()
-    assert.deepEqual(topKeys, tops)
-    assert.deepEqual(bottomKeys, bottoms)
+    // Every garment but the duty uniforms and the mascot costume carries a construction; the 26 + 26 hand-cut pieces
+    // are checked one by one below, the 994 + 494 generated boutique pieces (game/fashion, FASHION_META) per cut.
+    const crafted = slot => catalogMod.OUTFIT_ITEMS.filter(i => i.slot === slot && !i.costume && !/_traffic_/.test(i.id)).map(i => i.id).sort()
+    assert.deepEqual(Object.keys(catalogMod.TOP_CRAFT).sort(), crafted('top'))
+    assert.deepEqual(Object.keys(catalogMod.BOTTOM_CRAFT).sort(), crafted('bottom'))
+    const handCut = id => !catalogMod.FASHION_META[id]
+    const topKeys = Object.keys(catalogMod.TOP_CRAFT).filter(handCut).sort(), bottomKeys = Object.keys(catalogMod.BOTTOM_CRAFT).filter(handCut).sort()
     const tone = /^(#[0-9a-f]{6}|~\d*\.?\d+)$/
     const sig = c => Object.entries(c).filter(([k]) => !['stitch', 'detail', 'glint', 'panel', 'weave'].includes(k)).map(([k, v]) => k + '=' + JSON.stringify(v)).sort().join('|')
     for (const c of [...Object.values(catalogMod.TOP_CRAFT), ...Object.values(catalogMod.BOTTOM_CRAFT)])
       assert(['stitch', 'detail', 'glint', 'panel'].every(k => tone.test(c[k])), JSON.stringify(c))
+    {
+      const stock = slot => catalogMod.OUTFIT_ITEMS.filter(i => i.slot === slot && catalogMod.isBoutiqueStock(i))
+      const cutsOf = (table, slot) => {
+        const byCut = new Map()
+        for (const i of stock(slot)) if (catalogMod.FASHION_META[i.id]) byCut.set(catalogMod.FASHION_META[i.id].cut, sig(table[i.id]))
+        return byCut
+      }
+      const topCuts = cutsOf(catalogMod.TOP_CRAFT, 'top'), bottomCuts = cutsOf(catalogMod.BOTTOM_CRAFT, 'bottom')
+      const shoes = stock('shoes')
+      check('boutique stock: 2000 tops (1000 of them the 市井 line) / 500 bottoms / 100 shoes, every generated cut a distinct construction',
+        stock('top').length === 2000 && stock('top').filter(i => i.id.startsWith('top_sj')).length === 1000 &&
+        stock('bottom').length === 500 && shoes.length === 100 &&
+        new Set(topCuts.values()).size === topCuts.size && new Set(bottomCuts.values()).size === bottomCuts.size &&
+        shoes.filter(i => catalogMod.FASHION_META[i.id]).every(i => catalogMod.SHOE_CRAFT[i.id]),
+        `${stock('top').length}/${stock('bottom').length}/${shoes.length}, ${topCuts.size} top cuts, ${bottomCuts.size} bottom cuts`)
+    }
+    {
+      // 货架按款 key 归组：不同部位的款号撞了，鞋会被并进上衣卡（市井线曾用 s### 撞鞋款）
+      const cutSlot = new Map()
+      for (const item of catalogMod.OUTFIT_ITEMS) {
+        const cut = catalogMod.FASHION_META[item.id]?.cut
+        if (cut && cutSlot.get(cut) !== item.slot) cutSlot.set(cut, cutSlot.has(cut) ? 'clash' : item.slot)
+      }
+      const clashes = [...cutSlot].filter(([, slot]) => slot === 'clash').map(([cut]) => cut)
+      check('generated cut keys never shared across slots', clashes.length === 0, clashes.slice(0, 5).join(', '))
+    }
     check('v7 craft covers exactly 26 tops + 26 bottoms with unique constructions',
       topKeys.length === 26 && bottomKeys.length === 26 &&
-      new Set(Object.values(catalogMod.TOP_CRAFT).map(sig)).size === 26 && new Set(Object.values(catalogMod.BOTTOM_CRAFT).map(sig)).size === 26 &&
+      new Set(topKeys.map(id => sig(catalogMod.TOP_CRAFT[id]))).size === 26 && new Set(bottomKeys.map(id => sig(catalogMod.BOTTOM_CRAFT[id]))).size === 26 &&
       ![...topKeys, ...bottomKeys].some(id => /cover|traffic|police|officer/.test(id)),
-      `${topKeys.length} tops / ${new Set(Object.values(catalogMod.TOP_CRAFT).map(sig)).size} cuts, ${bottomKeys.length} bottoms / ${new Set(Object.values(catalogMod.BOTTOM_CRAFT).map(sig)).size} cuts`)
+      `${topKeys.length} tops / ${new Set(topKeys.map(id => sig(catalogMod.TOP_CRAFT[id]))).size} cuts, ${bottomKeys.length} bottoms / ${new Set(bottomKeys.map(id => sig(catalogMod.BOTTOM_CRAFT[id]))).size} cuts`)
     // IDOK-674 R3: 8 + 8 free daily pieces (owned from the start, style-tagged) -> 20 x 20 free mixes.
     const daily = [...topKeys, ...bottomKeys].filter(id => /_daily_/.test(id)).map(id => catalogMod.OUTFIT_ITEMS_BY_ID[id])
     const styles = new Set(['street', 'casual', 'retro', 'tech', 'guochao', 'commute', 'sport'])
@@ -333,7 +361,7 @@ try {
         if (id) bowIds.add(id)
       }
     }
-    const openIds = Object.entries(catalogMod.BOTTOM_CRAFT).filter(([, c]) => outfitMod.isOpenHemCut(c.cut, c.length ? catalogMod.BOTTOM_HEM_HEIGHT[c.length] : 0)).map(([id]) => id).sort()
+    const openIds = Object.entries(catalogMod.BOTTOM_CRAFT).filter(([id, c]) => handCut(id) && outfitMod.isOpenHemCut(c.cut, c.length ? catalogMod.BOTTOM_HEM_HEIGHT[c.length] : 0)).map(([id]) => id).sort()
     const openWant = ['bottom_daily_cord_wide', 'bottom_daily_linen_wide', 'bottom_guochao_drape', 'bottom_linen_shorts']
     // .016 per .5 mm (~32/m) admits the 2 cm sock-to-hem easing of a 1.32 wide leg; the old shorts hard step was ~.21.
     // The open hem's 7 mm cuff turn-in is a near-flat underside ring: up to .04 per .5 mm, and only on the free cuff.
@@ -341,12 +369,12 @@ try {
       `step ${worstStep.toFixed(4)}, open-hem turn-in ${ankleStep.toFixed(4)}, range ${lo.toFixed(3)}..${hi.toFixed(3)}`)
     const wideCut = id => JSON.stringify(catalogMod.BOTTOM_CRAFT[id].cut)
     check('R5 wide legs hang straight to an open hem (bow === 0)', worstBow === 0 && JSON.stringify(openIds) === JSON.stringify(openWant) &&
-      JSON.stringify([...bowIds].sort()) === JSON.stringify(openWant) && !('STRAIGHT_CUFF_PRESS' in outfitMod) &&
+      JSON.stringify([...bowIds].filter(handCut).sort()) === JSON.stringify(openWant) && !('STRAIGHT_CUFF_PRESS' in outfitMod) &&
       Object.values(catalogMod.BOTTOM_CRAFT).every(c => !c.cut || !('straight' in c.cut)) &&
       wideCut('bottom_linen_shorts') === '{"flare":0.2,"thigh":0.03}' && wideCut('bottom_daily_linen_wide') === '{"flare":0.22,"thigh":0.04}' &&
       wideCut('bottom_daily_cord_wide') === '{"flare":0.24,"thigh":0.05}' && wideCut('bottom_guochao_drape') === '{"flare":0.22,"thigh":0.06}' &&
       catalogMod.BOTTOM_CRAFT.bottom_daily_linen_wide.hem === 'deep',
-      `bow ${worstBow.toFixed(4)}, open ${openIds.join('/')}, tested ${[...bowIds].sort().join('/')}`)
+      `bow ${worstBow.toFixed(4)}, open ${openIds.join('/')}, tested ${bowIds.size} open cuts`)
     const rgb = hex => [1, 3, 5].map(o => parseInt(hex.slice(o, o + 2), 16))
     const lum = hex => rgb(hex).map(v => { const c = v / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4 }).reduce((a, v, k) => a + v * [.2126, .7152, .0722][k], 0)
     const dark = ['top_guochao_pankou', 'top_night_moto', 'top_daily_varsity', 'top_daily_droptee', 'top_daily_layered',
@@ -441,7 +469,8 @@ try {
     const plainLook = {...catalogMod.DEFAULT_EQUIPPED_OUTFIT, hat: 'hat_none', bag: 'bag_none'}
     wardrobe.applyEquipped(plainLook)
     const draws0 = drawMeshes()
-    for(const preset of catalogMod.OUTFIT_PRESETS){
+    // the mascot costume (IDOK-1216) swaps the whole body and has its own check (mascot-suit)
+    for(const preset of catalogMod.OUTFIT_PRESETS.filter(p => !catalogMod.OUTFIT_ITEMS_BY_ID[p.items.top]?.costume)){
       wardrobe.applyEquipped(preset.items)
       const presetSnap = wardrobe.getSnapshot(), skirtOn = model.scene.getObjectByName('creator-skirt')?.visible ? 1 : 0
       assert(presetSnap.drawCallDelta <= 2 && drawMeshes() - skirtOn <= draws0,
@@ -630,13 +659,16 @@ try {
         }
         return worst
       }
-      for (const top of Object.keys(catalogMod.TOP_CRAFT)) {
+      // hand-cut pieces + the first colourway of every generated cut
+      const sampled = table => Object.keys(table).filter((id, k, all) => !catalogMod.FASHION_META[id] ||
+        catalogMod.FASHION_META[all[k - 1]]?.cut !== catalogMod.FASHION_META[id].cut)
+      for (const top of sampled(catalogMod.TOP_CRAFT)) {
         wardrobe.applyEquipped({...base, top})
         assert(u.gTopF.value.x > 0 && u.gTopF.value.z > 0, top + ' craft uniforms live')
         if (top === 'top_linen_shirt' || catalogMod.TOP_CRAFT[top].sleeve === 'short') assert.equal(u.sleeve.value, .36, top + ' is short-sleeved')
         worstTear = Math.max(worstTear, tearOf())
       }
-      for (const bottom of Object.keys(catalogMod.BOTTOM_CRAFT)) {
+      for (const bottom of sampled(catalogMod.BOTTOM_CRAFT)) {
         wardrobe.applyEquipped({...base, bottom})
         assert(u.gBotF.value.x > 0, bottom + ' craft uniforms live')
         const len = catalogMod.BOTTOM_CRAFT[bottom].length

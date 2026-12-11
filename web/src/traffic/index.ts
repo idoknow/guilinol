@@ -284,7 +284,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     // IDOK-399 5c: whether the e-bike clearance around shelters has its data (batch.ts asks it, it loads on its own).
     mesh.userData.busShelterClearance=busShelterClearanceState
     // Verify-only: the same view with and without the stops, for before/after screenshots.
-    mesh.userData.busStopsShown=(shown:boolean)=>{for(const item of [stops.mesh,stops.faces])(item.material as THREE.Material).visible=shown}
+    mesh.userData.busStopsShown=(shown:boolean)=>{for(const item of [stops.mesh,stops.faces])(item.material as THREE.Material).visible=shown;stops.setVerifyShown(shown)}
     mesh.userData.busStopDraws=async(frames?:number)=>{const {parkingBayDraws}=await import('./parking-bay-audit');return {parts:await parkingBayDraws(stops.mesh,frames),faces:await parkingBayDraws(stops.faces,frames)}}
     // Pole base and each shelter column bottom against the highest drawn surface under it (`gap`: ours minus that surface).
     mesh.userData.busStopMeshes=()=>{const names:string[]=[];scene.traverse(object=>{if(object.name.startsWith('G2 bus stop'))names.push(object.name)});return names}

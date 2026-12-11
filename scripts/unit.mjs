@@ -19,6 +19,7 @@ export const UNIT_TESTS = [
   'scripts/test-duty-violations.mjs',
   'scripts/test-guilin-station-underpass.mjs',
   'scripts/test-roadbed-clearance.mjs',
+  'scripts/test-bus-stop-osmanthus.mjs',
   'web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs',
   'scripts/test-login-ip.mjs',
   'scripts/test-account-security.mjs',
@@ -34,10 +35,14 @@ export const UNIT_TESTS = [
   'web/src/walk/resume-height.test.mjs',
   'web/src/walk/shared-ebike-logic.test.mjs',
   'web/src/walk/stamina.test.mjs',
+  'web/src/walk/mount-seq.test.mjs',
   'web/src/combat/stamina-hud.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
+  'web/src/flora/flora.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
+  'web/src/boutique/snap/snap.test.mjs',
+  'scripts/test-street-wardrobe.mjs',
   'web/src/game/shop-branches.test.mjs',
   'web/src/map/atlas.test.mjs',
   'web/src/bus/axle-pose.test.mjs',
@@ -58,6 +63,8 @@ export const BLOCKS = {
   ],
   地图玩法: ['web/src/play/gameplay-map-pins.ts'],
   落点铺装: ['web/src/walk/buried-paved.ts'],
+  服饰街拍: ['web/src/boutique/snap/rules.ts', 'web/src/boutique/snap/game.ts'],
+  路人搭配: ['web/src/traffic/street-wardrobe.ts'],
 }
 const MIN_LINES = 80
 const MAX_SECONDS = 30
