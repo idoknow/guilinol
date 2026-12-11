@@ -193,6 +193,22 @@ class WallFootTest(unittest.TestCase):
                 wall_foot.apply(world, {'params': PARAMS})
             self.assertTrue((ground(world) == g).all())
 
+    def test_a_chunk_named_outside_the_world_is_refused_before_anything_is_written(self):
+        g = np.full((CELLS, CELLS), 1500)
+        g[:, 26:] = 1510
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp) / 'world'
+            world.mkdir()
+            pack(world, g)
+            # a crafted manifest whose chunk lies beside the pack: the step must not write there
+            (world / '104_39.glc').rename(Path(tmp) / 'outside.glc')
+            text = (world / 'manifest.json').read_text(encoding='utf-8')
+            (world / 'manifest.json').write_text(text.replace('"104_39.glc"', '"../outside.glc"'), encoding='utf-8')
+            before = (Path(tmp) / 'outside.glc').read_bytes()
+            with self.assertRaises(ValueError):
+                wall_foot.apply(world, {'params': PARAMS})
+            self.assertEqual((Path(tmp) / 'outside.glc').read_bytes(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

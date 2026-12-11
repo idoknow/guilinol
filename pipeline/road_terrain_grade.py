@@ -383,6 +383,8 @@ class Grade:
         self.p = {**DEFAULTS, **(params or {})}
         self.manifest_text = (self.world / 'manifest.json').read_text(encoding='utf-8')
         self.manifest = json.loads(self.manifest_text)
+        from fixes import check_paths
+        check_paths(self.world, self.manifest)  # every step that grades through Grade, also when run directly
         left, top, width, depth = self.manifest['extent']
         self.left, self.top = left, top
         self.cols, self.rows = width // GRID + 1, depth // GRID + 1

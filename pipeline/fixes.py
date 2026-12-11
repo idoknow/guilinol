@@ -192,6 +192,37 @@ def mark_baked(manifest_text, name):
     return body + sep + field + '}' + manifest_text[len(end):]
 
 
+PATH_KEYS = ('file', 'grade', 'grass')  # manifest fields that name a file in the world directory
+
+
+def manifest_paths(manifest):
+    """Every world-relative path the manifest names: each chunk's file, `.grade` and grass, and every asset `file`."""
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in PATH_KEYS and isinstance(value, str):
+                    out.append(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(manifest)
+    return out
+
+
+def check_paths(world, manifest):
+    """Refuse a manifest naming a file outside `world` (an absolute path, `..`, or a link leading out): every step
+    reads and writes the files the manifest names, so such a pack could make a fix overwrite files beside it."""
+    root = Path(world).resolve()
+    for name in manifest_paths(manifest):
+        if Path(name).is_absolute() or not (root / name).resolve().is_relative_to(root):
+            raise FixError(f'manifest path escapes the world directory: {name!r}')
+
+
 def sync_bytes(world):
     """Set each chunk's `bytes` to its file size, leaving the rest of the manifest byte-identical."""
     from block_lifts import patch_bytes
@@ -242,6 +273,7 @@ def apply(world, only=None):
             continue
         fix = load(name)
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        check_paths(world, manifest)  # before every step: a step may add paths to the manifest
         if fix['class'] == 'B' and not has_place_in_pack(fix, manifest):
             summary = 'skipped (not in pack)'
         else:

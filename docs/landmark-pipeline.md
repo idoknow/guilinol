@@ -47,6 +47,8 @@ npm run test:fixes                                             # check + 格式�
 
 `apply` 每执行完一类，就把名字追加到清单的 `bakedFixes`（见[分块格式](chunk-format.md)）。已登记的修补再次执行会跳过，同一个包不会被修两次。
 
+`apply` 在执行每一类修补之前，先用 `fixes.check_paths` 核对清单里每个文件路径（各块的 `file`、`grade`、`grass`，以及概览、地标等资源的 `file`）都在世界目录里：绝对路径、含 `..` 或经符号链接越出世界目录的，整个包拒绝处理，什么都不写。经 `road_terrain_grade.Grade` 改地面的步骤直接运行时也做同样的核对。
+
 街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`、`lizeMedian`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
 线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补（包括无 `raw/` 依赖、直接读写分块内段 10 桥面与修补三角的 `qixing-bridge-landings`，执行前会校验分块路径不越出 `world` 目录）都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。`block-lifts` 属锚点包，往它的 `places` 里再加地点不会被执行；新的抬地块单列一个数据文件（`step` 仍填 `block_lifts`，如 `block-lifts-central-square`，IDOK-1023）。
