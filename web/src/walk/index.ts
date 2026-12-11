@@ -53,6 +53,7 @@ import {
 } from './obstacle-volumes'
 import {evaluateVehicleContact,startLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
 import {staticSolids,visitTrafficSolids,type Solid} from '../traffic/contact'
+import {visitBusSolids} from '../bus/collision'
 import {createCameraRig} from './camera'
 import {isFirstPerson} from './view-mode'
 import {createEbikeGripPose} from './ebike-grip'
@@ -905,17 +906,20 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!launch)return
     launch=null;if(!sim.locked)applyFootController()
   }
-  /** The moving car or e-bike whose front has just run into the player. */
+  /** The moving car, e-bike or bus (IDOK-1104) whose front has just run into the player. */
   function vehicleHitAt(x:number,footY:number,z:number,playerVx:number,playerVz:number){
     const player={x,z,vx:playerVx,vz:playerVz,radius:cfg.radius}
     let best:{hit:VehicleLaunch,solid?:Solid}|undefined
-    visitTrafficSolids(x,z,solid=>{
+    const test=(solid:Solid)=>{
       const {kind,speed=0,leaving,scale=1}=solid as Solid&{kind?:string,speed?:number,leaving?:boolean,scale?:number}
-      if((kind!=='car'&&kind!=='scooter')||leaving||scale<.6||solid.knock)return
+      const vehicleKind=solid.isBus?'bus':kind
+      if((vehicleKind!=='car'&&vehicleKind!=='scooter'&&vehicleKind!=='bus')||leaving||scale<.6||solid.knock)return
       if(footY>=solid.y+solid.height||footY+1.5<=solid.y)return
-      const hit=evaluateVehicleContact({kind,x:solid.x,z:solid.z,fx:Math.sin(solid.yaw),fz:Math.cos(solid.yaw),halfWidth:solid.halfWidth,halfLength:solid.halfLength,speed},player)
+      const hit=evaluateVehicleContact({kind:vehicleKind,x:solid.x,z:solid.z,fx:Math.sin(solid.yaw),fz:Math.cos(solid.yaw),halfWidth:solid.halfWidth,halfLength:solid.halfLength,speed},player)
       if(hit&&(!best||hit.closing>best.hit.closing))best={hit,solid}
-    })
+    }
+    visitTrafficSolids(x,z,test)
+    visitBusSolids(x,z,test)
     return best
   }
   const launchWorld={
