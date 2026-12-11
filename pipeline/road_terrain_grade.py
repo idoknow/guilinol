@@ -868,10 +868,12 @@ class Grade:
                 terrain = np.where(back, old - self.restored[key], terrain)
             if tile.has_underlay:
                 data[len(data) - FIELD:] = new.astype('<i2').tobytes()
+                below = terrain
                 terrain = np.where(new != old, np.maximum(terrain, new), terrain)
                 if self.lower_terrain:
-                    # the walk collider stands on max(section 3, drawn ground): a cut must take section 3 down too
-                    terrain = np.where(new < old, np.minimum(terrain, new), terrain)
+                    # the walk collider stands on max(section 3, drawn ground): a cut takes section 3 down to the cut
+                    # where it stood higher, and leaves it where it already stood lower
+                    terrain = np.where(new < old, np.minimum(below, new), terrain)
             else:
                 terrain = np.where(new != old, new, terrain)
             data[24:24 + FIELD] = terrain.astype('<i2').tobytes()

@@ -124,6 +124,18 @@ class WallFootTest(unittest.TestCase):
             # the overview sample at x, z = 128 m (the fallback collider) follows the cut down
             self.assertEqual(overview(world)[1, 1], low[32, 32])
 
+    def test_a_cut_leaves_section_3_where_it_already_stood_below_the_cut(self):
+        g = np.full((CELLS, CELLS), 1500)
+        g[:, 32:] = 1510
+        dem = g - 20  # the DEM 2 m under the drawn ground: below the cut (150.1 m) on the bank too
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, g, buildings=[footprint(124, 124, 140, 140)], terrain_dm=dem)
+            wall_foot.apply(world, {'params': PARAMS})
+            cut = drawn(world) < g
+            self.assertTrue(cut.any())
+            self.assertTrue((ground(world) == dem).all())
+
     def test_a_cut_stays_within_reach_of_a_turned_footprint(self):
         # a diamond 32 m across centred on x, z = 112 m: its box reaches past its corners further than `reach`
         g = np.full((CELLS, CELLS), 1500)
