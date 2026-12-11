@@ -113,8 +113,9 @@ def target_shift(group, p, shop=False, relief=None):
     `relief(fg, dm)`, when given, is the ground (m per wall-foot sample) the later wall-foot cut (zzzz-2b-wall-foot,
     wall_foot.Reach) takes away around a building moved by `dm`: every choice is judged on the wall foot as it will
     stand after that cut, so a building whose uphill side the cut can clear keeps its door at the street instead of
-    floating above it on `top`. That choice is taken only when it leaves no finding at all; otherwise the choice is
-    made as without the cut."""
+    floating above it on `top`. That choice is taken only when it leaves no finding at all and the wall foot after
+    the cut within lowest_unburied's limits (`buryShare`, `buryDepth`, `deepLength`); otherwise the choice is made as
+    without the cut."""
     fg = np.concatenate([np.asarray(part['foot'][0], dtype=np.float64) for part in group])
     fl = np.concatenate([np.asarray(part['foot'][1], dtype=np.float64) for part in group])
     front = np.concatenate([np.asarray(part['front'], dtype=np.float64) for part in group])
@@ -147,7 +148,11 @@ def target_shift(group, p, shop=False, relief=None):
         # wall foot (deeper than maxCut, by a street) the choice is the one without it, so a floating base is never
         # traded for a buried wall
         key, dm = choose(lambda dm: fg - relief(fg, dm))
-        if key[0] == 0:
+        over = fg - relief(fg, dm) - dm / 10
+        # with the margin lowest_unburied keeps under the audit's `sunk` limits: the clearance step between seat and
+        # cut can still trim the outline the cut is planned on
+        if (key[0] == 0 and fl[over > p['buryDepth']].sum() <= p['buryShare'] * fl.sum()
+                and fl[over > ab.THRESHOLDS['deep']].sum() <= p['deepLength']):
             return dm
     return choose(lambda dm: fg)[1]
 
