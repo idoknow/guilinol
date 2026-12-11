@@ -1,0 +1,108 @@
+"""Unit tests for pipeline/ground_nodata.py (IDOK-1214, IDOK-1242)."""
+import gzip
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import ground_nodata
+
+DRY = -32768
+FLOOR_DM = 500
+
+
+def _tile_bytes(terrain, water=None, underlay=None):
+    terrain = np.asarray(terrain, dtype='<i2')
+    water = np.full((65, 65), DRY, dtype='<i2') if water is None else np.asarray(water, dtype='<i2')
+    collision = json.dumps([[], [[], [], [], [], [], None]], separators=(',', ':')).encode()
+    header = struct.pack('<4s5I', b'GL04', 0, 0, len(collision), 0, 0)
+    tail = b'' if underlay is None else np.asarray(underlay, dtype='<i2').tobytes()
+    return gzip.compress(header + terrain.tobytes() + water.tobytes() + collision + tail, compresslevel=5, mtime=0)
+
+
+def _world(tiles):
+    """tiles: list of (name, ox, oz, terrain[, water]). Returns a mini world folder."""
+    folder = Path(tempfile.mkdtemp())
+    chunks = []
+    for spec in tiles:
+        name, ox, oz, terrain = spec[0], spec[1], spec[2], spec[3]
+        water = spec[4] if len(spec) > 4 else None
+        gz = _tile_bytes(terrain, water=water, underlay=terrain)
+        (folder / name).write_bytes(gz)
+        chunks.append({'x': ox, 'z': oz, 'file': name, 'bytes': len(gz)})
+    (folder / 'manifest.json').write_text(json.dumps({'version': 4, 'chunks': chunks}), encoding='utf-8')
+    return folder
+
+
+def _terrain(folder, name):
+    raw = gzip.decompress((folder / name).read_bytes())
+    return np.frombuffer(raw, '<i2', 65 * 65, 24).reshape(65, 65)
+
+
+class SpikeHelperTest(unittest.TestCase):
+    def test_flags_isolated_pit(self):
+        field = np.full((65, 65), 1570.0)
+        field[25, 56] = 917.0  # 91.7 m on a 157 m plateau (IDOK-1242)
+        dry = np.ones((65, 65), dtype=bool)
+        mask = ground_nodata._spikes(field, dry)
+        self.assertEqual(int(mask.sum()), 1)
+        self.assertTrue(mask[25, 56])
+
+    def test_ignores_smooth_slope_and_broad_valley(self):
+        dry = np.ones((65, 65), dtype=bool)
+        slope = np.tile(np.arange(65, dtype=float) * 30, (65, 1))  # 3 m per 4 m cell, gentle
+        self.assertEqual(int(ground_nodata._spikes(slope, dry).sum()), 0)
+        valley = np.full((65, 65), 1570.0)
+        valley[20:30, 20:30] -= 250  # broad 25 m depression spans many cells
+        self.assertEqual(int(ground_nodata._spikes(valley, dry).sum()), 0)
+
+    def test_ignores_wet_cell(self):
+        field = np.full((65, 65), 1570.0)
+        field[25, 56] = 917.0
+        dry = np.ones((65, 65), dtype=bool)
+        dry[25, 56] = False  # riverbed, not a DEM artifact
+        self.assertEqual(int(ground_nodata._spikes(field, dry).sum()), 0)
+
+    def test_needs_enough_valid_neighbours(self):
+        field = np.full((65, 65), np.nan)
+        field[25, 56] = 917.0
+        field[25, 55] = 1570.0  # only one valid neighbour
+        dry = np.ones((65, 65), dtype=bool)
+        self.assertEqual(int(ground_nodata._spikes(field, dry).sum()), 0)
+
+
+class ApplyTest(unittest.TestCase):
+    def _artifact_world(self):
+        plateau = np.full((65, 65), 1570, dtype='<i2')
+        center = plateau.copy()
+        center[22:26, 56:63] = -32768  # DEM no-data patch touching the east edge
+        center[25, 56] = 917  # residual spike nudged above the floor (IDOK-1242)
+        tiles = []
+        for dx in (-256, 0, 256):
+            for dz in (-256, 0, 256):
+                name = f'{dx}_{dz}.glc'
+                tiles.append((name, dx, dz, center if (dx, dz) == (0, 0) else plateau.copy()))
+        return _world(tiles)
+
+    def test_fills_nodata_and_residual_spike(self):
+        folder = self._artifact_world()
+        fix = {'params': {'floor': 50.0, 'iterations': 3000}}
+        ground_nodata.apply(folder, fix)
+        filled = _terrain(folder, '0_0.glc')
+        self.assertGreaterEqual(int(filled.min()), 1400)  # no pit left
+        self.assertGreater(int(filled[25, 56]), 1500)  # spike raised to the plateau
+        self.assertFalse((filled < FLOOR_DM).any())
+
+    def test_clean_tile_untouched(self):
+        plateau = np.full((65, 65), 1570, dtype='<i2')
+        folder = _world([('0_0.glc', 0, 0, plateau)])
+        before = (folder / '0_0.glc').read_bytes()
+        ground_nodata.apply(folder, {'params': {'floor': 50.0}})
+        self.assertEqual((folder / '0_0.glc').read_bytes(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -7,6 +7,13 @@ no-data value, later nudged by the grading steps). world.ts draws them as they a
 Cells below `floor` metres (far below any real ground in the city) are refilled with a harmonic membrane over the
 valid cells around them, in a window that spans the neighbouring tiles so the patch meets them without a step. Water
 cells and every other byte of the tile are left unchanged.
+
+The grading steps can nudge a no-data cell to a plausible-but-wrong height that stays above `floor` (IDOK-1242: a
+91.7 m cell on a 157 m plateau in 114_11, a 65 m single-cell pit a player fell into and could not reset out of). The
+absolute floor misses it, so within a tile that already carries no-data holes we also flag a dry cell sitting far
+below EVERY valid 8-neighbour. On a 4 m grid that needs >78° cliffs on all sides, which only a DEM artifact makes;
+real valleys and karst pits span many cells. The check only ever raises cells to their neighbours, never lowers
+ground, and never runs on a tile without no-data holes, so clean terrain is untouched.
 """
 from __future__ import annotations
 
@@ -17,11 +24,31 @@ from pathlib import Path
 
 import numpy as np
 
-from block_lifts import CELLS, CHUNK, GRID, Tile, membrane
+from block_lifts import CELLS, CHUNK, DRY, GRID, Tile, membrane
+
+SPIKE_DROP_DM = 200      # a dry cell this far below every valid neighbour is an isolated DEM pit
+SPIKE_MIN_NEIGHBOURS = 3  # need this many valid neighbours to trust the local surface
+
+
+def _spikes(field, dry, drop_dm=SPIKE_DROP_DM, min_n=SPIKE_MIN_NEIGHBOURS):
+    """Valid dry cells >= drop_dm below every valid 8-neighbour. `field` is float, NaN marks invalid cells."""
+    pad = np.pad(field, 1, mode='constant', constant_values=np.nan)
+    h, w = field.shape
+    neigh = np.stack([pad[dy:dy + h, dx:dx + w] for dy in (0, 1, 2) for dx in (0, 1, 2) if (dy, dx) != (1, 1)])
+    finite = np.isfinite(neigh)
+    nvalid = finite.sum(axis=0)
+    nmin = np.where(finite, neigh, np.inf).min(axis=0)
+    return dry & np.isfinite(field) & (nvalid >= min_n) & (field < nmin - drop_dm)
 
 
 def holes(tile, floor_dm):
-    return (tile.terrain < floor_dm) | ((tile.underlay < floor_dm) if tile.underlay is not None else False)
+    dry = tile.water == DRY
+    bad = tile.terrain < floor_dm
+    mask = bad | _spikes(np.where(bad, np.nan, tile.terrain.astype(np.float64)), dry)
+    if tile.underlay is not None:
+        ubad = tile.underlay < floor_dm
+        mask = mask | ubad | _spikes(np.where(ubad, np.nan, tile.underlay.astype(np.float64)), dry)
+    return mask
 
 
 def fill(world, manifest, entry, floor_dm, iterations):
@@ -36,12 +63,16 @@ def fill(world, manifest, entry, floor_dm, iterations):
     size = 3 * (CELLS - 1) + 1
     for name in ('terrain', 'underlay'):
         field = np.full((size, size), np.nan)
+        drywin = np.zeros((size, size), dtype=bool)
         for (dx, dz), tile in tiles.items():
             grid = getattr(tile, name) if getattr(tile, name) is not None else tile.terrain
             r0, c0 = (dz + CHUNK) // GRID, (dx + CHUNK) // GRID
             valid = np.where(grid < floor_dm, np.nan, grid.astype(np.float64))
             window = field[r0:r0 + CELLS, c0:c0 + CELLS]
             field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(window), valid, window)
+            drywin[r0:r0 + CELLS, c0:c0 + CELLS] = tile.water == DRY
+        spike = _spikes(field, drywin)
+        field[spike] = np.nan
         missing = np.isnan(field)
         if not missing.any():
             continue
@@ -54,7 +85,7 @@ def fill(world, manifest, entry, floor_dm, iterations):
             continue
         r0 = c0 = CHUNK // GRID
         local = filled[r0:r0 + CELLS, c0:c0 + CELLS]
-        bad = grid < floor_dm
+        bad = (grid < floor_dm) | spike[r0:r0 + CELLS, c0:c0 + CELLS]
         grid[bad] = np.rint(local[bad]).astype('<i2')
     own = tiles[(0, 0)]
     count = int(holes(own, floor_dm).sum())

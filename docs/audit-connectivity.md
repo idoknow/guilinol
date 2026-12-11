@@ -54,7 +54,7 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 | H 驾驶相机入地 | 每 2 m 桥面采样、8 个朝向，按 `walk/camera.ts` 的追尾相机放相机（焦点脚下 +1.4 m，臂长 11 m，俯仰 0.3，沿臂 10 个点用 `walk/camera-roof.ts` 的 `deckRoof` 求桥面「顶棚」并压低相机）；相机 x, z 处在相机和焦点之间还有画出来的桥面/路面/地标面/地面，就是相机钻到玩家脚下那层面下面。`AUDIT_ROOF_HEADROOM=-100` 复现修复前的规则（上坡的同一座桥面被当成头顶的桥） | 0.05 m（`hFloor`） |
 | T 抬地平台 | `.grade` 格点抬高达到阈值，距当前块及八邻块全部可走路径轮廓超过阈值，按 4 m 相邻格点聚类 | 抬高 ≥ 0.3 m，距路面 > 6 m |
 
-**地面无数据坑（A `ground-pit`，IDOK-1214）**：底图/地形格点低于 50 m（`groundFloor`，DEM 无数据值 −3,276.8 m 被后续步骤加了几米）时 world.ts 照画，地面在那里塌成 3 km 深的坑；按块聚类报 A，`cause` 为 `ground-nodata`，B/C 跳过外侧地面落在坑里的采样点（以前这类点被读成 3,428 m 的落差）。修法是 `pipeline/fixes/zzz-ground-nodata.json`。
+**地面无数据坑（A `ground-pit`，IDOK-1214）**：底图/地形格点低于 50 m（`groundFloor`，DEM 无数据值 −3,276.8 m 被后续步骤加了几米）时 world.ts 照画，地面在那里塌成 3 km 深的坑；按块聚类报 A，`cause` 为 `ground-nodata`，B/C 跳过外侧地面落在坑里的采样点（以前这类点被读成 3,428 m 的落差）。修法是 `pipeline/fixes/zzz-ground-nodata.json`。被抬格步骤 nudged 到 50 m 以上的残留无数据格点（IDOK-1242：114_11 台地上一格 91.7 m 的 65 m 深坑，玩家掉进去复位也出不来）绝对阈值漏报，该修补已在已有无数据洞的块内把比所有有效八邻格都低 20 m 的干格点一并回填（只抬不降，干净块不碰）。
 
 **已收口（不计入，IDOK-1200）**：B/C 的路缘采样点，如果 0.12 m 内的路面竖直侧面（roadbed/小路 skirt、人行道路缘立面、路堑旁延长的路缘立面，任何种类都算）合起来从外侧地面 +0.15 m 一直覆盖到路面 −0.1 m（中间断开不超过 6 cm），就算「已收口」：落差由受光侧面收住（#1058 起竖直面按坡面受光），看起来是挡墙而不是悬空。只有竖直侧面的收口限落差 ≤ 0.6 m（`closedFaceMax`，见下文「已收口口径」，取代 IDOK-1214 的 1.5 m `closedMax`）；更高的计入 B `face-wall`。收口点和未收口点一起聚类，一段里只要还有一个点没收口，这段就照常按未收口的点报 B/C（长度只算未收口部分），所以收口不会把一段拆成多条；整段都收口才记入报告的 `closed` 列表（id 以 `K` 开头，`cause` 为 `closed-by-face`），不进 `counts`，`report.md` 单列一节。落差 ≥ 3 m（`elevated`）的高架只有路边结构（碰撞第 10 项，`zz-edge-structures` 的挡土墙或高架边梁，IDOK-1201）才算收口：0.2 m 内的结构竖面从 max(外侧地面 +0.15 m, 路面 −1 m) 覆盖到路面 −0.1 m，`cause` 为 `closed-by-structure`；没有结构的仍是 `elevated-road-without-structure`。
 
