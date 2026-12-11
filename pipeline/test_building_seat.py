@@ -83,6 +83,21 @@ class TargetTest(unittest.TestCase):
         # a cut that cannot reach (relief none) leaves the choice as it was
         self.assertEqual(seat.target_shift(group, self.P, relief=lambda fg, dm: np.zeros_like(fg)), 15)
 
+    def test_a_shop_is_not_held_at_the_street_by_a_cut_that_leaves_a_deep_strip(self):
+        # a 2.5 m bank along half the wall: too much buried wall for the shop rule, so the shop is not held at the
+        # street. The cut clears the bank except 6 m by a street; judged after the cut the shop rule would pass
+        # (12 m2 buried) and leave a 2 m deep strip buried: the choice stays the one without the cut
+        foot = np.array([0.0] * 20 + [2.5] * 20)
+        group = [part(foot, front=[0.0] * 10)]
+        keep = np.arange(40) >= 34
+
+        def cut(fg, dm):
+            return np.where(keep, 0, np.clip(fg - (dm / 10 + 0.1), 0, None))
+
+        before = seat.target_shift(group, self.P, shop=True)
+        self.assertNotEqual(before, 5)
+        self.assertEqual(seat.target_shift(group, self.P, shop=True, relief=cut), before)
+
     def test_no_wall_foot_means_no_move(self):
         self.assertIsNone(seat.target_shift([part([])], self.P))
 
