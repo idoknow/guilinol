@@ -91,8 +91,8 @@ class WallFootTest(unittest.TestCase):
         footway = [[1, [[11300, 0], [11500, 0], [11500, 25600], [11300, 25600]]]]
         streets = [footway, [], [], None, [], None if ctrl is None else [round(ctrl * 1000), [0] * 35 * 35]]
         if station is not None:  # a station road along x = 114 m: (width m, level m)
-            width, level = station
-            streets += [[] for _ in range(14 - len(streets))] + [[[114, 0, 114, 256, width, level, level]]]
+            width, level, *graded = station  # graded: a carriageway drawn at min(level, base)
+            streets += [[] for _ in range(14 - len(streets))] + [[[114, 0, 114, 256, width, level, level, *graded]]]
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
             pack(world, g, streets)
@@ -119,6 +119,9 @@ class WallFootTest(unittest.TestCase):
         # 8 m wide: the footway lies 7 m inside it, where the worker draws the station road at 150.6 m whatever the
         # ground; the ground beside it comes down to that level (the control level, 149 m, is lower)
         cut = self._footway_cut(149.0, (8, 150.6))
+        self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
+        # a graded carriageway is drawn at min(150.6 m, base): over 150.6 m of ground it stays at its level
+        cut = self._footway_cut(149.0, (8, 150.6, 7))
         self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
         # 4.5 m wide: the footway lies in the 4 m edge where the road blends with the ground: left at any height
         cut = self._footway_cut(149.0, (4.5, 150.6))

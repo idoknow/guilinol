@@ -300,7 +300,7 @@ uv run --locked python pipeline/test_building_seat.py
    - `scripts/city-upgrade/ground-storefronts.ts` 读同一张表，让 `audit:storefronts` 量的是落座后的世界。
 6. 可重入：manifest 已有 `seat` 时直接返回 `already seated`。全部块先在内存里重建，重建出错时包不变；写盘本身不是原子的（块、`seat/` 表、manifest 依次写），写盘中途失败要从锚点包重放，不能在半写的包上重跑。
 
-**参数**（`zzzz-1-building-seat.json`）：`buryDepth 0.2`、`buryShare 0.15`、`deepLength 2.0`、`stepUp 0.5`、`shopBury 0.6`、`minShift 0.2`、`maxShift 8.0`、`frontMin 2`、`propReach 1.0`（m）。例外楼放 `places`，每条写明原因（目前为空）。`maxShift` 原为 6.0：开发包上不设上限时移动超过 6 m 的只有 4 栋，抬高的 2 栋（105_43 部件 40 抬 7.3 m 到门前街面、108_39/109_39 山坡楼抬 6.7 m）是被埋的真楼，下降 10.6 m 和 21.1 m 的 2 栋是数据错误，8.0 只放行前两栋。
+**参数**（`zzzz-1-building-seat.json`）：`buryDepth 0.2`、`buryShare 0.15`、`deepLength 2.0`、`stepUp 0.5`、`shopBury 0.6`、`minShift 0.2`、`maxShift 6.0`、`maxFrontShift 8.0`、`frontMin 2`、`propReach 1.0`（m）。例外楼放 `places`，每条写明原因（目前为空）。移动超过 `maxShift` 的只在移动后门口正好对齐门前街面时采用，最多 `maxFrontShift`（`at_street()`）：开发包上不设上限时移动超过 6 m 的只有 4 栋。105_43 部件 40 比门前街面低 7.3 m，抬到街面；108_39/109_39 山坡楼会抬 6.7 m，但它的店招朝着北侧较低的街，抬高后店招离那条街 9–10 m（`audit:storefronts` 过高 17 → 26），所以不抬，上坡一侧按挡土墙埋着；下降 10.6 m 和 21.1 m 的 2 栋是数据错误，照旧跳过。
 
 **开发包结果**（325 块、10,704 栋；基线为 main 全部修补重放；建筑审计 v4，`--baseline` 逐栋比较）。下表是落座 + 裁剪 + 店面重落地三步一起的结果：
 

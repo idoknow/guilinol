@@ -128,11 +128,13 @@ def pinned_vertices(tile, streets, reach):
             if deck.any():
                 held |= distance_transform_edt(~deck)[zs, xs] < DECK_REACH
         for i in np.flatnonzero(station & ~held):
-            # a station road drawn at its own level whatever the ground (base = max(control, ground) >= control)
-            # holds the ground at that level like a control level; one that blends with the ground is held
-            x, z, base = xs[i] + .5, zs[i] + .5, level[i] / 10
-            road = rtg.station_height(tile.station_segments, x, z, base)
-            if abs(rtg.station_height(tile.station_segments, x, z, base + 100) - road) < .005:
+            # a station road drawn at its own level whatever the ground above that level (base = max(control,
+            # ground); a graded carriageway is drawn at min(its level, base)) holds the ground at that level like a
+            # control level: cut no lower, the base stays at or above it and the road where it is. One that blends
+            # with the ground (its 4 m edge) is held.
+            x, z, ctrl = xs[i] + .5, zs[i] + .5, level[i] / 10
+            road = rtg.station_height(tile.station_segments, x, z, ctrl + 100)
+            if abs(rtg.station_height(tile.station_segments, x, z, max(ctrl, road)) - road) < .005:
                 level[i] = max(level[i], math.ceil(road * 10 - 1e-9))
             else:
                 held[i] = True
