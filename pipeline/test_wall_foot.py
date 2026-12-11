@@ -136,6 +136,32 @@ class WallFootTest(unittest.TestCase):
             self.assertTrue(cut.any())
             self.assertTrue((ground(world) == dem).all())
 
+    def test_reach_predicts_the_cut_the_step_makes(self):
+        # the seat plans with wall_foot.Reach: what it predicts at each wall-foot sample is what the step then cuts
+        g = np.full((CELLS, CELLS), 1500)
+        g[:, 26:] = 1510
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, g)
+            entry = json.loads((world / 'manifest.json').read_text())['chunks'][0]
+            fx, fz = wall_foot.wall_samples(BUILDING[2], PARAMS.get('edgeStep', 0.5))
+
+            def sample(reach):
+                tile = next(iter(reach.grade.tiles.values()))
+                gidx, gw = reach.grade.mesh(tile)
+                ids, bary = wall_foot.rtg.triangles_at(tile.step, fx, fz)
+                return reach.grade.render(gidx, gw, ids, bary, reach.grade.g)
+
+            reach = wall_foot.Reach(world, PARAMS)
+            cuts = reach.part(entry, 0)
+            before = sample(reach)
+            predicted = reach.relief(cuts, before - 150, 1500, 0)
+            self.assertGreater(predicted.max(), 0.8)
+            # moved 3 m down, the bank and the level ground alike stand more than maxCut over the new base: no cut
+            self.assertEqual(reach.relief(cuts, before - 150, 1500, -30).max(), 0)
+            wall_foot.apply(world, {'params': PARAMS})
+            np.testing.assert_allclose(before - sample(wall_foot.Reach(world, PARAMS)), predicted, atol=1e-9)
+
     def test_a_cut_stays_within_reach_of_a_turned_footprint(self):
         # a diamond 32 m across centred on x, z = 112 m: its box reaches past its corners further than `reach`
         g = np.full((CELLS, CELLS), 1500)

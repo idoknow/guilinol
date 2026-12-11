@@ -70,6 +70,19 @@ class TargetTest(unittest.TestCase):
         group = [part([0.0] * 20 + [-5.0] * 4, front=[-5.0] * 10)]
         self.assertEqual(seat.target_shift(group, self.P), 0)
 
+    def test_a_cut_the_wall_foot_step_will_make_keeps_the_door_at_the_street(self):
+        # ground rises 2 m behind and the pavement is 0.5 m up: on its own the base climbs to 1.5 m and the door
+        # floats 1 m over the pavement, but the later wall-foot cut clears the uphill wall down to base + 0.1 m
+        group = [part(np.linspace(0.0, 2.0, 20), front=[0.5] * 10)]
+        self.assertEqual(seat.target_shift(group, self.P), 15)
+
+        def cut(fg, dm):
+            return np.clip(fg - (dm / 10 + 0.1), 0, None)
+
+        self.assertEqual(seat.target_shift(group, self.P, relief=cut), 10)
+        # a cut that cannot reach (relief none) leaves the choice as it was
+        self.assertEqual(seat.target_shift(group, self.P, relief=lambda fg, dm: np.zeros_like(fg)), 15)
+
     def test_no_wall_foot_means_no_move(self):
         self.assertIsNone(seat.target_shift([part([])], self.P))
 
