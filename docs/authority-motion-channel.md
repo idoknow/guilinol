@@ -43,6 +43,14 @@
 - 服务端在 v5 客户端上继续发原快照；新客户端才订阅运动帧。
 - 关键帧 = 周期性全量 base（默认每 2s 或跨区/重连时强制），保证任何时刻都能重建。
 
+## 统一移动实现（进行中）
+
+客户端预测最终要跑 `lib/sim` 的同一份 locomotion，而不是 `walk/` 里另一套控制器。前置验证已完成：
+`scripts/test-authority-adopted.mjs` 证明 **adopted 模式**（复用真实 Walker 的 world/body/capsule/controller）
+与自建世界走同一段输入的位移误差 < 0.02m。剩下的接线是让 `authority-client-adapter` 在权威模式下：
+用 `createSimulation({physicsWorld: ctx.sim.world, body, capsule, controller, groundSurface})` 建立共享模拟，
+把预测检查点换成 `sim.snapshot()`，`present()` 只负责呈现；legacy 路径完全不动。
+
 ## 验收
 
 - 单测：`node --test web/src/net-motion.test.mjs`（版本重建、关键帧、TTL、重复、容量、逐实体播放头、最短弧 yaw）。
