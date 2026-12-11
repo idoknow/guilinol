@@ -24,11 +24,11 @@ import {
   resolveOutfitItemDef,
   TOP_CRAFT,
   type EquippedOutfit,
-  type LegCut,
-  type SkirtCut,
+  SHOE_CRAFT,
+  type LegCut, type SkirtCut,
 } from '../game/catalog'
 import type {AvatarRig} from './avatar-rig'
-import {setBottomCraftUniforms, setTopCraftUniforms, streetShading} from './creator-ink'
+import {setBottomCraftUniforms, setShoeCraftUniforms, setTopCraftUniforms, streetShading} from './creator-ink'
 import {paintStarterDetails, settleStarterHood, starterDetailMaxIndex, starterDetailsOf, starterDetailTriangles} from './starter-details'
 
 export {
@@ -228,7 +228,7 @@ function resolveShoesRecipe(shoesId: string): ShoesRecipe {
   const known = SHOES_RECIPES[shoesId]
   if (known) return known
   const item = resolveOutfitItemDef(shoesId)
-  return {upper: item?.colorHex ?? '#eeeae2', accent: item?.accentHex ?? '#343b40', sole: '#6b5742'}
+  return {upper: item?.colorHex ?? '#eeeae2', accent: item?.accentHex ?? '#343b40', sole: SHOE_CRAFT[shoesId]?.sole ?? '#6b5742'}
 }
 
 // Known palette hexes from pipeline/avatar.py encoded in figure.glb COLOR_0 (linear -> sRGB hex)
@@ -1539,7 +1539,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
       uniforms.skinTone.value.copy(skin)
       uniforms.sleeve.value = summerTop && !female ? .145 : shortSleeve ? .36 : 1
       uniforms.shortHem.value = shortHem
-      uniforms.sandal.value = Number(outfit.shoes==='shoes_starter_sport')
+      setShoeCraftUniforms(uniforms, SHOE_CRAFT[outfit.shoes])
       // IDOK-229 present-day starter looks: printed detail in the clothing shader (no extra geometry/draws).
       const pattern = STARTER_PATTERNS[outfit.top] ?? 0
       uniforms.pattern.value = pattern
@@ -1554,7 +1554,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     }
     // Sock cuff (glb #f2efe8 below the knee): blend it into the trouser hem instead of a white band + black ring.
     const sockTone = bottomCraft && figure.userData.creatorBody
-      ? outfit.shoes === 'shoes_starter_sport' && skin
+      ? SHOE_CRAFT[outfit.shoes]?.kind === 'sandal' && skin
         ? skin.clone()
         : hemLength === 'crop' && skin
           ? skin.clone()

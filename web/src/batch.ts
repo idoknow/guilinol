@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {vehicleForbiddenAt} from './game/car-free'
 import {inBranchFrontage} from './game/shop-branches'
+import {inModGarageFrontage} from './mod-garage/site'
 import {buildingMaterial} from './look/buildings'
 import {bridgeMaterial} from './look/bridge'
 import {WATER_LAYER, waterMaterial} from './look/water'
@@ -23,6 +24,7 @@ import {
 } from './city-upgrade/state'
 import {facadeDetailMaterial} from './city-upgrade/facade-details'
 import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
+import {addFloraTile, removeFloraTile, FLORA_STRIDE} from './flora/flora'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
   const o = index * 16
@@ -67,6 +69,8 @@ export interface TileBatchInput {
   sleeperStart?:number
   railLodCount:number
   parked:Float32Array
+  /** IDOK-1228 roadside plants, tile-local [x, y, z, species, scale, seed] until add() shifts them. */
+  flora?:Float32Array
 }
 
 interface IndexedSlice {
@@ -108,9 +112,10 @@ export function isWangchengDrinksExcludedParkedBike(wx:number, wz:number):boolea
   return lx>=-6.8 && lx<=6.8 && lz>=-5.6 && lz<=6.8
 }
 
-/** 城市生成的路边电驴不摆在这些店门口：田园米粉、望城饮品、全城分店门前（game/shop-branches.ts inBranchFrontage）。 */
+/** 城市生成的路边电驴不摆在这些店门口：田园米粉、望城饮品、全城分店门前（game/shop-branches.ts inBranchFrontage）、
+ * 乐群路桂火改装门前（mod-garage/site.ts）。 */
 export function isExcludedParkedBike(wx:number, wz:number):boolean {
-  return isTianyuanExcludedParkedBike(wx,wz)||isWangchengDrinksExcludedParkedBike(wx,wz)||inBranchFrontage(wx,wz)
+  return isTianyuanExcludedParkedBike(wx,wz)||isWangchengDrinksExcludedParkedBike(wx,wz)||inBranchFrontage(wx,wz)||inModGarageFrontage(wx,wz)
 }
 
 function filterExcludedParkedBikes(parked:Float32Array):Float32Array {
@@ -633,6 +638,7 @@ export class ChunkBatcher {
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
     addLamps(tile,input.furnitureMatrices)
+    if(input.flora){for(let i=0;i<input.flora.length;i+=FLORA_STRIDE){input.flora[i]+=tile.x;input.flora[i+2]+=tile.z}addFloraTile(tile,input.flora)}
     input.parked = filterExcludedParkedBikes(input.parked)
     this.items.set(tile,input)
     const key = bucketKey(tile)
@@ -677,6 +683,7 @@ export class ChunkBatcher {
     if(item?.tunnelLining||item?.galleryLining||item?.tunnelLights)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
     removeLamps(tile)
+    removeFloraTile(tile)
     const key = bucketKey(tile)
     const bucket = this.buckets.get(key)
     if(!bucket) return

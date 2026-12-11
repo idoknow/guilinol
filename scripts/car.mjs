@@ -91,9 +91,61 @@ try {
     assert(ok, `failed to enter at (${x}, ${z})`)
   }
 
+  // IDOK-1227：车速 ≥0.3 m/s 不让下车，先刹停再按 F；下车后等开门、出车、关门播完。
+  async function settleCar() {
+    await page.evaluate(() => {
+      const {walk} = window.viewer
+      let key = ''
+      const hold = k => {
+        if (key === k) return
+        if (key) window.dispatchEvent(new KeyboardEvent('keyup', {code: key}))
+        key = k
+        if (k) window.dispatchEvent(new KeyboardEvent('keydown', {code: k}))
+      }
+      try {
+        for (let i = 0; i < 600 && Math.abs(walk.speed) >= .25; i++) {
+          hold(walk.speed > 0 ? 'KeyS' : 'KeyW')
+          walk.tick(1 / 60)
+        }
+      } finally {
+        hold('')
+      }
+    })
+  }
+
+  // 下车：开门、出车、关门播完。期间记车门铰链最大开角（只算挂在场景里、父链都可见的门套件），播完再走一帧，场景里不能留门套件。
+  async function finishMountAnim() {
+    return page.evaluate(() => {
+      const {walk, camera} = window.viewer
+      let root = camera
+      while (root.parent) root = root.parent
+      const shown = o => {
+        for (; o; o = o.parent) if (!o.visible) return false
+        return true
+      }
+      const kits = () => {
+        const found = []
+        root.traverse(o => {
+          if (o.name === 'car-door-kit' && shown(o)) found.push(o)
+        })
+        return found
+      }
+      let frames = 0
+      let door = 0
+      while (frames < 180 && walk.probe().mountBusy) {
+        walk.tick(1 / 60)
+        frames++
+        for (const kit of kits()) door = Math.max(door, Math.abs(kit.children[0]?.rotation.y ?? 0))
+      }
+      walk.tick(1 / 60)
+      return {frames, door: +door.toFixed(3), kitsLeft: kits().length}
+    })
+  }
+
   async function interactExact(expectedText) {
     const close = page.locator('.spot-card.show .card-close')
     if (await close.isVisible()) await close.click()
+    if (expectedText === '下车') await settleCar()
     await page.waitForFunction(
       expected => {
         const btn = document.querySelector('.vehicle-action')
@@ -103,6 +155,13 @@ try {
       {timeout: 20000},
     )
     await page.keyboard.press('f')
+    if (expectedText === '下车') {
+      const anim = await finishMountAnim()
+      assert(anim.frames < 180, `car dismount animation never finished: ${JSON.stringify(anim)}`)
+      // IDOK-1227：挂 P 落锁正常下车，车身收进停车批次前门也要推开再关上。
+      assert(anim.door >= 1 && anim.kitsLeft === 0, `car door must swing open then close on dismount: ${JSON.stringify(anim)}`)
+      console.log('car dismount door:', anim)
+    }
   }
 
   async function steerCarTo(target, maxFrames = 1400, arrive = 4.0) {
@@ -221,6 +280,12 @@ try {
     walk.tick(.06); walk.tick(.06)
     const mountLockSpeed = walk.speed
     press('KeyW', false)
+    // IDOK-1227：走到车门 → 开门 → 入座 → 关门，播完才测起步。
+    let mountFrames = 0
+    while (mountFrames < 180 && walk.probe().mountBusy) {
+      walk.tick(1 / 60)
+      mountFrames++
+    }
     for (let i = 0; i < 6; i++) walk.tick(.06)
 
     // 2) Standstill steering must produce ZERO pivot rotation
@@ -284,6 +349,7 @@ try {
 
     return {
       mountLockSpeed,
+      mountFrames,
       zeroSpinDelta,
       peakSpeed,
       preCoast,
@@ -298,7 +364,8 @@ try {
     }
   })
   console.log('car dynamics:', dynamics)
-  assert.equal(dynamics.mountLockSpeed, 0, '0.24s mount transition must lock initial throttle')
+  assert.equal(dynamics.mountLockSpeed, 0, 'mount animation must lock initial throttle')
+  assert(dynamics.mountFrames >= 40 && dynamics.mountFrames < 180, `car mount animation length off: ${JSON.stringify(dynamics)}`)
   assert.equal(dynamics.zeroSpinDelta, 0, 'car must not pivot-turn in place at speed=0')
   assert(dynamics.peakSpeed >= 10.2 && dynamics.peakSpeed <= 40 / 3.6 + 1e-3, `40 km/h cap/accel failed: ${JSON.stringify(dynamics)}`)
   assert(dynamics.coastDist > 3.5 && dynamics.coastEndSpeed < dynamics.preCoast, `coasting failed: ${JSON.stringify(dynamics)}`)
@@ -323,6 +390,20 @@ try {
   const bridgeDrive = await steerCarTo([-185, 34], 2600, 5.0)
   console.log('Jiefang bridge drive:', bridgeDrive)
   assert(bridgeDrive.traveled > 180 && bridgeDrive.targetDist <= 6.0 && bridgeDrive.maxSpeed > 9.5, `failed to reach Jiefang Bridge carriageway: ${JSON.stringify(bridgeDrive)}`)
+  // IDOK-1227：车还在走（≥0.3 m/s）按 F 不下车，toast 出红字提示。
+  await page.keyboard.press('f')
+  const movingDismount = await page.evaluate(() => {
+    const toast = document.querySelector('.toast')
+    return {
+      vehicle: window.viewer.walk.vehicle,
+      speed: window.viewer.walk.speed,
+      shown: !!toast?.classList.contains('show'),
+      tone: toast?.dataset.tone ?? '',
+      text: toast?.textContent ?? '',
+    }
+  })
+  console.log('moving dismount refused:', movingDismount)
+  assert(movingDismount.vehicle === 'car' && movingDismount.speed > .3 && movingDismount.shown && movingDismount.tone === 'warn' && movingDismount.text.includes('停稳'), `moving dismount must be refused with red hint: ${JSON.stringify(movingDismount)}`)
   await page.evaluate(() => {
     const w = window.viewer.walk
     w.face(w.heading - .22, .22)
@@ -427,7 +508,7 @@ try {
   const mobileCarCheck = await mPage.evaluate(() => {
     const {walk} = window.viewer
     const joy = document.querySelector('.walk-ui .joystick')
-    for (let i = 0; i < 6; i++) walk.tick(.06)
+    for (let i = 0; i < 6 || (walk.probe().mountBusy && i < 40); i++) walk.tick(.06)
     const btnText = document.querySelector('.vehicle-action')?.textContent
     const jumpHidden = getComputedStyle(document.querySelector('.walk-ui .btn-jump')).display === 'none'
     const runHidden = !document.querySelector('.walk-ui .btn-run')

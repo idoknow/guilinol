@@ -29,28 +29,28 @@ img{-webkit-user-drag:none;user-drag:none}body{margin:0;background:var(--ui-ink-
 /* 左上一块匾（IDOK-468）：菜单 / 账号 / 指南 / 复位 / 反馈不再是几个各带边框的玻璃块，合成一块墨青纸面、内衬一道印框（同对话框的印框）；
    键与键之间只靠留白分开。每个键仍是整高（--ui-h）可点，悬停 / 按下的底色只铺在印框以内。小像都是同一支笔画的 hud-*.svg 遮罩 + currentColor。
    街头皮肤 body[data-hud=street] 按 docs/style.md 第二期，不套这一块。 */
-body:not([data-hud=street]) .hud-me{gap:2px;padding:4px;border-radius:calc(var(--ui-r-sm) + 4px);background:var(--ui-surface-float);box-shadow:0 0 0 1px var(--ui-line),0 6px 18px rgba(0,0,0,.22)}
-body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){--hud-wash:transparent;border:0;border-radius:var(--ui-r-sm);box-shadow:none;
-  height:calc(var(--ui-h) - 4px);color:var(--ui-text);background:var(--hud-wash)}
+body:not([data-hud=street]) .hud-me{--hud-btn-h:30px;left:calc(10px + env(safe-area-inset-left));top:calc(10px + env(safe-area-inset-top));gap:1px;padding:3px;border-radius:10px;background:var(--ui-surface-float);box-shadow:0 0 0 1px var(--ui-line),0 6px 18px rgba(0,0,0,.22)}
+body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){--hud-wash:transparent;border:0;border-radius:7px;box-shadow:none;
+  height:var(--hud-btn-h);min-height:var(--hud-btn-h);padding:0 8px;gap:5px;font-size:13px;color:var(--ui-text);background:var(--hud-wash)}
 body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):hover{--hud-wash:var(--ui-fill-2)}
 body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):active{--hud-wash:var(--ui-wash-press);transform:scale(var(--ui-press))}
 body:not([data-hud=street]) .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback):focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:var(--ui-focus-in)}
-body:not([data-hud=street]) .btn-menu::before{width:18px;height:18px;background:currentColor;-webkit-mask:url("./hud-menu.svg") center/contain no-repeat;mask:url("./hud-menu.svg") center/contain no-repeat}
+body:not([data-hud=street]) .btn-menu::before{width:16px;height:16px;background:currentColor;-webkit-mask:url("./hud-menu.svg") center/contain no-repeat;mask:url("./hud-menu.svg") center/contain no-repeat}
 /* 账号：游客是一枚人像小图标；登录后是一枚圆形头像字（白字、半透明白底） */
-body:not([data-hud=street]) .account-entry::before{color:var(--ui-text);background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28);border-radius:50%;width:26px;height:26px;font-size:13px;font-weight:600}
-body:not([data-hud=street]) .account-entry[data-guest]::before{background:currentColor;transform:none;width:22px;height:22px;
+body:not([data-hud=street]) .account-entry::before{color:var(--ui-text);background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28);border-radius:50%;width:22px;height:22px;font-size:12px;font-weight:600}
+body:not([data-hud=street]) .account-entry[data-guest]::before{background:currentColor;transform:none;width:18px;height:18px;
   -webkit-mask:url("./hud-guest.svg") center/contain no-repeat;mask:url("./hud-guest.svg") center/contain no-repeat}
-body:not([data-hud=street]) .account-entry{padding-left:9px}
+body:not([data-hud=street]) .account-entry{padding:0 9px 0 4px}
 /* 指南：「?」换成一册线装书；字留给读屏（aria-label 玩法指南） */
-body:not([data-hud=street]) .hud-me>.btn-guide{position:relative;font-size:0}
-body:not([data-hud=street]) .hud-me>.btn-guide::before{content:"";position:absolute;inset:0;margin:auto;width:18px;height:18px;background:currentColor;
+body:not([data-hud=street]) .hud-me>.btn-guide{position:relative;width:var(--hud-btn-h);padding:0;font-size:0}
+body:not([data-hud=street]) .hud-me>.btn-guide::before{content:"";position:absolute;inset:0;margin:auto;width:16px;height:16px;background:currentColor;
   -webkit-mask:url("./hud-guide.svg") center/contain no-repeat;mask:url("./hud-guide.svg") center/contain no-repeat}
 /* 复位：一笔圆相；确认态（车 / 船上第二次点）是印框里一方朱砂，不再循环闪 */
 body:not([data-hud=street]) .hud-me>.btn-unstuck svg{display:none}
-body:not([data-hud=street]) .hud-me>.btn-unstuck::before{content:"";flex:none;width:18px;height:18px;background:currentColor;
+body:not([data-hud=street]) .hud-me>.btn-unstuck::before{content:"";flex:none;width:16px;height:16px;background:currentColor;
   -webkit-mask:url("./hud-unstuck.svg") center/contain no-repeat;mask:url("./hud-unstuck.svg") center/contain no-repeat}
 /* 反馈（IDOK-656）：竹简毛笔，接在复位右边 */
-body:not([data-hud=street]) .hud-me>.btn-feedback::before{width:18px;height:18px}
+body:not([data-hud=street]) .hud-me>.btn-feedback::before{width:16px;height:16px}
 body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal);animation:none;color:var(--ui-paper)}
 
 /* 右上 dock 里的模式切换 */
@@ -124,6 +124,8 @@ body:not([data-debug]) .beta-note{display:none}
 /* IDOK-349：入场时文字立即可读，只保留 8px 下落位移；退场仍按上面的 .35s 淡出。
    在主线程繁忙时，Chromium 的 opacity 过渡可能迟迟不开始，提示会在若干帧里保持完全透明。 */
 .toast.show{opacity:1;transform:translate(-50%,0);transition:transform .35s}
+/* IDOK-1227：被拒绝的操作（车没停稳不能下车等）用朱砂红字，盒子和位置不变。 */
+.toast[data-tone=warn]{color:var(--ui-seal-light);border-color:color-mix(in srgb,var(--ui-seal) 55%,transparent);font-weight:600}
 
 /* 载具上下车 / [F] 交互 */
 .vehicle-action{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom));padding:10px 24px;border-radius:var(--ui-r-paper);z-index:2;font-size:15px;letter-spacing:.12em;
@@ -203,8 +205,8 @@ body[data-aboard] .btn-jump{display:none}
   .about-cols{grid-template-columns:1fr}}
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
   /* IDOK-636 横屏左上紧凑节奏：hud-me(10..46) → [sky-ui(50..82)] → 同城(50/86) → [聊天(80/116)] → render-entry+output 并排(≤175, 严守左手按键 188 上方) */
-  .hud-me{top:calc(10px + env(safe-area-inset-top))}
-  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){height:36px}
+  .hud-me{top:calc(6px + env(safe-area-inset-top))}
+  .hud-me>:is(.btn-menu,.account-entry,.btn-guide,.btn-unstuck,.btn-feedback){height:var(--hud-btn-h,28px)}
   :root body:not([data-hud="street"]) .render-entry{left:calc(12px + env(safe-area-inset-left));top:calc(80px + env(safe-area-inset-top));padding:4px 10px}
   :root body:not([data-hud="street"]):has(.chat-dock:not([hidden])) .render-entry{top:calc(112px + env(safe-area-inset-top))}
   :root body:not([data-hud="street"]):has(.sky-ui:not([hidden])) .render-entry{top:calc(116px + env(safe-area-inset-top))}
@@ -224,17 +226,17 @@ body[data-aboard] .btn-jump{display:none}
 /* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字在 406 px 以下收起
    （IDOK-635：条上多了全屏方匾，390 / 393 / 402 宽时「登录」右缘会压进 dock 外框；412 起仍留字，446 宽竖屏不受影响）。 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:430px){
-  body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+  body:not([data-hud=street]) .hud-me>.account-entry:not([data-guest]){width:var(--hud-btn-h,32px);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:405px){
-  body:not([data-hud=street]) .hud-me>.account-entry{width:var(--ui-h);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
+  body:not([data-hud=street]) .hud-me>.account-entry{width:var(--hud-btn-h,32px);max-width:none;padding:0;gap:0;justify-content:center;font-size:0}
 }
 /* 横屏手机顶边正中是钱袋（.gl-mission-entry）：昵称收短；再窄的屏复位、反馈只留小像 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:932px){
   body:not([data-hud=street]) .hud-me>.account-entry{max-width:6.5em}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px) and (max-width:780px){
-  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback){width:var(--ui-h);padding:0;justify-content:center}
+  body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback){width:var(--hud-btn-h,28px);padding:0;justify-content:center}
   body:not([data-hud=street]) .hud-me>:is(.btn-unstuck:not(.armed),.btn-feedback) span{display:none}
 }
 /* 复位的二次确认要占一长条，手机上先把反馈让开（3 秒） */

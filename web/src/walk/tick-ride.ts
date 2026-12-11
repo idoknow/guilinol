@@ -153,7 +153,12 @@ export function mountCar(ctx: WalkCtx, bikeSpeed: number): number {
     ctx.sim.sync(cx, cz, true)
     const sup = ctx.carTreadAt(cx, cz, ctx.rides.car.position.y)
     const cy = sup ? sup.y : ctx.rides.car.position.y
-    ctx.driverPose.startMount({x: cur.x, y: cur.y - cfg.height / 2, z: cur.z}, ctx.figure.rotation.y)
+    ctx.driverPose.startMount({x: cur.x, y: cur.y - cfg.height / 2, z: cur.z}, ctx.figure.rotation.y, {
+      x: cx,
+      y: cy,
+      z: cz,
+      heading: ctx.rides.heading,
+    })
     ctx.sim.controller.enableAutostep(carConfig.curbStep, 0.12, false)
     ctx.sim.controller.setMaxSlopeClimbAngle(carConfig.maxSlope)
     ctx.sim.controller.setMinSlopeSlideAngle(carConfig.maxSlope)
@@ -248,6 +253,7 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       ctx.ebikeRig.root.visible = true
       ctx.ebikeRig.setVehicleType(vType, paint)
       ctx.ebikeRig.applyMods(visualMods ?? ctx.ebikeFx.customMods ?? ctx.ebikeFx.modPreset, paint)
+      ctx.ebikeAudio.setHornTone(vType === 'shared' ? 'stock' : (visualMods?.horn ?? 'stock'))
       // IDOK-1042: ridden body matches the parked one (shared → national-standard e-bike, personal → by model, street → by paint).
       const parkedStyle = ctx.mountedStaticBike?.userData.bodyStyle as TwoWheelStyle | undefined
       const riddenStyle =

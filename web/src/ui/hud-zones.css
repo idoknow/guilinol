@@ -13,13 +13,15 @@
  *   底部居中提供轻触物品切换钮。
  */
 
-/* ── 桌面模式：严格执行五区归位（不受错误 pointer:coarse 媒体查询干扰） ── */
-html[data-input-mode="desktop"] .sky-ui {
+/* ── 工具按钮（.dock-more / .dock-buttons）桌面与触屏统一收起，入口统一走互动菜单 ── */
+.dock-more,
+.dock-buttons,
+.dock-head {
   display: none !important;
 }
-html[data-input-mode="desktop"] .dock-more,
-html[data-input-mode="desktop"] .dock-buttons,
-html[data-input-mode="desktop"] .dock-head {
+
+/* ── 桌面模式：严格执行五区归位（不受错误 pointer:coarse 媒体查询干扰） ── */
+html[data-input-mode="desktop"] .sky-ui {
   display: none !important;
 }
 html[data-input-mode="desktop"] .walk-ui {
@@ -75,18 +77,19 @@ html[data-input-mode="desktop"] body .hotbar {
   transform: translateX(-50%) !important;
 }
 
-/* ── 顶部极简触发按钮（桌面 + 触屏共用） ─────────────────────────────── */
+/* ── 顶部极简触发按钮（桌面 + 触屏共用，跟随 .hud-me 的 --hud-btn-h 保持紧凑） ── */
 .hud-me .btn-interact-menu {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: calc(var(--ui-h) - 4px);
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-r-ctl);
+  gap: 5px;
+  height: var(--hud-btn-h, 30px);
+  min-height: var(--hud-btn-h, 30px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--ui-text);
-  font: 500 var(--ui-fs-sm)/1 var(--ui-serif);
+  font: 500 13px/1 var(--ui-serif);
   letter-spacing: var(--ui-track);
   cursor: pointer;
   transition: background var(--ui-fast), transform var(--ui-press-t) var(--ui-ease-press);
@@ -101,8 +104,8 @@ html[data-input-mode="desktop"] body .hotbar {
 .hud-me .btn-interact-menu::before {
   content: "";
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
@@ -136,23 +139,27 @@ html[data-input-mode="desktop"] body .hotbar {
   translate: 0 0;
   pointer-events: auto;
 }
+/* ── 物品栏入口（IDOK-1226）：触屏竖排药丸「物品」，站在右上 dock / 余额正下方（--hb-top 由 hotbar.ts 量盒写入） ── */
 .hotbar-touch-pill {
   position: fixed;
-  left: 50%;
-  bottom: calc(12px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  right: calc(12px + env(safe-area-inset-right));
+  top: var(--hb-top, calc(14px + env(safe-area-inset-top)));
+  left: auto;
+  bottom: auto;
+  transform: none;
   z-index: 4;
   display: none;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--ui-hit);
-  padding: 0 14px;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  min-width: var(--ui-hit);
+  min-height: 64px;
+  padding: 10px 0;
   border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-r-ctl);
   background: var(--ui-surface-float);
   color: var(--ui-text);
-  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
-  letter-spacing: var(--ui-track);
+  font: 600 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing: .2em;
   cursor: pointer;
 }
 .hotbar-touch-pill[hidden] {
@@ -165,29 +172,100 @@ html[data-input-mode="touch"] .hud-key,
 html[data-input-mode="touch"] .hud-me .btn-interact-menu kbd {
   display: none;
 }
-html[data-input-mode="touch"] .hud-me .btn-interact-menu,
-html[data-input-mode="touch"] .hud-me .btn-menu {
-  min-height: var(--ui-hit);
-  min-width: var(--ui-hit);
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me {
+  --hud-btn-h: 32px;
+  left: calc(8px + env(safe-area-inset-left));
+  top: calc(8px + env(safe-area-inset-top));
+  padding: 2px;
+  gap: 1px;
+  border-radius: 9px;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-menu {
+  width: var(--hud-btn-h);
+  min-width: var(--hud-btn-h);
+  padding: 0;
+  justify-content: center;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-menu span {
+  display: none;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu {
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 12.5px;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-unstuck:not(.armed), .btn-feedback) {
+  width: var(--hud-btn-h);
+  min-width: var(--hud-btn-h);
+  padding: 0;
+  justify-content: center;
+}
+html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-unstuck:not(.armed), .btn-feedback) span {
+  display: none;
+}
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me {
+    --hud-btn-h: 28px;
+    top: calc(6px + env(safe-area-inset-top));
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .btn-interact-menu::before,
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-menu, .btn-guide, .btn-unstuck, .btn-feedback)::before {
+    width: 15px;
+    height: 15px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry {
+    padding: 0 7px 0 4px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry::before {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
 }
 html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]) {
   display: inline-flex;
 }
+/* IDOK-1226：展开的物品栏在药丸正下方竖排（桌面仍由上面的 !important 强制底中横排）。
+   横屏拇指弧占住右下角，整列左移到表情键左缘之外；矮屏限高防出屏。 */
+html[data-input-mode="touch"] body .hotbar {
+  left: auto;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(var(--hb-top, calc(14px + env(safe-area-inset-top))) + 70px);
+  bottom: auto;
+  transform: none;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--hb-top, 14px) - 84px);
+  overflow-y: auto;
+}
+html[data-input-mode="touch"] body .hotbar .hotbar-slot {
+  width: 44px;
+  height: 42px;
+}
 html[data-input-mode="touch"] .hotbar.hotbar--auto.hotbar--peek {
-  bottom: calc(62px + env(safe-area-inset-bottom));
+  bottom: auto;
+}
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]),
+  html[data-input-mode="touch"] body .hotbar {
+    right: calc(env(safe-area-inset-right) + (var(--f-x, 156px) + var(--f-d, 40px)) * var(--k, 1) + 8px);
+  }
+}
+/* 展开瞬间叫车键（H 槽）可能探进物品列底缘：收起态不受影响，展开的 4 秒里先藏它 */
+html[data-input-mode="touch"] body:has(.hotbar.hotbar--peek) .walk-ui .btn-hail {
+  visibility: hidden;
 }
 
 /* ── 触屏防遮挡（实测 390×844、667×375、740×360、844×390） ─────────────────
- * 1. 触屏顶栏按钮按 ≥42px 可点区加高后，比旧的 40px 顶栏低 6px：左上的时辰条、同城读数、聊天气泡下移 6px 让开，
- *    沿用 stats.css / chat.css 各断点的 top 值，只叠一层 margin-top。
- * 2. 聊天展开时面板占住左上那一列，同城读数先收起（人数在聊天面板标签上也看得到）。
- * 3. 顶栏太长时会撞到顶部正中的「¥ 接活」（横屏）或右上小地图（竖屏）：窄屏先收起「?」指南键
+ * 1. 聊天展开时面板占住左上那一列，同城读数先收起（人数在聊天面板标签上也看得到）。
+ * 2. 顶栏太长时会撞到顶部正中的「¥ 接活」（横屏）或右上小地图（竖屏）：窄屏先收起「?」指南键
  *    （菜单 →「玩法与按键」里同样能打开），横屏窄屏昵称只留头像。 */
-html[data-input-mode="touch"] .sky-ui,
-html[data-input-mode="touch"] .hud-stats,
-html[data-input-mode="touch"] .chat-bubble {
-  margin-top: 6px;
-}
 html[data-input-mode="touch"] body:has(.chat-dock[data-open="1"]) .hud-stats {
   display: none !important;
 }
@@ -198,7 +276,7 @@ html[data-input-mode="touch"] body:has(.chat-dock[data-open="1"]) .hud-stats {
 }
 @media (max-height: 500px) and (max-width: 700px) {
   html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > .account-entry {
-    width: var(--ui-hit);
+    width: var(--hud-btn-h);
     max-width: none;
     padding: 0;
     gap: 0;

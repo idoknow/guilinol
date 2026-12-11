@@ -112,6 +112,7 @@ export function* tickWalk(
   ctx.spotSigns.tick(start.x, start.z)
   ctx.branchStorefronts?.tick(start.x, start.z)
   ctx.smokeStorefront?.tick(start.x, start.z)
+  ctx.modGarageStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
       ctx.cancelSmokeForDuty(ctx.cigarette.active, dt)
@@ -141,6 +142,7 @@ export function* tickWalk(
     ctx.net?.tick(dt)
     ctx.smoking?.setFirstPerson(false)
     ctx.smokeMeter?.hide()
+    ctx.shopOverlay.tick(safeDt)
     if (ctx.fittingStage?.isActive()) {
       ctx.mixer.update(safeDt)
       ctx.avatarRig.syncPose()
@@ -223,7 +225,8 @@ export function* tickWalk(
   ctx.syncKnockdownDomState(kdSnap.isDown)
   if (rideCtrl.recover && kdSnap.isDown) knockdown.recordRecoverMash()
   if (kdSnap.isDown || ctx.wasCar || ctx.rides?.boat || stuck || piloting || ctx.combat.f.down) ctx.resetAirTracker()
-  const busyFootAnim = !!(ctx.standUpSession || ctx.pickupSession || kdSnap.isDown)
+  // 下车动画（汽车推门出车、两轮跨下）期间站着不动，跟摔倒爬起一样锁步行输入。
+  const busyFootAnim = !!(ctx.standUpSession || ctx.pickupSession || kdSnap.isDown || ctx.dismountLock.busy)
   ctx.wish.set(
     keys.right * Math.cos(ctx.yaw) - keys.forward * Math.sin(ctx.yaw),
     -keys.forward * Math.cos(ctx.yaw) - keys.right * Math.sin(ctx.yaw),
@@ -310,6 +313,9 @@ export function* tickWalk(
     ctx.steps++
     simSteps++
     ctx.elapsed += step
+    ctx.dismountLock.advance(step)
+    ctx.driverPose.advanceDismount(step)
+    if (!ctx.driverPose.busy) ctx.rides?.releaseParkedCars()
     const stepBeginBody = ctx.sim.body.translation()
     ctx.poseInterp.beginSubstep(
       stepBeginBody.x,

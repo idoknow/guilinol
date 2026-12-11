@@ -27,7 +27,8 @@ test('服饰/电驴/烟铺各 7 家分店、棋牌室 8 家，id 不重复，全
     assert.equal(shop.kind, s.kind)
     assert.match(shop.displayName, new RegExp(`· ${s.street}店$`))
   }
-  assert.equal(listShops().length, 32)
+  // 29 家分店 + 3 家总店 + 乐群路电摩改装店
+  assert.equal(listShops().length, 33)
   assert.equal(shopOpensInAnyMode({kind: 'cards'}), true)
   assert.equal(shopOpensInAnyMode({kind: 'smoke'}), true)
   assert.equal(shopOpensInAnyMode({kind: 'clothing'}), false)

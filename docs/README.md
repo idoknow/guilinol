@@ -29,6 +29,7 @@
 | [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [vehicle-models.md](vehicle-models.md) | 汽车 / 国标电动自行车 / 宽体电摩程序化车模、车辆分层材质、车流夜间地面光池 | 现行 |
+| [mount-anim.md](mount-anim.md) | 上下车动画（汽车开门入座、两轮跨上跨下）、下车速度门槛、远端重演 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
@@ -89,10 +90,13 @@
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
 | [noodle-delivery.md](noodle-delivery.md) | 米粉外卖：手感、送达反馈、赏金拆项、好玩指标 | 现行 |
+| [stamina.md](stamina.md) | 跑步体力：一段式冲刺、力竭与回充数值、体力匣 HUD | 现行 |
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [shops.md](shops.md) | 商铺与全城分店 | 现行 |
+| [boutique.md](boutique.md) | 漓尚服饰：换装货架（1600 件服装）与街拍局 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
+| [emoto-mod.md](emoto-mod.md) | 电摩车型与改装件、炫酷值、乐群路改装台、「炸街」计分挑战 | 现行 |
 | [car-rental.md](car-rental.md) | 路边租车：街边汽车闯荡模式 ¥8 租用、车顶「租车 ¥8」提示 | 现行 |
 | [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |

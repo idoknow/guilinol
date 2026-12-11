@@ -20,6 +20,7 @@ export function registerWorldHashes(manifest:HashedManifest){
     for(let i=index*4;i<index*4+4;i++)hash+=packed.charCodeAt(i).toString(16).padStart(2,'0')
     hashes.set(file,hash)
     hashes.set(file.replace('.glc','.trees'),hash)
+    hashes.set(file.replace('.glc','.flora'),hash)
   })
 }
 

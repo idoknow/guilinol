@@ -88,6 +88,17 @@ export function setWind(speed:number|null, fromDeg:number|null) {
   atmo.uWind.value.set(Math.sin(rad), 0, -Math.cos(rad), kmh)
 }
 
+/**
+ * 仅笑满天生效：园区接管画面期间，时辰按中性正午、天气按晴朗求值，实时天气（温度调色、降水）不参与，
+ * 日夜氛围交给 park/style 自己定。城市时钟与天气状态本身不动，出园即按原值恢复。
+ */
+export const weatherShelter = { on:false, snap:false }
+const SHELTER_HOUR = 13.5
+export function setWeatherShelter(on:boolean) {
+  if(weatherShelter.on===on) return
+  weatherShelter.on = on; weatherShelter.snap = true
+}
+
 export const env = {
   hour:13.5, weather:'clear' as Weather, sunDir:new THREE.Vector3(), sunColor:color(), sunPower:0,
   hemiSky:color(), hemiGround:color(), hemiPower:0, zenith:color(), horizon:color(), glow:color(),
@@ -102,6 +113,10 @@ function blendColor(target:THREE.Color, from:number, to:number, t:number) {
 }
 // Colours stored as-authored sRGB hex; three converts them to linear in Color.setHex.
 export function evaluate(hour:number, weather:Weather, blend=1) {
+  const sheltered = weatherShelter.on
+  const snap = sheltered || weatherShelter.snap
+  weatherShelter.snap = false
+  if(sheltered) { hour = SHELTER_HOUR; weather = 'clear' }
   hour = ((hour%24)+24)%24
   let i = 0; while(keys[i+1][0]<=hour) i++
   const [h0,k0] = keys[i], [h1,k1] = keys[i+1]
@@ -121,11 +136,12 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   const fogFalloff = lerp(k0.fogFalloff,k1.fogFalloff)
   // Weather: ease the previous weather mix toward the target so switching never pops.
   const target = weatherFx[weather]
-  for(const key of Object.keys(env.mix) as (keyof typeof env.mix)[]) env.mix[key] += (target[key]-env.mix[key])*blend
+  for(const key of Object.keys(env.mix) as (keyof typeof env.mix)[]) env.mix[key] = snap ? target[key] : env.mix[key] + (target[key]-env.mix[key])*blend
   env.weather = weather
+  const live = realWorld.enabled && !sheltered
   // 实时天气（可选）：冷暖改变阳光色调与画面饱和度；降水量让雨丝更密/更稀。
   // 不使用绝对温标，只以 22°C 为舒适基点做有界微调，避免极端值把配色推飞。
-  if (realWorld.enabled && realWorld.temp !== null && Number.isFinite(realWorld.temp)) {
+  if (live && realWorld.temp !== null && Number.isFinite(realWorld.temp)) {
     const warm = Math.max(-1, Math.min(1, (22 - realWorld.temp) / 18)) // 冷→+1，热→−1
     env.sunColor.lerp(new THREE.Color(warm > 0 ? 0xbcd2ff : 0xffd9a8), Math.abs(warm) * 0.22)
   }
@@ -143,7 +159,7 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   env.water.lerp(grey.clone().multiplyScalar(.7),m.grey*.5)
   env.clouds = Math.min(1,env.clouds+m.clouds); env.rain = m.rain
   // 实时降水：有雨数据时按比例缩放雨丝强度（小雨 0.3mm/h → 稀疏，大雨 ≥8mm/h → 满格）。
-  if (realWorld.enabled && realWorld.precip !== null && Number.isFinite(realWorld.precip)) {
+  if (live && realWorld.precip !== null && Number.isFinite(realWorld.precip)) {
     if (realWorld.precip < 0.05) env.rain = 0
     else env.rain = Math.max(0.25, Math.min(1, 0.25 + Math.log2(1 + realWorld.precip) / 4))
   }
@@ -154,7 +170,7 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   atmo.uFog.value.set(fogLength,fogBoost,look.heightFogBase,fogFalloff)
   atmo.uNight.value = dark; atmo.uRain.value = env.rain
   // Phase 2 street grade: punchier by day, a touch more saturated at night; rain flattens contrast a little.
-  const warmth = realWorld.enabled && realWorld.temp !== null && Number.isFinite(realWorld.temp)
+  const warmth = live && realWorld.temp !== null && Number.isFinite(realWorld.temp)
     ? Math.max(-1, Math.min(1, (22 - realWorld.temp) / 18)) : 0
   atmo.uGrade.value.set(
     lerpN(look.gradeDay[0],look.gradeNight[0],dark) * (1 - warmth * 0.06),

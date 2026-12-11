@@ -49,6 +49,7 @@ import {
   isSharedHeadlightSwitchLocked,
   type SharedTurnSlipStats,
 } from './shared-ebike-logic'
+import {burnoutSpin, createBurnout, stepBurnout} from './ebike-burnout'
 
 export type RideKind = 'bike' | 'bicycle'
 export type ExtendedTwoWheelCrashReason = TwoWheelCrashReason | 'slip'
@@ -158,6 +159,8 @@ export interface EbikeDynamicTelemetry {
   gearHint: string
   speed: number
   kmh: number
+  /** 0..1 rear-wheel spin of a standing burnout; launches = burnout launches fired this ride (docs/emoto-mod.md). */
+  burnout: number; burnoutLaunches: number
   maxKmh: number
   targetKmh: number
   tierMaxKmh: number
@@ -498,6 +501,7 @@ export function createBikeControl() {
   let wheelieTip = 0
   let wheelieSteerPrev = 0
   let tucking = false
+  const burnout = createBurnout()
   let braking = false
   let brakeInLeanHold = 0
   let hardBrakeSlipHold = 0
@@ -660,7 +664,7 @@ export function createBikeControl() {
   function reset() {
     speed = lean = pitch = steerInput = revHold = 0
     drainPerSec = wheelie = wheelieVel = wheelieLoad = wheelieTip = wheelieSteerPrev = longPitch = 0
-    tucking = braking = false
+    tucking = braking = false; Object.assign(burnout, createBurnout())
     brakeInLeanHold = 0
     hardBrakeSlipHold = 0
     onPavement = wetSurface = offRoadSurface = false
@@ -1243,7 +1247,7 @@ export function createBikeControl() {
       gearLabel: g.label,
       gearHint: g.hint,
       speed,
-      kmh: Math.round(Math.abs(speed) * 3.6),
+      kmh: Math.round(Math.abs(speed) * 3.6), burnout: burnoutSpin(burnout), burnoutLaunches: burnout.launches,
       maxKmh: lim.targetKmh,
       targetKmh: lim.targetKmh,
       tierMaxKmh: kind === 'bicycle' ? bicycleGearConfigs[bicycleGearConfigs.length - 1].maxKmh : profile.tierMaxKmh,
@@ -1507,13 +1511,7 @@ export function createBikeControl() {
       tucking = !!control?.tuck && Math.abs(speed) > 1.8
 
       const canWheelie = kind === 'bicycle' || (profile.vehicleType !== 'shared' && profile.allowWheelie !== false)
-      const reqWheelie = canWheelie
-        ? typeof control?.wheelie === 'number'
-          ? T.MathUtils.clamp(control.wheelie, 0, 1)
-          : control?.wheelie
-            ? 1
-            : 0
-        : 0
+      const reqWheelie = !canWheelie ? 0 : typeof control?.wheelie === 'number' ? T.MathUtils.clamp(control.wheelie, 0, 1) : control?.wheelie ? 1 : 0
       wheelieLoad = reqWheelie
 
       const uphillSin = Math.sin(pitch)
@@ -1530,20 +1528,22 @@ export function createBikeControl() {
 
       const torqueMul = kind === 'bike' ? profile.accelMul * batLim.accelBatteryMul : 1
       braking = (uFwd < -.05 && speed > .05) || (uFwd > .05 && speed < -.05)
+      const burnDv = kind === 'bike' && vehicleType !== 'shared' ? stepBurnout(burnout, !!control?.tuck, batteryPct > 0 ? uFwd : 0, speed, profile.launchMul ?? 1, cdt) : 0
+      if (burnout.holding) { speed = T.MathUtils.damp(speed, 0, 8, cdt); braking = true; cruiseControl = false } else if (burnDv > 0) { speed = Math.min(Math.max(effMax, speed), speed + burnDv); if (canWheelie) wheelie = Math.max(wheelie, Math.min(.3, burnDv * .04)) }
 
       if (uFwd < -.05 || (kind === 'bike' && batteryPct <= 0) || capMs < ebikeRealFeaturesConfig.cruiseMinSpeedKmh / 3.6) {
         if (cruiseControl) cruiseControl = false
       }
 
       let driveEffort = 0
-      if (uFwd > .05) {
+      if (uFwd > .05 && !burnout.holding) {
         revHold = 0
         if (speed < 0) {
-          speed = Math.min(0, speed + s.brake * uFwd * cdt)
+          speed = Math.min(0, speed + s.brake * (profile.brakeMul ?? 1) * uFwd * cdt)
         } else {
           driveEffort = Math.pow(uFwd, gSpec.throttleExp)
           const ratio = T.MathUtils.clamp(speed / Math.max(.8, effMax), 0, 1.1)
-          const blendedGearAccel = T.MathUtils.lerp(gSpec.launchTorque, gSpec.accelScale, smoothstep(Math.min(1, ratio))) * torqueMul
+          const blendedGearAccel = T.MathUtils.lerp(gSpec.launchTorque * (profile.launchMul ?? 1), gSpec.accelScale, smoothstep(Math.min(1, ratio))) * torqueMul
           const rawDrive = s.accel * blendedGearAccel * (1 - s.torqueDecay * Math.pow(Math.min(1, ratio), s.torquePow)) * driveEffort
           const slopeDrag = uphillFactor > 0
             ? Math.min(rawDrive * .72, s.uphillDrag * slopeMul * uphillFactor)
@@ -1558,7 +1558,7 @@ export function createBikeControl() {
       } else if (uFwd < -.05) {
         if (speed > .05) {
           revHold = 0
-          speed = Math.max(0, speed + s.brake * uFwd * cdt)
+          speed = Math.max(0, speed + s.brake * (profile.brakeMul ?? 1) * uFwd * cdt)
         } else if (speed < -.01) {
           revHold = s.revHold
           speed = T.MathUtils.clamp(speed + s.revAccel * uFwd * cdt, s.reverseMax, 0)
@@ -1574,7 +1574,7 @@ export function createBikeControl() {
         const spdErr = cruiseMax - speed
         driveEffort = T.MathUtils.clamp(spdErr * .85 + .18, 0, 1)
         const ratio = T.MathUtils.clamp(speed / Math.max(.8, effMax), 0, 1.1)
-        const blendedGearAccel = T.MathUtils.lerp(gSpec.launchTorque, gSpec.accelScale, smoothstep(Math.min(1, ratio))) * torqueMul
+        const blendedGearAccel = T.MathUtils.lerp(gSpec.launchTorque * (profile.launchMul ?? 1), gSpec.accelScale, smoothstep(Math.min(1, ratio))) * torqueMul
         const rawDrive = s.accel * blendedGearAccel * (1 - s.torqueDecay * Math.pow(Math.min(1, ratio), s.torquePow)) * driveEffort
         const slopeDrag = uphillFactor > 0
           ? Math.min(rawDrive * .72, s.uphillDrag * slopeMul * uphillFactor)
@@ -1709,7 +1709,7 @@ export function createBikeControl() {
       } else {
         hardBrakeSlipHold = Math.max(0, hardBrakeSlipHold - cdt * 4.5)
       }
-      let fallAngle = s.crash.mandatoryFallLeanRad
+      let fallAngle = s.crash.mandatoryFallLeanRad * (profile.gripMul ?? 1)
       if (wetSurface) fallAngle -= s.crash.wetGripPenaltyRad
       if (offRoadSurface) fallAngle -= s.crash.offRoadGripPenaltyRad
       if (brakeInLeanHold > .01) fallAngle -= s.crash.brakeInLeanPenaltyRad * brakeInLeanHold

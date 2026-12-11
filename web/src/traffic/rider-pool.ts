@@ -1,14 +1,15 @@
 import * as THREE from 'three'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {browNames, eyeNames, faceNames, hairStyles, looks, type Avatar} from '../../../lib/avatar'
-import {starterOutfit} from '../game/catalog'
+import {worldNow} from '../global-time'
+import {streetLook, streetSeason} from './street-wardrobe'
 import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {avatar as figureConfig} from '../look/avatar'
 import {ensureAvatarRig, type AvatarRig} from '../walk/avatar-rig'
 import type {PoseTrack} from './render-pose'
 import {RIDER_PIVOT, type Knock} from './knock'
-import {characterModel, styleCharacter} from '../walk/character'
+import {characterModel, shareNpcCraft, styleCharacter} from '../walk/character'
 import {createEbikeGripPose} from '../walk/ebike-grip'
 import {steeringZ} from '../walk/ebike-mounts'
 import {
@@ -556,8 +557,10 @@ export function riderPool(
       templates[index] = characterModel(spec.avatar)
         .then(model => {
           const rig = ensureAvatarRig(model.scene)
+          shareNpcCraft(model.scene)
           const controller = styleCharacter(model.scene, rig, spec.avatar)
-          const equipped = starterOutfit(spec.avatar.look)
+          // 路人搭配册（不穿玩家初始装）；孩子取学生册，大人青年 / 中年交替
+          const equipped = streetLook(spec.kid ? 'student' : index % 4 < 2 ? 'young' : 'middle', streetSeason(worldNow()), 500 + index)
           controller.applyEquipped(
             {...equipped, hat: spec.helmet ? 'hat_rider_helmet' : 'hat_none'},
             {ridingEbike: spec.helmet, autoHelmetOnRide: spec.helmet},

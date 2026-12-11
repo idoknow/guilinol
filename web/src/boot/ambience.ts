@@ -2,6 +2,7 @@
 // IDOK-1128 从 main.ts 拆出；flagTick / screenTick / ambient.step 由 main.ts 的 `env` 槽每帧调用。
 import type * as THREE from 'three'
 import {existingCityAudio, resumeCityAudio} from '../city-audio'
+import {floraDensityAt} from '../flora/flora'
 import {assertModuleExports, isChunkLoadError} from '../lib/chunk-recovery'
 import type {gfxState} from '../look/gfx-state'
 import type {mountLazyTianyuanMifen} from '../mifen/entry'
@@ -58,12 +59,23 @@ export function mountAmbience(ctx: {
             ? aptHall.getProbe().player()
             : null,
     getWalkSpeed: () => (live.walker?.active && live.walker.vehicle === 'foot' ? live.walker.footSpeed : 0),
+    // IDOK-1228: on foot or on a bicycle / e-bike only; a car or boat never touches the shrubs
+    getFoliageDensity: () => {
+      const w = live.walker
+      if (!w?.active || !(w.vehicle === 'foot' || w.vehicle === 'bicycle' || w.vehicle === 'bike')) return 0
+      return floraDensityAt(w.footPosition.x, w.footPosition.z)
+    },
+    getBrushSpeed: () => {
+      const w = live.walker
+      return w?.active && w.vehicle !== 'car' && w.vehicle !== 'boat' ? w.footSpeed : 0
+    },
     isIndoor: () =>
       Boolean(
         xxg.isIndoor() ||
           szj.isIndoor() ||
           aptHall.isIndoor() ||
           hospital.isIndoor() ||
+          Boolean(live.merryland?.isActive()) ||
           mifen.getProbe()?.getState?.().insideShop ||
           live.drinks?.getProbe()?.getState?.().insideShop,
       ),
@@ -139,7 +151,8 @@ export function mountAmbience(ctx: {
       !xxg.isIndoor() &&
       !szj.isIndoor() &&
       !aptHall.isIndoor() &&
-      !hospital.isIndoor()
+      !hospital.isIndoor() &&
+      !live.merryland?.isActive()
     squareFlag?.tick(dt, live.walker?.active ? live.walker.footPosition : undefined, camera.position, onFoot)
   }
   // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
@@ -165,7 +178,7 @@ export function mountAmbience(ctx: {
     squareScreen?.tick(
       live.walker?.active ? live.walker.footPosition : undefined,
       camera,
-      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor(),
+      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor() || !!live.merryland?.isActive(),
       !!live.walker?.active && live.walker.vehicle === 'foot' && !heli.active && !cityBus.active && !taxiRide.active,
     )
   }

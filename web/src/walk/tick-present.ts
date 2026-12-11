@@ -308,6 +308,7 @@ export function presentBikeRide(
           braking: rawTel.braking,
           parked: false,
           leanRisk: rawTel.leanDangerRatio,
+          burnout: rawTel.burnout,
           dt: clampedFrameDt,
         })
       }
@@ -350,6 +351,7 @@ export function presentBikeRide(
             blinkOn: rawTel.blinkOn,
             hornActive: rawTel.hornActive,
             hornSeq: rawTel.hornSeq,
+            burnout: rawTel.burnout,
             cruiseControl: rawTel.cruiseControl,
             cruiseTargetKmh: rawTel.cruiseTargetKmh,
           }
@@ -460,8 +462,7 @@ export function presentFootLocomotion(
     }
     const moving = ctx.visualSpeed > 0.14 || inputMag > 0.06
     const sprinting =
-      ctx.visualSpeed > 7.2 ||
-      (footRunPlan.running && staminaSnap.tier === 3 && inputMag > 0.7 && ctx.visualSpeed > 6.5)
+      ctx.visualSpeed > 7.2 || (footRunPlan.running && staminaSnap.canRun && inputMag > 0.7 && ctx.visualSpeed > 6.5)
     const running = ctx.visualSpeed > 2.35 || (footRunPlan.running && inputMag > 0.35 && ctx.visualSpeed > 2.0)
     if (swimmingNow) {
       if (!ctx.wasDeepSwim) {

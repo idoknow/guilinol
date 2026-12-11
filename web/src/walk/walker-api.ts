@@ -21,6 +21,7 @@ import type {ShopCloseReason} from '../ui/shop-overlay'
 import type {EquippedOutfit, PersonalEbikeModelId} from '../game/state'
 import type {ObstacleVolumeSpec, ObstacleBox} from './obstacle-volumes'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import type {TrafficDutyController} from '../traffic-duty'
 import {dutyEmoteByKey} from '../emote/emotes'
 import {shouldPersistSpot} from '../safe-spot'
@@ -70,6 +71,12 @@ export function probe(ctx: WalkCtx) {
     wet: ctx.sim.wet(pos.x, pos.z),
     blockedWater: ctx.blockedWater,
     resets: ctx.resets,
+    /** 上下车动画（含关门、跨上跨下）还在播：验收脚本等它播完再测（IDOK-1227）。 */
+    mountBusy:
+      ctx.driverPose.busy ||
+      ctx.dismountLock.busy ||
+      ctx.twoWheelDismount.active ||
+      (!!ctx.rides?.bike && !ctx.ridePose.mounted),
     steps: ctx.steps,
     physicsMs: ctx.physicsMs,
     elapsed: ctx.elapsed,
@@ -937,6 +944,9 @@ export function createWalkerApi(ctx: WalkCtx) {
     },
     setDrinksBridge(bridge: {getCandidate(): DrinksInteractCandidate | null; interact(): boolean} | null) {
       ctx.drinksBridge = bridge
+    },
+    setMerrylandBridge(bridge: {getCandidate(): MldInteractCandidate | null; interact(): boolean} | null) {
+      ctx.merrylandBridge = bridge
     },
     setTrafficDuty(ctrl: TrafficDutyController | null) {
       ctx.trafficDutyRef = ctrl

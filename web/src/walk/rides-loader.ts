@@ -7,6 +7,7 @@ import {knockdown} from './knockdown'
 import {resolveTwoWheelTransition} from './ebike-state-coupling'
 import {createCarRollaway} from './car-gearbox'
 import type {WalkCtx} from './walker-ctx'
+import {CAR_DISMOUNT_LOCK, TWO_WHEEL_DISMOUNT_LOCK} from './mount-seq'
 
 export function loadRides(ctx: WalkCtx) {
   if (ctx.loading || ctx.rides || !ctx.active || !ctx.manifest.vehicles) return
@@ -28,13 +29,40 @@ export function loadRides(ctx: WalkCtx) {
               return false
             }
             const prevCarPos = new THREE.Vector3(x, carY, z)
+            // 车门挂在停下来的那辆静态车上（releaseDynamicCar 之后 mountedStaticCar 会清空）。
+            const parkedCar = ctx.mountedStaticCar ?? ctx.rides?.car ?? null
             if (!ctx.place(x, z, 'dismount', true, found)) return false
+            if (found.rule === 'water-rescue') {
+              ctx.poseInterp.snap(found.x, found.y, found.z)
+              ctx.releaseDynamicCar()
+              if (found.carSpot && ctx.rides?.car) {
+                const {x: rx, y: ry, z: rz, heading: rHeading} = found.carSpot
+                ctx.rides.car.position.set(rx, ry, rz)
+                ctx.rides.car.rotation.set(0, rHeading, 0, 'YXZ')
+                ctx.rides.car.userData.waterRescued = {heading: rHeading}
+                ctx.facing = rHeading + avatar.yaw
+                ctx.driverPose.startDismount(new THREE.Vector3(rx, ry, rz), rHeading, ctx.active, found, ctx.rides.car)
+                ctx.rides.holdParkedCar(ctx.rides.car)
+                ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
+                notifyDismountBlocked('已将你和车送回岸边')
+              } else {
+                if (ctx.rides?.car) ctx.rides.car.userData.waterRescued = {}
+                ctx.facing = bikeHeading + avatar.yaw
+                ctx.driverPose.reset(ctx.active)
+                notifyDismountBlocked('已将你送回岸边')
+              }
+              ctx.input.clearRun()
+              return true
+            }
             const exitPlan = ctx.carGearbox.planDismount(ctx.rides?.pitch ?? 0)
             if (exitPlan === 'safe' || exitPlan === 'auto_off') {
               ctx.releaseDynamicCar()
             }
             ctx.facing = bikeHeading + avatar.yaw
-            ctx.driverPose.startDismount(prevCarPos, bikeHeading, ctx.active)
+            ctx.driverPose.startDismount(prevCarPos, bikeHeading, ctx.active, found, parkedCar)
+            // 门要画出来：这辆车先别收进停车批次，开门动画播完（tick 里 releaseParkedCars）再收。
+            ctx.rides?.holdParkedCar(parkedCar)
+            ctx.dismountLock.start(CAR_DISMOUNT_LOCK)
             ctx.input.clearRun()
             return true
           }
@@ -61,6 +89,8 @@ export function loadRides(ctx: WalkCtx) {
           ctx.input.syncRideHud(null, null)
           ctx.facing = bikeHeading + avatar.yaw
           ctx.ridePose.startDismount(prevFoot, prevYaw)
+          ctx.twoWheelDismount.start(prevFoot, prevYaw, bikeHeading)
+          ctx.dismountLock.start(TWO_WHEEL_DISMOUNT_LOCK)
           ctx.input.clearRun()
           return true
         },
@@ -102,6 +132,14 @@ export function loadRides(ctx: WalkCtx) {
           supportYAt: (x, z, refY) => ctx.supportAt(x, z, refY)?.y ?? refY,
           carSupportYAt: (x, z, refY) => ctx.carTreadAt(x, z, refY)?.y,
           onCarDismount: (mesh, info) => {
+            if (info.rescued) {
+              ctx.carGearbox.ignition(false, 0)
+              ctx.carGearbox.shift('P', {speedMs: 0, brake: true})
+              ctx.ebikeAudio.playCarLockChirp()
+              ctx.carPersistedGearbox.set(mesh, {ignition: 'off', selector: 'P', hazard: false})
+              ctx.syncCarDomDataset()
+              return false
+            }
             const plan = ctx.carGearbox.planDismount(info.pitch)
             if (plan === 'safe') {
               ctx.ebikeAudio.playCarLockChirp()

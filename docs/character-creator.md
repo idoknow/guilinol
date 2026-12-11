@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：注册后捏人页（体型、样貌、发型、首套穿搭）的流程、界面、存档字段和路人复用
-> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/walk/mascot-suit.ts`、`web/src/traffic/crowd.ts`
-> 最后核对：2026-12-08
+> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/walk/mascot-suit.ts`、`web/src/traffic/crowd.ts`、`web/src/traffic/street-wardrobe.ts`
+> 最后核对：2026-12-10
 
 Rock 2026-11-22: the default look should be simple. After registering, players enter a page where they
 customise their character. Make the people look Chinese and dress them in what young people in China
@@ -11,11 +11,23 @@ actually wear today.
 
 ### 街面 NPC 搭配
 
-`web/src/traffic/street-wardrobe.ts` 按已有行人 ID 选择人设和套装，不依赖设备或出场顺序。通勤、休闲、运动、学生、家政、游客、商务各有三种组合；每类只使用列出的鞋包和素色长裤。进入街景时按全服时钟的桂林月份选择短袖（5–9 月）、外套（12–2 月）或长袖。玩家衣柜和职业制服不参与抽取。
+**路人不穿玩家的初始装扮。** `web/src/traffic/street-wardrobe.ts` 是路人搭配册：每季（短袖 / 长袖 / 外套）1000 套，按年龄段分册（学生 200、青年 320、中年 280、老人 200），只从漓尚服饰的程序化在售款里抽（[漓尚服饰](boutique.md)的漓尚线 + 市井线），所以 12 套初始装、日常免费款、志愿者装、奶蛙玩偶服和 NPC 制服都不会出现在路人身上。
 
-触屏端不预热整套街面人设；有行人进入视野时才按 ID 构建模板，每次最多构建一个，等待期间保留远景替身。桌面端沿用预热。
+- 季节按全服时钟的北京时间月份：5–9 月短袖，12–2 月外套，其余长袖。短裤、及膝裤、凉鞋只在夏天；外套季不出裙子和九分裤；马甲不配短袖季。
+- 各年龄段按款式族调权重：学生偏运动校服、文化衫、卫衣；中年偏行政夹克、的确良衬衫、翻领衫；老人偏汗衫、针织开衫、对襟衫、千层底布鞋。
+- 配色三条：上下装明暗差 ≥ 0.1；不两件鲜色同时上身；两件都是彩色时色相相近（≤ 40°）或对比（≥ 140°），且鞋只能是素色。同季没有重样的三件套。
+- 册子首次取用时确定性生成（一季约 5 ms），缓存到页面关闭。
 
-验收：`node --import tsx scripts/test-street-wardrobe.mjs` 检查目录、季节、各类组合数和 50 个行人 ID 的重载结果。
+**谁在用：**
+
+- 主城街上（`crowd.ts`）：带骨骼的路人用 28 个模板槽（桌面）/ 21 个（触屏，按需构建，一次一个）。行人 ID 哈希到「家」槽；家槽已有人在视野里时改用下一个空闲槽，不出现并排走的双胞胎。没人用的槽每 2.5 s（触屏 6 s）换一套搭配册里的下一套（只改顶点色和 uniform，在 `backgroundSlot` 空档里做；该槽回收池里的旧克隆先丢弃）。每个模板约 2 MB、1.9 万三角形：桌面 28 个比原来的 21 个多约 14 MB，触屏仍是 21 个。换一次装 0.3 ms；桌面街口 1200 帧开 / 关轮换对比，超过 50 ms 的帧 42–43 帧、长任务总时长 3.2–3.7 s，差别在噪声内（本机 Metal 无头浏览器测的，不代表真机）。
+- 所有走 `randomPasserby` 的 NPC（奶茶店顾客、米粉店食客、牌局对手、医院访客、小香港街坊、无人机镜头里的人）都从当季搭配册随机拿一套；医院职员、急救员等制服照旧覆盖。
+- 电驴骑手（`rider-pool.ts`）：孩子取学生册，大人青年 / 中年交替，头盔照旧。
+- 富甲天下的十个对手按角色从目录里挑款式族和颜色（竹筏老汉穿麻布对襟衫配灯笼裤、木匠穿斜纹工装衬衫配木工裤……）。
+
+**着色器：** 路人衣服的工艺参数（面料、领型、门襟……）以 uniform 传给布料着色器，所有 NPC 衣服共用一个程序（`previewCharacter` 的 `npc: true` → `shareNpcCraft`），换搭配不重编译；玩家自己仍把工艺烘成常量（编译一次、运行更省）。两种写法逐像素一致。
+
+验收：`node --import tsx --test scripts/test-street-wardrobe.mjs`（随 `npm run test:unit`）检查季节、每季每年龄段套数、不含默认拥有单品、季节规则、配色规则、同季不重样、款式铺开度和槽位映射可复现。
 
 ### 全身玩偶服（IDOK-1216）
 

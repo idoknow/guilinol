@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：程序合成的城市环境声（七个声层）、混音/掩蔽规则、偏好设置与响度验收。
-> 代码入口：`web/src/ambient/`、`web/src/qixing/sites.ts`、`web/src/city-audio.ts`、`web/src/mifen/audio/synth.ts`、`scripts/ambient-mix.mjs`
-> 最后核对：2026-12-06
+> 代码入口：`web/src/ambient/`、`web/src/boot/ambience.ts`、`web/src/qixing/sites.ts`、`web/src/city-audio.ts`、`web/src/mifen/audio/synth.ts`、`scripts/ambient-mix.mjs`
+> 最后核对：2026-12-10
 
 ## 架构与复用约束
 - **唯一共享 AudioContext**：全部环境声节点挂载在 `web/src/city-audio.ts` 管理的共享 `AudioContext`（`existingCityAudio()` / `resumeCityAudio()`），绝不新建 `new AudioContext()`。
@@ -22,6 +22,8 @@
 | 夜间虫鸣 `crickets` | 直读 `web/src/look/time.ts` 的 `env.night`，近公园/水边略加强 | 无持续底音；每隔 5–14 秒随机短鸣 2–3 声。远鸣更轻（580–760 Hz），偶有较近的回应（850–1100 Hz） | 0（常驻）+ ≤1 瞬态 |
 | 山林鸟鸣 `birds` | `manifest.peaks.entries` 峰林距离 + `stream.forest.loaded` 树冠密度 + `surfaceAt` 草地 + `inSevenStarPark` 公园多边形保底 | 4 种随机间隔短鸣（上升双音/滑音哨声/林间三连音/远鸣），绝不循环整段；入夜与雨天压低 | 0（常驻）+ ≤2 瞬态 |
 | 脚步声 `footsteps` | 角色动画左右脚触地相位（0 / 0.5）和跳落接地事件；无步态数据时按步幅距离触发 | 结合支撑面、地表、水距和室内状态选择路面、石板、草地、木板、桥面、水边或室内音色。走、跑和落地力度不同，原地跳落也发声 | 0（常驻）+ 每次 2 瞬态 |
+
+- **穿过路边灌木（IDOK-1228）**：不是常驻层。`world-sampler.ts` 每帧经 `getFoliageDensity` / `getBrushSpeed` 读脚底 1 株冠幅 + 0.3 m 内的路边花草（`web/src/flora/flora.ts` 的 `floraDensityAt`，只算步行、自行车和电驴，车里和船上为 0），写进 `AmbientSample.foliage` / `brushSpeed`。`engine.ts` 在密度 > 0.12、速度 > 0.3 m/s 时按移动距离（间隔 0.6 m + 速度 × 0.1 s，最长 1.6 m）调 `spawnRustle`：一段 0.2–0.4 s 带通叶片噪声（2.6–3.9 kHz 下滑）加 2–6 个高通细枝颗粒，响度随密度和速度变大，直接进主输入，不受外景低通压制。每次 2 个瞬态 voice，计入 `rustleCount`。
 
 - **七星公园自然声景区**：`world-sampler.ts` 经 `inSevenStarPark(x, z)` 复用 `web/src/qixing/sites.ts` 的 OSM `way/243874128` 多边形（排除园外城市干道及龙隐小学静默区），园内开阔广场/步道的自然度保底 `>= 0.58`，且附近车流较弱（`trafficIntensity < 0.25`）时城噪上限压至 `<= 0.35`，避免将公园石板步道误判为繁忙马路。
 
@@ -44,7 +46,7 @@
 夜虫响度表针对无水声的公园。江边只随水声增益抬高近鸣，远鸣、音高和间隔不变。`npm run verify:ambient` 另渲染 180 秒夜间江边，在 580–1100 Hz 频段比较每句前两声和鸣叫前一秒的背景中位数，至少三句须突出 ≥ 6 dB。
 
 ## 验收命令
-- 单元测试：`node --import tsx --test web/src/ambient/ambient.test.mjs web/src/mifen/audio/audio.test.mjs web/src/drinks/audio/audio.test.mjs`
+- 单元测试：`node --import tsx --test web/src/ambient/ambient.test.mjs web/src/mifen/audio/audio.test.mjs web/src/drinks/audio/audio.test.mjs`（含穿过灌木的沙沙声）
 - 离线渲染、响度表和实机检查（先 `npm run build`）：`npm run verify:ambient -- --live`；慢机器可设 `AMBIENT_LIVE_TIMEOUT`（毫秒）
 - 手机低档整帧主线程时间，环境声开/关配对对比：`node scripts/ambient-live.mjs frame`
 - 60 秒路线录屏：`node scripts/ambient-live.mjs demo out/ambient`（按 10 Hz 记录真实游戏状态，再离线渲染成连续音频；画面每秒一帧）

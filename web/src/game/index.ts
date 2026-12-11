@@ -40,6 +40,7 @@ export function createGameDebugProbe(extra?: {missions?: Record<string, unknown>
     emit,
     commerce: Object.freeze({
       executePurchase: commerce.executePurchase,
+      revertEbikeSlot: commerce.revertEbikeSlot,
       creditReward: commerce.creditReward,
       applyFine: commerce.applyFine,
       quotePurchasePrice: commerce.quotePurchasePrice,

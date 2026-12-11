@@ -39,6 +39,16 @@ test('a changed tile changes the manifest name; unchanged files keep theirs',t=>
   assert.notEqual(a.get('1_2.glc'),b.get('1_2.glc'));assert.notEqual(a.get('manifest.json'),b.get('manifest.json'))
   assert.equal(a.get('atlas.bin'),b.get('atlas.bin'))
 })
+test('roadside plants share the tile hash and stay out of the manifest hash list (IDOK-1228)',t=>{
+  const plain=hashWorld(build(t)).names
+  const dist=build(t);writeFileSync(join(dist,'world/1_2.flora'),'plants')
+  const {names}=hashWorld(dist),manifest=JSON.parse(readFileSync(join(dist,'world/manifest.json')))
+  assert.equal(names.get('1_2.flora'),names.get('1_2.glc'));assert.notEqual(names.get('1_2.glc'),plain.get('1_2.glc'))
+  assert.deepEqual(Object.keys(manifest.hashes),['atlas.bin','opening.bin','roads/'])
+  assert.deepEqual(readFileSync(join(dist,'world',buildName('1_2.flora',names.get('1_2.flora'))),'utf8'),'plants')
+  registerWorldHashes(manifest)
+  assert.equal(worldUrl('1_2.flora'),`./world/${buildName('1_2.flora',names.get('1_2.flora'))}`)
+})
 test('entry page, precache list and worker point at the hashed names',t=>{
   const dist=build(t),{names}=hashWorld(dist),text=file=>readFileSync(join(dist,file),'utf8')
   rewriteEntries(dist,names)

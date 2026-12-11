@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type {BottomCraft, GarmentFabric, TopCraft} from '../game/catalog'
+import type {BottomCraft, GarmentFabric, ShoeCraft, ShoeKind, TopCraft} from '../game/catalog'
 import {characterLight} from './character-light'
 
 function makeClothing() {
@@ -33,6 +33,16 @@ function makeClothing() {
     gBotDetail: {value: new T.Color()},
     gBotGlint: {value: new T.Color()},
     gBotPanel: {value: new T.Color()},
+    // Shoe construction on the upper (clothZone 3), plain uniforms (a new pair never recompiles):
+    // A = (on, midsole top y, lace run end z, layered sole), B = (toe cap, heel counter, side waves, wing panel),
+    // C = (welt stitch, moc toe + saddle, elastic gore, centre seam), D = (foxing height, padded collar, hooks, toe seam).
+    shoeA: {value: new T.Vector4()},
+    shoeB: {value: new T.Vector4()},
+    shoeC: {value: new T.Vector4()},
+    shoeD: {value: new T.Vector4()},
+    shoeTrim: {value: new T.Color('#211f1a')},
+    shoeSole: {value: new T.Color()},
+    shoeLace: {value: new T.Color()},
   }
 }
 export type CreatorClothUniforms = ReturnType<typeof makeClothing>
@@ -102,6 +112,41 @@ export function setBottomCraftUniforms(u: CreatorClothUniforms, craft: BottomCra
   syncCraftProgram(u)
 }
 
+/** Which structures each shoe kind draws: [B toe cap, heel, waves, wing], [C welt, moc, gore, seam], [D foxing, collar, hooks, toe seam], lace end z. */
+const SHOE_KIND: Record<ShoeKind, readonly [readonly number[], readonly number[], readonly number[], number]> = {
+  court: [[0, 1, 1, 0], [0, 0, 0, 0], [0, 0, 0, 1], .13],
+  hightop: [[1, 0, 0, 0], [0, 0, 0, 0], [.006, 0, 0, 0], .15],
+  hoop: [[0, 1, 0, 1], [0, 0, 0, 0], [0, 1, 0, 1], .13],
+  runner: [[0, 1, 2, 0], [0, 0, 0, 0], [0, 0, 0, 1], .14],
+  chunky: [[0, 1, 1, 0], [0, 0, 0, 0], [0, 0, 0, 1], .13],
+  trail: [[1, 1, 0, 0], [0, 0, 0, 0], [.004, 1, 1, 0], .15],
+  slipon: [[1, 0, 0, 0], [0, 0, 0, 0], [.006, 0, 0, 0], 0],
+  derby: [[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0], .09],
+  loafer: [[0, 0, 0, 0], [1, 1, 0, 0], [0, 0, 0, 0], 0],
+  chelsea: [[0, 0, 0, 0], [1, 0, 1, 0], [0, 0, 0, 0], 0],
+  workboot: [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 1, 1], .15],
+  cloth: [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0], 0],
+  sandal: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], 0],
+}
+
+/** Feeds a shop shoe's construction to the upper; `undefined` keeps the plain glb upper. Sandals take the strap path. */
+export function setShoeCraftUniforms(u: CreatorClothUniforms, craft: ShoeCraft | undefined) {
+  const sandal = craft?.kind === 'sandal'
+  u.sandal.value = Number(sandal)
+  u.shoeTrim.value.set(craft?.trim ?? '#211f1a')
+  if (!craft || sandal) {
+    u.shoeA.value.set(0, 0, 0, 0)
+    return
+  }
+  const [b, c, d, lace] = SHOE_KIND[craft.kind]
+  u.shoeA.value.set(1, .026 + craft.lift * .02, lace, Number(craft.kind === 'cloth'))
+  u.shoeB.value.fromArray(b)
+  u.shoeC.value.fromArray(c)
+  u.shoeD.value.fromArray(d)
+  u.shoeSole.value.set(craft.sole)
+  u.shoeLace.value.set(craft.lace)
+}
+
 /*
  * IDOK-846: the six construction vectors pick which fabric / collar / pocket / hem branches run. As uniforms they kept
  * every branch alive, and on Windows (ANGLE -> D3D11 fxc) one cloth program took 15-28 s to compile, 8 variants on the
@@ -118,6 +163,16 @@ export function craftSignature(u: CreatorClothUniforms) {
 }
 function craftConstants(u: CreatorClothUniforms) {
   return CRAFT_KEYS.map(key => `const vec4 ${key} = vec4(${u[key].value.toArray().map(glslFloat).join(', ')});`).join('\n')
+}
+/**
+ * Passers-by: the construction stays uniforms too, so every NPC outfit shares one program and re-dressing a
+ * crowd template never recompiles. Call before the material's first compile; the player keeps baked constants.
+ */
+export function shareCraftProgram(material: T.Material) {
+  const clothing = material.userData.clothing as CreatorClothUniforms | undefined
+  if (!clothing) return
+  craftOwners.delete(clothing)
+  material.userData.sharedCraft = true
 }
 /** Recompile only when the garment construction really changed (colours stay uniforms and update for free). */
 function syncCraftProgram(u: CreatorClothUniforms) {
@@ -1099,7 +1154,9 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
     material.userData.clothing = clothing
     craftOwners.set(clothing, {material, compiled: craftSignature(clothing)})
   }
-  material.customProgramCacheKey = () => (garment ? 'creator-cloth-v8|' + craftSignature(clothing) : hair ? 'creator-hair-v2' : 'creator-solid-v2')
+  const shared = () => material.userData.sharedCraft === true
+  material.customProgramCacheKey = () =>
+    garment ? 'creator-cloth-v8|' + (shared() ? 'npc' : craftSignature(clothing)) : hair ? 'creator-hair-v2' : 'creator-solid-v2'
   // Facet normals keep coincident garment/skin layers identical (smooth normals z-fight). Hard bands on
   // facets read as a patchwork, so the key light is a soft ramp instead.
   material.flatShading = true
@@ -1107,7 +1164,7 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
     T.Material.prototype.onBeforeCompile.call(material, shader, renderer)
     if (garment) {
       Object.assign(shader.uniforms, clothing)
-      for (const key of CRAFT_KEYS) delete shader.uniforms[key]
+      if (!shared()) for (const key of CRAFT_KEYS) delete shader.uniforms[key]
       // A zone is a per-face ID. Interpolating it can turn e.g. 1 into 0.99999994
       // between vertices and make fragments switch between cloth and skin.
       shader.vertexShader =
@@ -1117,7 +1174,8 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
           .replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\nvSmoothN = transformedNormal;')
       shader.fragmentShader =
         'flat in float zone; varying vec3 rest; varying vec3 vSmoothN; uniform float sleeve, shortHem, sandal, schoolTop, pattern, legStripe; uniform vec3 skinTone, schoolBlue, patA, patB;\n' +
-        GW_HELPERS.replace(CRAFT_UNIFORMS, craftConstants(clothing)) +
+        'uniform vec4 shoeA, shoeB, shoeC, shoeD; uniform vec3 shoeTrim, shoeSole, shoeLace;\n' +
+        (shared() ? GW_HELPERS : GW_HELPERS.replace(CRAFT_UNIFORMS, craftConstants(clothing))) +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -1192,7 +1250,36 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
         if ((zone == 1.0 && (x > sleeve || neck)) || (zone == 2.0 && rest.y < shortHem)) diffuseColor.rgb = skinTone;
         if (zone == 3.0 && sandal > 0.5 && rest.y > 0.026) {
           float strap = abs(rest.z - 0.10 + abs(x - 0.092)*0.7);
-          diffuseColor.rgb = strap < 0.013 ? vec3(.13,.12,.10) : skinTone;
+          diffuseColor.rgb = strap < 0.013 ? shoeTrim : skinTone;
+        }
+        if (zone == 3.0 && shoeA.x > 0.5) {
+          // Shop shoe upper, rest frame: foot axis x 0.092, toe z 0.21, heel z -0.12, sole top y 0.026, collar y 0.096.
+          // Masks, not branches: every pair shares one program.
+          float fx = x - 0.092, ax = abs(fx), fz = rest.z, fy = rest.y, top = shoeA.y;
+          float side = smoothstep(0.022, 0.03, ax);
+          vec3 c = diffuseColor.rgb;
+          float wy = top + 0.006 + 0.07 * max(0.1 - fz, 0.0) + 0.0022 * sin(fz * 85.0);
+          float waveRun = side * step(-0.065, fz) * step(fz, 0.115);
+          float trim = max(max(shoeB.x * step(0.168, fz) * step(fy, 0.05), shoeB.y * step(fz, -0.076) * step(top + 0.003, fy)),
+            max(shoeB.w * side * step(-0.06, fz) * step(fz, 0.075) * step(top + 0.012 + 0.12 * max(fz, 0.0), fy), step(fy, top + shoeD.x) * step(0.001, shoeD.x)));
+          trim = max(trim, waveRun * min(shoeB.z, 1.0) * gwLine(fy - wy, 0.0026, gwAA));
+          trim = max(trim, waveRun * step(1.5, shoeB.z) * gwLine(fy - wy - 0.0075, 0.0016, gwAA));
+          trim = max(trim, shoeC.y * step(0.054, fz) * step(fz, 0.074) * step(top + 0.013, fy));
+          c = mix(c, shoeTrim, trim);
+          float gore = shoeC.z * side * step(-0.062, fz) * step(fz, -0.024) * step(0.046, fy);
+          c = mix(c, shoeTrim * (0.82 + 0.18 * step(0.5, fract(fz * 420.0))), gore);
+          float lz = step(ax, 0.019) * step(0.0, fz) * step(fz, shoeA.z) * step(0.041, fy);
+          c *= 1.0 - 0.14 * lz;
+          c = mix(c, shoeLace, lz * step(ax, 0.015) * step(0.52, fract(fz * 62.0)));
+          c = mix(c, vec3(0.78, 0.66, 0.42), shoeD.z * lz * gwLine(ax - 0.0175, 0.0018, gwAA) * step(0.6, fract(fz * 62.0 + 0.3)));
+          float mu = length(vec2(fx / 0.03, (fz - 0.16) / 0.066));
+          c *= 1.0 - 0.38 * shoeC.y * gwLine(mu - 1.0, 0.035, gwAA * 33.0) * step(fz, 0.16) * step(top + 0.006, fy);
+          c *= 1.0 - 0.32 * shoeD.w * gwLine(fz - 0.152 + 6.0 * fx * fx, 0.0008, gwAA) * step(top + 0.004, fy);
+          c *= 1.0 - 0.3 * shoeC.w * gwLine(fx, 0.0008, gwAA) * step(0.05, fz);
+          c *= 1.0 - 0.2 * shoeD.y * step(0.084, fy);
+          c = mix(c, shoeTrim, shoeC.x * gwLine(fy - top - 0.0034, 0.0007, gwAA) * step(0.5, fract(fz * 170.0)));
+          c = mix(c, shoeSole * (1.0 - 0.07 * shoeA.w * step(0.5, fract(fy * 320.0))), step(fy, top));
+          diffuseColor.rgb = c * (1.0 - 0.24 * gwLine(fy - top, 0.0007, gwAA));
         }`,
         )
     }

@@ -1,6 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
 import * as T from 'three'
-import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
 import {
   CAR_DRIVE_MODE_ORDER,
   carConfig as ccfg,
@@ -67,25 +66,51 @@ const CAR_DISMOUNT_OFFSETS: readonly [number, number][] = [
   [0, -2.75],
   [0, 2.75],
 ]
+const CAR_WATER_FOOTPRINT_OFFSETS: readonly [number, number][] = [
+  [0, 2.2],
+  [0, -2.2],
+  [-.9, 2.1],
+  [.9, 2.1],
+  [-.9, -2.1],
+  [.9, -2.1],
+  [-1.42, .15],
+  [1.42, .15],
+  [-1.42, -.78],
+  [1.42, -.78],
+  [0, 3.2],
+  [0, -3.2],
+  [-2.6, 0],
+  [2.6, 0],
+]
+const CAR_RESCUE_HEADING_OFFSETS: readonly number[] = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
+
+export interface CarWaterRescueSpot {
+  x: number
+  y: number
+  z: number
+  rule: string
+  carSpot?: {x: number; y: number; z: number; heading: number}
+}
+
+export interface CarWaterRescueContext extends Omit<DismountContext, 'insideHouse'> {
+  insideHouse: (x: number, z: number, y?: number, upper?: number) => boolean
+  waterSurfaceAt: (x: number, z: number) => number | null
+  onBankFoot: (x: number, z: number, footY: number) => boolean
+  carOverlap: (x: number, footY: number, z: number, heading: number, dirSign?: -1 | 0 | 1) => boolean
+  insideLandmarkShell?: (x: number, floorY: number, z: number) => boolean
+  findCarShoreCandidates: (cx: number, cz: number) => Iterable<{x: number; y: number; z: number}>
+  findFallbackShore: (cx: number, cz: number) => {x: number; y: number; z: number; rule: string} | null
+}
 
 // Four understated Guilin street sedan finishes: pearl ivory, Lijiang slate blue, karst silver, osmanthus burgundy.
 const CAR_PAINTS = [0xf0ede6, 0x365b77, 0x8c949c, 0x8f3330] as const
 
 let carWallRay: R.Ray | undefined
 
-function smoothstep(t: number) {
-  const c = T.MathUtils.clamp(t, 0, 1)
-  return c * c * (3 - 2 * c)
-}
-
 function deadzone(value: number, threshold: number) {
   const abs = Math.abs(value)
   if (abs <= threshold) return 0
   return Math.sign(value) * (abs - threshold) / (1 - threshold)
-}
-
-function shortestAngle(from: number, to: number) {
-  return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
 
 function isWallBlocker(kind: Kind | undefined) {
@@ -142,6 +167,84 @@ export function probeCarDismount(ctx: DismountContext, cx: number, cz: number, h
     return {x, y, z, rule: `car-local-${i}`}
   }
   return null
+}
+
+/**
+ * Returns true when a car that failed local dismount is actually in water or trapped on a steep
+ * riverbank at water level (as opposed to squeezed on a dry alley, bridge, or elevated riverside road).
+ */
+export function isCarWaterStranded(
+  ctx: Pick<CarWaterRescueContext, 'surface' | 'waterSurfaceAt' | 'onBankFoot'>,
+  cx: number,
+  cz: number,
+  heading: number,
+  carY: number,
+): boolean {
+  const dryCenterTread =
+    ctx.surface(cx, cz, 'deck', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'bridgeSurface', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'landmark', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'road', carY + .6, 1.4) ??
+    ctx.surface(cx, cz, 'sidewalk', carY + .6, 1.4)
+
+  const centerWaterY = ctx.waterSurfaceAt(cx, cz)
+  if (centerWaterY !== null) {
+    if (dryCenterTread && dryCenterTread.y >= centerWaterY) return false
+    return true
+  }
+
+  if (ctx.onBankFoot(cx, cz, carY)) return true
+
+  const fx = -Math.sin(heading), fz = -Math.cos(heading)
+  const rx = Math.cos(heading), rz = -Math.sin(heading)
+  for (const [side, fwd] of CAR_WATER_FOOTPRINT_OFFSETS) {
+    const px = cx + side * rx + fwd * fx
+    const pz = cz + side * rz + fwd * fz
+    const waterY = ctx.waterSurfaceAt(px, pz)
+    if (waterY === null) continue
+    if (dryCenterTread && dryCenterTread.y >= waterY + .8) continue
+    if (carY <= waterY + 2.2) return true
+  }
+  return false
+}
+
+/**
+ * Finds a dry shore rescue spot for a water-stranded car and its driver: prefers a flat dry shore spot
+ * where the car fits cleanly without overlapping walls/water and the driver can step out beside the door,
+ * falling back to rescuing the driver to dry shore if no full car-sized spot fits nearby.
+ */
+export function probeCarWaterRescue(
+  ctx: CarWaterRescueContext,
+  cx: number,
+  cz: number,
+  heading: number,
+  carY: number,
+): CarWaterRescueSpot | null {
+  if (!isCarWaterStranded(ctx, cx, cz, heading, carY)) return null
+  for (const cand of ctx.findCarShoreCandidates(cx, cz)) {
+    const {x, y: carFootY, z} = cand
+    if (ctx.wet(x, z) || ctx.insideHouse(x, z, carFootY, carFootY + 1.55) || ctx.insideLandmarkShell?.(x, carFootY, z)) {
+      continue
+    }
+    for (const dHeading of CAR_RESCUE_HEADING_OFFSETS) {
+      const candHeading = heading + dHeading
+      const fx = -Math.sin(candHeading), fz = -Math.cos(candHeading)
+      if (ctx.wet(x + fx * 2.2, z + fz * 2.2) || ctx.wet(x - fx * 2.2, z - fz * 2.2)) continue
+      if (ctx.carOverlap(x, carFootY, z, candHeading, 0)) continue
+      const playerSpot = probeCarDismount(ctx, x, z, candHeading, carFootY)
+      if (playerSpot) {
+        return {
+          x: playerSpot.x,
+          y: playerSpot.y,
+          z: playerSpot.z,
+          rule: 'water-rescue',
+          carSpot: {x, y: carFootY, z, heading: candHeading},
+        }
+      }
+    }
+  }
+  const fallback = ctx.findFallbackShore(cx, cz)
+  return fallback ? {...fallback, rule: 'water-rescue'} : null
 }
 
 /** Validates elevation gap and wall LOS between player and parked car before opening the door. */
@@ -605,114 +708,6 @@ export function createCarControl() {
       // IDOK-630: every walkable surface is drivable. Kerbs, pavements, squares and grass neither steer
       // the car along the carriageway edge nor slow it; only the solid hits above (and water) stop it.
       return {blocked: false, reason: '', speed: ctx.speed}
-    },
-  }
-}
-
-/** Smooth 0.28s door-entry duck-in transition, hidden in-cabin seated state, 0.20s step-out stand-up, and +4.2m camera arm. */
-export function createDriverPose(figure: T.Group) {
-  const startPos = new T.Vector3(), dismountFrom = new T.Vector3()
-  const joints = getAvatarJoints(figure)
-  const clearJoints = () => {
-    clearAvatarPose(figure)
-  }
-  const applyDuck = (weight: number) => {
-    if (joints.Torso) joints.Torso.rotation.set(-0.34 * weight, 0, 0)
-    if (joints.Head) joints.Head.rotation.set(0.18 * weight, 0, 0)
-    if (joints.ThighL) joints.ThighL.rotation.set(0.62 * weight, 0, 0)
-    if (joints.ThighR) joints.ThighR.rotation.set(0.55 * weight, 0, 0)
-    if (joints.ShinL) joints.ShinL.rotation.set(-0.72 * weight, 0, 0)
-    if (joints.ShinR) joints.ShinR.rotation.set(-0.65 * weight, 0, 0)
-    if (joints.ArmL) joints.ArmL.rotation.set(0.42 * weight, 0, 0)
-    if (joints.ArmR) joints.ArmR.rotation.set(0.42 * weight, 0, 0)
-  }
-  let startYaw = 0, dismountFromYaw = 0
-  let mountElapsed = ccfg.mountDuration, dismountElapsed = ccfg.dismountDuration, camArmOffset = 0
-
-  return {
-    get mounted() { return mountElapsed >= ccfg.mountDuration },
-    startMount(footPos: {x:number; y:number; z:number}, yaw: number) {
-      startPos.set(footPos.x, footPos.y, footPos.z)
-      startYaw = yaw
-      mountElapsed = 0
-      dismountElapsed = ccfg.dismountDuration
-    },
-    startDismount(carPos: T.Vector3, carHeading: number, active: boolean) {
-      const rx = Math.cos(carHeading), rz = -Math.sin(carHeading)
-      const fx = -Math.sin(carHeading), fz = -Math.cos(carHeading)
-      dismountFrom.set(carPos.x - rx * .85 + fx * .15, carPos.y, carPos.z - rz * .85 + fz * .15)
-      dismountFromYaw = carHeading
-      dismountElapsed = 0
-      mountElapsed = ccfg.mountDuration
-      figure.visible = active
-      figure.rotation.x = figure.rotation.z = 0
-      applyDuck(0.85)
-    },
-    reset(active = false) {
-      mountElapsed = ccfg.mountDuration
-      dismountElapsed = ccfg.dismountDuration
-      camArmOffset = 0
-      figure.visible = active
-      figure.rotation.x = figure.rotation.z = 0
-      clearJoints()
-    },
-    advanceMount(dt: number) {
-      if (mountElapsed < ccfg.mountDuration) mountElapsed = Math.min(ccfg.mountDuration, mountElapsed + Math.max(0, dt))
-    },
-    cameraArm(driving: boolean, dt: number, snap: boolean) {
-      const target = driving ? ccfg.cameraArmOffset : 0
-      if (snap && dt <= 0) camArmOffset = target
-      else camArmOffset = T.MathUtils.damp(camArmOffset, target, driving ? 10 : 9, Math.min(.12, Math.max(0, dt)))
-      return camArmOffset
-    },
-    updateDriving(carPos: T.Vector3, heading: number, active: boolean) {
-      const rawT = T.MathUtils.clamp(mountElapsed / ccfg.mountDuration, 0, 1)
-      const t = smoothstep(rawT)
-      const rx = Math.cos(heading), rz = -Math.sin(heading)
-      const fx = -Math.sin(heading), fz = -Math.cos(heading)
-      const doorOuterX = carPos.x - rx * .92 + fx * .12
-      const doorOuterZ = carPos.z - rz * .92 + fz * .12
-      const cabinX = carPos.x - rx * .36 + fx * .10
-      const cabinZ = carPos.z - rz * .36 + fz * .10
-      if (rawT < 1) {
-        figure.visible = active
-        if (rawT < .52) {
-          const p = smoothstep(rawT / .52)
-          figure.position.set(
-            T.MathUtils.lerp(startPos.x, doorOuterX, p),
-            T.MathUtils.lerp(startPos.y, carPos.y, p) + Math.sin(p * Math.PI) * .06,
-            T.MathUtils.lerp(startPos.z, doorOuterZ, p),
-          )
-          applyDuck(p * .28)
-        } else {
-          const p = smoothstep((rawT - .52) / .48)
-          figure.position.set(
-            T.MathUtils.lerp(doorOuterX, cabinX, p),
-            carPos.y - p * .14,
-            T.MathUtils.lerp(doorOuterZ, cabinZ, p),
-          )
-          applyDuck(.28 + p * .72)
-        }
-        figure.rotation.set(0, startYaw + shortestAngle(startYaw, heading) * t, 0, 'YXZ')
-      } else {
-        clearJoints()
-        figure.visible = false
-        figure.position.copy(carPos)
-        figure.rotation.set(0, heading, 0, 'YXZ')
-      }
-    },
-    applyDismount(currentFootPos: T.Vector3, targetYaw: number, dt: number): boolean {
-      if (dismountElapsed >= ccfg.dismountDuration) return false
-      if (dt > 0) dismountElapsed = Math.min(ccfg.dismountDuration, dismountElapsed + Math.min(.12, dt))
-      const t = smoothstep(dismountElapsed / ccfg.dismountDuration)
-      figure.position.lerpVectors(dismountFrom, currentFootPos, t)
-      figure.position.y += Math.sin(t * Math.PI) * .08 - (1 - t) * .10
-      figure.rotation.y = dismountFromYaw + shortestAngle(dismountFromYaw, targetYaw) * t
-      if (t >= 1) {
-        clearJoints()
-        return true
-      } else applyDuck((1 - t) * .85)
-      return false
     },
   }
 }

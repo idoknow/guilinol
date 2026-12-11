@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
 > 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`server/economy-catalog.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`deploy/postgres/042-ledger-reject-detail.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`、`scripts/test-economy-authority.mjs`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-10
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
 
@@ -78,6 +78,7 @@ sequenceDiagram
 | `shared_ebike_compensation` | 200 | 1000 | 10 分钟 |
 | `mission_errand:mixue_staff_shift` | 180 | 5400 | 1 分钟 |
 | `mission_errand:traffic_duty_jiefang` | 3000 | 15000 | 1 分钟 |
+| `mission_errand:lishang_street_snap` | 300 | 3600 | 1 分钟 |
 
   "每天"按北京时间自然日（`shanghaiDay`）。不在表里的正数来源一律拒绝（`UNKNOWN_SOURCE`）。新玩法要发钱，先在这张表或任务表里登记。
 

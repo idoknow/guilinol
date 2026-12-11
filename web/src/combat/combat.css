@@ -120,17 +120,17 @@
   color: rgba(244, 239, 226, .78); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 
-/* --- 体力匣（IDOK-691）：三枚等长档格 = 21 s 三档，左 → 右是 低 / 中 / 满档各 7 s，从右往左耗。
-   亮着几格就是第几档，当前格还剩多长就是离掉档还剩多久，不写字。填充是实色（不渐变、不发光），按档 青玉 → 赭黄 → 朱砂；
+/* --- 体力匣（IDOK-691 一段式）：一条连续体力槽 = 40 s 全速奔跑，从右往左耗，不写字。
+   有体力就是全速，没有中途降速的档；填充是实色（不渐变、不发光），平时青玉，剩 ≤ 25 % 转赭黄提醒（速度不变）；
    满体力退到安静态（停稳 .8 s 后才淡下去，刚回满不会一闪就暗）；回充时填充泛一点宣纸白；
-   力竭锁止时匣面与内框转朱砂、填充退成纸色回充线，回到 1 s 解锁后褪回墨青。
+   力竭锁止时匣面与内框转朱砂、填充退成纸色回充线，回到 8 s 解锁后褪回墨青。
    状态全部来自 stamina-hud.ts 写的 --st（0..1）与 data-stamina-*，没有类名开关。 --- */
 .cb-st {
   --st: 1;
   --st-tone: var(--ui-jade-300, #8fc1b5);
   --st-c: var(--st-tone);
-  --st-cell-w: 20px; --st-cell-h: 6px;
-  display: flex; align-items: center; gap: 3px;
+  --st-cell-w: 66px; --st-cell-h: 6px;
+  display: flex; align-items: center;
   height: 20px; padding: 0 7px;
   transition: opacity .15s var(--ui-ease, ease), background .25s, border-color .25s;
 }
@@ -141,13 +141,10 @@
   transform-origin: left center;
   background: var(--st-c);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ui-paper-hi, #fbf8f0) 40%, transparent);
+  transform: scaleX(clamp(0, var(--st), 1));
   transition: transform .12s linear, background-color .14s;
 }
-.cb-st-cell:nth-child(1)::after { transform: scaleX(clamp(0, var(--st) * 3, 1)); }
-.cb-st-cell:nth-child(2)::after { transform: scaleX(clamp(0, var(--st) * 3 - 1, 1)); }
-.cb-st-cell:nth-child(3)::after { transform: scaleX(clamp(0, var(--st) * 3 - 2, 1)); }
-.cb-st[data-stamina-tier="2"] { --st-tone: var(--ui-warn, #e2b878); }
-.cb-st[data-stamina-tier="1"] { --st-tone: var(--ui-seal-light, #d0694c); }
+.cb-st[data-stamina-low="1"] { --st-tone: var(--ui-warn, #e2b878); }
 .cb-st[data-stamina-recovering="1"] { --st-c: color-mix(in srgb, var(--st-tone) 78%, var(--ui-paper, #f4efe2)); }
 .cb-st[data-stamina-phase="full"] {
   opacity: .66;
@@ -235,28 +232,24 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
   .cb-hp-label::before { width: 4px; height: 4px; }
   .cb-hp-track { width: 96px; height: 7px; }
   .cb-hp-text { font-size: 10px; min-width: 2.5ch; }
-  /* IDOK-691 手机：两枚匣同行一体，体力匣高度跟着气血匣（竖屏 22 / 横屏 21），档格高 = 血槽高。
+  /* IDOK-691 手机：两枚匣同行一体，体力匣高度跟着气血匣（竖屏 22 / 横屏 21），体力槽高 = 血槽高。
      竖屏体力匣在气血匣内侧（右手模式在右，左手模式镜像到左）；横屏方向见下方横屏块 */
   .cb-vitals { flex-direction: row; align-items: stretch; gap: 3px; }
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row-reverse; }
-  .cb-st { --st-cell-w: 10px; --st-cell-h: 7px; height: auto; padding: 0 5px; gap: 2px; }
+  .cb-st { --st-cell-w: 34px; --st-cell-h: 7px; height: auto; padding: 0 5px; }
 }
-/* 竖屏：气血匣紧贴摇杆上方道具栏的正上方（无缝成组），体力匣接在它右侧。
-   360 屏预算：左 10 → 气血匣 ≈170（血槽 88）+ 3 + 体力匣 46 → 右缘 ≈229，让开远近键左缘 236 / 表情键 296；高仍 22，顶 +83 离「上车」+96 留 13px */
+/* 竖屏（IDOK-1226）：气血 / 体力贴屏幕最底边——物品栏去了右上、摇杆上方让给载具匾。
+   匣高随 --k 缩到 20k（摇杆底边在 24k），任何按键缩放下都严格落在摇杆与拇指键底边之下，零重叠。 */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (min-height: 501px) {
   .cb-vitals {
-    left: calc(env(safe-area-inset-left) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
+    left: calc(12px + env(safe-area-inset-left));
     right: auto; transform: none;
-    bottom: calc(var(--stick-top, 130px) + 12px);
+    bottom: env(safe-area-inset-bottom);
   }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(var(--stick-top, 130px) + 61px); }
-  body[data-thumb-hand=left] .cb-vitals {
-    left: auto;
-    right: calc(env(safe-area-inset-right) + var(--edge, 0px) + var(--j-x, 16px) * var(--k, 1) - 6px);
-  }
+  .cb-hp { height: calc(20px * var(--k, 1)); }
   .cb-hp-track { width: 88px; }
 }
-/* 横屏：气血匣居中死死贴在缩小道具栏正上方（底 53px + 高 21px = 顶 74px，严守 drinks-hold-hud 76px 下方零重叠）。
+/* 横屏：气血匣居中贴底（IDOK-1226 物品栏去右上后不再抬 53px），严守 drinks-hold-hud 76px 下方零重叠。
    体力匣朝摇杆一侧外挂：定位盒的外侧边钉在「屏幕中线 ± 气血匣半宽 92px」，气血匣仍居中、宽度变化只往摇杆侧长，
    640 / 667 窄横屏也让得开右下叫车键（中线 + 92 之外），体力匣左缘离摇杆右缘还有 40px+ */
 @media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
@@ -266,10 +259,9 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
     bottom: calc(8px + env(safe-area-inset-bottom));
   }
   body[data-thumb-hand=left] .cb-vitals { flex-direction: row; right: auto; left: calc(50% - 92px); }
-  body[data-hotbar=on] .cb-vitals { bottom: calc(53px + env(safe-area-inset-bottom)); }
   .cb-hp { height: 21px; padding: 0 7px 0 6px; gap: 6px; }
   .cb-hp-track { width: 102px; height: 6.5px; }
-  .cb-st { --st-cell-w: 12px; --st-cell-h: 6.5px; }
+  .cb-st { --st-cell-w: 40px; --st-cell-h: 6.5px; }
 }
 
 /* 聊屉/名册展开时气血避让到面板右侧（快捷键列表在右侧中部，不再占左下）。

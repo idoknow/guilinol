@@ -2,8 +2,7 @@
 //
 // No three.js, no DOM (only guards around fetch/setTimeout/location for browser loading).
 import {
-  BUS_STOPS_URL, INDEX_CELL, LOAD_ATTEMPTS, LOAD_RETRY, SHELTER_BACK, SHELTER_FRONT,
-  SHELTER_LENGTH, SHELTER_OFFSET, parseBusStops, type BusStop,
+  BUS_STOPS_URL, INDEX_CELL, LOAD_ATTEMPTS, LOAD_RETRY, parseBusStops, shelterDimsOf, type BusStop,
 } from './bus-stop-layout'
 
 /** Margin around the shelter plan outline (roof without overhang): an e-bike is ~1.8 m long parked at ~0.75 rad. */
@@ -30,14 +29,15 @@ export type ShelterZone = {
 
 /** Clearance rectangle around a stop's shelter in world x, z. */
 export function shelterZone(stop: BusStop, margin = EBIKE_SHELTER_MARGIN): ShelterZone {
-  const along = stop.side * SHELTER_OFFSET, out = (SHELTER_BACK + SHELTER_FRONT) / 2
+  const dims = shelterDimsOf(stop)
+  const along = stop.side * dims.offset, out = (dims.back + dims.front) / 2
   return {
     key: stop.key,
     x: stop.x + along * stop.tx + out * stop.nx,
     z: stop.z + along * stop.tz + out * stop.nz,
     tx: stop.tx, tz: stop.tz, nx: stop.nx, nz: stop.nz,
-    halfAlong: SHELTER_LENGTH / 2 + margin,
-    halfOut: (SHELTER_FRONT - SHELTER_BACK) / 2 + margin,
+    halfAlong: dims.length / 2 + margin,
+    halfOut: dims.depth / 2 + margin,
   }
 }
 

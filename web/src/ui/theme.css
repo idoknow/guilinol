@@ -49,6 +49,8 @@
   --ui-seal:#e0483e;--ui-seal-hi:#ee5b50;--ui-seal-light:#f2796d;--ui-seal-wash:rgba(224,72,62,.14);
   /* 赭石：只用于「关于」页的反馈类标记 */
   --ui-ochre:#c49a4a;--ui-ochre-wash:rgba(196,154,74,.16);
+  /* 桂火金：只给乐群路改装店的炫酷值、炸街连击（与店招同色） */
+  --ui-flex:#f2b53a;
   /* 状态（文字色，配文字或 aria 一起用，不单靠颜色） */
   --ui-ok:#7fd8b0;--ui-warn:#f2c46d;--ui-error:#ff9d92;--ui-disabled:rgba(255,255,255,.36);
   /* 右上余额的增减签（饱和的绿 / 红，配黑描边压在画面上） */

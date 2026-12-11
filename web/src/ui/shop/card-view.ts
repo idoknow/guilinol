@@ -48,6 +48,7 @@ export function cardElement(card: RenderCard, selected: boolean, money: number):
   el.setAttribute('aria-selected', String(selected))
   if (tile) el.title = `${card.name} · ${card.desc}`
   const mark = card.inDraft ? '<i class="shop-card-mark">试搭中</i>' : ''
+  const flex = card.flexGain ? `<i class="shop-card-flex">炫 +${card.flexGain}</i>` : ''
   const note =
     card.disabledReason && !card.owned ? `<span class="shop-card-note">${esc(card.disabledReason)}</span>` : ''
   const specs = card.specs
@@ -60,7 +61,7 @@ export function cardElement(card: RenderCard, selected: boolean, money: number):
     : ''
   const extraDesc = card.desc && card.desc !== card.sub ? `<span class="shop-card-desc">${esc(card.desc)}</span>` : ''
   const more = !tile && (extraDesc || specs) ? `<span class="shop-card-more">${extraDesc}${specs}</span>` : ''
-  el.innerHTML = `${thumbHtml(card)}<span class="shop-card-body"><span class="shop-card-top"><span class="shop-card-name">${esc(card.name)}</span>${mark}${priceHtml(card, money)}</span><span class="shop-card-sub">${esc(card.sub)}</span>${note}${more}</span>`
+  el.innerHTML = `${thumbHtml(card)}<span class="shop-card-body"><span class="shop-card-top"><span class="shop-card-name">${esc(card.name)}</span>${mark}${flex}${priceHtml(card, money)}</span><span class="shop-card-sub">${esc(card.sub)}</span>${note}${more}</span>`
   return el
 }
 

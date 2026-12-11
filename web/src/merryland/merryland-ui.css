@@ -1,0 +1,2131 @@
+/* 笑满天旅游专线 —— 主城站台小签 / 时刻表卡、票根换场幕、园区 HUD 与触屏操控。
+   V2-C 珐琅灯牌：只读本文件的 --mld-* 令牌（挂在笑满天两个根节点上），不读桂林OL theme.css 的 --ui-*。
+   珐琅蓝板 = 画面上的控件；瓷白票根 = 要读的卡片；马戏红 = 唯一主动作；黄铜 = 铆钉与键帽外圈；灯泡 = 点缀与夜间。
+   不对活画布做 backdrop-filter（IDOK-297）。 */
+
+.mld-ui,
+.mld-city-ui,
+body[data-merryland-active="1"] > .toast {
+  /* 色 */
+  --mld-navy: #1c2b55;
+  --mld-navy-d: #101934;
+  --mld-navy-soft: #47527a;
+  --mld-cream: #f7edd5;
+  --mld-cream-2: #e4d2a8;
+  --mld-cream-3: #efe2c2;
+  --mld-cream-hi: #fff8e8;
+  --mld-cream-dim: rgba(247, 237, 213, 0.72);
+  --mld-cream-line: rgba(28, 43, 85, 0.16);
+  --mld-cream-line-strong: rgba(28, 43, 85, 0.34);
+  --mld-cream-fill: rgba(28, 43, 85, 0.07);
+  --mld-red: #cf3a2b;
+  --mld-red-hi: #dc4a3a;
+  --mld-red-d: #962619;
+  --mld-red-lt: #f08a74;
+  --mld-red-wash: rgba(207, 58, 43, 0.16);
+  --mld-red-press: rgba(207, 58, 43, 0.72);
+  --mld-mustard: #e8aa36;
+  --mld-brass: #cfa14a;
+  --mld-bulb: #ffe6a0;
+  --mld-bulb-off: #cdbb8e;
+  --mld-teal: #1e8b80;
+  --mld-plate: #1c2b55;
+  --mld-plate-hi: #273a6e;
+  --mld-on-plate: #f7edd5;
+  --mld-on-plate-2: rgba(247, 237, 213, 0.74);
+  --mld-on-plate-3: rgba(247, 237, 213, 0.46);
+  --mld-line: rgba(247, 237, 213, 0.16);
+  --mld-line-strong: rgba(247, 237, 213, 0.34);
+  --mld-line-hover: rgba(247, 237, 213, 0.5);
+  --mld-fill: rgba(247, 237, 213, 0.08);
+  --mld-fill-2: rgba(247, 237, 213, 0.14);
+  --mld-scrim: rgba(16, 25, 52, 0.56);
+  --mld-focus: #ffe6a0;
+  /* 字：中文界面 / 招牌字（冬青黑 700）/ 英文数字（粗衬线）/ 英文小标 */
+  --mld-font: "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mld-disp: "Hiragino Sans GB", "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif;
+  --mld-num: "Rockwell", "American Typewriter", Georgia, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", serif;
+  --mld-caps: "Gill Sans", "Avenir Next", "Segoe UI", "PingFang SC", sans-serif;
+  --mld-fs-xs: 12px;
+  --mld-fs-sm: 14px;
+  --mld-fs-md: 16px;
+  --mld-fs-lg: 20px;
+  --mld-fs-xl: 28px;
+  --mld-fs-key: 12px;
+  --mld-track-body: 0.04em;
+  --mld-track: 0.1em;
+  --mld-track-title: 0.16em;
+  --mld-track-caps: 0.3em;
+  --mld-lh-tight: 1.25;
+  --mld-lh: 1.65;
+  /* 形：珐琅板 r10 + 内双线（底色 3px + 瓷白 1.5px）+ 四角黄铜铆钉；投影 = 一道实心夜底 */
+  --mld-r-xs: 4px;
+  --mld-r-sm: 8px;
+  --mld-r-paper: 10px;
+  --mld-r: 10px;
+  --mld-rule: inset 0 0 0 3px var(--mld-navy), inset 0 0 0 4.5px var(--mld-cream);
+  --mld-drop: 0 3px 0 var(--mld-navy-d);
+  --mld-shadow-lift: 0 4px 0 var(--mld-navy-d), 0 16px 36px rgba(16, 25, 52, 0.34);
+  --mld-rivets:
+    radial-gradient(circle at 8px 8px, var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 8px) 8px, var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at 8px calc(100% - 8px), var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), var(--mld-brass) 2px, #0000 2.6px);
+  /* 票根两侧半圆缺口 */
+  --mld-notch:
+    radial-gradient(circle 6px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 6px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+  --mld-frame: 5px;
+  --mld-frame-in: 3px;
+  --mld-s-1: 4px;
+  --mld-s-2: 8px;
+  --mld-s-3: 12px;
+  --mld-s-4: 16px;
+  --mld-s-5: 24px;
+  --mld-h: 38px;
+  --mld-hit: 42px;
+  --mld-key: 24px;
+  --mld-focus-w: 2px;
+  /* 动 */
+  --mld-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mld-ease-press: cubic-bezier(0.3, 0, 0.5, 1);
+  --mld-fast: 0.15s;
+  --mld-slow: 0.32s;
+  --mld-press-t: 90ms;
+  --mld-rise: 8px;
+  --mld-press: 0.97;
+  --mld-press-deep: 0.94;
+}
+
+:root {
+  /* 乘坐视角板线描小像（24 网格，描边 1.8 圆头，同 brand/icons.ts 一套笔法）：环绕 = 一道轨道绕中心点；回正 = 回旋箭头 + 中心点。 */
+  --mld-ico-orbit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3.5 12c0-2.6 3.8-4.6 8.5-4.6s8.5 2 8.5 4.6-3.8 4.6-8.5 4.6c-1.9 0-3.6-.3-5-.9M9.2 14.2 7 15.7l2.1 1.6M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --mld-ico-recenter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19.5 12a7.5 7.5 0 1 1-2.2-5.3M17.6 3.2v3.8h-3.8M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.mld-ui,
+.mld-city-ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--mld-font);
+  color: var(--mld-on-plate);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 票根幕 / 园区 HUD：换场与园区期间盖住整个主城。 */
+.mld-ui {
+  z-index: 44;
+}
+
+/* 城中小签 / 时刻表卡：与宿主普通 HUD 同级，严格低于全屏地图 .atlas（z-index: 12）。 */
+.mld-city-ui {
+  z-index: 5;
+}
+
+.mld-ui [hidden],
+.mld-city-ui [hidden] {
+  display: none !important;
+}
+
+/* 拍照、小香港 / 上海街（含换场与室内）期间：城中时刻表卡零残留。 */
+body[data-photo="on"] .mld-city-ui,
+body[data-photo="on"] .mld-card,
+body[data-xxg-active="1"] .mld-city-ui,
+body[data-xxg-active="1"] .mld-card,
+body[data-xxg-indoor="1"] .mld-city-ui,
+body[data-xxg-indoor="1"] .mld-card,
+body[data-szj-active="1"] .mld-city-ui,
+body[data-szj-active="1"] .mld-card,
+body[data-szj-indoor="1"] .mld-city-ui,
+body[data-szj-indoor="1"] .mld-card {
+  display: none !important;
+}
+
+/* 园区期间收起宿主 HUD（主城步行 / 骑行 / 玩法入口），只留笑满天自己的 HUD。 */
+body[data-merryland-active="1"] .hud-me,
+body[data-merryland-active="1"] .btn-mode,
+body[data-merryland-active="1"] .sky-ui,
+body[data-merryland-active="1"] > output,
+body[data-merryland-active="1"] > footer,
+body[data-merryland-active="1"] .hint,
+body[data-merryland-active="1"] .vehicle-action,
+body[data-merryland-active="1"] .joystick,
+body[data-merryland-active="1"] .btn-jump,
+body[data-merryland-active="1"] .btn-view,
+body[data-merryland-active="1"] .walk-ui,
+body[data-merryland-active="1"] .ride-hud,
+body[data-merryland-active="1"] .dock,
+body[data-merryland-active="1"] .hotbar,
+body[data-merryland-active="1"] .keys-card,
+body[data-merryland-active="1"] .btn-unstuck,
+body[data-merryland-active="1"] .smoke-hint,
+body[data-merryland-active="1"] .render-entry,
+body[data-merryland-active="1"] .nav-card,
+body[data-merryland-active="1"] .mission-hud,
+body[data-merryland-active="1"] .gl-mission-entry,
+body[data-merryland-active="1"] .gl-mission-hud,
+body[data-merryland-active="1"] .st-phone-btn,
+body[data-merryland-active="1"] .mp-roster,
+body[data-merryland-active="1"] .hud-stats,
+body[data-merryland-active="1"] .chat-dock,
+body[data-merryland-active="1"] .fishing-ui,
+body[data-merryland-active="1"] .mifen-hud-root,
+body[data-merryland-active="1"] .drinks-panel,
+body[data-merryland-active="1"] .drinks-hold-hud,
+body[data-merryland-active="1"] .drinks-pickup-hud,
+body[data-merryland-active="1"] .drinks-staff-hud,
+body[data-merryland-active="1"] .drinks-staff-bar,
+body[data-merryland-active="1"] .drinks-ticket-rail,
+body[data-merryland-active="1"] .td-entry,
+body[data-merryland-active="1"] .td-bar,
+body[data-merryland-active="1"] .td-officer-marker,
+body[data-merryland-active="1"] .td-signal-dock,
+body[data-merryland-active="1"] .td-duty-keys-dock,
+body[data-merryland-active="1"] .knockdown-hud,
+body[data-merryland-active="1"] .cb-ui,
+body[data-merryland-active="1"] .cb-controls,
+body[data-merryland-active="1"] .cb-hp,
+body[data-merryland-active="1"] .emote-toggle,
+body[data-merryland-active="1"] .emote-overlay,
+body[data-merryland-active="1"] .smoke-meter,
+body[data-merryland-active="1"] .beta-note,
+body[data-merryland-active="1"] .xxg-root,
+body[data-merryland-active="1"] .szj-root {
+  display: none !important;
+}
+
+body[data-merryland-active="1"] .mifen-pill,
+body[data-merryland-active="1"] .mifen-pill--lazy {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── 共用：玩法印、按钮、键帽、图标 ─────────────────────────────────── */
+
+.mld-ic {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 玩法印：马戏红圆章 + 黄铜外圈 + 瓷白内线，印文用招牌字。 */
+.mld-seal {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 1.5px var(--mld-brass),
+    inset 0 0 0 3px var(--mld-red),
+    inset 0 0 0 4px var(--mld-cream);
+  font: 700 13px / 1 var(--mld-disp);
+  letter-spacing: 0;
+}
+
+/* 珐琅按钮：蓝板 + 内双线 + 一道实心夜底投影；按下压进投影里。 */
+.mld-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mld-s-2);
+  height: var(--mld-h);
+  min-width: var(--mld-hit);
+  padding: 0 var(--mld-s-4);
+  border: 0;
+  border-radius: var(--mld-r-sm);
+  background: var(--mld-plate);
+  color: var(--mld-on-plate);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  font: 700 var(--mld-fs-sm) / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    transform var(--mld-fast) var(--mld-ease),
+    background-color var(--mld-fast) var(--mld-ease),
+    box-shadow var(--mld-fast) var(--mld-ease);
+}
+
+.mld-btn:hover {
+  background: var(--mld-plate-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-plate-hi), inset 0 0 0 4.5px var(--mld-cream), var(--mld-drop);
+}
+
+.mld-btn:active {
+  transform: translateY(2px);
+  box-shadow: var(--mld-rule), 0 1px 0 var(--mld-navy-d);
+  transition-duration: var(--mld-press-t);
+  transition-timing-function: var(--mld-ease-press);
+}
+
+.mld-btn:focus-visible,
+.mld-touch:focus-visible {
+  outline: var(--mld-focus-w) solid var(--mld-focus);
+  outline-offset: 3px;
+}
+
+.mld-btn--seal {
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+}
+
+.mld-btn--seal:hover {
+  background: var(--mld-red-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-red-hi), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+}
+
+.mld-btn--seal:active {
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 1px 0 var(--mld-red-d);
+}
+
+.mld-btn--seal:disabled {
+  background: var(--mld-fill-2);
+  color: var(--mld-on-plate-3);
+  box-shadow: none;
+  cursor: default;
+  transform: none;
+}
+
+.mld-btn--ghost {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--mld-line-strong);
+}
+
+.mld-btn--ghost:hover {
+  background: var(--mld-fill);
+  box-shadow: inset 0 0 0 1.5px var(--mld-line-hover);
+}
+
+/* 键帽：打字机圆键（瓷白面 + 黄铜圈 + 下沿厚度）；多字为圆角长键。 */
+.mld-key {
+  flex: none;
+  display: inline-grid;
+  grid-auto-flow: column;
+  place-items: center;
+  gap: 3px;
+  width: var(--mld-key);
+  height: var(--mld-key);
+  padding: 0 0 1px;
+  border-radius: 50%;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow:
+    inset 0 0 0 1.5px var(--mld-brass),
+    inset 0 0 0 2.5px var(--mld-cream),
+    inset 0 -3px 0 2.5px var(--mld-cream-2),
+    0 2px 0 var(--mld-navy-d);
+  font: 700 var(--mld-fs-key) / 1 var(--mld-num);
+  letter-spacing: 0;
+}
+
+.mld-key--w {
+  width: auto;
+  padding: 0 9px 1px;
+  border-radius: 8px;
+}
+
+.mld-key--zh {
+  padding: 0 8px 1px 6px;
+  font: 600 11px / 1 var(--mld-font);
+}
+
+.mld-key .mld-ic {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+
+@keyframes mld-rise {
+  from { opacity: 0; transform: translateY(var(--mld-rise)); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── 主城：站台时刻表卡（宣纸） ─────────────────────────────────────── */
+
+.mld-card {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(246px + env(safe-area-inset-top));
+  width: min(320px, calc(100vw - 28px));
+  max-height: calc(100vh - 266px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 266px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--mld-s-4);
+  border-radius: var(--mld-r-paper);
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: var(--mld-shadow-lift);
+  pointer-events: auto;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+}
+
+.mld-card::before,
+.mld-sheet__paper::before {
+  content: "";
+  position: absolute;
+  inset: var(--mld-frame);
+  border: 1px solid var(--mld-cream-line);
+  border-radius: calc(var(--mld-r-paper) - 2px);
+  pointer-events: none;
+}
+
+.mld-card__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--mld-s-3);
+  margin-bottom: var(--mld-s-3);
+}
+
+.mld-card__headtext {
+  min-width: 0;
+}
+
+.mld-card__name {
+  margin: 0;
+  font-size: var(--mld-fs-md);
+  font-weight: 600;
+  line-height: var(--mld-lh-tight);
+  letter-spacing: var(--mld-track-title);
+}
+
+.mld-card__route {
+  margin: 3px 0 0;
+  font-size: var(--mld-fs-xs);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-body);
+}
+
+.mld-card__status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--mld-s-3);
+  padding: var(--mld-s-2) 0;
+  border-top: 1px solid var(--mld-cream-line);
+  border-bottom: 1px solid var(--mld-cream-line);
+}
+
+.mld-card__phase {
+  font-size: var(--mld-fs-lg);
+  font-weight: 600;
+  letter-spacing: var(--mld-track);
+}
+
+.mld-card__count {
+  font: 500 var(--mld-fs-xl) / 1 var(--mld-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+}
+
+.mld-card[data-urgent="1"] .mld-card__phase,
+.mld-card[data-urgent="1"] .mld-card__count {
+  color: var(--mld-red);
+}
+
+.mld-card__detail {
+  margin: var(--mld-s-2) 0 var(--mld-s-3);
+  font-size: var(--mld-fs-sm);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
+}
+
+.mld-card__timeline {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 var(--mld-s-3);
+  padding: 0;
+  list-style: none;
+}
+
+.mld-card__step {
+  display: grid;
+  gap: 3px;
+  padding-top: 7px;
+  border-top: 2px solid var(--mld-cream-line-strong);
+  font-size: var(--mld-fs-xs);
+  line-height: 1.2;
+  color: var(--mld-navy-soft);
+}
+
+.mld-card__step[data-state="done"] {
+  border-top-color: var(--mld-teal);
+  color: var(--mld-navy-soft);
+}
+
+.mld-card__step[data-state="now"] {
+  border-top-color: var(--mld-red);
+  color: var(--mld-navy);
+  font-weight: 600;
+}
+
+.mld-card__steptime {
+  font-family: var(--mld-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.mld-card__note {
+  margin: 0 0 var(--mld-s-3);
+  font-size: var(--mld-fs-xs);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
+}
+
+.mld-card__foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mld-s-2);
+}
+
+/* 宣纸底上的提示一律深墨（--ui-ink-soft 起步），不再用浅灰 ink-3。 */
+.mld-card__hint {
+  min-width: 0;
+  font-size: var(--mld-fs-xs);
+  font-weight: 500;
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
+  opacity: 1;
+}
+
+.mld-card .mld-btn--seal:disabled {
+  border-color: var(--mld-cream-line-strong);
+  background: var(--mld-cream-2);
+  color: var(--mld-navy-soft);
+}
+
+/* ── 票根换场幕：宣纸底 + 远山，全程不出现黑场 ─────────────────────── */
+
+.mld-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  gap: var(--mld-s-4);
+  padding: var(--mld-s-5) var(--mld-s-5) max(7vh, var(--mld-s-5));
+  overflow: hidden;
+  /* 车厢侧壁：深青内饰板，顶部压暗，车窗是画面里最亮的一块。 */
+  background:
+    radial-gradient(130% 60% at 50% 100%, color-mix(in srgb, var(--mld-plate-hi) 70%, #0b1513) 0%, transparent 70%),
+    linear-gradient(180deg, #0f1c19 0%, color-mix(in srgb, var(--mld-plate-hi) 62%, #0b1513) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 420ms var(--mld-ease);
+}
+
+.mld-veil.is-in {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mld-veil.is-in.is-out {
+  opacity: 0;
+  transition-delay: 220ms;
+}
+
+.mld-veil[data-instant="1"] {
+  transition-duration: 160ms;
+}
+
+.mld-veil[data-instant="1"].is-in.is-out {
+  transition-delay: 0ms;
+}
+
+/* 车窗：专线大巴侧窗，窗外桂林喀斯特峰林向后掠过（远慢近快 + 路边护栏飞掠），车身轻颠。
+   全部用 transform 动画（合成线程），园区同步建场卡主线程时窗外照样在走。 */
+.mld-veil__window {
+  position: absolute;
+  top: max(5vh, 24px);
+  left: max(5vw, 16px);
+  right: max(5vw, 16px);
+  bottom: 36vh;
+  border-radius: 28px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #cfe6ec 0%, #e4efe6 52%, var(--mld-cream) 100%);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--mld-cream) 46%, var(--mld-plate-hi)),
+    0 0 0 11px #0a1311,
+    inset 0 14px 28px rgba(8, 20, 18, 0.28);
+  transform: translateY(4px) scale(0.985);
+  transition: transform 1.2s var(--mld-ease);
+}
+
+.mld-veil.is-in .mld-veil__window {
+  transform: none;
+  animation: mld-cabin-bob 1.15s ease-in-out 0.5s infinite alternate;
+}
+
+/* 窗玻璃斜向反光，固定不动，让「隔着车窗」的感觉成立。 */
+.mld-veil__window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(118deg, transparent 0 34%, rgba(255, 255, 255, 0.22) 38%, transparent 46% 58%, rgba(255, 255, 255, 0.12) 61%, transparent 66%);
+  pointer-events: none;
+}
+
+.mld-veil__hills {
+  position: absolute;
+  inset: auto 0 18% 0;
+  height: 62%;
+  pointer-events: none;
+}
+
+/* 远近两层峰林：各 200% 宽、遮罩按 50% 平铺（路径首尾同高，无缝），平移 −50% 循环。 */
+.mld-veil__hills::before,
+.mld-veil__hills::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 200%;
+  -webkit-mask-size: 50% 100%;
+  mask-size: 50% 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  will-change: transform;
+}
+
+.mld-veil__hills::before {
+  height: 100%;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mld-teal) 34%, transparent) 0%,
+    color-mix(in srgb, var(--mld-teal) 22%, transparent) 62%,
+    color-mix(in srgb, var(--mld-teal) 10%, transparent) 100%
+  );
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
+  animation: mld-scenery 26s linear infinite;
+}
+
+.mld-veil__hills::after {
+  height: 70%;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mld-plate-hi) 62%, transparent) 0%,
+    color-mix(in srgb, var(--mld-plate-hi) 46%, transparent) 64%,
+    color-mix(in srgb, var(--mld-plate-hi) 30%, transparent) 100%
+  );
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
+  animation: mld-scenery 11s linear infinite;
+}
+
+/* 路边：草坡 + 护栏 + 立柱，周期 132px，平移一个周期循环（最快的一层，速度感来自它）。 */
+.mld-veil__posts {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 24%;
+  overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--mld-teal) 55%, #6f8f4a) 0%, color-mix(in srgb, var(--mld-plate-hi) 70%, #3c5a2c) 100%);
+}
+
+.mld-veil__posts::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% + 132px);
+  background:
+    linear-gradient(180deg, transparent 0 22%, #e8ece6 22% 27%, #9aa59c 27% 30%, transparent 30% 40%, #e8ece6 40% 44%, transparent 44%),
+    repeating-linear-gradient(90deg, transparent 0 124px, #5d6a63 124px 132px);
+  background-size: 100% 100%, 132px 62%;
+  background-repeat: no-repeat, repeat-x;
+  will-change: transform;
+  animation: mld-roadside 0.62s linear infinite;
+}
+
+.mld-veil[data-dir="back"] .mld-veil__hills::before,
+.mld-veil[data-dir="back"] .mld-veil__hills::after,
+.mld-veil[data-dir="back"] .mld-veil__posts::before {
+  animation-direction: reverse;
+}
+
+@keyframes mld-scenery {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes mld-roadside {
+  from { transform: translateX(0); }
+  to { transform: translateX(-132px); }
+}
+
+@keyframes mld-cabin-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(2px); }
+}
+
+.mld-ticket {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  width: min(560px, 100%);
+  border-radius: var(--mld-r-paper);
+  background: var(--mld-cream-hi);
+  color: var(--mld-navy);
+  box-shadow: var(--mld-shadow-lift);
+  opacity: 0;
+  transform: translateY(var(--mld-rise));
+  transition: opacity var(--mld-slow) var(--mld-ease) 80ms, transform var(--mld-slow) var(--mld-ease) 80ms;
+}
+
+.mld-ticket::before {
+  content: "";
+  position: absolute;
+  inset: var(--mld-frame);
+  border: 1px solid var(--mld-cream-line);
+  border-radius: calc(var(--mld-r-paper) - 2px);
+  pointer-events: none;
+}
+
+.mld-veil.is-in .mld-ticket {
+  opacity: 1;
+  transform: none;
+}
+
+.mld-ticket__main {
+  display: grid;
+  gap: var(--mld-s-3);
+  padding: var(--mld-s-5) var(--mld-s-5) var(--mld-s-4);
+  min-width: 0;
+}
+
+.mld-ticket__line {
+  margin: 0;
+  font-size: var(--mld-fs-xs);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mld-ticket__route {
+  display: grid;
+  grid-template-columns: auto minmax(64px, 1fr) auto;
+  align-items: center;
+  gap: var(--mld-s-4);
+}
+
+.mld-ticket__stop {
+  font-size: var(--mld-fs-lg);
+  font-weight: 600;
+  letter-spacing: var(--mld-track);
+  white-space: nowrap;
+}
+
+.mld-ticket__track {
+  position: relative;
+  height: 2px;
+  margin: 0 var(--mld-s-2);
+  background: repeating-linear-gradient(90deg, var(--mld-cream-line-strong) 0 6px, transparent 6px 11px);
+}
+
+.mld-ticket__track::before,
+.mld-ticket__track::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mld-navy);
+}
+
+.mld-ticket__track::before { left: -4px; }
+.mld-ticket__track::after { right: -4px; background: var(--mld-red); }
+
+/* 小巴：沿虚线驶向终点。车身整段留在虚线内（两端各让 10px），不贴起止站名。 */
+.mld-ticket__bus {
+  position: absolute;
+  top: -7px;
+  left: 10px;
+  width: 22px;
+  height: 12px;
+  margin-left: 0;
+  border-radius: 3px 5px 2px 2px;
+  background: var(--mld-red);
+  box-shadow: inset 4px -5px 0 -2px var(--mld-cream-hi), inset -4px -5px 0 -2px var(--mld-cream-hi);
+}
+
+.mld-veil.is-in .mld-ticket__bus {
+  animation: mld-ride 2.4s var(--mld-ease) 260ms both;
+}
+
+.mld-veil.is-in.is-out .mld-ticket__bus {
+  left: calc(100% - 32px);
+  animation: none;
+  transition: left 260ms var(--mld-ease);
+}
+
+.mld-veil[data-instant="1"] .mld-ticket__bus {
+  animation-duration: 300ms;
+  animation-delay: 0ms;
+}
+
+@keyframes mld-ride {
+  from { left: 10px; }
+  to { left: calc(100% - 32px); }
+}
+
+.mld-ticket__meta {
+  margin: 0;
+  font: var(--mld-fs-xs) / 1.2 var(--mld-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-body);
+}
+
+/* 副券：打孔线 + 朱砂印。 */
+.mld-ticket__stub {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--mld-s-2);
+  padding: var(--mld-s-4) var(--mld-s-2);
+  border-left: 2px dashed var(--mld-cream-line-strong);
+  transition: transform 320ms var(--mld-ease), opacity 320ms var(--mld-ease);
+  transform-origin: 0 100%;
+}
+
+.mld-ticket__stub::before,
+.mld-ticket__stub::after {
+  content: "";
+  position: absolute;
+  left: -9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--mld-cream-3);
+}
+
+.mld-ticket__stub::before { top: -8px; }
+.mld-ticket__stub::after { bottom: -8px; }
+
+.mld-ticket__stamp {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 2px solid var(--mld-red);
+  border-radius: var(--mld-r-xs);
+  color: var(--mld-red);
+  font: 700 var(--mld-fs-sm) / 1.1 var(--mld-font);
+  letter-spacing: .12em;
+  writing-mode: vertical-rl;
+  opacity: 0;
+  transform: rotate(-8deg) scale(1.35);
+  transition: opacity 180ms var(--mld-ease) 620ms, transform 220ms var(--mld-ease-press) 620ms;
+}
+
+.mld-veil.is-in .mld-ticket__stamp {
+  opacity: .92;
+  transform: rotate(-8deg) scale(1);
+}
+
+.mld-veil[data-instant="1"] .mld-ticket__stamp {
+  transition-delay: 0ms;
+}
+
+.mld-ticket__stubtext {
+  margin: 0;
+  font-size: var(--mld-fs-xs);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-title);
+}
+
+/* 撕票揭幕：副券沿打孔线撕下，主券上浮淡出。 */
+.mld-veil.is-in.is-out .mld-ticket__stub {
+  opacity: 0;
+  transform: translate(14px, 6px) rotate(7deg);
+}
+
+.mld-veil.is-in.is-out .mld-ticket {
+  opacity: 0;
+  transform: translateY(calc(var(--mld-rise) * -1));
+  transition-delay: 180ms;
+}
+
+.mld-veil__status {
+  position: relative;
+  margin: 0;
+  font-size: var(--mld-fs-sm);
+  color: color-mix(in srgb, var(--mld-cream) 84%, transparent);
+  letter-spacing: var(--mld-track);
+  text-align: center;
+}
+
+/* ── 园区 HUD ──────────────────────────────────────────────────────── */
+
+.mld-park {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mld-park__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mld-park__layer:active {
+  cursor: grabbing;
+}
+
+.mld-ui[data-locked="1"] .mld-park__layer {
+  cursor: none;
+}
+
+/* 片区匾：珐琅蓝板（内双线 + 四角铆钉）+ 瓷白票根（时刻 / 集印）。 */
+.mld-zone {
+  position: absolute;
+  left: calc(14px + env(safe-area-inset-left));
+  top: calc(12px + env(safe-area-inset-top));
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  max-width: min(66vw, 420px);
+  filter: drop-shadow(var(--mld-drop));
+  pointer-events: none;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+}
+
+.mld-zone__text {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 22px 11px 20px;
+  border-radius: var(--mld-r);
+  background: var(--mld-rivets), var(--mld-navy);
+  box-shadow: var(--mld-rule);
+}
+
+.mld-zone__name {
+  overflow: hidden;
+  font: 700 22px / 1.1 var(--mld-disp);
+  color: var(--mld-cream);
+  letter-spacing: var(--mld-track);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mld-zone__en {
+  overflow: hidden;
+  font: 600 10.5px / 1 var(--mld-caps);
+  font-style: normal;
+  color: var(--mld-mustard);
+  letter-spacing: var(--mld-track-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mld-zone__ticket {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 16px 0 18px;
+  border-radius: 6px;
+  background: var(--mld-cream);
+  -webkit-mask: var(--mld-notch);
+  mask: var(--mld-notch);
+}
+
+/* 票根打孔线 */
+.mld-zone__ticket::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  border-left: 2px dotted var(--mld-cream-line-strong);
+}
+
+.mld-zone__clock {
+  font: 700 21px / 1 var(--mld-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--mld-navy);
+}
+
+.mld-zone__stamps {
+  font: 600 12.5px / 1 var(--mld-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--mld-red);
+  white-space: nowrap;
+}
+
+/* 夜里：票根换成灯箱（夜底 + 灯泡字）。 */
+.mld-zone[data-night="1"] .mld-zone__ticket {
+  background: var(--mld-navy-d);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-zone[data-night="1"] .mld-zone__ticket::before {
+  border-color: rgba(255, 230, 160, 0.4);
+}
+
+.mld-zone[data-night="1"] .mld-zone__clock {
+  color: var(--mld-bulb);
+}
+
+.mld-zone[data-night="1"] .mld-zone__stamps {
+  color: var(--mld-red-lt);
+}
+
+/* R5 合影：画面只留人和地标；触屏留右下互动键（退出合影），桌面 F / Esc / 走动退出。 */
+.mld-park[data-photo="1"] .mld-zone,
+.mld-park[data-photo="1"] .mld-map,
+.mld-park[data-photo="1"] .mld-return,
+.mld-park[data-photo="1"] .mld-prompt,
+.mld-park[data-photo="1"] .mld-keys,
+.mld-park[data-photo="1"] .mld-stick,
+.mld-park[data-photo="1"] .mld-touch--run {
+  display: none !important;
+}
+
+/* 公交过场（上车 / 下车第一人称）：只留画面，HUD 淡出；过场结束随 data-cut 撤掉即回。 */
+.mld-park[data-cut="1"] > :not(.mld-vignette, .mld-park__layer) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition:
+    opacity 0.3s ease,
+    visibility 0s linear 0.3s !important;
+}
+body[data-merryland-cut="1"] .gl-money-hud,
+body[data-merryland-cut="1"] > .ld-corner {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: opacity 0.3s ease, visibility 0s linear 0.3s !important;
+}
+
+/* ── 右上角园区小地图：灯泡镜框 ───────────────────────────────────────
+   触屏：上北圆盘；桌面精确指针：随视角转的圆角方框（同主城 IDOK-605 手感）。
+   蓝框里一圈灯泡（outline dotted 落在边框带内，不占画布）；「返程回桂林」排在小地图正下方。
+   --mld-map 是小地图边长，返程签据此下移。 */
+.mld-park {
+  --mld-map: 112px;
+}
+
+.mld-map {
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  box-sizing: border-box;
+  width: var(--mld-map);
+  height: var(--mld-map);
+  padding: 0;
+  overflow: hidden;
+  border: 8px solid var(--mld-navy);
+  border-radius: 50%;
+  background: #9fc6cf;
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream), var(--mld-drop);
+  outline: 2.5px dotted var(--mld-bulb);
+  outline-offset: -5.5px;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+  transition: transform var(--mld-fast) var(--mld-ease);
+}
+
+.mld-map:active {
+  transform: translateY(2px);
+}
+
+.mld-map:focus-visible {
+  outline: 2px solid var(--mld-focus);
+  outline-offset: 2px;
+}
+
+.mld-map__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 「N」：马戏红小铭牌。 */
+.mld-map__north {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  min-width: 18px;
+  padding: 3px 4px 2px;
+  border-radius: 3px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 1px var(--mld-red), inset 0 0 0 1.8px var(--mld-cream);
+  font: 700 10px / 1 var(--mld-num);
+  font-style: normal;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mld-ui:not([data-touch="1"]) .mld-park {
+    --mld-map: 154px;
+  }
+
+  .mld-map[data-spin="1"] {
+    border-width: 10px;
+    border-radius: 18px;
+    outline-width: 3px;
+    outline-offset: -7px;
+  }
+
+  .mld-map[data-spin="1"] .mld-map__north {
+    top: 50%;
+    font-size: 10.5px;
+    transform: translate(-50%, -50%) rotate(var(--north-angle, 0rad)) translateY(calc(-1 * var(--north-r, 62px)))
+      rotate(calc(-1 * var(--north-angle, 0rad)));
+  }
+}
+
+/* 返程回桂林：马戏红珐琅签 + 公交图标。 */
+.mld-btn.mld-return {
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(12px + var(--mld-map) + 12px + env(safe-area-inset-top));
+  height: 40px;
+  padding: 0 16px 0 12px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+  font-size: 15px;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+}
+
+.mld-btn.mld-return:hover {
+  background: var(--mld-red-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-red-hi), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+}
+
+.mld-btn.mld-return:active {
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 1px 0 var(--mld-red-d);
+}
+
+.mld-return__glyph {
+  width: 19px;
+  height: 19px;
+}
+
+/* 全园导览：瓷白铁皮地图摊在画面上；点空处 / M / Esc 收起。 */
+.mld-atlas {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  background: var(--mld-scrim);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mld-atlas:focus {
+  outline: none;
+}
+
+.mld-atlas__paper {
+  --atlas-aspect: 1;
+  position: relative;
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 48px), calc((100vh - 64px) * var(--atlas-aspect)));
+  aspect-ratio: var(--atlas-aspect);
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--mld-rivets), var(--mld-navy);
+  box-shadow: inset 0 0 0 4px var(--mld-navy), inset 0 0 0 5.5px var(--mld-cream), var(--mld-shadow-lift);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+}
+
+.mld-atlas__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px var(--mld-cream);
+}
+
+.mld-atlas__legend {
+  position: absolute;
+  left: 22px;
+  bottom: 22px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: 0 2px 0 var(--mld-navy-d);
+  font: 600 var(--mld-fs-xs) / 1 var(--mld-font);
+  letter-spacing: var(--mld-track-body);
+  pointer-events: none;
+}
+
+.mld-atlas__bus {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-atlas__bus .mld-ic {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
+/* 收起：马戏红圆章压在铁皮角，44 px 热区。 */
+.mld-atlas__close {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2px var(--mld-brass),
+    inset 0 0 0 4px var(--mld-red),
+    inset 0 0 0 5px var(--mld-cream),
+    0 3px 0 var(--mld-red-d);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--mld-fast) var(--mld-ease),
+    transform var(--mld-fast) var(--mld-ease);
+}
+
+.mld-atlas__close .mld-ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+
+.mld-atlas__close:hover {
+  background: var(--mld-red-hi);
+}
+
+.mld-atlas__close:active {
+  transform: translateY(2px);
+}
+
+.mld-atlas__close:focus-visible {
+  outline: 2px solid var(--mld-focus);
+  outline-offset: 2px;
+}
+
+/* 互动提示：瓷白大圆键 + 马戏红燕尾彩带。 */
+.mld-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
+  filter: drop-shadow(var(--mld-drop));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.mld-prompt .mld-key {
+  position: relative;
+  z-index: 1;
+  width: 46px;
+  height: 46px;
+  box-shadow:
+    inset 0 0 0 2.5px var(--mld-brass),
+    inset 0 0 0 4.5px var(--mld-cream),
+    inset 0 -5px 0 4.5px var(--mld-cream-2);
+  font-size: 22px;
+}
+
+.mld-prompt__text {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 40px;
+  margin-left: -12px;
+  padding: 0 30px 0 32px;
+  overflow: hidden;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  font: 700 18px / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
+  text-overflow: ellipsis;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 50%, 100% 100%, 0 100%, 14px 50%);
+}
+
+.mld-prompt__text::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 5px;
+  bottom: 5px;
+  border-block: 1.5px dashed rgba(247, 237, 213, 0.5);
+  pointer-events: none;
+}
+
+/* 底部按键条：珐琅长板，项与项之间一颗芥黄菱形。 */
+.mld-keys {
+  position: absolute;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 16px 0 12px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  color: var(--mld-cream);
+  font: 500 13px / 1 var(--mld-font);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.mld-keys__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.mld-keys__item + .mld-keys__item::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 11px 0 9px;
+  background: var(--mld-mustard);
+  transform: rotate(45deg);
+}
+
+.mld-keys__label {
+  margin-left: 4px;
+  letter-spacing: var(--mld-track-body);
+}
+
+/* 触屏：摇杆（左下，浅推走、推到边跑）+ 互动红圆键（右下拇指位）；拖屏任意处转头。
+   --mld-tk-*：玩家「键位」自定义（touch/editor.ts 写到 .mld-park 上）：-h / -v 为离锚边的外边距偏移、-s 为尺寸倍率。
+   用外边距而不是 transform 挪位，宿主 relayoutTouch 用 offset 量盒子，插件占位变量跟着走。 */
+.mld-stick,
+.mld-touch {
+  display: none;
+}
+
+.mld-ui[data-touch="1"] .mld-keys {
+  display: none;
+}
+
+.mld-ui[data-touch="1"] .mld-stick {
+  position: absolute;
+  left: calc(22px + env(safe-area-inset-left));
+  bottom: calc(30px + env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: calc(124px * var(--mld-tk-stick-s, 1));
+  height: calc(124px * var(--mld-tk-stick-s, 1));
+  margin: 0 0 var(--mld-tk-stick-v, 0px) var(--mld-tk-stick-h, 0px);
+  border-radius: 50%;
+  background: rgba(28, 43, 85, 0.82);
+  box-shadow: inset 0 0 0 4px rgba(28, 43, 85, 0.9), inset 0 0 0 5.5px var(--mld-line-strong), var(--mld-drop);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mld-stick__knob {
+  width: calc(52px * var(--mld-tk-stick-s, 1));
+  height: calc(52px * var(--mld-tk-stick-s, 1));
+  border-radius: 50%;
+  background: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2px var(--mld-brass),
+    inset 0 0 0 4px var(--mld-cream),
+    inset 0 -5px 0 4px var(--mld-cream-2),
+    0 2px 0 var(--mld-navy-d);
+  opacity: 0.86;
+  transition: transform 120ms var(--mld-ease);
+}
+
+.mld-stick[data-active="1"] .mld-stick__knob {
+  opacity: 1;
+  transition: none;
+}
+
+.mld-ui[data-touch="1"] .mld-touch {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mld-navy);
+  color: var(--mld-cream);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  font: 700 var(--mld-fs-md) / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform var(--mld-press-t) var(--mld-ease-press), background-color var(--mld-fast) var(--mld-ease);
+}
+
+.mld-ui[data-touch="1"] .mld-touch:active {
+  transform: translateY(2px);
+}
+
+/* 走 / 跑合进一个摇杆（touch/gait.ts），不再单设跑键。 */
+.mld-ui[data-touch="1"] .mld-touch--run {
+  display: none;
+}
+
+/* 摇杆推过约 72% 半径 = 跑：外圈与摇头转芥末黄。 */
+.mld-ui[data-touch="1"] .mld-stick[data-run="1"] {
+  box-shadow: inset 0 0 0 4px rgba(28, 43, 85, 0.9), inset 0 0 0 5.5px var(--mld-mustard), 0 0 0 3px var(--mld-mustard), var(--mld-drop);
+}
+
+.mld-stick[data-run="1"] .mld-stick__knob {
+  background: var(--mld-mustard);
+}
+
+/* 互动键：右下拇指位，只在附近有可互动物时出现。 */
+.mld-ui[data-touch="1"] .mld-touch--act {
+  right: calc(28px + env(safe-area-inset-right));
+  bottom: calc(50px + env(safe-area-inset-bottom));
+  width: calc(72px * var(--mld-tk-act-s, 1));
+  height: calc(72px * var(--mld-tk-act-s, 1));
+  margin: 0 var(--mld-tk-act-h, 0px) var(--mld-tk-act-v, 0px) 0;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2.5px var(--mld-brass),
+    inset 0 0 0 5px var(--mld-red),
+    inset 0 0 0 6.5px var(--mld-cream),
+    0 3px 0 var(--mld-red-d);
+  font-size: var(--mld-fs-sm);
+}
+
+/* 乘坐流程中（排队 → 出闸）角色按脚本走：摇杆 / 跑键藏起。 */
+.mld-ui[data-touch="1"] .mld-park[data-flow="1"] .mld-stick,
+.mld-ui[data-touch="1"] .mld-park[data-flow="1"] .mld-touch--run {
+  display: none;
+}
+
+/* 乘坐视角板（触屏，乘坐 / 停稳时）：珐琅蓝板 + 内双线；两键各一枚线描小像 + 两字；环绕开着 = 瓷白键；按下压进投影。 */
+.mld-ridecam {
+  display: none;
+}
+
+.mld-ui[data-touch="1"] .mld-park[data-tk-editing="1"] .mld-ridecam,
+.mld-ui[data-touch="1"] .mld-ridecam:not([hidden]) {
+  position: absolute;
+  right: calc(108px + env(safe-area-inset-right));
+  bottom: calc(49px + env(safe-area-inset-bottom));
+  margin: 0 var(--mld-tk-cam-h, 0px) var(--mld-tk-cam-v, 0px) 0;
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  pointer-events: auto;
+}
+
+/* 视角匾默认位：横屏贴在互动键左侧（右下拇指区，不压舞台中央和底部居中「物品」条；底距比互动键低 1px，板顶让过 120° 快捷键）；
+   竖屏叠到弧形快捷键上方（竖屏底部左有摇杆、中有「物品」条）。放大 / 挪位后的让位见 touch/style.ts。 */
+@media (orientation: portrait) {
+  .mld-ui[data-touch="1"] .mld-park[data-tk-editing="1"] .mld-ridecam,
+  .mld-ui[data-touch="1"] .mld-ridecam:not([hidden]) {
+    right: calc(28px + env(safe-area-inset-right));
+    bottom: calc(202px + env(safe-area-inset-bottom));
+  }
+}
+
+.mld-ridecam__key {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  width: calc(56px * var(--mld-tk-cam-s, 1));
+  height: calc(60px * var(--mld-tk-cam-s, 1));
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mld-cream);
+  font: 600 var(--mld-fs-xs) / 1 var(--mld-font);
+  letter-spacing: var(--mld-track);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--mld-press-t) var(--mld-ease-press), background-color var(--mld-fast) var(--mld-ease);
+}
+
+.mld-ridecam__key::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  -webkit-mask: var(--mld-ico) center / contain no-repeat;
+  mask: var(--mld-ico) center / contain no-repeat;
+}
+
+.mld-ridecam__key--orbit {
+  --mld-ico: var(--mld-ico-orbit);
+}
+
+.mld-ridecam__key--recenter {
+  --mld-ico: var(--mld-ico-recenter);
+}
+
+.mld-ridecam__key:active {
+  background: var(--mld-red-press);
+  transform: translateY(1px);
+}
+
+.mld-ridecam__key[aria-pressed="true"] {
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+}
+
+.mld-ridecam__key:focus-visible {
+  outline: var(--mld-focus-w) solid var(--mld-focus);
+  outline-offset: -3px;
+}
+
+/* 触屏：右下「乘车」红圆键就是互动入口，不再显示 PC 键盘的「F …」提示条（去重，也不教手机玩家按 F）。 */
+.mld-ui[data-touch="1"] .mld-prompt {
+  display: none !important;
+}
+
+/* 返程确认（模态：遮罩 + 瓷白铁皮牌）。 */
+.mld-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: var(--mld-s-4);
+  background: var(--mld-scrim);
+  pointer-events: auto;
+}
+
+.mld-sheet__paper {
+  position: relative;
+  width: min(360px, 100%);
+  padding: 26px 26px 22px;
+  border-radius: 12px;
+  background: var(--mld-rivets), var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: inset 0 0 0 4px var(--mld-cream), inset 0 0 0 5.5px var(--mld-navy), var(--mld-shadow-lift);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+}
+
+.mld-sheet__title {
+  position: relative;
+  margin: 0 0 var(--mld-s-2);
+  font: 700 var(--mld-fs-lg) / var(--mld-lh-tight) var(--mld-disp);
+  letter-spacing: var(--mld-track-title);
+}
+
+.mld-sheet__body {
+  position: relative;
+  margin: 0 0 var(--mld-s-5);
+  font-size: var(--mld-fs-sm);
+  line-height: var(--mld-lh);
+  color: var(--mld-navy-soft);
+}
+
+.mld-sheet__actions {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--mld-s-3);
+}
+
+.mld-sheet .mld-btn--ghost {
+  color: var(--mld-navy);
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream-line-strong);
+}
+
+.mld-sheet .mld-btn--ghost:hover {
+  background: var(--mld-cream-fill);
+  box-shadow: inset 0 0 0 1.5px var(--mld-navy);
+}
+
+/* 宿主 toast（园区期间）：瓷白票根，两侧缺口 + 打孔线。 */
+body[data-merryland-active="1"] > .toast {
+  padding: 12px 28px 13px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: inset 0 -3px 0 var(--mld-cream-2);
+  font: 600 15px / 1.2 var(--mld-font);
+  letter-spacing: 0.06em;
+  -webkit-mask: radial-gradient(circle 7px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 7px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 7px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 7px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+
+body[data-merryland-active="1"] > .toast::before,
+body[data-merryland-active="1"] > .toast::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  border-left: 2px dotted var(--mld-cream-line-strong);
+}
+
+body[data-merryland-active="1"] > .toast::before {
+  left: 13px;
+}
+
+body[data-merryland-active="1"] > .toast::after {
+  right: 13px;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .mld-keys__item--minor {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .mld-keys {
+    display: none;
+  }
+
+  .mld-prompt {
+    bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .mld-ticket {
+    grid-template-columns: minmax(0, 1fr) 88px;
+  }
+
+  .mld-ticket__main {
+    padding: var(--mld-s-4);
+  }
+
+  .mld-ticket__route {
+    grid-template-columns: 1fr;
+    gap: var(--mld-s-2);
+  }
+
+  .mld-ticket__track {
+    width: 100%;
+    margin: 6px 0;
+  }
+
+  .mld-ticket__stamp {
+    width: 52px;
+    height: 52px;
+  }
+}
+
+@media (max-width: 420px) {
+  .mld-return__text {
+    font-size: var(--mld-fs-xs);
+  }
+
+  /* 竖屏窄屏（≥360 宽）：片区匾让到小地图左侧 10px，收英文副行、缩字距与内边距，
+     五字片区名整名放下；「正门广场 · 停车场」只留主名。短名表见 TERRAIN-PLAN §21。 */
+  .mld-zone {
+    max-width: calc(100vw - var(--mld-map) - 38px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
+
+  .mld-zone__text {
+    padding: 9px 12px 10px 12px;
+  }
+
+  .mld-zone__name {
+    font-size: 19px;
+    letter-spacing: 0.04em;
+    text-overflow: clip;
+  }
+
+  .mld-zone__en,
+  .mld-zone__tail {
+    display: none;
+  }
+
+  .mld-zone__ticket {
+    padding: 0 10px 0 13px;
+  }
+
+  .mld-zone__clock {
+    font-size: 19px;
+  }
+}
+
+/* 横屏手机（844×390 实测宿主占区）：左上 hud-me 12..268 × 12..54、sky-ui 至 y94、render-entry 至 y133、
+   cb-hp 14..182 × 214..238；右上 dock 595..832 × 12..84；底中 hotbar 300..545 × 318..378；右下触控 600..832 × 200..378。
+   时刻表卡移到顶部正中净空列（x 270..574，top 58）：卡片 border-box 宽 ≤ 304、总高 ≤ 136（底边 ≤ 194），
+   收起路线副标、时间轴与备注，四面零重叠。
+   水平居中用 left/right: 0 + margin-inline: auto，不占 transform——mld-rise 的 translateY 与 :active 的 scale 都不会冲掉居中。 */
+@media (max-height: 480px) {
+  .mld-park {
+    --mld-map: 88px;
+  }
+
+  .mld-card {
+    left: 0;
+    right: 0;
+    top: calc(58px + env(safe-area-inset-top));
+    box-sizing: border-box;
+    width: min(304px, calc(100vw - 340px));
+    min-width: 240px;
+    max-height: 136px;
+    margin-inline: auto;
+    padding: 8px var(--mld-s-3);
+  }
+
+  .mld-card__head {
+    gap: var(--mld-s-2);
+    margin-bottom: 4px;
+  }
+
+  .mld-card__seal {
+    width: 22px;
+    height: 22px;
+    font-size: var(--mld-fs-xs);
+  }
+
+  .mld-card__name {
+    font-size: var(--mld-fs-sm);
+  }
+
+  .mld-card__route,
+  .mld-card__timeline,
+  .mld-card__note {
+    display: none;
+  }
+
+  .mld-card__status {
+    padding: 3px 0;
+  }
+
+  .mld-card__phase {
+    font-size: var(--mld-fs-md);
+    line-height: 1;
+  }
+
+  .mld-card__count {
+    font-size: var(--mld-fs-lg);
+  }
+
+  .mld-card__detail {
+    margin: 4px 0 5px;
+    overflow: hidden;
+    font-size: var(--mld-fs-xs);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .mld-card__foot .mld-btn {
+    height: 32px;
+    padding: 0 var(--mld-s-3);
+    font-size: 13px;
+  }
+
+  .mld-zone__en {
+    display: none;
+  }
+
+  .mld-ui[data-touch="1"] .mld-stick {
+    left: calc(18px + env(safe-area-inset-left));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: calc(108px * var(--mld-tk-stick-s, 1));
+    height: calc(108px * var(--mld-tk-stick-s, 1));
+  }
+
+  .mld-ui[data-touch="1"] .mld-touch--act {
+    right: calc(26px + env(safe-area-inset-right));
+    bottom: calc(32px + env(safe-area-inset-bottom));
+  }
+
+  .mld-ui[data-touch="1"] .mld-park[data-tk-editing="1"] .mld-ridecam,
+  .mld-ui[data-touch="1"] .mld-ridecam:not([hidden]) {
+    right: calc(106px + env(safe-area-inset-right));
+    bottom: calc(31px + env(safe-area-inset-bottom));
+  }
+
+  .mld-veil {
+    gap: var(--mld-s-3);
+  }
+
+  .mld-ticket__main {
+    padding: var(--mld-s-3) var(--mld-s-4);
+    gap: var(--mld-s-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mld-card,
+  .mld-zone,
+  .mld-return,
+  .mld-map,
+  .mld-atlas__paper,
+  .mld-sheet__paper {
+    animation: none;
+  }
+
+  .mld-ticket,
+  .mld-veil.is-in .mld-ticket,
+  .mld-veil.is-in.is-out .mld-ticket,
+  .mld-veil.is-in.is-out .mld-ticket__stub,
+  .mld-ticket__stamp,
+  .mld-veil.is-in .mld-ticket__stamp,
+  .mld-veil__window,
+  .mld-veil.is-in .mld-veil__window {
+    transform: none;
+    animation: none;
+  }
+
+  .mld-veil__hills::before,
+  .mld-veil__hills::after,
+  .mld-veil__posts::before {
+    animation: none;
+  }
+
+  .mld-veil.is-in .mld-ticket__bus {
+    animation: none;
+    left: calc(100% - 32px);
+  }
+}
+
+/* ── 光学暗角层（零 WebGL 开销，胶片/蓝调增强电影感）──────────────────────── */
+.mld-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s var(--mld-ease);
+}
+
+body[data-mld-mood="vintage"] .mld-vignette {
+  opacity: 1;
+  background: radial-gradient(ellipse 72% 68% at 50% 48%, rgba(26, 16, 8, 0) 50%, rgba(26, 16, 8, 0.44) 100%);
+}
+
+body[data-mld-mood="bluehour"] .mld-vignette {
+  opacity: 1;
+  background: radial-gradient(ellipse 78% 72% at 50% 48%, rgba(8, 14, 34, 0) 62%, rgba(8, 14, 34, 0.28) 100%);
+}
+
+/* ── 顶部中央珐琅滤镜 & 一键拍票根条（V2-C 珐琅蓝板 + 黄铜铆钉 + 马戏红主动作） ── */
+.mld-moodbar {
+  position: absolute;
+  left: 50%;
+  top: calc(14px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream-line-strong), var(--mld-drop);
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.mld-park[data-photo="1"] .mld-moodbar {
+  top: auto;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+}
+
+.mld-moodbar__btn {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 6px 11px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mld-on-plate-2);
+  font: 600 13px / 1 var(--mld-font);
+  letter-spacing: var(--mld-track-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--mld-fast) var(--mld-ease), color var(--mld-fast) var(--mld-ease), transform var(--mld-press-t) var(--mld-ease-press);
+}
+
+.mld-moodbar__btn:hover {
+  color: var(--mld-cream-hi);
+  background: var(--mld-fill-2);
+}
+
+.mld-moodbar__btn:active {
+  transform: scale(var(--mld-press));
+}
+
+/* 北京时间芯片：瓷白时刻 + 营业状态（夜场状态点亮灯泡金；本机试玩可点击展开调时） */
+.mld-moodbar__clock {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  border-radius: 6px;
+  background: transparent;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px 5px 7px;
+  white-space: nowrap;
+  cursor: default;
+  transition: background var(--mld-fast) var(--mld-ease), box-shadow var(--mld-fast) var(--mld-ease);
+}
+
+.mld-moodbar__clock[data-editable="1"] {
+  cursor: pointer;
+}
+
+.mld-moodbar__clock[data-editable="1"]:hover,
+.mld-moodbar__clock[data-editable="1"][aria-expanded="true"] {
+  background: var(--mld-fill-2);
+  box-shadow: inset 0 0 0 1px var(--mld-brass);
+}
+
+.mld-moodbar__caret {
+  font: 700 10px / 1 var(--mld-font);
+  color: var(--mld-brass);
+  margin-left: -1px;
+}
+
+/* 本机笑满天时间调控弹层（珐琅蓝 + 黄铜线 + 瓷白字，固定单屏无滚动） */
+.mld-timepop {
+  position: absolute;
+  top: calc(16px + env(safe-area-inset-top) + 46px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--mld-navy);
+  border: 1.5px solid var(--mld-brass);
+  box-shadow: var(--mld-shadow-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+  z-index: 24;
+}
+
+.mld-timepop[hidden] {
+  display: none;
+}
+
+.mld-timepop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mld-timepop__readout {
+  font: 700 13px / 1.2 var(--mld-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--mld-cream-hi);
+  white-space: nowrap;
+}
+
+.mld-timepop__actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.mld-timepop__mini {
+  appearance: none;
+  border: 1px solid var(--mld-line-strong);
+  border-radius: 6px;
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--mld-on-plate-2);
+  font: 600 11px / 1 var(--mld-font);
+  cursor: pointer;
+}
+
+.mld-timepop__mini:hover,
+.mld-timepop__mini[data-active="1"] {
+  color: var(--mld-bulb);
+  border-color: var(--mld-brass);
+  background: var(--mld-navy-d);
+}
+
+.mld-timepop__slider {
+  width: 100%;
+  margin: 2px 0;
+  accent-color: var(--mld-brass);
+  cursor: pointer;
+}
+
+.mld-timepop__presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mld-timepop__preset {
+  appearance: none;
+  border: 1px solid var(--mld-line-strong);
+  border-radius: 6px;
+  padding: 6px 4px;
+  background: var(--mld-navy-d);
+  color: var(--mld-cream-hi);
+  font: 600 11.5px / 1 var(--mld-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--mld-fast) var(--mld-ease), background var(--mld-fast) var(--mld-ease), color var(--mld-fast) var(--mld-ease);
+}
+
+.mld-timepop__preset:hover {
+  border-color: var(--mld-brass);
+  color: var(--mld-bulb);
+}
+
+.mld-timepop__preset[data-active="1"] {
+  background: var(--mld-red);
+  border-color: var(--mld-brass);
+  color: var(--mld-cream-hi);
+}
+
+.mld-moodbar__time {
+  font: 700 13px / 1 var(--mld-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--mld-track-body);
+  color: var(--mld-cream-hi);
+}
+
+.mld-moodbar__status {
+  font: 600 11px / 1 var(--mld-font);
+  font-style: normal;
+  letter-spacing: var(--mld-track-body);
+  color: var(--mld-on-plate-2);
+}
+
+.mld-moodbar__clock[data-night="1"] .mld-moodbar__status {
+  color: var(--mld-bulb);
+}
+
+/* 情境主按钮：预览 = 黄铜描边；烟花位 = 灯泡金高亮；倒计时 / 闭园 = 只读信息签 */
+.mld-moodbar__night[data-kind="preview"]:not(:disabled) {
+  color: var(--mld-cream-hi);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-moodbar__night[data-kind="preview"]:not(:disabled):hover {
+  background: var(--mld-navy-d);
+  color: var(--mld-bulb);
+}
+
+.mld-moodbar__night[data-kind="live"] {
+  color: var(--mld-bulb);
+  background: var(--mld-navy-d);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-moodbar__night[data-kind="info"] {
+  color: var(--mld-bulb);
+  font-variant-numeric: tabular-nums;
+}
+
+.mld-moodbar__night:disabled {
+  cursor: default;
+}
+
+.mld-moodbar__night:disabled:active {
+  transform: none;
+}
+
+.mld-moodbar__sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--mld-line-strong);
+}
+
+.mld-moodbar__snap {
+  padding: 6px 13px;
+  color: var(--mld-cream-hi);
+  background: var(--mld-red);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.25);
+}
+
+.mld-moodbar__snap:hover {
+  background: var(--mld-red-hi);
+  color: var(--mld-cream-hi);
+}
+
+/* ── 纪念票根相册打开时净屏（相册自身样式在 photo/viewer.ts 注入） ── */
+.mld-park[data-postcard="1"] > :not(.mld-vignette):not(.mld-park__layer):not(.mld-postcard) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 820px) {
+  .mld-moodbar {
+    top: calc(74px + env(safe-area-inset-top));
+    left: calc(14px + env(safe-area-inset-left));
+    transform: none;
+    padding: 4px 5px;
+  }
+  .mld-moodbar__btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}

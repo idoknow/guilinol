@@ -75,6 +75,7 @@ import {applyTrafficCommands} from './traffic/contact'
 import {isDown as isKnockdownDown} from './walk/knockdown'
 import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
+import {mountLazyMerryland,type LazyMerrylandHandle} from './merryland/entry'
 
 export let spawnCreatedCharacter:()=>Promise<void>=async()=>{}
 /** 从标题回到世界（老角色）：没走完的新手引导落定后接着走（IDOK-903）。 */
@@ -105,6 +106,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get paused(){return paused},get cinema(){return cinema},get cinemaRig(){return cinemaRig},
     get tour(){return tour},get solo(){return solo},get trafficTick(){return trafficTick},
     get drinks(){return drinks},set drinks(next){drinks=next},
+    get merryland(){return merryland},set merryland(next){merryland=next},
     get trafficDuty(){return trafficDuty},set trafficDuty(next){trafficDuty=next},
     get bootClosed(){return bootClosed},get bootView(){return bootView},get frame(){return frame},
     get walkProgramsReady(){return walkProgramsReady},set walkProgramsReady(on){walkProgramsReady=on},
@@ -199,6 +201,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const [viewX,viewZ,viewWidth,viewDepth] = framing
   let walker:Awaited<ReturnType<typeof import('./walk').walk>>|undefined, switching=false
   let drinks:Awaited<ReturnType<typeof import('./drinks').mountDrinksShop>>|undefined
+  let merryland:LazyMerrylandHandle|undefined
+  const merrylandBridge=()=>{const m=merryland;return m?{getCandidate:()=>m.getInteractCandidate(),interact:()=>m.interact()}:null}
   let trafficDuty:TrafficDutyController|undefined
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
@@ -343,7 +347,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {base,peaks}=await guarded(scenery)
   endOpening()
   if(terrain){scene.add(base.mesh,peaks);stream.setTerrainLayer(base)}
-  let grassTick:ReturnType<typeof lawnGrass>|undefined
+  let grassTick:ReturnType<typeof lawnGrass>|undefined,floraTick:ReturnType<typeof floraRenderer>|undefined,floraBake:ReturnType<typeof bakedFlora>|undefined
+  const coarsePointer=matchMedia('(pointer:coarse)').matches
   checkpoint()
   stream.onPendingChange=streamIndicator(()=>stream.pending.size+(stream.updateLandmarks?.pendingCount()??0))
   let surfaceTransitCount=0
@@ -417,6 +422,50 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})
   const {xxg,szj,aptHall,hospital,leaveIndoorIfMoved}=indoor
+  // IDOK-644：笑满天旅游专线。DEV / verify：`?merryland=1|park` 直达园区、`?merryland=bus` 彩排；线上仅走站台。
+  const merrylandParam = params.get('merryland')
+  const merrylandDebug = import.meta.env.DEV || params.has('verify')
+  const merrylandAutostart =
+    merrylandParam === '1' || merrylandParam === 'park' ? (merrylandDebug ? 'park' : 'stop')
+      : merrylandParam === 'bus' ? (merrylandDebug ? 'rehearsal' : 'stop')
+        : merrylandParam === 'stop' ? 'stop'
+          : null
+  const isOnDuty = () => Boolean(trafficDuty && trafficDuty.getSnapshot().phase !== 'idle')
+  merryland = mountLazyMerryland({
+    renderer,
+    worldScene: scene,
+    worldCamera: camera,
+    getWalker: () => {
+      if (!walker?.active) return null
+      const fp = walker.footPosition
+      return { position: { x: fp.x, y: fp.y, z: fp.z }, yaw: walker.yaw, pitch: walker.pitch, onFoot: walker.vehicle === 'foot' }
+    },
+    groundAt: (x: number, z: number) => stream.groundAt(x, z),
+    walkTo: (x: number, z: number, yaw: number, name: string) => walkTo(x, z, yaw, 'merryland', name),
+    isWorldReady: () =>
+      !switching && !!walker?.active && !heli.active && !cityBus.active && !taxiRide.active && !carpool.active &&
+      !document.body.hasAttribute('data-home') && !isOnDuty() &&
+      !xxg.isIndoor() && !szj.isIndoor() && !aptHall.isIndoor() && !hospital.isIndoor(),
+    canTravel: () => getPlayMode() === 'tour' && !isOnDuty(),
+    travelBlockedHint: () => (isOnDuty() ? '执勤中无法离开执勤区' : '单人模式请步行或骑车前往中心广场北沿站台'),
+    suspendWorld: () => {
+      walker?.hold(true, 'indoor')
+      walker?.showFigure(false)
+    },
+    resumeWorldAt: async (pt: { x: number; z: number; yaw: number; footY?: number }) => {
+      if (!walker?.active) return walkTo(pt.x, pt.z, pt.yaw, 'merryland-exit')
+      const footY = pt.footY ?? stream.groundAt(pt.x, pt.z)
+      if (footY !== undefined && Number.isFinite(footY) && walker.resumeAt(pt.x, footY, pt.z, pt.yaw)) return true
+      walker.hold(false, 'indoor')
+      walker.showFigure(true)
+      return walker.enter(pt.x, pt.z, pt.yaw, 'merryland-exit', false)
+    },
+    setObstacles: (id, boxes, origin, rotationY) => walker?.setObstacleBoxes(id, boxes, origin, rotationY),
+    removeObstacles: id => walker?.removeObstacleVolume(id),
+    toast: (text: string, ms?: number) => showToast(text, ms),
+    bodyFlag: 'merrylandActive',
+  }, { autostart: merrylandAutostart, debug: merrylandDebug })
+  walker?.setMerrylandBridge?.(merrylandBridge())
   // IDOK-950: the 120 ambulance brings a player whose 气血 hit 0 to the hospital and wakes them in the resus room.
   const rescue=createAmbulanceRescue({
     scene,camera,
@@ -426,7 +475,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     travel:(x,z,yaw,name)=>walkTo(x,z,yaw,'hospital',name),
     enterHospital:()=>hospital.enter('revive'),
     preloadHospital:()=>hospital.preload(),
-    blocked:()=>switching||paused||heli.active||cityBus.active||taxiRide.active||carpool.active||xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor(),
+    blocked:()=>switching||paused||heli.active||cityBus.active||taxiRide.active||carpool.active||xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()||!!merryland?.isActive(),
   })
   exitIndoorForSurface=indoor.exitIndoorForSurface
   prepareLandingContent=async()=>{
@@ -455,7 +504,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost||isRendererContextLost(renderer))return
     if(pendingDpr!==null){const next=pendingDpr;pendingDpr=null;applyDpr(next)}
     try{
-      if(xxg.render()||szj.render()||aptHall.render()||hospital.render()){confirmRestoredFrame();return}
+      if(xxg.render()||szj.render()||aptHall.render()||hospital.render()||merryland?.render()){confirmRestoredFrame();return}
       if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
@@ -613,12 +662,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         drinks?.step(stepDt)
         trafficDuty?.step(stepDt)
       }
+      const inMerryland=!!merryland?.isActive()
       if(!switching&&surfaceTransitCount===0){
-        if(!szj.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor())xxg.step(stepDt)
-        if(!xxg.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor())szj.step(stepDt)
-        if(!xxg.isIndoor()&&!szj.isIndoor()&&!hospital.isIndoor())aptHall.step(stepDt)
-        if(!xxg.isIndoor()&&!szj.isIndoor()&&!aptHall.isIndoor())hospital.step(stepDt)
+        if(!szj.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor()&&!inMerryland)xxg.step(stepDt)
+        if(!xxg.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor()&&!inMerryland)szj.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor()&&!hospital.isIndoor()&&!inMerryland)aptHall.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor()&&!aptHall.isIndoor()&&!inMerryland)hospital.step(stepDt)
       }
+      if(!xxg.isIndoor()&&!szj.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor())merryland?.step(stepDt)
       rescue.tick(stepDt)
       persistView?.()
     }},
@@ -660,6 +711,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         const showGrass=outdoorFrame&&gfx.quality!=='low'
         if(stats.readyMs&&showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
         grassTick?.(walker?.active?walker.position:camera.position,frameNow/1000,showGrass)
+        // IDOK-1228 roadside shrubs part around the walker or rider; a car never parts them.
+        floraTick??=floraRenderer(scene,{mobile:coarsePointer})
+        if(stats.readyMs){floraBake??=bakedFlora(manifest.chunks);floraBake(camera.position.x,camera.position.z)}
+        const floraPush=!walker?.active?0:walker.vehicle==='foot'?.8:walker.vehicle==='car'||walker.vehicle==='boat'?0:1.05
+        floraTick(walker?.active?walker.footPosition:camera.position,camera.position,dt,outdoorFrame,gfx.quality==='low'?60:coarsePointer?80:110,floraPush)
         presentAtmosphere(frameNow,dt*1000)
         ambience.ambient?.step(Math.min(.1,dt))
         tickFarProps(camera.position)
@@ -722,7 +778,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(frameDt===null){replayHost.render(draw);return}
     frameNow=now
     leaveIndoorIfMoved()
-    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()
+    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()||!!merryland?.isActive()
     outdoorFrame=!anyIndoor
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     trafficFrame=frame>0&&!switching&&!anyIndoor
@@ -809,6 +865,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 }
 export const boot=start
 import {lawnGrass} from './lawn-grass'
+import {floraRenderer} from './flora/flora'
+import {bakedFlora} from './flora/baked'
 import {showDraftMarks} from './world-draft-marks'
 import type {BootLive} from './boot/live'
 import {exposeAchievementsDebug} from './boot/achievements-debug'

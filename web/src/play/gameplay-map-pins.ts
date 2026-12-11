@@ -5,7 +5,7 @@
 import {resolveDrinksSite, shouldMountDrinksShop} from '../drinks/site'
 import {DRINKS_SHOP_BRAND} from '../drinks/shop/brand'
 import {TIANYUAN_SITE} from '../mifen/site'
-import {listShops} from '../game/shops'
+import {listShops, MOD_GARAGE_SHOP_ID} from '../game/shops'
 import {SZJ_ORIGIN, SZJ_WELLS} from '../shizijie/frame'
 import {XXG_PORTAL_SPECS, indoorToWorld} from '../xiaoxianggang/frame'
 import {POLE} from '../flag/layout'
@@ -19,6 +19,7 @@ import {FREE_DOCKS} from '../walk/free-docks'
 import {spots, waterDocks} from './spots'
 import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
+import {mapLandmarks} from './map-landmarks'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
 
@@ -26,6 +27,7 @@ export type GameplayCategoryId =
   | 'mifen'
   | 'drinks'
   | 'ebike_shop'
+  | 'mod_garage'
   | 'clothing_shop'
   | 'smoke_shop'
   | 'hospital'
@@ -34,6 +36,7 @@ export type GameplayCategoryId =
   | 'flag_raise'
   | 'square_screen'
   | 'cards'
+  | 'merryland'
   | 'boat_dock'
   | 'fishing'
   | 'scenic_photo'
@@ -50,7 +53,7 @@ export type GameplayCategoryId =
   | 'mission_race'
   | 'mission_taxi'
 
-/** 26 类玩法 + 个人电驴 + 4 枚区域地标几何微徽 = 31 枚图标。 */
+/** 27 类玩法 + 个人电驴 + 4 枚区域地标几何微徽 = 32 枚图标。 */
 export type GameplayIconId = GameplayCategoryId | 'owned_ebike' | 'lm_hub' | 'lm_scenic' | 'lm_civic' | 'lm_campus'
 
 export type GameplayTier = 1 | 2 | 3
@@ -200,6 +203,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     keywords: '电驴 电动车 车行 买车 试驾 充电 分店',
   }),
   cat({
+    id: 'mod_garage',
+    family: 'city_life',
+    iconId: 'mod_garage',
+    label: '桂火改装',
+    shortLabel: '改装',
+    tier: 1,
+    placement: 'fixed',
+    money: ['earn', 'spend'], // 改装件 executePurchase；炸街战报 mission_errand:street_show
+    modulePath: 'web/src/mod-garage',
+    actionHint: '改车炸街',
+    keywords: '改装 电摩 轮毂 车膜 灯光 喇叭 烧胎 炸街 乐群路 桂火',
+  }),
+  cat({
     id: 'clothing_shop',
     family: 'city_life',
     iconId: 'clothing_shop',
@@ -207,11 +223,11 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     shortLabel: '服饰',
     tier: 1,
     placement: 'fixed',
-    money: ['spend'], // game/shops 买衣服 executePurchase
+    money: ['earn', 'spend'], // boutique 买衣服 executePurchase；街拍局酬劳 mission_errand:lishang_street_snap
     carousel: '漓尚服饰',
-    modulePath: 'web/src/game/shops.ts',
-    actionHint: '换装',
-    keywords: '服饰 服装 买衣服 换装 衣橱 分店',
+    modulePath: 'web/src/boutique/index.ts',
+    actionHint: '换装 · 街拍局',
+    keywords: '服饰 服装 买衣服 换装 衣橱 分店 街拍 搭配 拍照',
   }),
   cat({
     id: 'smoke_shop',
@@ -300,6 +316,18 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/cards',
     actionHint: '打牌麻将',
     keywords: '棋牌室 桂柳棋牌室 牌局 打牌 麻将 字牌 斗地主 棋牌 桂柳 分店',
+  }),
+  cat({
+    id: 'merryland',
+    family: 'city_life',
+    iconId: 'merryland',
+    label: '笑满天主题乐园',
+    shortLabel: '笑满天',
+    tier: 1,
+    placement: 'fixed',
+    modulePath: 'web/src/merryland',
+    actionHint: '搭专线进园',
+    keywords: '笑满天 乐园 游乐园 主题乐园 旅游专线 大巴 兴安 过山车 摩天轮',
   }),
   cat({
     id: 'fishing',
@@ -618,15 +646,17 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
   }
   for (const shop of listShops()) {
     const category =
-      shop.kind === 'ebike'
-        ? 'ebike_shop'
-        : shop.kind === 'clothing'
-          ? 'clothing_shop'
-          : shop.kind === 'smoke'
-            ? 'smoke_shop'
-            : shop.kind === 'cards'
-              ? 'cards'
-              : null
+      shop.shopId === MOD_GARAGE_SHOP_ID
+        ? 'mod_garage'
+        : shop.kind === 'ebike'
+          ? 'ebike_shop'
+          : shop.kind === 'clothing'
+            ? 'clothing_shop'
+            : shop.kind === 'smoke'
+              ? 'smoke_shop'
+              : shop.kind === 'cards'
+                ? 'cards'
+                : null
     if (!category) continue
     out.push(
       pin(category, {
@@ -634,9 +664,12 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         name: shop.mapMarker.label,
         shortName: shop.displayName.split(' · ')[0].slice(0, 5),
         // 分店名字里已经带了街道：浮卡第二行写城区，不再把店名重复一遍
-        sub: shop.landmarkId.startsWith('branch:')
-          ? `${shop.landmarkId.slice(7)} · ${shop.kind === 'cards' ? '棋牌室' : '分店'}`
-          : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
+        sub:
+          shop.shopId === MOD_GARAGE_SHOP_ID
+            ? '改装台 · 炸街起点'
+            : shop.landmarkId.startsWith('branch:')
+              ? `${shop.landmarkId.slice(7)} · ${shop.kind === 'cards' ? '棋牌室' : '分店'}`
+              : `${shop.displayName.split(' · ')[1] ?? shop.displayName} · 总店`,
         x: shop.triggerPos[0],
         z: shop.triggerPos[2],
         shopId: shop.shopId,
@@ -656,6 +689,20 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       landmarkId: 'renmin-hospital',
     }),
   )
+  // 笑满天在兴安，主城地图上只有中心广场北沿的旅游专线站台（坐标同 map-landmarks 的 merryland-express 与 merryland/contract.ts 的 MLD_STOP.world）。
+  const mldStop = mapLandmarks.find(l => l.id === 'merryland-express')
+  if (mldStop)
+    out.push(
+      pin('merryland', {
+        id: 'merryland',
+        name: '笑满天旅游专线站台',
+        shortName: '笑满天专线',
+        sub: '中心广场北沿 · 每日 16:00 发车往兴安笑满天',
+        x: mldStop.x,
+        z: mldStop.z,
+        landmarkId: 'merryland-express',
+      }),
+    )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
   out.push(
     pin('shizijie_b1', {
@@ -931,7 +978,7 @@ export function landmarksReplacedByPins(pins: readonly GameplayPin[]): Map<strin
   return out
 }
 
-/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，26 类一个不漏）。 */
+/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，27 类一个不漏）。 */
 export const REGISTERED_GAMEPLAY_MODULES: readonly {path: string; categories: readonly GameplayCategoryId[]}[] =
   (() => {
     const byPath = new Map<string, GameplayCategoryId[]>()

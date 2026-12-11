@@ -506,7 +506,7 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
   }
   const hedge=new THREE.Color(look.streets.hedge),iron=new THREE.Color(look.streets.iron)
   const awnings=look.streets.awnings.map(value=>new THREE.Color(value)),shutter=new THREE.Color(look.streets.shutter)
-  const parked:number[]=[],blue=new THREE.Color(look.streets.directionSign)
+  const parked:number[]=[],flora:number[]=[],blue=new THREE.Color(look.streets.directionSign)
   const suppressDecor=(kind:number,x:number,z:number)=>checkShizijie&&!!origin&&isShizijieDecorSuppressed(origin[0]+x,origin[1]+z,kind)
   // 栅栏与多形态机非/中央隔离带（金属护栏、绿篱、树池花箱、中央紫薇树丛、次干道软隔离、石墩铁栏）整段同档：120 m 内一起画。
   const emitSurfaceTri=(ax:number,ay:number,az:number,bx:number,by:number,bz:number,cx:number,cy:number,cz:number,r:number,g:number,b:number)=>{
@@ -548,7 +548,7 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
     bannerRed:awnings[2],
     hedge,
     iron,
-  },beds,emitSurfaceTri,collectorRails,fitFoot,inspectCollector)
+  },beds,emitSurfaceTri,collectorRails,fitFoot,inspectCollector,(x,y,z,species,scale,seed)=>flora.push(x,y,z,species,scale,seed))
   const railLodCount=mats.length/16
   // Sidewalk e-bike rows (kind 3) may carry a slot mask and per-slot rail heights (IDOK-843).
   for(const row of decor){
@@ -911,7 +911,7 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
     positions, normals:surface.getAttribute('normal').array as Float32Array,
     colors:new Float32Array(rgb), kinds:new Uint8Array(surfaceKinds), along:new Float32Array(alongVals),
     fencePositions, fenceNormals, fenceColors:new Float32Array(fenceRgb), fenceAlong:new Float32Array(fenceAlong),
-    sleeperStart, detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
+    sleeperStart, detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), flora:Float32Array.from(flora), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
     furnitureMatrices:Float32Array.from(mats), furnitureColors:Float32Array.from(cols),
   }
 }

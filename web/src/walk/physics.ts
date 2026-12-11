@@ -11,7 +11,7 @@ import {fetchAsset,type Manifest,type Tile} from '../world'
 import {look} from '../look/config'
 import {isStrictMobileDevice} from '../render-config'
 import {bikeConfig, walkConfig as cfg} from './config'
-import {probeCarDismount, probeCarMount} from './car'
+import {isCarWaterStranded, probeCarDismount, probeCarMount, probeCarWaterRescue, type CarWaterRescueSpot} from './car'
 import {trafficPushGuard} from './traffic-push'
 import {probeLocalDismount, probeLocalMount} from './ride'
 import {pickSpawnSupport} from './buried-paved'
@@ -1078,26 +1078,82 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   function overlaps(kind:Kind){if(worldLocked)return false;return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
   function clear(){if(worldLocked)return;clearGateFooting();lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false;for(const region of regions.values()){region.colliders.forEach(remove);region.barrierColliders.forEach(remove)}regions.clear();mountains.forEach(remove);mountains.clear();failedPeaks.clear();modelMountains.forEach(list=>list.forEach(remove));modelMountains.clear();trunks.forEach(remove);trunks.clear();landmarks.forEach(colliders=>colliders.forEach(remove));landmarks.clear();landmarkBounds.clear();for(const colliders of obstacleColliders.values())colliders.forEach(remove);obstacleColliders.clear();for(const spec of obstacleVolumeSpecs.values())materializeObstacleVolume(spec);if(obstacleVolumeSpecs.size)safeStep('clear')}
+  function waterSurfaceAt(east:number,south:number){
+    const tile=tileAt(east,south),data=tile&&stream.loaded.get(tile)
+    if(!tile||!data)return null
+    const at=Math.round((south-tile.z)/4)*65+Math.round((east-tile.x)/4)
+    const raw=data.water[at]
+    if(raw===-32768||raw-data.terrain[at]<=5)return null
+    return raw/10
+  }
+  function findCarShoreCandidates(east:number,south:number){
+    if(worldLocked)return []
+    const MAX_KEPT=24, MIN_SPACING_SQ=9
+    const kept:{x:number,y:number,z:number,score:number}[]=[]
+    for(const {dx,dz} of unstuckCandidates){
+      const d=Math.hypot(dx,dz)
+      if(d<2)continue
+      if(kept.length>=MAX_KEPT&&d>=kept[kept.length-1].score)break
+      const x=east+dx,z=south+dz,tile=tileAt(x,z)
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||wet(x,z)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
+      const {deck,walk,paved,support}=pickSpawnSupport(kind=>surface(x,z,kind),manifest,x,z)
+      if(!support||support.slope>cfg.slope)continue
+      const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
+      const tread=surface(x,z,'landmark',support.y+cfg.step+.02,cfg.step+.04)
+      const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
+      const surfacePenalty=paved&&!walk?0:walk||deck?4:UNPAVED_PENALTY
+      const score=d+surfacePenalty+(nearWater(x,z)?SHORE_PENALTY:0)+(support.slope>FLAT?500:0)
+      if(kept.length>=MAX_KEPT&&score>=kept[kept.length-1].score)continue
+      let nearbyIdx=-1
+      for(let i=0;i<kept.length;i++){
+        if((kept[i].x-x)**2+(kept[i].z-z)**2<MIN_SPACING_SQ){nearbyIdx=i;break}
+      }
+      if(nearbyIdx>=0){
+        if(score>=kept[nearbyIdx].score)continue
+        kept[nearbyIdx]={x,y:floor,z,score}
+      }else{
+        kept.push({x,y:floor,z,score})
+      }
+      kept.sort((a,b)=>a.score-b.score)
+      if(kept.length>MAX_KEPT)kept.length=MAX_KEPT
+    }
+    return kept
+  }
   function findLocalDismount(cx:number,cz:number,heading:number,bikeY:number){
     if(worldLocked)return null
     const local=probeLocalDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,bikeY)
-    if(local||!wet(cx,cz))return local
-    const tile=tileAt(cx,cz),data=tile&&stream.loaded.get(tile)
-    if(!tile||!data)return null
-    const waterY=data.water[Math.round((cz-tile.z)/4)*65+Math.round((cx-tile.x)/4)]/10
-    const tread=surface(cx,cz,'deck',bikeY+.6,1.4)??surface(cx,cz,'landmark',bikeY+.6,1.4)??surface(cx,cz,'road',bikeY+.6,1.4)
-    if(tread&&tread.y>=waterY)return null
+    if(local)return local
+    const waterY=waterSurfaceAt(cx,cz)
+    if(waterY!==null){
+      const tread=surface(cx,cz,'deck',bikeY+.6,1.4)??surface(cx,cz,'bridgeSurface',bikeY+.6,1.4)??surface(cx,cz,'landmark',bikeY+.6,1.4)??surface(cx,cz,'road',bikeY+.6,1.4)
+      if(tread&&tread.y>=waterY)return null
+    }else if(!onBankFoot(cx,cz,bikeY)){
+      return null
+    }
     sync(cx,cz)
-    const shore=findWalkableSpawn(cx,cz,false,true)
+    const shore=findWalkableSpawn(cx,cz,false,true)??findFlatGround(cx,cz)
     return shore&&{...shore,rule:'water-rescue'}
   }
   function findLocalMount(px:number,py:number,pz:number,bx:number,by:number,bz:number){
     if(worldLocked)return {ok:false as const,reason:'blocked' as const}
     return probeLocalMount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},px,py,pz,bx,by,bz)
   }
-  function findCarDismount(cx:number,cz:number,heading:number,carY:number){
+  function findCarDismount(cx:number,cz:number,heading:number,carY:number):CarWaterRescueSpot|null{
     if(worldLocked)return null
-    return probeCarDismount({world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse},cx,cz,heading,carY)
+    const baseCtx={world,capsule,shape,kinds,stream,tileAt,surface,wet,insideHouse}
+    const local=probeCarDismount(baseCtx,cx,cz,heading,carY)
+    if(local)return local
+    if(!isCarWaterStranded({surface,waterSurfaceAt,onBankFoot},cx,cz,heading,carY))return null
+    sync(cx,cz)
+    return probeCarWaterRescue({
+      ...baseCtx,
+      waterSurfaceAt,
+      onBankFoot,
+      carOverlap,
+      insideLandmarkShell,
+      findCarShoreCandidates,
+      findFallbackShore:(x,z)=>findFlatGround(x,z)??findWalkableSpawn(x,z,false,true),
+    },cx,cz,heading,carY)
   }
   function findCarMount(px:number,py:number,pz:number,cx:number,cy:number,cz:number){
     if(worldLocked)return {ok:false as const,reason:'blocked' as const}

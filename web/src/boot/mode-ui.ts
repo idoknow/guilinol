@@ -9,6 +9,8 @@ import type {BootLive} from './live'
 import {preloadQuietly} from './preload'
 import type {ContextLossHooks} from './webgl-context'
 
+type ToastTone = 'warn'
+
 export function mountModeUi({
   live,
   hooks,
@@ -68,17 +70,18 @@ export function mountModeUi({
   })
   let toastTimer = 0
   // IDOK-495: the boot landing runs under #boot (z-index above .toast); what it says is held and played in order after.
-  const bootToasts: [string, number][] = []
+  const bootToasts: [string, number, ToastTone?][] = []
   const flushBootToasts = () => {
     let at = 0
-    for (const [text, ms] of bootToasts.splice(0)) {
-      window.setTimeout(() => showToast(text, ms), at)
+    for (const [text, ms, tone] of bootToasts.splice(0)) {
+      window.setTimeout(() => showToast(text, ms, tone), at)
       at += ms
     }
   }
-  const showToast = (text: string, ms = 3200) => {
+  // tone 'warn'：拒绝操作的红字提示（如车没停稳不能下车，IDOK-1227）。
+  const showToast = (text: string, ms = 3200, tone?: ToastTone) => {
     if (!live.bootClosed) {
-      bootToasts.push([text, ms])
+      bootToasts.push([text, ms, tone])
       return
     }
     const el = toast ?? document.querySelector<HTMLElement>('.toast')
@@ -87,15 +90,23 @@ export function mountModeUi({
       return
     }
     el.textContent = text
+    if (tone) el.dataset.tone = tone
+    else delete el.dataset.tone
     el.classList.add('show')
     clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => el.classList.remove('show'), ms)
   }
   window.addEventListener('walk:spawn-failed', () => showToast('这里没有可以落脚的地方，飞近岸边或街道再试'))
   window.addEventListener('walk:toast', event => {
-    const detail = (event as CustomEvent<{text?: string; message?: string; ms?: number} | string>).detail
+    const detail = (event as CustomEvent<{text?: string; message?: string; ms?: number; tone?: ToastTone} | string>)
+      .detail
     const text = typeof detail === 'string' ? detail : (detail?.text ?? detail?.message)
-    if (text) showToast(text, typeof detail === 'object' && detail?.ms ? detail.ms : 2600)
+    if (text)
+      showToast(
+        text,
+        typeof detail === 'object' && detail?.ms ? detail.ms : 2600,
+        typeof detail === 'object' ? detail?.tone : undefined,
+      )
   })
   modeButton.onclick = () => void toggle().then(showMode)
   document.body.append(modeButton)

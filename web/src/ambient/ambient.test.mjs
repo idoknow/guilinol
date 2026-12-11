@@ -685,3 +685,26 @@ test('七星公园自然声景保底与低城噪采样（贴合 OSM 公园多边
   const citySample = sampler(0.2)
   assert.equal(citySample.urbanFactor, 1, '市区步行街保持高城噪')
 })
+
+test('穿过路边灌木：步行和骑车按移动距离出沙沙声，车里、没有植株时不出（IDOK-1228）', async t => {
+  const env = installFakeBrowserEnv()
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  const engine = createFullAmbientEngine({getMasterVolume: () => 1, isMuted: () => false,
+    isAmbientEnabled: () => true, getAmbientVolume: () => 1})
+  t.after(() => engine.dispose())
+  engine.unlock()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const walk = {...EMPTY_AMBIENT_SAMPLE, walkingOnFoot: true, walkSpeed: 1.4, surface: 'grass', foliage: 0, brushSpeed: 1.4}
+  for (let frame = 0; frame < 120; frame++) engine.tick(1 / 60, walk)
+  assert.equal(engine.getProbe().rustleCount, 0, '没有植株不出声')
+  for (let frame = 0; frame < 120; frame++) engine.tick(1 / 60, {...walk, foliage: 1})
+  const walked = engine.getProbe().rustleCount
+  assert.ok(walked >= 3 && walked <= 6, `步行 2 s 穿过灌木约每 0.6 m 一声: ${walked}`)
+  const ride = {...EMPTY_AMBIENT_SAMPLE, walkingOnFoot: false, walkSpeed: 0, foliage: 0.8, brushSpeed: 5}
+  for (let frame = 0; frame < 60; frame++) engine.tick(1 / 60, ride)
+  assert.ok(engine.getProbe().rustleCount > walked, '骑车穿过也出声')
+  const before = engine.getProbe().rustleCount
+  for (let frame = 0; frame < 60; frame++) engine.tick(1 / 60, {...ride, foliage: 0, brushSpeed: 12})
+  assert.equal(engine.getProbe().rustleCount, before, '开车时 foliage 为 0，不出声')
+})

@@ -9,6 +9,7 @@ import {BICYCLE_AXLES, EBIKE_AXLES} from './two-wheel-ground'
 import type {TwoWheelVisualRig} from './vehicle-model'
 import {knockdown} from './knockdown'
 import {applyEbikeVisualAndRider, type RiderJointName, RIDER_JOINT_NAMES, type RiderJoints} from './ebike-fx'
+import {poseTwoWheelMount} from './two-wheel-pose'
 import {isFirstPerson} from './view-mode'
 import {placeFirstPersonCamera} from './camera'
 import {passengerTop} from './passenger-height'
@@ -325,25 +326,13 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         kickstandDown: false,
         dt: cdt,
       })
+      const bicycleGroundY = ctx.figure.position.y
       ctx.bicycleRig.seatAnchor.getWorldPosition(ctx._seatTmp)
       if (dt > 0 && ctx.ebikeMountElapsed < bikeConfig.mountDuration)
         ctx.ebikeMountElapsed = Math.min(bikeConfig.mountDuration, ctx.ebikeMountElapsed + Math.min(0.12, dt))
       const mu = THREE.MathUtils.clamp(ctx.ebikeMountElapsed / bikeConfig.mountDuration, 0, 1),
         mountBlend = mu * mu * (3 - 2 * mu)
-      const swing = mountBlend < 1 ? Math.sin(mountBlend * Math.PI) : 0
-      if (mountBlend < 1) {
-        ctx.figure.position.set(
-          THREE.MathUtils.lerp(ctx.ebikeMountStartPos.x, ctx._seatTmp.x, mountBlend),
-          THREE.MathUtils.lerp(ctx.ebikeMountStartPos.y, ctx._seatTmp.y, mountBlend) + swing * 0.18,
-          THREE.MathUtils.lerp(ctx.ebikeMountStartPos.z, ctx._seatTmp.z, mountBlend),
-        )
-        ctx.figure.rotation.set(
-          0,
-          ctx.ebikeMountStartYaw + shortestAngle(ctx.ebikeMountStartYaw, visHeading) * mountBlend,
-          -swing * 0.1,
-          'YXZ',
-        )
-      } else {
+      if (mountBlend >= 1) {
         ctx.figure.position.copy(ctx._seatTmp)
         ctx.figure.rotation.set(ridePitch * 0.45 + totalWheelie * 0.78, visHeading, totalLean * 0.92, 'YXZ')
       }
@@ -383,27 +372,22 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         ShinL: [THREE.MathUtils.lerp(slPedal, -0.5, ctx.bicycleFootWeight) + wheelieFactor * 0.1, 0, 0],
         ShinR: [srPedal + wheelieFactor * 0.1, 0, 0],
       }
-      for (const name of RIDER_JOINT_NAMES) {
-        const j = ctx.riderJoints[name]
-        if (!j) continue
-        const [tx, ty, tz] = bTargets[name]
-        if (mountBlend < 1) {
-          const from = ctx.ebikeMountStartRot.get(name) ?? [0, 0, 0]
-          j.rotation.set(
-            THREE.MathUtils.lerp(from[0], tx, mountBlend),
-            THREE.MathUtils.lerp(from[1], ty, mountBlend),
-            THREE.MathUtils.lerp(from[2], tz, mountBlend),
-          )
-        } else j.rotation.set(tx, ty, tz)
-      }
-      if (swing > 1e-4) {
-        if (ctx.riderJoints.ThighR) {
-          ctx.riderJoints.ThighR.rotation.x += swing * 0.35
-          ctx.riderJoints.ThighR.rotation.z -= swing * 0.55
+      if (mountBlend < 1)
+        poseTwoWheelMount(
+          ctx.figure,
+          ctx.riderJoints,
+          mountBlend,
+          {pos: ctx.ebikeMountStartPos, yaw: ctx.ebikeMountStartYaw, rot: ctx.ebikeMountStartRot},
+          ctx._seatTmp,
+          bicycleGroundY,
+          visHeading,
+          bTargets,
+        )
+      else
+        for (const name of RIDER_JOINT_NAMES) {
+          const [tx, ty, tz] = bTargets[name]
+          ctx.riderJoints[name]?.rotation.set(tx, ty, tz)
         }
-        if (ctx.riderJoints.ShinR) ctx.riderJoints.ShinR.rotation.x -= swing * 0.3
-        if (ctx.riderJoints.Torso) ctx.riderJoints.Torso.rotation.x -= swing * 0.14
-      }
       ctx.ebikeState = {
         vehicleType: 'normal',
         vehicleLabel: '单车',
@@ -520,7 +504,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
       ctx.figure.position.y = baseY + ctx.soleOffset + poseLift
       ctx.rides?.park(ctx.figure.position)
       const dismountDone =
-        ctx.ridePose.applyDismount(ctx.figure.position, ctx.facing, dt) ||
+        ctx.twoWheelDismount.apply(ctx.figure.position, ctx.facing, dt) ||
         ctx.driverPose.applyDismount(ctx.figure.position, ctx.facing, dt)
       if (dismountDone) {
         ctx.restoreFootLocomotion()

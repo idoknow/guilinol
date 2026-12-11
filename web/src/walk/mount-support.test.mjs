@@ -15,6 +15,8 @@ let probeLocalMount
 let probeLocalDismount
 let probeCarMount
 let probeCarDismount
+let isCarWaterStranded
+let probeCarWaterRescue
 let rideSupport
 
 before(async () => {
@@ -41,7 +43,9 @@ before(async () => {
     logLevel: 'silent',
   })
   ;({probeLocalMount, probeLocalDismount} = await import(pathToFileURL(join(dir, 'ride.js')).href))
-  ;({probeCarMount, probeCarDismount} = await import(pathToFileURL(join(dir, 'car.js')).href))
+  ;({probeCarMount, probeCarDismount, isCarWaterStranded, probeCarWaterRescue} = await import(
+    pathToFileURL(join(dir, 'car.js')).href
+  ))
   ;({rideSupport} = await import(pathToFileURL(join(dir, 'support.js')).href))
 })
 
@@ -156,4 +160,141 @@ test('rideSupport still exempts a landmark tread that is itself the highest laye
 test('rideSupport refuses a submerged road even when a lower landmark tread is present', () => {
   const ctx = {...context({road: [ROAD], landmark: [TREAD], ground: [151.1]}), wet: () => true}
   assert.equal(rideSupport(ctx, 0, 0, ROAD), null)
+})
+
+function waterRescueContext({
+  waterAt,
+  surfaceAt,
+  onBankFoot = () => false,
+  carOverlap = () => false,
+  insideLandmarkShell = () => false,
+  candidates = [],
+  fallback = null,
+}) {
+  return {
+    capsule: {},
+    shape: {halfHeight: HALF_HEIGHT, radius: RADIUS},
+    kinds: new Map(),
+    stream: {loaded: new Set([TILE])},
+    tileAt: () => TILE,
+    wet: (x, z) => waterAt(x, z) !== null,
+    insideHouse: () => false,
+    surface: surfaceAt,
+    waterSurfaceAt: waterAt,
+    onBankFoot,
+    carOverlap,
+    insideLandmarkShell,
+    findCarShoreCandidates: () => candidates,
+    findFallbackShore: () => fallback,
+    world: {
+      castRay: () => null,
+      intersectionWithShape: () => false,
+    },
+  }
+}
+
+test('car submerged in water rescues both car and driver to dry shore', () => {
+  const WATER_Y = 143.0
+  const SHORE_Y = 146.5
+  // Water for z < 0, flat dry shore road for z >= 6
+  const waterAt = (_x, z) => (z < 0 ? WATER_Y : null)
+  const surfaceAt = (_x, z, kind) => {
+    if (z >= 4 && kind === 'road') return {y: SHORE_Y, slope: 0, thin: false}
+    if (kind === 'ground') return {y: z < 0 ? 141.0 : SHORE_Y, slope: z >= 4 ? 0 : 1.1, thin: false}
+    return null
+  }
+  const ctx = waterRescueContext({
+    waterAt,
+    surfaceAt,
+    candidates: [{x: 0, y: SHORE_Y, z: 10}],
+  })
+  assert.equal(probeCarDismount(ctx, 0, -4, 0, 142.2), null)
+  const rescued = probeCarWaterRescue(ctx, 0, -4, 0, 142.2)
+  assert.ok(rescued, 'water-stranded car must be rescued to shore')
+  assert.equal(rescued.rule, 'water-rescue')
+  assert.ok(rescued.carSpot, 'rescue should include shore spot for the car')
+  assert.equal(rescued.carSpot.x, 0)
+  assert.equal(rescued.carSpot.z, 10)
+  assert.equal(rescued.carSpot.y, SHORE_Y)
+  // Driver steps out beside the rescued car door, not on top of the car center
+  assert.ok(Math.hypot(rescued.x - rescued.carSpot.x, rescued.z - rescued.carSpot.z) >= 1.2)
+  assert.equal(ctx.wet(rescued.x, rescued.z), false)
+})
+
+test('car stopped on steep dry bank with nose dipping into water triggers water rescue', () => {
+  const WATER_Y = 143.0
+  const SHORE_Y = 147.0
+  // Car center at (0, 0.5) is dry steep embankment, while nose (heading=0 -> -z direction, z <= -1.5) is in water
+  const waterAt = (_x, z) => (z <= -1.5 ? WATER_Y : null)
+  const surfaceAt = (_x, z, kind) => {
+    if (z >= 6 && kind === 'road') return {y: SHORE_Y, slope: 0, thin: false}
+    if (kind === 'ground') return {y: z >= 6 ? SHORE_Y : 144.0, slope: z >= 6 ? 0 : 1.05, thin: false}
+    return null
+  }
+  const ctx = waterRescueContext({
+    waterAt,
+    surfaceAt,
+    candidates: [{x: 0, y: SHORE_Y, z: 12}],
+  })
+  assert.equal(ctx.wet(0, 0.5), false, 'car center itself is on the last dry bank cell')
+  assert.equal(probeCarDismount(ctx, 0, 0.5, 0, 144.1), null)
+  assert.equal(isCarWaterStranded(ctx, 0, 0.5, 0, 144.1), true)
+  const rescued = probeCarWaterRescue(ctx, 0, 0.5, 0, 144.1)
+  assert.ok(rescued)
+  assert.equal(rescued.rule, 'water-rescue')
+  assert.deepEqual(rescued.carSpot, {x: 0, y: SHORE_Y, z: 12, heading: 0})
+})
+
+test('car on a dry bridge over water or elevated riverside road is NOT treated as water-stranded', () => {
+  const WATER_Y = 142.0
+  const bridgeCtx = waterRescueContext({
+    waterAt: () => WATER_Y,
+    surfaceAt: (_x, _z, kind) => (kind === 'deck' ? {y: 151.0, slope: 0, thin: false} : null),
+  })
+  assert.equal(isCarWaterStranded(bridgeCtx, 0, 0, 0, 151.0), false)
+
+  const roadCtx = waterRescueContext({
+    waterAt: (_x, z) => (z <= -2 ? WATER_Y : null),
+    surfaceAt: (_x, _z, kind) => (kind === 'road' ? {y: 147.0, slope: 0, thin: false} : null),
+  })
+  assert.equal(isCarWaterStranded(roadCtx, 0, 0, 0, 147.0), false)
+
+  const alleyCtx = waterRescueContext({
+    waterAt: () => null,
+    surfaceAt: (_x, _z, kind) => (kind === 'road' ? {y: 150.0, slope: 0, thin: false} : null),
+  })
+  assert.equal(isCarWaterStranded(alleyCtx, 0, 0, 0, 150.0), false)
+})
+
+test('car water rescue rotates heading to fit narrow riverside road and falls back to driver-only rescue if no car fits', () => {
+  const WATER_Y = 143.0
+  const SHORE_Y = 146.0
+  const waterAt = (_x, z) => (z < 0 ? WATER_Y : null)
+  const surfaceAt = (_x, z, kind) => (z >= 4 && kind === 'road' ? {y: SHORE_Y, slope: 0, thin: false} : null)
+
+  // Original heading 0 overlaps wall, perpendicular heading Math.PI/2 fits cleanly
+  const rotCtx = waterRescueContext({
+    waterAt,
+    surfaceAt,
+    carOverlap: (_x, _y, _z, h) => Math.abs(Math.cos(h)) > 0.5,
+    candidates: [{x: 0, y: SHORE_Y, z: 10}],
+  })
+  const rotated = probeCarWaterRescue(rotCtx, 0, -5, 0, 142.5)
+  assert.ok(rotated?.carSpot)
+  assert.ok(Math.abs(rotated.carSpot.heading - Math.PI / 2) < 1e-6)
+
+  // No candidate fits a full car -> still rescues driver to fallback shore
+  const fallbackCtx = waterRescueContext({
+    waterAt,
+    surfaceAt,
+    carOverlap: () => true,
+    candidates: [{x: 0, y: SHORE_Y, z: 10}],
+    fallback: {x: 4, y: SHORE_Y + 0.905, z: 10, rule: 'unstuck-sidewalk'},
+  })
+  const driverOnly = probeCarWaterRescue(fallbackCtx, 0, -5, 0, 142.5)
+  assert.ok(driverOnly)
+  assert.equal(driverOnly.rule, 'water-rescue')
+  assert.equal(driverOnly.carSpot, undefined)
+  assert.equal(driverOnly.x, 4)
+  assert.equal(driverOnly.z, 10)
 })

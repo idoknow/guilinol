@@ -1,7 +1,9 @@
 import * as THREE from 'three'
+import {plantStrip, type FloraEmitter} from './flora/planting.ts'
 import {mergeCollinearChainLegs, sampleChainAt, traceDividerChains, type DividerChain, type DividerSegmentInput} from './median-rails.ts'
 import {sampleDividerSpanGrade} from './roadbed-clearance.ts'
 import {isShizijieDecorSuppressed} from './shizijie-zone.ts'
+import {clipSegmentAroundFixedShelterBays} from './traffic/bus-stop-osmanthus.ts'
 import railStyle from '../../pipeline/railway-style.json'
 
 export type CollectorRailChord = [number, number, number, number,number,number]
@@ -919,19 +921,38 @@ function emitOrnamentalTree(
     ))
   }
 
-  // Natural Guilin crape-myrtle rose-lilac blossom panicle clusters nestled organically atop the green crown
+  // Crown top lobe (the old pink blossom cap read as a hat; IDOK-1228)
+  greenTris.push(
+    ...evalPolyBlob(x - 0.04, y0 + 3.02, z + 0.03, 0.56 * cs, 0.40 * cs, 0.52 * cs, rot0 + 1.2, sSeed + 71, 0.14),
+  )
+  // Crape-myrtle blossom (IDOK-1228): crown facets turn pink one by one, more often the higher they sit, and 10 small
+  // flower heads stand out over the top and shoulders, so the bloom mottles the crown instead of ringing or capping it.
   const blossomTris: [Vec3, Vec3, Vec3][] = []
+  const leafTris: [Vec3, Vec3, Vec3][] = withCrapeBlossom ? [] : greenTris
   if (withCrapeBlossom) {
-    const a0 = rot0 + 0.55
-    blossomTris.push(
-      ...evalPolyBlob(x + Math.cos(a0) * 0.14 * cs, y0 + 3.06, z + Math.sin(a0) * 0.14 * cs, 0.54 * cs, 0.37 * cs, 0.50 * cs, a0 + 0.3, sSeed + 71, 0.15),
-      ...evalPolyBlob(x + Math.cos(a0 + 2.05) * 0.46 * cs, y0 + 2.86, z + Math.sin(a0 + 2.05) * 0.46 * cs, 0.44 * cs, 0.31 * cs, 0.42 * cs, a0 + 1.4, sSeed + 89, 0.15),
-      ...evalPolyBlob(x + Math.cos(a0 + 4.15) * 0.42 * cs, y0 + 2.90, z + Math.sin(a0 + 4.15) * 0.42 * cs, 0.40 * cs, 0.29 * cs, 0.38 * cs, a0 + 2.6, sSeed + 107, 0.15),
-    )
-  } else {
-    greenTris.push(
-      ...evalPolyBlob(x - 0.04, y0 + 3.02, z + 0.03, 0.56 * cs, 0.40 * cs, 0.52 * cs, rot0 + 1.2, sSeed + 71, 0.14),
-    )
+    const cx = x + 0.01, cy = y0 + 2.78, cz = z + 0.01
+    const inCrown = (px: number, py: number, pz: number) =>
+      Math.hypot((px - cx) / (0.8 * cs), (py - cy) / (0.64 * cs), (pz - cz) / (0.78 * cs)) < 1 ||
+      Math.hypot((px - x + 0.04) / (0.56 * cs), (py - y0 - 3.02) / (0.4 * cs), (pz - z - 0.03) / (0.52 * cs)) < 1
+    for (let k = 0; k < 10; k++) {
+      const a = rot0 + k * 2.39996, t = Math.acos(1 - 0.83 * ((k * 0.618 + seed * 0.7) % 1))
+      const dx = Math.sin(t) * Math.cos(a), dy = Math.cos(t), dz = Math.sin(t) * Math.sin(a)
+      const r = (0.08 + 0.04 * ((k * 0.37 + seed * 3) % 1)) * cs
+      let reach = 0
+      while (reach < 1.6 * cs && inCrown(cx + dx * reach, cy + dy * reach, cz + dz * reach)) reach += 0.02 * cs
+      reach += r * 0.15
+      const bx = cx + dx * reach, by = cy + dy * reach, bz = cz + dz * reach
+      const v = (n: number): Vec3 => {
+        const [ux, uy, uz] = ICO_BASE_VERTS[n]
+        return [bx + ux * r, by + uy * r * 1.25, bz + uz * r]
+      }
+      for (const [i, j, l] of ICO_BASE_FACES) blossomTris.push([v(i), v(j), v(l)])
+    }
+    for (const tri of greenTris) {
+      const mx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, my = (tri[0][1] + tri[1][1] + tri[2][1]) / 3
+      const mz = (tri[0][2] + tri[1][2] + tri[2][2]) / 3, hash = Math.abs(Math.sin(mx * 12.99 + my * 78.23 + mz * 37.72) * 43758.5) % 1
+      ;(hash < Math.max(0, Math.min(0.45, 0.5 * ((my - cy) / (0.62 * cs) + 0.25))) ? blossomTris : leafTris).push(tri)
+    }
   }
 
   let cYmin = Infinity, cYmax = -Infinity
@@ -944,7 +965,7 @@ function emitOrnamentalTree(
     cYmax = Math.max(cYmax, a[1], b[1], c[1])
   }
   const cSpan = Math.max(0.5, cYmax - cYmin)
-  emitShadedCanopyTris(greenTris, cYmin, cSpan, 0x285229, 0x366432, 0x5a8540, 0x569447, emitTri)
+  emitShadedCanopyTris(leafTris, cYmin, cSpan, 0x285229, 0x366432, 0x5a8540, 0x569447, emitTri)
   if (blossomTris.length) {
     emitShadedCanopyTris(blossomTris, cYmin, cSpan, 0x86445d, 0xa45874, 0xce8fa5, 0xc87a96, emitTri)
   }
@@ -1074,6 +1095,7 @@ function emitMedianGreenTreesChain(
   box: BoxEmitter,
   origin?: readonly [number, number],
   emitTri?: SurfaceTriEmitter,
+  flora?: FloraEmitter,
 ) {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
@@ -1082,8 +1104,9 @@ function emitMedianGreenTreesChain(
   const nativeBeds = projectBedsToChain(chain, beds, 0.95)
   const treeStations: {s: number; isNative: boolean}[] = nativeBeds.map(b => ({s: b.s, isNative: true}))
   if (!treeStations.length && chain.totalLength >= 10.5) {
-    const startMargin = chain.startOpen ? 4.8 : 2.5
-    const endMargin = chain.endOpen ? 4.8 : 2.5
+    // Keep crowns 6 m back from crossing openings so drivers and walkers see each other (IDOK-1228)
+    const startMargin = chain.startOpen ? 6 : 2.5
+    const endMargin = chain.endOpen ? 6 : 2.5
     const usable = chain.totalLength - startMargin - endMargin
     if (usable >= 1.5) {
       const count = Math.max(1, Math.floor(usable / 14) + 1)
@@ -1127,26 +1150,9 @@ function emitMedianGreenTreesChain(
       const g = sampleDividerSpanGrade(p0.x, p0.z, p1.x, p1.z, baseLevel, midOff)
       if (g.flatLength < 0.30) continue
       const curbTop = midOff > 0.12 ? 0.12 : 0.22
-      // Evergreen base hedge seated cleanly inside granite curb
-      box(g.midX, g.midY + curbTop + 0.21, g.midZ, g.slopeLength, 0.44, 0.58, g.yaw, PAL.hedgeDark, g.pitch)
-      const midS = (s0 + s1) * 0.5
-      if ((!chain.startOpen || midS >= 1.1) && (!chain.endOpen || chain.totalLength - midS >= 1.1) && g.flatLength >= 0.75) {
-        const hSeed = hash2d(ox + g.midX, oz + g.midZ)
-        const isBlossom = hSeed > 0.45
-        const crownTint = isBlossom ? (hSeed > 0.72 ? PAL.crapeLit : PAL.crapeDark) : PAL.hedgeLit
-        const crownH = isBlossom ? 0.24 + (hSeed % 0.10) : 0.22 + (hSeed % 0.08)
-        box(
-          g.midX,
-          g.midY + curbTop + 0.42 + crownH * 0.44,
-          g.midZ,
-          Math.max(0.55, g.slopeLength * 0.72),
-          crownH,
-          isBlossom ? 0.46 : 0.50,
-          g.yaw + (hSeed - 0.5) * 0.08,
-          crownTint,
-          g.pitch,
-        )
-      }
+      // Low evergreen underplanting (also the far LOD); IDOK-1228 collider-free shrubs and flowers rise out of it
+      box(g.midX, g.midY + curbTop + 0.13, g.midZ, g.slopeLength, 0.26, 0.58, g.yaw, PAL.hedgeDark, g.pitch)
+      if (flora) plantStrip(flora, 'median', p0.x, p0.z, p1.x, p1.z, 0.29, (x, z) => baseLevel(x, z) + midOff + curbTop + 0.1, ox, oz)
     }
   }
 
@@ -1186,6 +1192,7 @@ function emitVergeHedgeCurbChain(
   box: BoxEmitter,
   palette: DividerPalette,
   origin?: readonly [number, number],
+  flora?: FloraEmitter,
 ) {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
@@ -1214,16 +1221,11 @@ function emitVergeHedgeCurbChain(
       const p1 = sampleChainAt(chain, s1)
       const g = sampleDividerSpanGrade(p0.x, p0.z, p1.x, p1.z, baseLevel, 0.195)
       if (g.flatLength < 0.35) continue
-      const hSeed = hash2d(ox + g.midX, oz + g.midZ)
       // Low granite inner kerb lip seated directly on +0.195 verge top (h=0.16 stays well clear of batch.ts 0.12 awning matcher)
       box(g.midX, g.midY + 0.03, g.midZ, g.slopeLength, 0.16, 1.06, g.yaw, PAL.curbMid, g.pitch)
-      // Lower evergreen hedge + sculpted upper shrub crown
-      box(g.midX, g.midY + 0.30, g.midZ, g.slopeLength, 0.42, 0.90, g.yaw, PAL.hedgeDark, g.pitch)
-      const midS = (s0 + s1) * 0.5
-      if ((!chain.startOpen || midS >= 1.0) && (!chain.endOpen || chain.totalLength - midS >= 1.0) && g.flatLength >= 0.85) {
-        const upperTint = hSeed > 0.72 ? PAL.shrubCrimson : hSeed > 0.35 ? PAL.hedgeLit : PAL.hedgeMid
-        box(g.midX, g.midY + 0.58, g.midZ, Math.min(3.4, g.slopeLength * 0.78), 0.22 + (hSeed % 0.07), 0.68, g.yaw, upperTint, g.pitch)
-      }
+      // Low evergreen hedge base; IDOK-1228 collider-free shrubs and flowers rise out of it
+      box(g.midX, g.midY + 0.22, g.midZ, g.slopeLength, 0.30, 0.90, g.yaw, PAL.hedgeDark, g.pitch)
+      if (flora) plantStrip(flora, 'hedge', p0.x, p0.z, p1.x, p1.z, 0.45, (x, z) => baseLevel(x, z) + 0.195 + 0.3, ox, oz)
     }
   }
 
@@ -1368,6 +1370,7 @@ function emitVergeTreePlanterChain(
   box: BoxEmitter,
   origin?: readonly [number, number],
   emitTri?: SurfaceTriEmitter,
+  flora?: FloraEmitter,
 ) {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
@@ -1412,22 +1415,10 @@ function emitVergeTreePlanterChain(
       const p1 = sampleChainAt(chain, s1)
       const g = sampleDividerSpanGrade(p0.x, p0.z, p1.x, p1.z, baseLevel, 0.195)
       if (g.flatLength < 0.35) continue
-      const hSeed = hash2d(ox + g.midX, oz + g.midZ)
-      const floral = hSeed > 0.42
-      // Grounded redwood planter wall seated directly on +0.195 verge top + dark steel trim + lush shrub/blossom crown
+      // Redwood planter wall on the +0.195 verge top + dark steel trim; IDOK-1228 flowers spill over the soil
       box(g.midX, g.midY + 0.22, g.midZ, g.slopeLength, 0.48, 0.74, g.yaw, PAL.planterWood, g.pitch)
       box(g.midX, g.midY + 0.49, g.midZ, g.slopeLength + 0.04, 0.06, 0.80, g.yaw, PAL.planterTrim, g.pitch)
-      box(
-        g.midX,
-        g.midY + 0.61,
-        g.midZ,
-        Math.max(0.3, g.slopeLength * 0.90),
-        0.22,
-        0.58,
-        g.yaw,
-        floral ? (hSeed > 0.70 ? PAL.crapeLit : PAL.crapeDark) : PAL.hedgeLit,
-        g.pitch,
-      )
+      if (flora) plantStrip(flora, 'planter', p0.x, p0.z, p1.x, p1.z, 0.29, (x, z) => baseLevel(x, z) + 0.195 + 0.48, ox, oz)
     }
   }
 
@@ -1762,6 +1753,7 @@ export function emitRoadDividers(
   railChords:readonly CollectorRailChord[] = [],
   fitFoot?:(x:number,z:number,yaw:number,tint:THREE.Color)=>number|undefined,
   changed?:CollectorChange,
+  flora?: FloraEmitter,
 ): void {
   const ox = origin?.[0] ?? 0
   const oz = origin?.[1] ?? 0
@@ -1822,17 +1814,10 @@ export function emitRoadDividers(
       const sideSign = kind === 6 ? -1 : 1
       const dx = Math.cos(headingRad) * (span / 20)
       const dz = Math.sin(headingRad) * (span / 20)
-      vergeSegments.push({
-        group: `${resolved}:${sideSign}`,
-        rawKind: kind,
-        sideSign,
-        banner: false,
-        startX: lx - dx,
-        startZ: lz - dz,
-        endX: lx + dx,
-        endZ: lz + dz,
-        exact: false,
-      })
+      // IDOK-1212: open the fixed compact shelter bays so no hedge/guardrail/planter grows inside them.
+      for (const [sx, sz, ex, ez] of clipSegmentAroundFixedShelterBays(lx - dx, lz - dz, lx + dx, lz + dz, ox, oz)) {
+        vergeSegments.push({group: `${resolved}:${sideSign}`, rawKind: kind, sideSign, banner: false, startX: sx, startZ: sz, endX: ex, endZ: ez, exact: false})
+      }
     } else if (kind === 8) {
       // Preserve frontage stone-pillar + iron fence (e.g. Yiwu Rd)
       const angle = -headingRad
@@ -1848,7 +1833,7 @@ export function emitRoadDividers(
 
   for (const chain of traceDividerChains(medianSegments)) {
     if (chain.group === 'median_green_trees') {
-      emitMedianGreenTreesChain(chain, beds, baseLevel, surfaceAt, box, origin, emitTri)
+      emitMedianGreenTreesChain(chain, beds, baseLevel, surfaceAt, box, origin, emitTri, flora)
     } else {
       emitMedianMetalRailChain(chain, baseLevel, surfaceAt, box, palette, origin)
     }
@@ -1859,11 +1844,11 @@ export function emitRoadDividers(
     if (kind === 'metal_guardrail') {
       emitVergeMetalGuardrailChain(chain, beds, baseLevel, box)
     } else if (kind === 'tree_planter') {
-      emitVergeTreePlanterChain(chain, beds, baseLevel, box, origin, emitTri)
+      emitVergeTreePlanterChain(chain, beds, baseLevel, box, origin, emitTri, flora)
     } else if (kind === 'soft_delineator') {
       emitSoftDelineatorChain(chain, baseLevel, surfaceAt, box)
     } else {
-      emitVergeHedgeCurbChain(chain, beds, baseLevel, box, palette, origin)
+      emitVergeHedgeCurbChain(chain, beds, baseLevel, box, palette, origin, flora)
     }
   }
 

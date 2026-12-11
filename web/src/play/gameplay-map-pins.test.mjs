@@ -65,6 +65,7 @@ const NON_GAMEPLAY_INFRA_DIRS = new Set([
   'combat',
   'drive',
   'emote',
+  'flora',
   'game',
   'gear',
   'input',
@@ -123,8 +124,8 @@ test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图�
 
   assert.equal(
     GAMEPLAY_ICON_IDS.length,
-    31,
-    `预期 31 枚矢量图标（26 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+    33,
+    `预期 33 枚矢量图标（28 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
   )
 
   for (const iconId of GAMEPLAY_ICON_IDS) {
@@ -434,7 +435,12 @@ test('茶饮店随 ?drinksSite / ?drinks=0 联动，品牌词与玩家常搜词�
 
 test('玩法徽章顶替的区域地标：id 真实存在、离点位不超过 150 m、一处地标只被顶替一次', () => {
   const replaced = landmarksReplacedByPins(GAMEPLAY_FIXED_PINS)
-  assert.deepEqual([...replaced.keys()].sort(), ['liangjiang-t2', 'qixing-park', 'renmin-hospital'])
+  assert.deepEqual([...replaced.keys()].sort(), [
+    'liangjiang-t2',
+    'merryland-express',
+    'qixing-park',
+    'renmin-hospital',
+  ])
   const byId = new Map(mapLandmarks.map(m => [m.id, m]))
   for (const [id, p] of replaced) {
     const m = byId.get(id)
@@ -450,8 +456,9 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   assert.deepEqual(tagged, {
     drinks: ['earn', 'spend'],
     ebike_shop: ['spend'],
-    clothing_shop: ['spend'],
+    clothing_shop: ['earn', 'spend'],
     smoke_shop: ['spend'],
+    mod_garage: ['earn', 'spend'],
     cards: ['earn', 'spend'],
     fishing: ['earn', 'spend'],
     scenic_photo: ['earn'],
@@ -467,10 +474,12 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   // 入账来源必须在服务端登记过，否则这个「能赚钱」是假的
   const source = {
     drinks: 'mission_errand:mixue_staff_shift',
+    clothing_shop: 'mission_errand:lishang_street_snap',
     cards: 'cards',
     fishing: 'fishing',
     scenic_photo: 'spot_bounty',
     traffic_duty: 'mission_errand:traffic_duty_jiefang',
+    mod_garage: 'mission_errand:street_show',
   }
   for (const c of GAMEPLAY_CATEGORIES.filter(c => c.money?.includes('earn'))) {
     if (c.id.startsWith('mission_'))

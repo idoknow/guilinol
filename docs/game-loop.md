@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：固定步长调度器的接口、执行顺序、系统读写边界和状态所有权
 > 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/state-owner.ts`、`web/src/walk/commands.ts`、`web/src/traffic/contact.ts`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-10
 
 `createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色与载具，主循环读出本帧物理耗时，再处理首帧和第二帧的一次性加载、按需请求交通模块，然后 `updateThrough('ui')` 依次执行其余全部系统并提交画面。`animate()` 里不再有逐帧推进的玩法或展示调用；剩下的只是帧胶水：定位权限轮询 `geoTick`（要在暂停早退前运行）、早退判断、视口同步、离开室内检测 `leaveIndoorIfMoved`（`boot/indoor.ts`，决定本帧是否室内，必须先于派发）、首帧加载、帧等待者、采样与遥测、自适应分辨率。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
 
@@ -13,7 +13,7 @@
 
 `gameplay.update` 排在交通之后、NPC 之前，读本帧已完成的模拟状态；它写给控制器的命令在下一帧的固定步生效。依次执行：新手引导、成就；室外时再执行游玩 HUD（任务标记、导航、地图、遥控无人机）、单机、米粉、饮品、执勤任务；未切换且没有地面换乘时推进三个室内场景；最后是存档节流。无人机和执勤剧情会覆盖相机，所以它们排在角色相机之后、渲染之前。`ui.update` 在渲染之后约每 400 ms 刷新一次调试状态行和性能面板。
 
-`env.beginFrame` 处理画质采样、城市时钟和天气混合，使本帧固定步、成就和执勤能读取本帧天气。`env.update` 在分块和室内更新后、渲染前执行，按当前角色和相机位置更新旗帜、屏幕、草、大气光照、环境声及远景物件（远景可见性仍每 250 ms 检查一次）。草和着色器使用浏览器帧时间戳；环境声的单帧增量仍最多 0.1 秒。开场预览独立推进时钟和大气，不启动整个游戏循环；暂停早退不推进环境。
+`env.beginFrame` 处理画质采样、城市时钟和天气混合，使本帧固定步、成就和执勤能读取本帧天气。`env.update` 在分块和室内更新后、渲染前执行，按当前角色和相机位置更新旗帜、屏幕、草、路边花草（含挤开）、大气光照、环境声及远景物件（远景可见性仍每 250 ms 检查一次）。草和着色器使用浏览器帧时间戳；环境声的单帧增量仍最多 0.1 秒。开场预览独立推进时钟和大气，不启动整个游戏循环；暂停早退不推进环境。
 
 `camera.update` 负责日常自由飞行控制与边界、角色跟随（含载具、船、楼梯过渡）、商店展台镜头，以及玩法模块交来的定时镜头。优先级：入场影片 `CinemaRig` > 定时镜头 > 角色跟随 > 自由飞行。定时镜头由 `host.cameraShot(step, cancel?)`（`web/src/play/host.ts`）提交：`step(dt)` 每个 `camera` 槽执行一次，返回 `false` 即结束；新镜头替换旧镜头时调用旧镜头的 `cancel`。景点登顶（`play/index.ts` 的 `flyCamera`）用它，按墙钟时长补间，主循环暂停时不推进。迁移期间这是展示顺序的一个例外：角色展示、钓鱼和分块等旧代码同帧读相机，故 `presentCameraBeforeReaders()` 可在首个读者之前同步执行此注册回调。它不推进其他系统或固定步，也不会在经过 `camera` 槽时再次执行。角色内调用时，镜头 CPU 时间只归 `camera`，不归 `player`。等早期读者迁入顺序正确的系统后，应删除这个提前执行入口。
 
@@ -68,10 +68,10 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | 角色位置、速度、朝向、角色体（Rapier） | `player`（状态声明在 `web/src/walk/index.ts` 的 `walk()`；控制步 `walk/tick.ts`、`tick-ride.ts`、`tick-foot.ts`，展示 `tick-present.ts`、`follow.ts`，对外接口 `walker-api.ts`） | `walker.position`、`footPosition`、`yaw`、`vehicle` 只读 | 同步：`walkTo` / `walker.enter`、`clampPosition`、`resumeAt`、`face`、`hold`、`carry`；乘车时只能走下方的乘客座位接口 |
 | 摔倒状态（`knockdown` 单例） | `player`（`walk/knockdown.ts`，由 walker 推进） | `isDown()`、`walker.knockdown.getSnapshot()` | 排队：`playerCommands.knockdown(source, kind, dir, severity, opts)`（`walk/commands.ts`）；同步：`walker.knockdown.trigger(...)` 仅限验收和调试 |
 | 乘客座位（谁在带着角色坐车；直升机、公交、出租、拼车各自的阶段由各模块 `tick` 拥有） | `player`（`walker.passenger`） | `walker.passenger.holder` | 同步：`board(source)` 占座 → `pose(source, …)` 每帧摆姿态 → `alight(source, point)` 下车；中止时 `release(source)`。`source` 取 `bus` / `taxi` / `helicopter` / `carpool`。拼车的 `walker.carpool.sit/exit/adopt` 同样按 `carpool` 占座检查 |
-| 当前载具（自己驾驶的车、电动车、船） | `player`（`walk/ride.ts`、`walk/vehicles.ts`） | `walker.vehicle`、游戏状态 `mode` / `vehicle` | 同步：`walker.shop.triggerInteract()`（上下车键）、拼车 `walker.carpool.adopt` |
+| 当前载具（自己驾驶的车、电动车、船），路边停车格 | `player`（`walk/ride.ts`、`walk/vehicles.ts`，停车格在 `walk/parking-cells.ts`，只经 `vehicles.ts` 调用；上下车动画计时和下车输入锁在控制步推进，见 [上下车动画](mount-anim.md)） | `walker.vehicle`、游戏状态 `mode` / `vehicle` | 同步：`walker.shop.triggerInteract()`（上下车键）、拼车 `walker.carpool.adopt` |
 | 交通实体（街道车辆、骑手、公交碰撞体的 `holdUntil`、`knock`） | `traffic`（状态字段在 `web/src/traffic/sim.ts` 的 `Traffic`，逻辑拆在同目录 `sim-*.ts`；`traffic/index.ts`，命令在 `traffic/contact.ts`） | blocker、`useTrafficSolids`、`visitTrafficSolids`、`resolveContact` 的碰撞结果 | 排队：`trafficCommands.hold(solid, untilMs)`、`trafficCommands.knock(solid, impulse)`，`traffic` 槽每个固定步开头 `applyTrafficCommands()`。`traffic` 自己调用时立即写 |
 | 执勤拦停（`haltedByDuty`） | 执勤玩法（`traffic-duty/`、`traffic/duty-traffic.ts`） | 交通模拟只读 | 迁移中：执勤直接写交通实体字段，暂未改为命令 |
-| 钱、交易流水、衣柜、车库、已找到的景点 | `wallet`（`web/src/game/commerce.ts`、`game/save.ts`） | `getState()`、`onState()`、事件 `money:change` | 同步：`creditReward`、`settleMissionReward`、`executePurchase`、`chargeFine`、`fishingTransaction`、`cardsTransaction`；自带扣费流程的模块（公交、奶茶、出租）写盘后调 `commitWalletBalance(money)`，换装同步调 `commitWardrobeSlice`。本地余额只是预记账，权威余额在服务端钱包，登录后由 `cloud-session` 经 `economy-sync` 结算（[服务端权威经济](economy.md)） |
+| 钱、交易流水、衣柜、车库、已找到的景点 | `wallet`（`web/src/game/commerce.ts`、`game/save.ts`） | `getState()`、`onState()`、事件 `money:change` | 同步：`creditReward`、`settleMissionReward`、`executePurchase`、`chargeFine`、`fishingTransaction`、`cardsTransaction`、`revertEbikeSlot`（改装台卸回原厂，不动钱）；自带扣费流程的模块（公交、奶茶、出租）写盘后调 `commitWalletBalance(money)`，换装同步调 `commitWardrobeSlice`。本地余额只是预记账，权威余额在服务端钱包，登录后由 `cloud-session` 经 `economy-sync` 结算（[服务端权威经济](economy.md)） |
 | 任务进度（当前任务、步骤、计时） | `missions`（`web/src/game/missions.ts`） | `getState().mission`、`game.missions.status()` | 同步：`game.missions.start/abandon`；完成时任务模块调钱包的 `settleMissionReward` 发赏金，自己不改余额 |
 | 联机身份与他人状态 | `net`（`web/src/net.ts`） | `walker.net.me()`、`list()`、`vehicles()` | 通过 `net.send` 发消息，由服务器广播回来 |
 | Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 物理快照只读 | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
@@ -105,7 +105,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 `npm run check:raf` 统计 `web/src` 中直接调用 `requestAnimationFrame` 或 `setAnimationLoop` 的文件和次数，与 `scripts/check-raf.mjs` 的白名单比对。新文件出现调用、或已登记文件的次数增加时失败；次数减少时提醒收紧上限。白名单分四类：
 
 - `main`：`shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`；`main.ts` 在主画布丢上下文、主循环停摆时起一条兜底帧，只调用 `playModules.pausedFrame`，恢复即停。
-- `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
+- `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。笑满天直达（`?merryland=direct`，测服直测园区用）不启动主城，也没有 `createGameLoop`，园区由 `merryland/direct.ts` 的独立帧驱动。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
 - `bounded`：有时长或队列上限的短循环，例如金额滚动、地标解码队列、分块时间切片。
 - `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘；`boot/viewer.ts` 的 `viewer.freeze()`（`?verify`）等一帧后停主循环。
 

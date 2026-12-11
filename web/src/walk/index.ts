@@ -21,6 +21,8 @@ import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
 import {createBranchStorefronts} from '../play/branch-storefronts'
+import {createModGarageStorefront} from '../mod-garage/storefront'
+import {createStreetShow} from '../mod-garage/street-show'
 import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
@@ -56,7 +58,9 @@ import {isFirstPerson} from './view-mode'
 import {createEbikeGripPose} from './ebike-grip'
 import {touchUi} from '../ui/input-mode'
 import {env} from '../look/time'
-import {createDriverPose} from './car'
+import {createDriverPose} from './driver-pose'
+import {createDismountLock} from './mount-seq'
+import {createTwoWheelDismount} from './two-wheel-pose'
 import {createRiderPose,type TwoWheelCrashCause} from './ride'
 import {hideCompensationBanner} from '../ui/compensation-banner'
 import {createEbikeAudioEngine} from './ebike-audio'
@@ -111,6 +115,7 @@ import {
 } from './ebike-fx'
 import type {vehicles} from './vehicles'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import {createHoldLocks} from './hold-locks'
 import type {
   TrafficDutyController,
@@ -161,7 +166,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get sim(){return sim};get model(){return model};
     get netModule(){return netModule};set netModule(v){netModule=v};
     get rig(){return rig};
-    get figure(){return figure};get avatarRig(){return avatarRig};get skinned(){return skinned};get traveller(){return traveller};get ridePose(){return ridePose};get driverPose(){return driverPose};
+    get figure(){return figure};get avatarRig(){return avatarRig};get skinned(){return skinned};get traveller(){return traveller};get ridePose(){return ridePose};get driverPose(){return driverPose};get dismountLock(){return dismountLock};
     get locomotion(){return locomotion};
     get dutyProps(){return dutyProps};
     get dutyGearState(){return dutyGearState};set dutyGearState(v){dutyGearState=v};
@@ -204,12 +209,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get trafficVolunteerActive(){return trafficVolunteerActive};set trafficVolunteerActive(v){trafficVolunteerActive=v};
     get fittingStage(){return fittingStage};set fittingStage(v){fittingStage=v};
     get drinksBridge(){return drinksBridge};set drinksBridge(v){drinksBridge=v};
+    get merrylandBridge(){return merrylandBridge};set merrylandBridge(v){merrylandBridge=v};
     get trafficDutyRef(){return trafficDutyRef};set trafficDutyRef(v){trafficDutyRef=v};
     get syncWalkOutfit(){return syncWalkOutfit};
     get avatarMeshKey(){return avatarMeshKey};
     get appliedMeshKey(){return appliedMeshKey};set appliedMeshKey(v){appliedMeshKey=v};
     get appearanceVersion(){return appearanceVersion};set appearanceVersion(v){appearanceVersion=v};
-    get riderJoints(){return riderJoints};
+    get riderJoints(){return riderJoints};get twoWheelDismount(){return twoWheelDismount};
     get applyGripPose(){return applyGripPose};
     get ebikeRig(){return ebikeRig};
     get bicycleRig(){return bicycleRig};
@@ -311,7 +317,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get fishMarks(){return fishMarks};
     get steles(){return steles};
     get spotSigns(){return spotSigns};get branchStorefronts(){return branchStorefronts};
-    get smokeStorefront(){return smokeStorefront};
+    get smokeStorefront(){return smokeStorefront};get modGarageStorefront(){return modGarageStorefront};get streetShow(){return streetShow};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
     get soleOffset(){return soleOffset};get footTmp(){return footTmp};
@@ -438,7 +444,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let netModule=preloadedNet
   model.animations.push(...source.animations.filter(c=>!model.animations.some(other=>other.name===c.name)))
   const rig=createCameraRig(sim,manifest.tunnels)
-  const figure=model.scene,legacySkinned=mergeAvatar(figure,avatar.color),avatarRig=ensureAvatarRig(figure,avatar.color),skinned=legacySkinned??avatarRig.skinnedMesh,traveller=figure.getObjectByName('Traveller')??avatarRig.traveller,ridePose=createRiderPose(figure),driverPose=createDriverPose(figure)
+  const figure=model.scene,legacySkinned=mergeAvatar(figure,avatar.color),avatarRig=ensureAvatarRig(figure,avatar.color),skinned=legacySkinned??avatarRig.skinnedMesh,traveller=figure.getObjectByName('Traveller')??avatarRig.traveller,ridePose=createRiderPose(figure),dismountLock=createDismountLock(),driverPose=createDriverPose(figure,()=>carRig.root.visible?carRig.suspensionPivot.children[0] as THREE.Mesh:null)
   // IDOK-602: procedural run/jump layer. Created while the skeleton is still at bind rest (before any mixer action).
   const locomotion=createLocomotionAnimator(figure,profile.body)
   const dutyProps=createDutyProps(figure,{rig:avatarRig})
@@ -536,6 +542,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let trafficVolunteerActive=false
   let fittingStage: FittingStageHandle | undefined
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
+  // IDOK-644：笑满天旅游专线站台（候选与交互全部由 merryland 运行时提供，这里只转发 F）。
+  let merrylandBridge:{getCandidate():MldInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
   function syncWalkOutfit(w=getGameState().wardrobe){return appearance.syncWalkOutfit(ctx,w)}
   const avatarMeshKey=(a:Avatar)=>`${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}|${a.sculpt??''}`
@@ -546,6 +554,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     syncWalkOutfit()
   }
   const riderJoints=getAvatarJoints(figure) as RiderJoints
+  const twoWheelDismount=createTwoWheelDismount(figure,riderJoints)
   const applyGripPose=createEbikeGripPose(figure)
   const ebikeRig=createDynamicEbike(0)
   ebikeRig.root.visible=false
@@ -625,6 +634,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     // IDOK-1042: 漓江轻骑是国标电动自行车，城市续航 / 象山疾风是宽体踏板电摩。
     lijiang_light:{paintColor:0x6e9eb5,windshield:'clear',topbox:'none',headlightTier:0,bodyStyle:'ebike',modelId:'ebike_std'},
     city_range:{paintColor:0x266c7a,windshield:'clear',topbox:'delivery',angelEye:true,angelEyeColor:0x58f7ff,goldShock:true,headlightTier:1,bodyStyle:'emoto',modelId:'emoto_commuter'},
+    pebble_retro:{paintColor:0xe6d8bd,windshield:'none',topbox:'none',headlightTier:0,angelEye:true,angelEyeColor:0xffc53d,rim:'red',bodyStyle:'emoto',modelId:'emoto_pebble'},
+    guiwang_classic:{paintColor:0x2f4a40,windshield:'clear',topbox:'commuter',angelEye:true,angelEyeColor:0x72ecff,goldShock:true,headlightTier:2,rim:'chrome',bodyStyle:'emoto',modelId:'emoto_guiwang'},
+    guihuo_street:{paintColor:0x17191d,windshield:'none',topbox:'none',underglow:true,underglowColor:0xff3b5c,demonEye:true,exhaust:true,headlightTier:1,rim:'gold',bars:'bull',bodyStyle:'emoto',modelId:'emoto_guihuo'},
     xiangshan_gt:{paintColor:0x5c2e8a,windshield:'tinted',topbox:'none',underglow:true,underglowColor:0x20d6c1,angelEye:true,angelEyeColor:0xffc53d,goldShock:true,tailWing:true,exhaust:true,headlightTier:2,bodyStyle:'emoto',modelId:'emoto_mecha'},
   }
   const ebikeShowroomGroup=new THREE.Group()
@@ -747,6 +759,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   setShopLocator(()=>{const p=sim.body.translation();return {x:p.x,z:p.z}})
   // 十字街「桂香烟酒」：香烟只在这里买（docs/smoking.md）。
   const smokeStorefront=smokeEnabled()?createSmokeStorefront(scene,sim.syncObstacleVolume):undefined
+  // 乐群路桂火改装（mod-garage/storefront.ts）：三开间改装店门面，同样用楼体射线贴楼面。
+  const modGarageStorefront=createModGarageStorefront(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y,branchWallProbe)
+  const streetShow=createStreetShow(ctx)
+  if(verify)Object.assign(window,{modGarageStorefront,streetShow})
   fishingHooks.installFishingSlot(ctx)
   fishingHooks.installAirFish(ctx)
   if(verify)Object.assign(window,{fishing:{teleportToSpot:async(id:string)=>(await loadFishing()).teleportToSpot(id)}})
@@ -957,7 +973,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function joinStatus(joining:boolean,halted=false){return multiplayer.joinStatus(ctx,joining,halted)}
   function disconnect(){return multiplayer.disconnect(ctx)}
   function leave(){return multiplayer.leave(ctx)}
-  function resetWalk(keepTestRide=false){holds.clearTransient();swim?.reset();wasDeepSwim=false;swimOverrideInput=null;passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
+  function resetWalk(keepTestRide=false){holds.clearTransient();swim?.reset();wasDeepSwim=false;swimOverrideInput=null;passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);dismountLock.reset();twoWheelDismount.reset();locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
   function canPlaceCrashOffset(x:number,z:number,refY:number,fromX?:number,fromZ?:number){return twoWheelCrash.canPlaceCrashOffset(ctx,x,z,refY,fromX,fromZ)}
   function triggerTwoWheelCrash(
     reason:Exclude<EbikeCrashReason,''>,

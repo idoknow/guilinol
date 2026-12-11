@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
 > 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/ui/mp-gate.ts`、`web/src/mp-arrival.ts`、`web/src/mp-cloud-sea.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
-> 最后核对：2026-12-09
+> 最后核对：2026-12-10
 
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
@@ -45,6 +45,7 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 - 电动车驾驶员下车或摔车，后座一起下来；汽车驾驶员下车而车上还有人，车留在原地，乘客可以点方向盘接手（占座后 12 秒内要真正上车，否则让出）。
 - 驾驶员可以锁门、请乘客下车；行驶中（> 3 m/s）不能上车。
 - 旁人看到的载具：`pos` 里带 `vk`（外观：bike / sbike / bicycle / car / 船型）、`vp` 涂装、`vl` 倾角、`vo` 车身高度差，乘车的人带 `vh`（车）与 `vs`（座位号）。附近有人正在用的路边车（`vid`）本地隐藏，不能重复上。
+- 上下车动画不进协议：远端按 `vk` 跳变在本地重演（汽车驾驶座开门入座、两轮跨上跨下），见 [上下车动画](mount-anim.md)。
 - 验收：`npm run verify:carpool`（加 `--mobile` 跑手机视口）。
 
 ## 捞人（位置复原）
