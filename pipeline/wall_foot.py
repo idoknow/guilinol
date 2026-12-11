@@ -21,8 +21,24 @@ Rule, per building part the audit measures (same skips: hidden, raised, walk-pla
   brought that ground up to the street edge, or the street is drawn on it: a cut would open the kerb), nor where its
   triangles come within `landmarkReach` m of a landmark model's footprint (its edge would stand over the cut), nor on water, on a tile border (drawn from the 32 m
   edge nodes), or within the `skip` places of z-road-terrain-grade. Where two buildings ask, the lower target wins.
-- Only the drawn grid (segment 3, and segment 11 where the tile has one) changes; trees and grass follow the ground
-  (Grade.write). Buildings, streets, decks and the `.grade` lift record are untouched.
+
+- Only the drawn grid changes: segment 11 where the tile has one, and segment 3 with it (lowered to the cut where it
+  stood higher, so the walk collider, which stands on the higher of the two, follows the cut), and the overview heights
+  and underlay at the samples the cut moved (the fallback collider and the far terrain). Trees and grass follow the
+  ground (Grade.write). Buildings, streets, decks and the `.grade` lift record are untouched.
+- `maxCut` counts from the ground as it was before this step: two buildings sharing a vertex never take it down more
+  than `maxCut` together. Planning repeats on the cut ground until a round lowers nothing (at most MAX_ROUNDS rounds;
+  a pack that has not settled by then stops the step with an error, and fixes.py does not record it as baked).
+
+params (pipeline/fixes/zzzz-2b-wall-foot.json; the defaults below apply to a missing key):
+
+    cutAbove       0.2 m   wall-foot ground this far over the base counts as burying it
+    clear          0.05 m  a cut vertex comes down to base + clear (rounded up to whole decimetres)
+    maxCut         2.5 m   the deepest a vertex is cut, from the ground before this step
+    reach          6.0 m   a cut vertex lies within this distance of the building footprint
+    streetReach    1.5 m   no cut where a ground triangle comes this close to a walkable street
+    landmarkReach  2.0 m   no cut where a ground triangle comes this close to a landmark model footprint
+    edgeStep       0.5 m   spacing of the wall-foot samples along each outline edge
 
 Idempotent: a second run finds every cut wall foot within `cutAbove` and changes nothing.
 """
@@ -34,7 +50,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import binary_dilation
-from shapely import Point
+from shapely import Point, Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_buildings as ab  # noqa: E402
@@ -44,6 +60,7 @@ import tile_json  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {'landmarkReach': 2.0, 'streetReach': 1.5, 'cutAbove': 0.2, 'clear': 0.05, 'maxCut': 2.5, 'reach': 6.0, 'edgeStep': 0.5}
 SIZE = rtg.SIZE
+MAX_ROUNDS = 32  # planning rounds before the step gives up (the dev pack settles in two)
 
 
 def wall_samples(rings, step):
@@ -88,8 +105,9 @@ def near_landmark(x, z, reach):
     return any(ab.LANDMARKS.geometries[i].distance(point) <= reach for i in ab.LANDMARKS.query(point.buffer(reach)))
 
 
-def plan(world, p, grade, entries):
-    """{global sample: target dm} for every vertex a buried wall foot pulls down, and per-part counts."""
+def plan(world, p, grade, entries, origin):
+    """{global sample: target dm} for every vertex a buried wall foot pulls down, and per-part counts. `origin` is
+    the flat ground grid before the step: `maxCut` is measured from it, not from an earlier round's cut."""
     flat_g = grade.g.reshape(-1)
     free = (grade.dry & ~grade.frozen).reshape(-1)
     want, parts = {}, 0
@@ -120,7 +138,8 @@ def plan(world, p, grade, entries):
             if pinned is None:
                 pinned = pinned_vertices(tile, streets, p['streetReach'])
             outline = np.asarray(rings[0], dtype=np.float64) / 100
-            lo, hi = outline.min(0) - p['reach'], outline.max(0) + p['reach']
+            lo, hi = outline.min(0) - p['reach'], outline.max(0) + p['reach']  # broad phase; footprint distance below
+            footprint = Polygon(outline)
             target = base + math.ceil(p['clear'] * 10 - 1e-9)  # whole decimetres: 0.05 m is 1 dm over the base
             asked = False
             for vertex in np.unique(ids[buried]):
@@ -131,8 +150,10 @@ def plan(world, p, grade, entries):
                 if (a != b or vertex in pinned or not free[a] or line in (0, stride - 1) or column in (0, stride - 1)
                         or not (lo[0] <= vx <= hi[0] and lo[1] <= vz <= hi[1])):
                     continue
-                if flat_g[a] <= target or flat_g[a] - target > round(p['maxCut'] * 10):
+                if flat_g[a] <= target or origin[a] - target > round(p['maxCut'] * 10):
                     continue  # deeper than maxCut: a building sunk that far is a data error to look at, not a cut
+                if footprint.distance(Point(vx, vz)) > p['reach']:
+                    continue  # inside the box but past a corner of a turned footprint
                 if near_landmark(tile.x + vx, tile.z + vz, p['landmarkReach'] + tile.step * math.sqrt(2)):
                     continue  # a landmark model meets the ground there; its edge would stand over the cut
                 want[int(a)] = min(want.get(int(a), target), target)
@@ -153,19 +174,21 @@ def run(world, params=None, dry_run=False):
     flat = grade.g.reshape(-1)
     before = flat.copy()
     parts = 0
-    # rounds: a vertex one building leaves (deeper than maxCut for it) can come within reach once another building's
-    # cut has lowered it, so plan again on the cut ground until nothing moves (a second run then finds nothing)
-    for _ in range(8):
-        want, asked = plan(world, p, grade, manifest['chunks'])
+    # plan again on the cut ground until a round lowers nothing, so a second run finds nothing either
+    for _ in range(MAX_ROUNDS):
+        want, asked = plan(world, p, grade, manifest['chunks'], before)
         parts = max(parts, asked)
         lower = {i: t for i, t in want.items() if t < flat[i]}
         if not lower:
             break
         for i, t in lower.items():
             flat[i] = t
+    else:
+        raise SystemExit(f'zzzz-2b-wall-foot: the cuts did not settle in {MAX_ROUNDS} rounds; nothing written')
     cut = (before - flat)[flat < before]
     stats = {'parts': parts, 'cut': int(len(cut)), 'maxCutDm': int(cut.max()) if len(cut) else 0, 'tiles': 0}
     if len(cut) and not dry_run:
+        grade.lower_terrain = True
         written = grade.write()
         stats.update(tiles=written['tiles'], trees=written['trees'], grass=written['grass'])
     return stats

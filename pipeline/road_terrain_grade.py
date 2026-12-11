@@ -434,6 +434,9 @@ class Grade:
         self.original = self.raw
         self.g = self.g0.copy()
         self.write_domain = None  # tile keys write() may change (a step's scoped run); None: every loaded tile
+        # a step that cuts the drawn ground (wall_foot) lowers section 3 and the overview heights with it; grading only
+        # raises, and there section 3 keeps the higher terrain where it already stood above the drawn ground
+        self.lower_terrain = False
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
         # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
         # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
@@ -866,6 +869,9 @@ class Grade:
             if tile.has_underlay:
                 data[len(data) - FIELD:] = new.astype('<i2').tobytes()
                 terrain = np.where(new != old, np.maximum(terrain, new), terrain)
+                if self.lower_terrain:
+                    # the walk collider stands on max(section 3, drawn ground): a cut must take section 3 down too
+                    terrain = np.where(new < old, np.minimum(terrain, new), terrain)
             else:
                 terrain = np.where(new != old, new, terrain)
             data[24:24 + FIELD] = terrain.astype('<i2').tobytes()
@@ -960,8 +966,10 @@ class Grade:
             path = self.world / overview[key]['file']
             grid = np.frombuffer(path.read_bytes(), '<i2').reshape(old.shape).astype(np.int32)
             hit = changed & (grid == old)
-            if key == 'heights':  # only raised, except where restore() took an old lift off
+            if key == 'heights':  # only raised, except where restore() took an old lift off or a cut lowered it
                 hit = changed & ((grid <= new) | (self.restored_at[sub] & (grid == old)))
+                if self.lower_terrain:
+                    hit |= changed & (new < old)
             grid = np.where(hit, new, grid)
             path.write_bytes(grid.astype('<i2').tobytes())
             if key == 'underlay' and overview.get('packedUnderlay'):
