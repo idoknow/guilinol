@@ -65,12 +65,12 @@ npm run test:fixes                                             # check + 格式�
 - `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端；
 - `zzz-water-quays`（`pipeline/water_quays.py`）在临街高岸（岸顶比水面高 ≥ 1.5 m、距路面 15 m 内）立石砌护岸，写碰撞 JSON 第 11 项，墙前河床加深（格式见[分块格式](chunk-format.md)）。阳桥河道（块 100_40、101_40）只在客户端挖开（C 类 `openYangqiaoChannel`），护岸步骤读 `pipeline/data/landmarks/yangqiao-channel.json` 把切口格点当作水面，照样立墙，但不写河道、不加深那里的河床。它排在所有改地面、改街道、改桥面的步骤之后、建筑落座之前；`zz-edge-structures` 重算第 10 项时保留第 11 项。
 
-`zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。紧接着：
+`zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。选底面时计入后面墙脚下挖能挖掉的地面（`wall_foot.Reach`），挖后不留问题的坡地临街楼门口齐街，不再悬在街面上方。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
 - `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离路面 1.5 m 和地标 2 m 以外，单个顶点超过 2.5 m 的不压），只改地面，排在店面重落地之前；
 - `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
 
-这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离路面和地标都有距离的地面，不动建筑、街道和桥面，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c。
+这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离路面和地标都有距离的地面，不动建筑、街道和桥面，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c、P1d、P1e。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 
