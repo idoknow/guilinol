@@ -19,6 +19,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {defaultAvatar, sanitizeAvatar, type Avatar} from '../../lib/avatar'
 import {previewCharacter} from './walk/character'
 import {vehicleModel} from './walk/vehicle-model'
+import {createRemoteMount} from './walk/remote-mount'
 import {avatar as figure} from './look/avatar'
 import {touchUi} from './ui/input-mode'
 import {registerNameplate,removeNameplate} from './look/nameplates'
@@ -66,7 +67,7 @@ function visual(player:Player) {
   registerNameplate(name)
   root.position.set(player.x,player.y,player.z); root.add(name); bike.visible=false
   root.rotation.order='YXZ'
-  return {root,name,bike,mixerElapsed:0,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
+  return {root,name,bike,mixerElapsed:0,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined,mount:createRemoteMount()}
 }
 
 export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THREE.Camera) {
@@ -127,7 +128,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   function hide(id:string) {
     const view=visible.get(id); if(!view)return
     corrections.delete(id)
-    view.over?.remove();view.kit?.dispose();visible.delete(id); view.root.removeFromParent(); view.bike.removeFromParent()
+    view.over?.remove();view.kit?.dispose();view.mount.dispose();visible.delete(id); view.root.removeFromParent(); view.bike.removeFromParent()
     removeNameplate(view.name);view.name.material.map?.dispose(); view.name.material.dispose(); view.mixer?.stopAllAction()
     view.root.traverse(node=>{if(node instanceof THREE.SkinnedMesh)node.skeleton.dispose()})
     const entry=templates.get(view.key)
@@ -273,13 +274,16 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         if(player.sc&&!view.kit)view.kit=smokeVisual(scene,view.root)
         if(view.kit){view.smoke.update(player.sc,player.sb,player.sp,player.br,dt,player.ss,player.sr);view.kit.tick(dt,view.smoke.view())}
       }
-      if(view.rig&&kind&&!player.kd){
+      // IDOK-1227：上下车按本地同一张时间表重演（协议不带动画阶段）
+      const replay=!!view.rig&&view.mount.update({root:view.root,rig:view.rig,vehicle:view.bike,kind,seat,craft,draws,latest:player,knocked:!!player.kd,dt})
+      if(replay)view.posed=true
+      else if(view.rig&&kind&&!player.kd){
         view.phase+=player.v/.33*.48*dt
         seatPose(view.rig,kind,seat,player.v,view.phase);view.posed=true
       }
       // 车里看不见人（和自己开车时一致），只留名牌
       const inside=view.mixer?.getRoot()
-      if(inside instanceof THREE.Object3D)inside.visible=kind!=='car'
+      if(inside instanceof THREE.Object3D)inside.visible=replay||kind!=='car'
       const fighter=fighters.get(id)!
       const phase=fighter.phase(now,player.v>.1)
       if(view.rig&&phase!=='idle'){

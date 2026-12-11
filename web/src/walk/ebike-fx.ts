@@ -4,6 +4,7 @@ import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
 import type {EbikeTurnSignal} from './config'
 import {EBIKE_SHARED_MAX_KMH} from './tuning'
 import {getUpAction} from './knockdown'
+import {poseTwoWheelMount} from './two-wheel-pose'
 
 export type EbikeCrashPhase = 'none' | 'crashed' | 'recovering'
 export type EbikeCrashReason = '' | 'impact' | 'lowside' | 'loopout' | 'slip'
@@ -193,10 +194,6 @@ const MOD_ORDER: readonly EbikeModPreset[] = ['stock', 'ghostfire', 'neon']
 function smoothstep(t: number): number {
   const c = T.MathUtils.clamp(t, 0, 1)
   return c * c * (3 - 2 * c)
-}
-
-function shortestAngle(from: number, to: number): number {
-  return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
 
 export interface CrashSlideResult {
@@ -678,7 +675,6 @@ export function applyEbikeVisualAndRider(params: {
   })
 
   rig.seatAnchor.getWorldPosition(_seatPos)
-  const swing = snapMountBlend < 1 ? Math.sin(snapMountBlend * Math.PI) : 0
   const idleFoot = smoothstep((.38 - Math.abs(state.speed)) / .38)
 
   if (state.crashPhase === 'crashed') {
@@ -749,14 +745,7 @@ export function applyEbikeVisualAndRider(params: {
   const leanRatio = T.MathUtils.clamp(state.lean / .56, -1.2, 1.2)
   const accelShift = T.MathUtils.clamp(fx.longAccel * .018, -.12, .14)
 
-  if (snapMountBlend < 1) {
-    figure.position.set(
-      T.MathUtils.lerp(mountStartPos.x, _seatPos.x, snapMountBlend),
-      T.MathUtils.lerp(mountStartPos.y, _seatPos.y, snapMountBlend) + swing * .18,
-      T.MathUtils.lerp(mountStartPos.z, _seatPos.z, snapMountBlend),
-    )
-    figure.rotation.set(0, mountStartYaw + shortestAngle(mountStartYaw, heading) * snapMountBlend, -swing * .10, 'YXZ')
-  } else {
+  if (snapMountBlend >= 1) {
     figure.position.copy(_seatPos)
     // Bike rises by `state.wheelie`; rider rides on seat and stays upright relative to world via Torso counter-balance.
     figure.rotation.set(groundPitch * .45 + state.wheelie * .78, heading, state.lean * .92, 'YXZ')
@@ -790,29 +779,12 @@ export function applyEbikeVisualAndRider(params: {
     ShinR: [T.MathUtils.lerp(-1.4 + wheelieFactor * .14, -.55, idleFoot), 0, 0],
   }
 
-  for (const name of RIDER_JOINT_NAMES) {
-    const joint = joints[name]
-    if (!joint) continue
-    const [tx, ty, tz] = targets[name]
-    if (snapMountBlend < 1) {
-      const from = mountStartRot.get(name) ?? [0, 0, 0]
-      joint.rotation.set(
-        T.MathUtils.lerp(from[0], tx, snapMountBlend),
-        T.MathUtils.lerp(from[1], ty, snapMountBlend),
-        T.MathUtils.lerp(from[2], tz, snapMountBlend),
-      )
-    } else {
-      joint.rotation.set(tx, ty, tz)
-    }
+  if (snapMountBlend < 1) {
+    // IDOK-1227：先走到车左边扶把，再右腿跨过车座坐下。
+    poseTwoWheelMount(figure, joints, snapMountBlend, {pos: mountStartPos, yaw: mountStartYaw, rot: mountStartRot}, _seatPos, bikeY, heading, targets)
+    return
   }
-  if (swing > 1e-4) {
-    if (joints.ThighR) {
-      joints.ThighR.rotation.x += swing * .35
-      joints.ThighR.rotation.z -= swing * .55
-    }
-    if (joints.ShinR) joints.ShinR.rotation.x -= swing * .30
-    if (joints.Torso) joints.Torso.rotation.x -= swing * .14
-  }
+  applyJointBlend(joints, targets)
 }
 
 function applyJointBlend(joints: RiderJoints, targets: Record<RiderJointName, [number, number, number]>) {

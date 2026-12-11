@@ -81,7 +81,7 @@ import {ensureAvatarRig} from '${join(root, 'web/src/walk/avatar-rig.ts').replac
 import {createAvatarOutfitController} from '${join(root, 'web/src/walk/outfits.ts').replace(/\\/g, '/')}'
 import {createDynamicEbike, createDynamicCar} from '${join(root, 'web/src/walk/vehicle-model.ts').replace(/\\/g, '/')}'
 import {createRiderPose} from '${join(root, 'web/src/walk/ride.ts').replace(/\\/g, '/')}'
-import {createDriverPose} from '${join(root, 'web/src/walk/car.ts').replace(/\\/g, '/')}'
+import {createDriverPose} from '${join(root, 'web/src/walk/driver-pose.ts').replace(/\\/g, '/')}'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from '${join(root, 'web/src/walk/input-guard.ts').replace(/\\/g, '/')}'
 import {mountShopOverlay} from '${join(root, 'web/src/ui/shop-overlay.ts').replace(/\\/g, '/')}'
 import {mountStreetHud, demoSource} from '${join(root, 'web/src/ui/street-hud.ts').replace(/\\/g, '/')}'
@@ -136,7 +136,7 @@ carRig.root.visible = false
 scene.add(carRig.root)
 
 const riderPose = createRiderPose(figure)
-const driverPose = createDriverPose(figure)
+const driverPose = createDriverPose(figure, () => null)
 const mixer = new THREE.AnimationMixer(figure)
 const actions = new Map(gltf.animations.map(c => [c.name, mixer.clipAction(c)]))
 
@@ -210,8 +210,9 @@ function setPosture(posture: 'stand' | 'run' | 'crouch' | 'ebike' | 'car' | 'cra
     carRig.root.position.set(0, 0, 0)
     carRig.root.rotation.set(0, Math.PI, 0)
     carRig.root.updateMatrixWorld(true)
-    driverPose.startMount({x: -0.9, y: 0, z: 0}, Math.PI)
-    driverPose.advanceMount(0.18)
+    driverPose.startMount({x: -0.9, y: 0, z: 0}, Math.PI, {x: 0, y: 0, z: 0, heading: Math.PI})
+    // 推到刚坐进驾驶座那一刻（关门段，人还显示着）；之后人会藏进车里。
+    for (let i = 0; i < 600 && !driverPose.mounted; i++) driverPose.advanceMount(1 / 60)
     driverPose.updateDriving(new THREE.Vector3(0, 0, 0), Math.PI, true)
     avatarRig.syncPose()
     orbitYaw = 1.05; orbitPitch = 0.20; orbitRadius = 3.65; orbitTargetY = 0.98
