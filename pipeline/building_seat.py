@@ -113,7 +113,8 @@ def target_shift(group, p, shop=False, relief=None):
     `relief(fg, dm)`, when given, is the ground (m per wall-foot sample) the later wall-foot cut (zzzz-2b-wall-foot,
     wall_foot.Reach) takes away around a building moved by `dm`: every choice is judged on the wall foot as it will
     stand after that cut, so a building whose uphill side the cut can clear keeps its door at the street instead of
-    floating above it on `top`."""
+    floating above it on `top`. That choice is taken only when it leaves no finding at all; otherwise the choice is
+    made as without the cut."""
     fg = np.concatenate([np.asarray(part['foot'][0], dtype=np.float64) for part in group])
     fl = np.concatenate([np.asarray(part['foot'][1], dtype=np.float64) for part in group])
     front = np.concatenate([np.asarray(part['front'], dtype=np.float64) for part in group])
@@ -126,21 +127,29 @@ def target_shift(group, p, shop=False, relief=None):
         # rounded inside the band: at least the street less 5 cm, at most stepUp above it
         low, high = math.ceil((street - .05) * 10), math.floor((street + p['stepUp']) * 10)
         rule = min(max(top, low), max(low, high))
-    def after(dm):
-        return fg if relief is None else fg - relief(fg, dm)
-
     if shop and rule != top:
-        found, buried = flags(after(rule), fl, front, rule)
+        found, buried = flags(fg, fl, front, rule)
         street_ok = front.size >= p['frontMin'] and -ab.THRESHOLDS['floating'] <= float(np.median(front)) - rule / 10 <= ab.THRESHOLDS['streetAbove']
         if street_ok and buried <= p['shopBury'] * fl.sum():
             return rule
-    best = None
-    for rank, dm in enumerate(dict.fromkeys((rule, top, 0))):
-        found, buried = flags(after(dm), fl, front, dm)
-        key = (found, round(buried, 1) if found else 0, rank)
-        if best is None or key < best[0]:
-            best = (key, dm)
-    return best[1]
+
+    def choose(foot):
+        best = None
+        for rank, dm in enumerate(dict.fromkeys((rule, top, 0))):
+            found, buried = flags(foot(dm), fl, front, dm)
+            key = (found, round(buried, 1) if found else 0, rank)
+            if best is None or key < best[0]:
+                best = (key, dm)
+        return best
+
+    if relief is not None:
+        # the cut may only turn the choice to a building it leaves with no finding at all: where it cannot clear the
+        # wall foot (deeper than maxCut, by a street) the choice is the one without it, so a floating base is never
+        # traded for a buried wall
+        key, dm = choose(lambda dm: fg - relief(fg, dm))
+        if key[0] == 0:
+            return dm
+    return choose(lambda dm: fg)[1]
 
 
 def vertex_ranges(parts, positions, normals):
