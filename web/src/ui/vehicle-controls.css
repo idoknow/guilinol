@@ -296,10 +296,11 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
   .vc-hud .ride-light[data-locked="1"] .vc-lock{width:11px;height:11px;top:-2px;right:-2px}
   .vc-hud .ride-cruise.on[data-target]::before{font-size:9.5px}
 }
-/* 竖屏：匾紧贴 542 统一「下车」朱印上方 9px，左对齐让开右侧 dock 列 */
+/* 竖屏（IDOK-1226）：气血贴底、物品栏上右上后，匾落到摇杆正上方原气血位，左对齐让开右侧 dock 列 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px) and (min-height:501px){
-  /* 匾这一高度右侧没有 dock 和拇指键，宽度放到整屏；极窄屏放不下时带内换行，按钮不再伸出匾外（IDOK-616） */
-  html body .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  /* 汽车右手只剩手刹 + 视野，匾落到摇杆正上方原气血位（IDOK-1226）；两轮车右侧仍有压弯 / 档位拇指键，匾保持高位让开 */
+  html body[data-ride="car"] .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 12px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  html body:not([data-ride="car"]) .ride-hud.vc-hud{bottom:calc(var(--stick-top) + 162px);max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))}
   .vc-hud .vc-band{flex-wrap:wrap;row-gap:4px}
 }
 /* 横屏：双行 Grid 严密包裹（消灭 100px 死黑边），下沉至 bottom 14px 留足 ≥8px 呼吸距，且「下车」与匾共用同一水平中心轴。
@@ -315,27 +316,17 @@ html body .ride-hud.vc-hud[data-vc-tier="shared"] .ride-gears{display:inline-fle
   }
   html body .ride-hud.vc-hud{--vc-pad-y:6px;--vc-pad-x:9px;--vc-k:22px;--vc-prnd-w:21px;
     display:none;grid-template-columns:auto auto;align-items:center;justify-items:center;gap:4px 7px;
-    left:var(--vc-l);right:var(--vc-r);bottom:calc(10px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;max-width:calc(100vw - var(--vc-l) - var(--vc-r));transform:none}
+    left:var(--vc-l);right:var(--vc-r);bottom:calc(76px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;max-width:calc(100vw - var(--vc-l) - var(--vc-r));transform:none}
   html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]) .ride-hud.vc-hud{display:grid}
   .vc-hud .vc-band--1{grid-row:1;grid-column:1}
   .vc-hud .vc-band--2{grid-row:1;grid-column:2}
   .vc-hud .vc-band--3{grid-row:2;grid-column:1 / -1;justify-content:center}
   .vc-hud[data-vc-ride="boat"] .vc-band--1{grid-column:1 / -1}
-  /* 横屏「下车 / 靠岸下船」与下方匾同轴居中 + 紧凑高度；材质/残边/焦点环完全沿用 542 统一朱印规范 */
-  /* 上车后气血匣站到匾的正上方，「下车」再让一格：三者自下而上依次叠放，气血匣不再盖住匾的第二行按钮（IDOK-616）。
-     定位写在 .cb-vitals（IDOK-691 气血 / 体力共用的定位盒）；上车时体力匣收起，盒里只剩气血匣，几何不变 */
-  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]) .cb-vitals{left:var(--vc-l);right:var(--vc-r);bottom:calc(76px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;transform:none}
-  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.cb-hp:not([hidden])):not(:has(.drinks-hold-hud:not([hidden]))) .vehicle-action{bottom:calc(104px + env(safe-area-inset-bottom))}
-  /* 捧着饮品时饮品条占 74–124、「下车」站 134，气血匣再上一格 */
-  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .cb-vitals{bottom:calc(168px + env(safe-area-inset-bottom))}
-  html body[data-aboard] .vehicle-action{box-sizing:border-box;left:var(--vc-l);right:var(--vc-r);bottom:calc(86px + env(safe-area-inset-bottom));margin-inline:auto;width:max-content;height:30px;padding-block:0;padding-inline:16px;line-height:30px;white-space:nowrap;transform:none}
+  /* IDOK-1226：气血匣贴底（combat.css 横屏底 8px 居中），匾上移到原气血位 76px；「下车」朱印去右手常用位（文件末尾统一块）。
+     捧着饮品时饮品条占 74–124，匾再让一格到 134（饮品条上车即隐藏，这里只防 :has 命中残留盒） */
+  html body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .ride-hud.vc-hud{bottom:calc(134px + env(safe-area-inset-bottom))}
+  html body[data-aboard] .vehicle-action{box-sizing:border-box;height:30px;padding-block:0;padding-inline:16px;line-height:30px;white-space:nowrap}
   html body[data-aboard] .vehicle-action:active{transform:scale(var(--ui-press-seal,.94));transition-duration:var(--ui-press-t,90ms);transition-timing-function:var(--ui-ease-press,cubic-bezier(.3,0,.5,1))}
-}
-/* 触屏电脑 / 平板：walk.css 竖屏规则把「下车」放在摇杆列上方（stick-top + 96，带道具栏时权重更高），这里压回匾正上方 */
-@media (pointer:coarse) and (not (any-pointer:fine)) and (min-width:700px) and (min-height:501px){
-  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]) .vehicle-action{bottom:calc(86px + env(safe-area-inset-bottom))}
-  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.cb-hp:not([hidden])) .vehicle-action{bottom:calc(104px + env(safe-area-inset-bottom))}
-  :root body[data-aboard]:is([data-ride="bike"],[data-ride="bicycle"],[data-ride="car"],[data-ride="boat"]):has(.drinks-hold-hud:not([hidden])) .vehicle-action{bottom:calc(134px + env(safe-area-inset-bottom))}
 }
 /* 捧着饮品时「下车」印被抬到 134，匾跟着让上去（桌面） */
 @media (hover:hover) and (pointer:fine){
@@ -360,10 +351,13 @@ body:not([data-hud=street]) .walk-ui :is(.vc-thumb--gas,.vc-thumb--brake)::after
   transform:scale(var(--ui-press,.97));transition-duration:var(--ui-press-t,90ms);transition-timing-function:var(--ui-ease-press,cubic-bezier(.3,0,.5,1))}
 body:not([data-hud=street]) .walk-ui .vc-thumb.on::after{box-shadow:inset 0 0 0 1px var(--ui-paper-line-strong)}
 
-/* 轿车：A 油门（高窄竖纹）/ B 大刹车踏板（宽矮横纹，顺手主位）/ C 手刹（中性淡框次位，拉起才翻色）；加减挡收起 */
+/* 轿车（IDOK-1226）：左摇杆全自动前进/刹车，右手只留手刹（A 黄金位 + 中文小字）与视野键；油门刹车拇指键收起 */
 .walk-ui .vc-thumb--gas{--x:var(--a-x);--y:var(--a-y);--d:var(--a-d);--w:.74;--ox:.13;--g:64%;--glyph:url("./vehicle-pedal-gas.svg");border-radius:12px}
 .walk-ui .vc-thumb--brake{--x:var(--b-x);--y:var(--b-y);--d:var(--b-d);--w:1.06;--h:.78;--ox:-.03;--oy:.11;--g:72%;--glyph:url("./vehicle-pedal-brake.svg");border-radius:10px}
-html body[data-aboard][data-ride="car"] .walk-ui .btn-wheelie{--x:var(--c-x);--y:var(--c-y);--d:var(--c-d);border-color:var(--ui-line-strong)}
+html body[data-aboard][data-ride="car"] .walk-ui .btn-wheelie{--x:var(--a-x);--y:var(--a-y);--d:var(--a-d);border-color:var(--ui-line-strong)}
+body[data-ride=car] .walk-ui .btn-wheelie::before{transform:translateY(-13%)}
+body[data-ride=car] .walk-ui .btn-wheelie .vc-wheelie-t{position:absolute;left:50%;bottom:5.5px;transform:translateX(-50%);pointer-events:none;
+  font:700 calc(8.5px*var(--k,1))/1 var(--ui-num);letter-spacing:.03em;color:currentColor;opacity:.9;white-space:nowrap}
 
 /* 小船：A 推进（木橹 / 竹篙），下方「左舵 — 右舵」严格水平成对，底中「倒桨」；左手模式保持左在左、右在右 */
 .walk-ui .vc-thumb--row{--x:var(--a-x);--y:var(--a-y);--d:var(--a-d);--g:56%;--glyph:url("./vehicle-oar.svg")}
@@ -380,7 +374,6 @@ body[data-thumb-hand=left] .walk-ui .vc-thumb--stbd{--x:134px}
   body[data-thumb-hand=left] .walk-ui .vc-thumb--port{--x:72px}
   body[data-thumb-hand=left] .walk-ui .vc-thumb--stbd{--x:126px}
 }
-html body[data-aboard][data-ride="car"] .walk-ui[data-vc-tier="car"] :is(.vc-thumb--gas,.vc-thumb--brake){display:grid}
 html body[data-aboard][data-ride="boat"] .walk-ui[data-vc-tier="boat"] :is(.vc-thumb--row,.vc-thumb--back,.vc-thumb--port,.vc-thumb--stbd){display:grid}
 html body[data-aboard][data-ride="car"] .walk-ui :is(.btn-gear-up,.btn-gear-down),
 html body[data-aboard] .walk-ui[data-vc-tier="shared"] :is(.btn-gear-up,.btn-gear-down){display:none}
@@ -398,3 +391,20 @@ html body[data-aboard] .walk-ui .btn-wheelie[data-locked="1"] .vc-thumb-lock::be
   .vc-hud *,.vc-hud *::before,.vc-hud *::after,.walk-ui .vc-thumb{animation:none!important;transition:none!important}
   .vc-hud .vc-ign-ring{--vc-sweep:360deg}
 }
+
+/* ── IDOK-1226 触屏：红字主印（上车 / 下车 / 上岸 / 起身）统一到右手常用位（拇指弧上方空带），
+   避让算法（primary-action-place.ts）照常写 --va-dx/dy；左手模式镜像到左手侧 ── */
+html[data-input-mode="touch"] body .vehicle-action{left:auto;right:calc(env(safe-area-inset-right) + var(--edge,0px) + 16px);transform:none;margin-inline:0;width:max-content;bottom:calc(env(safe-area-inset-bottom) + 286px)}
+html[data-input-mode="touch"] body[data-thumb-hand=left] .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + 16px)}
+html[data-input-mode="touch"] body .vehicle-action:active{transform:scale(var(--ui-press-seal,.94))}
+@media (max-height:500px){
+  html[data-input-mode="touch"] body .vehicle-action{bottom:calc(env(safe-area-inset-bottom) + 186px);right:calc(env(safe-area-inset-right) + var(--edge,0px) + 20px)}
+  html[data-input-mode="touch"] body[data-thumb-hand=left] .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + 20px)}
+}
+/* 倒地 / 翻车后：起身印到右手黄金位（常规拇指键此时全收起，A 槽空出），放大、纸底红字提醒 */
+html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action{
+  right:calc(env(safe-area-inset-right) + var(--edge,0px) + var(--a-x,20px)*var(--k,1));bottom:calc(env(safe-area-inset-bottom) + var(--a-y,34px)*var(--k,1));
+  padding:15px 26px;font-size:17px;font-weight:700;letter-spacing:.14em;background:var(--ui-paper);color:var(--ui-seal)}
+html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action:hover,
+html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action:active{background:var(--ui-paper-2,var(--ui-paper));color:var(--ui-seal)}
+html[data-input-mode="touch"] body[data-thumb-hand=left]:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + var(--a-x,20px)*var(--k,1))}

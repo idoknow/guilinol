@@ -32,7 +32,8 @@ const SLOT_LABELS: Record<HotbarSlot, string> = {hand: '空手', camera: '相机
 
 function syncTouchPill() {
   if (!touchPill) return
-  touchPill.textContent = `物品 · ${SLOT_LABELS[slot] ?? '空手'}`
+  touchPill.textContent = '物品'
+  touchPill.setAttribute('aria-label', `切换手持物品 · 当前${SLOT_LABELS[slot] ?? '空手'}`)
 }
 
 function syncCardTip() {
@@ -256,6 +257,47 @@ export function mountHotbar() {
     }
   }
   document.body.append(touchPill)
+  // IDOK-1226：药丸与展开的物品列站在右上 dock / 余额 / 工具册页正下方——量真实盒子写 --hb-top（money-hud.ts 同款）。
+  const GAP = 6
+  let dockEl: Element | null = null
+  let retry = 0
+  const ro = new ResizeObserver(() => placePill())
+  function placePill() {
+    const pill = touchPill, hb = bar
+    if (!pill || !hb) return
+    const dock = document.querySelector('.dock')
+    if (dock !== dockEl) {
+      if (dockEl) ro.unobserve(dockEl)
+      dockEl = dock
+      if (dock) ro.observe(dock)
+    }
+    pill.style.removeProperty('--hb-top')
+    hb.style.removeProperty('--hb-top')
+    if (!dock) {
+      if (retry++ < 40) setTimeout(placePill, 500)
+      return
+    }
+    if (document.documentElement.dataset.inputMode !== 'touch') return
+    if (getComputedStyle(dock).display === 'none') return
+    const d = dock.getBoundingClientRect()
+    if (!d.width) return
+    let bottom = d.bottom
+    const money = document.querySelector('.gl-money-hud')
+    if (money) {
+      const m = money.getBoundingClientRect()
+      if (m.width) bottom = Math.max(bottom, m.bottom)
+    }
+    const pages = dock.querySelector('.dock-buttons')
+    if (pages && !pages.hasAttribute('hidden')) bottom = Math.max(bottom, pages.getBoundingClientRect().bottom)
+    const top = `${Math.round(bottom + GAP)}px`
+    pill.style.setProperty('--hb-top', top)
+    hb.style.setProperty('--hb-top', top)
+  }
+  const mo = new MutationObserver(() => placePill())
+  mo.observe(document.documentElement, {attributes: true, attributeFilter: ['data-input-mode']})
+  mo.observe(dockEl ?? document.body, {attributes: true, attributeFilter: ['hidden'], subtree: true})
+  addEventListener('resize', placePill)
+  placePill()
   // 遥控器格子的显隐由无人机模式在放置 / 收回 / 进出遥控时广播。
   const syncDrone = (info?:{placed?:boolean; rc?:boolean}) => {
     if (!droneButton) return
