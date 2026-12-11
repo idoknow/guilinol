@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：大地图 / 小地图全城可体验玩法的唯一点位登记表、地图图层、专属定制 SVG 图形图标、未来新玩法强制登记门禁
 > 代码入口：`web/src/play/gameplay-map-pins.ts`、`web/src/play/gameplay-map-icons/index.ts`、`web/src/play/map.ts`、`web/src/play/map-poi-list.ts`、`web/src/play/play.css`、`web/src/play/gameplay-map-pins.test.mjs`
-> 最后核对：2026-12-10
+> 最后核对：2026-12-11
 
 给所有可体验玩法提供一眼可辨的定制图形图标与导航直达入口，并把「**以后每新增可体验玩法都必须同步上地图图标**」固化为 CI 强制守卫。
 
@@ -40,21 +40,21 @@
 | `menu` | 不上图，从 `L` 菜单进 | `mission_noodle`、`mission_errand`、`mission_race`、`mission_taxi` |
 | `anywhere` | 随地可玩，没有点位 | `drone`、`taxi_ride` |
 
-`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。类别上的 `money`（`'earn' | 'spend'`）只算进出服务端钱包的钱：能赚钱的必须有 `lib/economy.ts` 的 `REWARD_RULES` 或任务表入账来源（单测检查），能消费的是 purchase / service 扣费；米粉店经营用店内资金（`mifen/state.ts` 的 `funds`），不进钱包，不标。现有标记：茶饮店（当店员 / 点单）、钓点（卖鱼 / 买饵）、桂柳牌局赚钱又消费；三家商铺、观光直升机、公交、打车只消费；景册打卡、劝导站、四类任务只赚钱。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
+`mapPoiPins(pins, {contains, unlocked})` 给出兴趣点（`badge` 全部 + 已点亮的 `scenic`，可玩区外不出，按家族、类别登记顺序排）；点位上的 `shopId` / `dockId` / `spotId` 让浮卡「前往」走 `goShop` / `goDock` / `goSpot`，其余走 `goPoint`。类别上的 `money`（`'earn' | 'spend'`）只算进出服务端钱包的钱：能赚钱的必须有 `lib/economy.ts` 的 `REWARD_RULES` 或任务表入账来源（单测检查），能消费的是 purchase / service 扣费；米粉店经营用店内资金（`mifen/state.ts` 的 `funds`），不进钱包，不标。现有标记：茶饮店（当店员 / 点单）、钓点（卖鱼 / 买饵）、桂柳牌局、漓尚服饰（街拍局酬劳 / 买衣服）赚钱又消费；电驴行、烟铺、观光直升机、公交、打车只消费；景册打卡、劝导站、四类任务只赚钱。点位上的 `landmarkId` 表示它顶替的区域地标（现有：`hospital` → `renmin-hospital`、`airport_hall` → `liangjiang-t2`、`qixing-huaxia-plaza` → `qixing-park`、`merryland` → `merryland-express`）：`landmarksReplacedByPins` 给出这张表，大地图街区层级不画这些地标、点不中，搜索命中也指向玩法点位；城区总览照常画地标。`buildGameplayFixedPins(search)` 接 `location.search`：`?drinksSite=` 换茶饮店落位，`?drinks=0` 下架茶饮店。
 
-### 5 大矿物家族与 26 类玩法 · 31 枚图标
+### 5 大矿物家族与 28 类玩法 · 33 枚图标
 
 | 家族 | 宣纸底 / 街头底 | 覆盖玩法类别（独立 24×24 矢量图标） |
 |---|---|---|
 | 饮食打工 `food_work` | `#b84735` / `#b23a24` | `mifen`（田源米粉店）、`drinks`（蜜雪林城） |
-| 市井休闲 `city_life` | `#b57214` / `#9c5a06` | `ebike_shop`、`clothing_shop`、`smoke_shop`（桂香烟酒）、`cards`（8 家桂柳棋牌室，门前发牌/麻将，聊天邀请直进牌桌）、`hospital`（桂林市人民医院，门急诊楼 + 底托色镂空医疗十字）、`shizijie_b1`、`xiaoxianggang`、`flag_raise`、`square_screen` |
+| 市井休闲 `city_life` | `#b57214` / `#9c5a06` | `ebike_shop`、`mod_garage`（乐群路桂火改装：锻造轮毂 + 扳手 + 火花，改装台与「炸街」挑战）、`clothing_shop`、`smoke_shop`（桂香烟酒）、`cards`（8 家桂柳棋牌室，门前发牌/麻将，聊天邀请直进牌桌）、`hospital`（桂林市人民医院，门急诊楼 + 底托色镂空医疗十字）、`shizijie_b1`、`xiaoxianggang`、`flag_raise`、`square_screen`、`merryland`（笑满天旅游专线站台，摩天轮） |
 | 山水舟渔 `scenic_water` | `#1d6f67` / `#0e7266` | `boat_dock`（14 处自由划船码头，表在 `web/src/walk/free-docks.ts`，和 `walk/boat.ts` 拉船用同一张）、`fishing`（39 处钓点，本家族排第一；钓点间、码头间至少 500 m，钓点离码头至少 250 m）、`scenic_photo`（10 处景册打卡，含已/未打卡双态）、`swim`（4 处亲水游泳岸）、`qixing_park`（七星公园游园） |
 | 出行低空 `transit_air` | `#26558a` / `#1e5fa8` | `helicopter`、`airport_hall`、`bus_stop`、`drone`（随地）、`taxi_ride`（随地） |
 | 执勤任务 `duty_mission` | `#694a80` / `#7347a0` | `traffic_duty`（解放桥文明交通劝导站，交通锥 + 两道反光带图形）、`mission_noodle`、`mission_errand`、`mission_race`、`mission_taxi` |
 
 两套底图剪影统一暖白 `#fbf8f0`；街头夜色底另加浅奶油护盾 + 深炭锁边托住对比度。
 
-另附 5 枚辅助地图矢量图标替代原有单字汉字：`owned_ebike`（个人电驴停放）与 `lm_hub` / `lm_scenic` / `lm_civic` / `lm_campus`（4 枚低权重区域地标几何微徽，保留 `map-landmarks.ts` 的 `glyph` 数据兼容既有测试）。共 31 枚图标。
+另附 5 枚辅助地图矢量图标替代原有单字汉字：`owned_ebike`（个人电驴停放）与 `lm_hub` / `lm_scenic` / `lm_civic` / `lm_campus`（4 枚低权重区域地标几何微徽，保留 `map-landmarks.ts` 的 `glyph` 数据兼容既有测试）。共 33 枚图标。
 
 ### 徽章样式与同步 Sprite 缓存
 
@@ -80,6 +80,6 @@ npm run docs:check
 ```
 
 通过标准：
-- `gameplay-map-pins.test.mjs` 全绿（31 枚矢量图标、≥ 26 类玩法、0 坐标漂移、0 未登记玩法目录、除四类任务外每个固定玩法都进大地图、`map.ts` 不再直读其他点位来源、茶饮店随 URL 参数联动）；
+- `gameplay-map-pins.test.mjs` 全绿（33 枚矢量图标、≥ 28 类玩法、0 坐标漂移、0 未登记玩法目录、除四类任务外每个固定玩法都进大地图、`map.ts` 不再直读其他点位来源、茶饮店随 URL 参数联动）；
 - `npm run test:unit` 全绿且 `gameplay-map-pins.ts` 行覆盖率 ≥ 80 %、总耗时 < 30 s；
 - `npm run check:raf` 与 `npm run docs:check` 0 报错。

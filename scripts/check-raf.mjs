@@ -54,6 +54,16 @@ export const allowed = {
   'ui/mp-roster-panel.ts': {max: 1, kind: 'once', why: '加 class'},
   'ui/update-check.ts': {max: 1, kind: 'once', why: '加 class'},
   'walk/spawn.ts': {max: 2, kind: 'once', why: '双帧后加载载具（walker.enter，IDOK-1128 从 walk/index.ts 拆出）'},
+  'merryland/direct.ts': {
+    max: 2,
+    kind: 'screen',
+    why: '笑满天直达（?merryland=direct）不启动主城，也没有 createGameLoop，园区由这条独立帧驱动',
+  },
+  'merryland/park/core/streamer.ts': {max: 1, kind: 'once', why: '园区分批建场景时让出一帧'},
+  'merryland/photo/ticket.ts': {max: 1, kind: 'once', why: '票根抓图前等一帧'},
+  'merryland/runtime.ts': {max: 1, kind: 'once', why: '上车幕盖上后等一帧再切园区（另有 120 ms 兜底）'},
+  'merryland/guide/panel.ts': {max: 1, kind: 'once', why: '园区导览面板缩放时合并重排'},
+  'merryland/ui.ts': {max: 1, kind: 'once', why: '手机转屏后量布局重排触控键'},
 }
 
 const pattern = /\b(?:requestAnimationFrame|setAnimationLoop)\s*\(/g

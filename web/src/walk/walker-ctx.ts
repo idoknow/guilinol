@@ -28,6 +28,7 @@ import type {EquippedOutfit, WardrobeState, PersonalEbikeModelId} from '../game/
 import type {vehicles} from './vehicles'
 import type {FittingStageHandle} from './fitting-stage'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import type {TrafficDutyController} from '../traffic-duty'
 import type {
   RiderJoints,
@@ -75,6 +76,8 @@ import type {fishingMarks} from '../fishing/marks'
 import type {createSteles} from '../fishing/steles'
 import type {createSpotSigns} from '../play/spot-signs'
 import type {createBranchStorefronts} from '../play/branch-storefronts'
+import type {ModGarageStorefront} from '../mod-garage/storefront'
+import type {StreetShowHandle} from '../mod-garage/street-show'
 import type {createSmokeStorefront} from '../smoke/storefront'
 import type {emotePlayback} from '../emote/playback'
 import type {createTicketHandover} from '../emote/ticket-handover'
@@ -190,6 +193,7 @@ export interface WalkCtx {
   trafficVolunteerActive: boolean
   fittingStage: FittingStageHandle | undefined
   drinksBridge: {getCandidate(): DrinksInteractCandidate | null; interact(): boolean} | null
+  merrylandBridge: {getCandidate(): MldInteractCandidate | null; interact(): boolean} | null
   trafficDutyRef: TrafficDutyController | null
   readonly syncWalkOutfit: (w?: WardrobeState) => ReturnType<typeof appearance.syncWalkOutfit>
   readonly avatarMeshKey: (a: Avatar) => string
@@ -336,6 +340,9 @@ export interface WalkCtx {
   readonly spotSigns: ReturnType<typeof createSpotSigns>
   readonly branchStorefronts: ReturnType<typeof createBranchStorefronts>
   readonly smokeStorefront: ReturnType<typeof createSmokeStorefront>
+  readonly modGarageStorefront: ModGarageStorefront | undefined
+  /** 乐群路改装店「炸街」（mod-garage/street-show.ts）。 */
+  readonly streetShow: StreetShowHandle | undefined
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean
   readonly soleOffset: number

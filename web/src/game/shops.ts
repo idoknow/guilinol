@@ -11,6 +11,7 @@
  * Stage 2B/2C can fine-tune coordinates via `updateShopTrigger()` without touching interaction or transaction logic.
  */
 
+import type {PersonalEbikeModelId} from './catalog'
 import {isPointInQuietZone} from './quiet-zones'
 import {BRANCH_SHOPS} from './shop-branches'
 
@@ -34,7 +35,7 @@ export interface ShopCameraRig {
 
 export interface ShopDisplayStand {
   readonly id: string
-  readonly modelId: 'lijiang_light' | 'city_range' | 'xiangshan_gt'
+  readonly modelId: PersonalEbikeModelId
   /** World showcase plinth center [x, y, z]; runtime Y snaps dynamically to loaded landmark plinth top. */
   readonly pos: [number, number, number]
   /** Subject facing yaw (Three.js -Z forward convention). */
@@ -197,6 +198,36 @@ const DEFAULT_SHOPS: readonly ShopTriggerDef[] = [
       keywords: '香烟铺烟铺买烟烟酒店桂香烟酒十字街南方大厦中山中路',
     },
   },
+  {
+    // 桂火改装 · 乐群路旗舰店（docs/emoto-mod.md）：乐群路南侧 x≈-872 那排三层临街楼。路中线方向 t = (0.9643, 0.2647)，
+    // 楼面在路中线南 13.7 m，店门朝路（外法向 o = (+0.2647, -0.9643)）。门面和触发点开局按估算放，走近时
+    // mod-garage/storefront.ts 用楼体射线量实际楼面再挪（同分店铺面）。只开改装台，不卖车（nearestShopOf 跳过它）。
+    shopId: 'shop_lequn_modgarage',
+    kind: 'ebike',
+    displayName: '桂火改装 · 乐群路旗舰店',
+    brandName: '桂火改装',
+    landmarkId: 'lequn_road',
+    triggerPos: [-874.81, 155.5, -394.52],
+    triggerRadius: 2.4,
+    hintRadius: 20,
+    facingYaw: -0.2679,
+    cameraRig: {
+      stagePos: [-872.99, 155.5, -396.61],
+      stageYaw: 2.2537,
+      orbitRadius: 3.2,
+      minRadius: 2.2,
+      maxRadius: 4.6,
+      pitchRad: 0.15,
+      targetHeightOffset: 0.7,
+      fovDeg: 42,
+    },
+    quietCheck: true,
+    mapMarker: {
+      label: '桂火改装',
+      badge: '改装',
+      keywords: '乐群路桂火改装电摩改装店电动车改装轮毂灯光喇叭烧胎炸街',
+    },
+  },
 ]
 
 const registry = new Map<string, ShopTriggerDef>()
@@ -250,6 +281,9 @@ export function listShops(): readonly ShopTriggerDef[] {
 /** The flagship cigarette shop at 十字街 (its storefront is dressed at runtime in smoke/storefront.ts; 分店铺面见 play/branch-storefronts.ts). */
 export const SMOKE_SHOP_ID = 'shop_shizijie_smoke'
 
+/** 乐群路桂火改装（改装台 + 炸街起点，docs/emoto-mod.md）。登记成电摩店，但不卖车。 */
+export const MOD_GARAGE_SHOP_ID = 'shop_lequn_modgarage'
+
 /** Shops whose door works in every play mode (tour included), not only on the solo / multiplayer layer. */
 export function shopOpensInAnyMode(shop: Pick<ShopTriggerDef, 'kind'>): boolean {
   return shop.kind === 'smoke' || shop.kind === 'cards'
@@ -287,7 +321,7 @@ export function nearestShopOf(kind: ShopKind, at: XZ | null = locate?.() ?? null
   if (!at) return null
   let best: {shop: ShopTriggerDef; distance: number} | null = null
   for (const shop of registry.values()) {
-    if (shop.kind !== kind) continue
+    if (shop.kind !== kind || shop.shopId === MOD_GARAGE_SHOP_ID) continue
     const distance = Math.hypot(shop.triggerPos[0] - at.x, shop.triggerPos[2] - at.z)
     if (!best || distance < best.distance) best = {shop, distance}
   }
@@ -304,7 +338,7 @@ export function formatShopDistance(m: number): string {
 export function nearestShopPhrase(kind: ShopKind, at?: XZ | null): string {
   const hit = nearestShopOf(kind, at === undefined ? (locate?.() ?? null) : at)
   if (hit) return `附近的「${hit.shop.displayName}」（${formatShopDistance(hit.distance)}）`
-  const brand = [...registry.values()].find(s => s.kind === kind)?.brandName ?? ''
+  const brand = [...registry.values()].find(s => s.kind === kind && s.shopId !== MOD_GARAGE_SHOP_ID)?.brandName ?? ''
   return `最近的「${brand}」（地图搜「${SEARCH_WORD[kind]}」）`
 }
 

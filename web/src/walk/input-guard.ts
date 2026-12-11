@@ -22,7 +22,7 @@ const BASE_MODAL_OVERLAY_SELECTOR =
   'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.coach.in,.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.assets-view.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-root:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.gp-claim'
 const MODAL_OVERLAY_SELECTOR = `${BASE_MODAL_OVERLAY_SELECTOR},.td-fine-terminal:not([hidden])`
 const TOUCH_UI_SELECTOR =
-  '.im-menu,.pause-mask,.hotbar-touch-pill,.hotbar-card-tip,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.assets-view,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim,.atlas-pois,.cb-controls'
+  '.im-menu,.pause-mask,.hotbar-touch-pill,.hotbar-card-tip,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.assets-view,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim,.atlas-pois,.cb-controls,.mld-ui,.mld-city-ui,.ss-result'
 
 export function isShopOverlayOpen(doc: Document = document): boolean {
   return (
@@ -71,6 +71,8 @@ function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean; igno
   if (doc.body?.dataset?.fishMenu === '1') return true
   if (doc.body?.dataset?.mifenStoryActive === '1') return true
   if (!options?.ignoreIndoor && isIndoorSceneActive(doc)) return true
+  // IDOK-644：笑满天园区 / 换场遮罩期间主城输入一律让路（不并入 isIndoorSceneActive：那条会把移动键带回街上）。
+  if (doc.body?.dataset?.merrylandActive === '1') return true
   if (doc.body?.dataset?.tdStoryActive === '1') return true
   if (doc.body?.dataset?.drinksUiOpen === '1') return true
   if (doc.body?.dataset?.drinksCraft === '1' || doc.body?.dataset?.drinksSettling === '1') return true

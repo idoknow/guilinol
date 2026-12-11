@@ -1,5 +1,7 @@
 import {EBIKE_AXLES} from './two-wheel-ground'
 import {accessories,cowlLamp,STOCK_SCREENS,steeringZ,stockWindscreen} from './ebike-mounts'
+import type {EbikeModLook} from './ebike-mods'
+import {createBurnoutSmoke} from './burnout-smoke'
 import * as T from 'three'
 import {CAR_SCALE} from '../drive/scale'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
@@ -52,7 +54,7 @@ function getBicycleCrank(){
   return crankGeom
 }
 
-export interface StaticBikeVisualOptions {
+export interface StaticBikeVisualOptions extends EbikeModLook {
   paintColor?: number
   underglow?: boolean
   underglowColor?: number
@@ -79,7 +81,7 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
   const vis=effectiveKind==='bike'?options?.visual:undefined
   const modelId:TwoWheelModelId|undefined=effectiveKind==='bike'||isSharedBike?(isSharedBike?'ebike_shared':vis?.modelId):undefined
   const visKey=vis
-    ? `:${vis.paintColor??''}:${vis.windshield??'none'}:${vis.topbox??'none'}:${vis.goldShock?1:0}:${vis.tailWing?1:0}:${vis.exhaust?1:0}:${vis.angelEye?(vis.angelEyeColor??1):0}:${vis.underglow?(vis.underglowColor??1):0}:${vis.headlightTier??0}`
+    ? `:${vis.paintColor??''}:${vis.windshield??'none'}:${vis.topbox??'none'}:${vis.goldShock?1:0}:${vis.tailWing?1:0}:${vis.exhaust?1:0}:${vis.angelEye?(vis.angelEyeColor??1):0}:${vis.underglow?(vis.underglowColor??1):0}:${vis.headlightTier??0}:${vis.rim??''}${vis.tire??''}${vis.brake??''}${vis.wrap??''}${vis.demonEye?1:0}${vis.bars??''}`
     : ''
   const bodyStyle:TwoWheelStyle|undefined=effectiveKind==='bike'||isSharedBike?(isSharedBike?'ebike':vis?.bodyStyle??ebikeBodyStyleFor(paint)):undefined
   const key=effectiveKind+paint+visKey+(bodyStyle?`:${bodyStyle}`:'')+(modelId?`:${modelId}`:'')+(options?.carKind?`:${options.carKind}`:'')+(options?.distant?':far':'')
@@ -101,7 +103,7 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
       part(g,color,(x1+x2)/2,(y1+y2)/2,(z1+z2)/2)
     }
     if(effectiveKind==='bike'||isSharedBike){
-      const color=isSharedBike?EBIKE_SHARED_COLOR:vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4]
+      const color=isSharedBike?EBIKE_SHARED_COLOR:staticWrapColor(vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4],vis?.wrap)
       // A top box or tail wing replaces the scooter's U grab rail; shared bikes get their own identifiers.
       const grabRail=!vis||!((vis.topbox&&vis.topbox!=='none')||vis.tailWing)
       parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId,stockScreen:false}))
@@ -215,7 +217,7 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
 export type EbikeModPreset = 'stock' | 'ghostfire' | 'neon'
 export type EbikeVehicleKind = 'normal' | 'shared'
 
-export interface EbikeModConfig {
+export interface EbikeModConfig extends EbikeModLook {
   preset: EbikeModPreset
   paintColor?: number
   underglow: boolean
@@ -233,6 +235,12 @@ export interface EbikeModConfig {
 }
 
 export const EBIKE_SHARED_COLOR = 0x5e7680
+/** Paint finish (roughness, metalness) per wrap; gloss keeps the class table. */
+const WRAP_FINISH: Record<NonNullable<EbikeModConfig['wrap']>, [number, number]> = {gloss: [-1, -1], matte: [.82, 0], chrome: [.08, .95], chameleon: [.22, .6]}
+/** Parked bikes are vertex-coloured (no wrap shader): chrome reads as a brighter paint, chameleon holds its mid-flip violet. */
+function staticWrapColor(hex: number, wrap?: EbikeModConfig['wrap']) { return wrap === 'chameleon' ? new T.Color().setHSL(.66, .82, .3).getHex() : wrap === 'chrome' ? new T.Color(hex).lerp(_white, .3).getHex() : hex }
+const _white = new T.Color(0xffffff), _smokeAt = new T.Vector3(), _smokeBack = new T.Vector3()
+const FRONT_AXLE_Z = -.66
 
 export const EBIKE_MOD_PRESETS: Record<EbikeModPreset, EbikeModConfig> = {
   stock: {
@@ -293,6 +301,8 @@ export interface TwoWheelRigState {
   hazard?: boolean
   leftSignalLit?: boolean
   rightSignalLit?: boolean
+  /** 0..1 burnout: the rear wheel spins on the spot (ebike-burnout.ts). */
+  burnout?: number
   dt: number
 }
 
@@ -337,6 +347,8 @@ export interface EbikeVisualRig extends TwoWheelVisualRig {
   applyMods: (next: EbikeModPreset | Partial<EbikeModConfig>, basePaint?: number) => void
   /** Rebuilds the six body meshes and lamp clusters for the national-standard e-bike or the wide scooter. */
   setBodyStyle: (style: TwoWheelStyle, modelId?: TwoWheelModelId) => void
+  /** Drops every live tyre-smoke puff (mod-bench showcase open / close). */
+  clearSmoke: () => void
 }
 
 export interface BicycleVisualRig extends TwoWheelVisualRig {
@@ -559,6 +571,9 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   const frontModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: false, roughness: .12, metalness: .15, forceSinglePass: true}))
   const underglowModMat = trackM(new T.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false, side: T.FrontSide, forceSinglePass: true}))
   const sharedPartMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .65, metalness: .08}))
+  // Garage mods (ebike-mods.ts): forged rims / rotors / tyres spin inside the wheel groups; demon eyes are unlit.
+  const wheelModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .3, metalness: .55}))
+  const litModMat = trackM(new T.MeshBasicMaterial({vertexColors: true}))
 
   const root = new T.Group()
   root.name = 'dynamic-ebike'
@@ -595,7 +610,8 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   const rearWheel = new T.Group()
   rearWheel.position.set(0,.228,0)
   const rearWheelMesh = baked(1,.228,REAR_Z)
-  rearWheel.add(rearWheelMesh)
+  const rearModMesh = new T.Mesh(new T.BufferGeometry(), wheelModMat)
+  rearWheel.add(rearWheelMesh, rearModMesh)
   chassis.add(rearWheel)
   const shellSlot = new T.Group(); shellSlot.name = 'mod-shell'
   const shellPainted = baked(3,0,REAR_Z,true), shellBase = baked(3,0,REAR_Z,false)
@@ -636,7 +652,10 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   const frontWheel = new T.Group()
   frontWheel.position.set(0,.228,-.660+.43)
   const frontWheelMesh = baked(0,.228,-.660)
-  frontWheel.add(frontWheelMesh)
+  const frontModMesh2 = new T.Mesh(new T.BufferGeometry(), wheelModMat)
+  const litModMesh = new T.Mesh(new T.BufferGeometry(), litModMat)
+  frontWheel.add(frontWheelMesh, frontModMesh2)
+  chassis.add(litModMesh)
   const steerPainted = baked(2,0,-.43,true), steerBase = baked(2,0,-.43,false)
   frontAssembly.add(frontWheel,steerPainted,steerBase)
 
@@ -688,14 +707,22 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   let currentPaint = paint
   let currentType: EbikeVehicleKind = initialType
   let lastMods: EbikeModPreset | Partial<EbikeModConfig> = initialMods ?? 'stock'
+  let modClock = 0, wrap: EbikeModConfig['wrap'] = 'gloss', glowMode: EbikeModConfig['glowMode'] = 'steady'
+  const extraMeshes = [[frontModMesh2, -FRONT_AXLE_Z], [rearModMesh, -REAR_Z], [litModMesh, -REAR_Z]] as const
+  const smoke = createBurnoutSmoke(); root.add(...smoke.meshes)
 
   function rebuildModMeshes(shared: boolean, cfg: EbikeModConfig, resolvedBodyColor: number) {
     const chassisParts:T.BufferGeometry[]=[], frontParts:T.BufferGeometry[]=[], glowParts:T.BufferGeometry[]=[]
+    const extra:T.BufferGeometry[][]=[[],[],[]]
     if(!shared)accessories(cfg,resolvedBodyColor,(joint,geometry,color,alpha)=>{
+      const k=joint==='fwheel'?0:joint==='rwheel'?1:joint==='lit'?2:-1
+      if(k>=0){extra[k].push(coloredRgbaPart(geometry,color,alpha,0,k<2?-EBIKE_AXLES.radius:0,extraMeshes[k as 0|1|2][1]));return}
       const origin=joint==='front'?steeringZ:joint==='body'?REAR_Z:0
       const target=joint==='front'?frontParts:joint==='body'?chassisParts:glowParts
-      target.push(coloredRgbaPart(geometry,color,alpha,0,0,-origin))
+      // Flowing underglow is baked white and coloured by the material each frame.
+      target.push(coloredRgbaPart(geometry,joint==='glow'&&cfg.glowMode==='flow'?0xffffff:color,alpha,0,0,-origin))
     },currentStyle,currentModelId)
+    extraMeshes.forEach(([mesh],i)=>{mesh.geometry.dispose();mesh.geometry=extra[i].length?mergeRgbaParts(extra[i]):new T.BufferGeometry();mesh.visible=extra[i].length>0})
     chassisModGeom?.dispose()
     if (chassisParts.length > 0) {
       chassisModGeom = mergeRgbaParts(chassisParts)
@@ -723,7 +750,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
     }
 
     if (!shared && cfg.underglow) {
-      glowParts.push(coloredRgbaPart(new T.PlaneGeometry(.72, 1.35).rotateX(-Math.PI / 2), cfg.underglowColor, .24, 0, .015, -.02))
+      glowParts.push(coloredRgbaPart(new T.PlaneGeometry(.72, 1.35).rotateX(-Math.PI / 2), cfg.glowMode === 'flow' ? 0xffffff : cfg.underglowColor, .24, 0, .015, -.02))
     }
     underglowModGeom?.dispose()
     if (glowParts.length > 0) {
@@ -767,6 +794,11 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
     lastResolvedCfg = cfg
     lastResolvedColor = resolvedBodyColor
     bodyMat.color.setHex(resolvedBodyColor)
+    wrap = shared ? 'gloss' : cfg.wrap ?? 'gloss'
+    glowMode = cfg.glowMode ?? 'steady'
+    ;(bodyMat.userData.finish as {value: T.Vector2}).value.set(...WRAP_FINISH[wrap])
+    if (wrap === 'chrome') bodyMat.color.lerp(_white, .3)
+    underglowModMat.color.setScalar(1)
 
     underglowSlot.visible = !shared && cfg.underglow
     tailWingSlot.visible = !shared && cfg.tailWing
@@ -874,7 +906,14 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       frontAssembly.rotation.y = -state.steerInput * .42
 
       const spinDelta = (state.speed * state.dt) / .228
-      wheelSpin -= spinDelta
+      wheelSpin -= spinDelta + (state.burnout ?? 0) * state.dt * 48
+      rearWheel.getWorldPosition(_smokeAt); frontWheel.getWorldPosition(_smokeBack); _smokeBack.subVectors(_smokeAt, _smokeBack).setY(0).normalize(); _smokeAt.y -= .2
+      smoke.step(state.dt, crashed ? 0 : (state.burnout ?? 0), _smokeAt, _smokeBack, lastResolvedCfg.smoke ?? 'white', lastResolvedCfg.tire === 'drag' ? 1.8 : 1)
+      modClock += state.dt
+      // Chameleon wrap: deep teal-green ↔ violet flip with heading and lean (dark base keeps the metallic sheen readable).
+      if (wrap === 'chameleon') bodyMat.color.setHSL(.6 + .18 * Math.sin(state.heading * 1.6 + state.lean * 2.2 + modClock * .6), .82, .3)
+      if (glowMode === 'breath') underglowModMat.color.setScalar(.3 + .7 * (.5 + .5 * Math.sin(modClock * 2.8)))
+      else if (glowMode === 'flow') underglowModMat.color.setHSL((modClock * .18) % 1, .95, .58)
       rearWheel.rotation.x = wheelSpin
       // When wheelieing in air, front wheel coasts slightly slower.
       frontWheel.rotation.x -= state.wheelie > .08 ? spinDelta * .35 : spinDelta
@@ -911,8 +950,9 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       lastBrakeLamp = brakeOn
       tailCluster.setChannel(0, brakeOn ? 1.45 : hlMode !== 'off' ? 0.65 : 0)
     },
+    clearSmoke: () => smoke.clear(),
     dispose() {
-      beamRig.dispose()
+      beamRig.dispose(); smoke.dispose()
       headCluster.dispose()
       tailCluster.dispose()
       chassisModGeom?.dispose()
@@ -921,6 +961,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       chassisModMesh.geometry.dispose()
       frontModMesh.geometry.dispose()
       underglowModMesh.geometry.dispose()
+      for (const [mesh] of extraMeshes) mesh.geometry.dispose()
       headLens.geometry.dispose()
       tailLamp.geometry.dispose()
       for (const g of styleGeoms) g.dispose()

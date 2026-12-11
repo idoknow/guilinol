@@ -9,7 +9,12 @@ import './ui/theme.css'
 import './ui/hud.css'
 import './ui/hud-zones.css'
 import './ui/input-mode'
-registerPrecache()
+import {directTitle,dropPre,failPre,isMerrylandDirect,liftBoot} from './merryland/direct-gate'
+// IDOK-644 笑满天直达（?merryland=direct）：不进标题页、不启动主城，也不注册预缓存（空闲时会拉全城资源）。
+const merrylandDirect = isMerrylandDirect(location.search, location.hostname)
+if (!merrylandDirect) registerPrecache()
+// 直达不走主城：index.html 因深链参数先亮出的 #boot 立刻撤；不是直达则把内联「正在发车…」底幕拿掉（一般本就没亮）。
+if (merrylandDirect) liftBoot(); else dropPre(false)
 // 禁止右键菜单和长按菜单（输入框除外），避免手机长按按钮弹出复制/保存图片
 document.addEventListener('contextmenu',event=>{if(!(event.target as Element|null)?.closest?.('input,textarea,[contenteditable]:not([contenteditable=false])'))event.preventDefault()})
 document.addEventListener('dragstart',event=>{if((event.target as Element|null)?.tagName==='IMG')event.preventDefault()})
@@ -68,7 +73,7 @@ import {waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
 import {holdBackground,releaseBackground} from './after-entry'
 import {playIntro,stopIntro} from './intro'
-const title = home((mode,pointerType) => {
+const title = merrylandDirect ? directTitle() : home((mode,pointerType) => {
   if (!started && !entering) fullscreenOnEntry(pointerType)
   void enter(mode)
 })
@@ -255,7 +260,8 @@ function hud(main: typeof import('./main')) {
 }
 
 const retry=sessionStorage.getItem('glol.retryMode');sessionStorage.removeItem('glol.retryMode')
-if(retry==='solo'||retry==='tour')void enter(retry)
+if(merrylandDirect)void import('./merryland/direct').then(m=>m.startMerrylandDirect()).catch(error=>{console.warn('Merryland direct unavailable',error);failPre('网络不稳，没能发车 · 轻点屏幕重试')})
+else if(retry==='solo'||retry==='tour')void enter(retry)
 else if (deepLink) void enter(linkedPlayMode(params), false)
 else {
   openTitle(false)

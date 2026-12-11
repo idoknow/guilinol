@@ -57,6 +57,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
         filter: shop => soloEnabled || shopOpensInAnyMode(shop),
       })
   const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
+  const mldCand = !shopHit && !drinksCand ? (ctx.merrylandBridge?.getCandidate() ?? null) : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
@@ -86,7 +87,14 @@ export function buildInteractionContext(ctx: WalkCtx) {
           distance: drinksCand.insideShop ? 0 : drinksCand.distanceM,
           yieldsToVehicle: !drinksCand.insideShop,
         }
-      : null
+      : mldCand
+        ? {
+            shopId: mldCand.shopId,
+            brandName: mldCand.brandName,
+            displayName: mldCand.displayName,
+            distance: mldCand.distance,
+          }
+        : null
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
   const nearServiceBay = serviceHit
     ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
@@ -150,6 +158,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
     onOpenShop(shopId) {
       if (shopId === 'wangcheng_drinks_shop') {
         ctx.drinksBridge?.interact()
+        return
+      }
+      if (shopId === 'merryland_bus_stop') {
+        ctx.merrylandBridge?.interact()
         return
       }
       const shop = getShop(shopId)

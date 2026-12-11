@@ -42,7 +42,11 @@ export const UNIT_TESTS = [
   'web/src/look/tree-near-slots.test.mjs',
   'web/src/flora/flora.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
+  'web/src/boutique/snap/snap.test.mjs',
+  'scripts/test-street-wardrobe.mjs',
   'web/src/game/shop-branches.test.mjs',
+  'web/src/game/emoto-mod.test.mjs',
+  'web/src/mod-garage/street-show-score.test.mjs',
   'web/src/map/atlas.test.mjs',
   'web/src/bus/axle-pose.test.mjs',
   'web/src/city-upgrade/seat.test.mjs',
@@ -62,6 +66,8 @@ export const BLOCKS = {
   ],
   地图玩法: ['web/src/play/gameplay-map-pins.ts'],
   落点铺装: ['web/src/walk/buried-paved.ts'],
+  服饰街拍: ['web/src/boutique/snap/rules.ts', 'web/src/boutique/snap/game.ts'],
+  路人搭配: ['web/src/traffic/street-wardrobe.ts'],
 }
 const MIN_LINES = 80
 const MAX_SECONDS = 30

@@ -112,6 +112,7 @@ export function* tickWalk(
   ctx.spotSigns.tick(start.x, start.z)
   ctx.branchStorefronts?.tick(start.x, start.z)
   ctx.smokeStorefront?.tick(start.x, start.z)
+  ctx.modGarageStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
       ctx.cancelSmokeForDuty(ctx.cigarette.active, dt)
@@ -141,6 +142,7 @@ export function* tickWalk(
     ctx.net?.tick(dt)
     ctx.smoking?.setFirstPerson(false)
     ctx.smokeMeter?.hide()
+    ctx.shopOverlay.tick(safeDt)
     if (ctx.fittingStage?.isActive()) {
       ctx.mixer.update(safeDt)
       ctx.avatarRig.syncPose()

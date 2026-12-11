@@ -118,16 +118,19 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
   }
 
   function store(mesh: T.Object3D, pickup?: () => void, solid?: Solid) {
-    if (mesh.name === 'car') {
+    // IDOK-1226：停放的电动车/自行车也有碰撞体积（滑行中的除外）；倒地车高度降到 .5 可跳越。
+    if (mesh.name === 'car' || ((mesh.name === 'bike' || mesh.name === 'bicycle') && !mesh.userData.rolling)) {
+      const car = mesh.name === 'car'
       const carSolid = solid ?? {
         x: mesh.position.x,
         y: mesh.position.y,
         z: mesh.position.z,
         yaw: mesh.rotation.y,
-        halfWidth: 0.9 * CAR_SCALE,
-        halfLength: 2.12 * CAR_SCALE,
-        height: 1.5,
+        halfWidth: car ? 0.9 * CAR_SCALE : 0.33,
+        halfLength: car ? 2.12 * CAR_SCALE : 0.85,
+        height: car ? 1.5 : mesh.userData.downed ? 0.5 : 1.15,
       }
+      pickupHandles.get(mesh)?.()
       pickupSolids.set(mesh, carSolid)
       pickupHandles.set(mesh, pickup ?? pickups.add(carSolid))
     }
@@ -176,7 +179,14 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
   }
 
   function attachMeshToCell(mesh: T.Mesh) {
-    const record = batchable(mesh) && !held.has(mesh) ? toRecord(mesh) : mesh
+    const batch = batchable(mesh) && !held.has(mesh)
+    if (batch) {
+      // 换成批次记录前先撤掉 Mesh 的碰撞实体，store 会给记录重挂（IDOK-1226 停放车碰撞）
+      pickupHandles.get(mesh)?.()
+      pickupHandles.delete(mesh)
+      pickupSolids.delete(mesh)
+    }
+    const record = batch ? toRecord(mesh) : mesh
     resetReparkedCarGroundState(record)
     deps.rebind(record)
     store(record)

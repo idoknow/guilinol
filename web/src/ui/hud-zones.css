@@ -139,23 +139,27 @@ html[data-input-mode="desktop"] body .hotbar {
   translate: 0 0;
   pointer-events: auto;
 }
+/* ── 物品栏入口（IDOK-1226）：触屏竖排药丸「物品」，站在右上 dock / 余额正下方（--hb-top 由 hotbar.ts 量盒写入） ── */
 .hotbar-touch-pill {
   position: fixed;
-  left: 50%;
-  bottom: calc(12px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  right: calc(12px + env(safe-area-inset-right));
+  top: var(--hb-top, calc(14px + env(safe-area-inset-top)));
+  left: auto;
+  bottom: auto;
+  transform: none;
   z-index: 4;
   display: none;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--ui-hit);
-  padding: 0 14px;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  min-width: var(--ui-hit);
+  min-height: 64px;
+  padding: 10px 0;
   border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-r-ctl);
   background: var(--ui-surface-float);
   color: var(--ui-text);
-  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
-  letter-spacing: var(--ui-track);
+  font: 600 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing: .2em;
   cursor: pointer;
 }
 .hotbar-touch-pill[hidden] {
@@ -228,8 +232,34 @@ html[data-input-mode="touch"] body:not([data-hud="street"]) .hud-me > :is(.btn-u
 html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]) {
   display: inline-flex;
 }
+/* IDOK-1226：展开的物品栏在药丸正下方竖排（桌面仍由上面的 !important 强制底中横排）。
+   横屏拇指弧占住右下角，整列左移到表情键左缘之外；矮屏限高防出屏。 */
+html[data-input-mode="touch"] body .hotbar {
+  left: auto;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(var(--hb-top, calc(14px + env(safe-area-inset-top))) + 70px);
+  bottom: auto;
+  transform: none;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--hb-top, 14px) - 84px);
+  overflow-y: auto;
+}
+html[data-input-mode="touch"] body .hotbar .hotbar-slot {
+  width: 44px;
+  height: 42px;
+}
 html[data-input-mode="touch"] .hotbar.hotbar--auto.hotbar--peek {
-  bottom: calc(62px + env(safe-area-inset-bottom));
+  bottom: auto;
+}
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]),
+  html[data-input-mode="touch"] body .hotbar {
+    right: calc(env(safe-area-inset-right) + (var(--f-x, 156px) + var(--f-d, 40px)) * var(--k, 1) + 8px);
+  }
+}
+/* 展开瞬间叫车键（H 槽）可能探进物品列底缘：收起态不受影响，展开的 4 秒里先藏它 */
+html[data-input-mode="touch"] body:has(.hotbar.hotbar--peek) .walk-ui .btn-hail {
+  visibility: hidden;
 }
 
 /* ── 触屏防遮挡（实测 390×844、667×375、740×360、844×390） ─────────────────

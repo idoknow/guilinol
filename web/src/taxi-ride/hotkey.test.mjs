@@ -10,8 +10,8 @@ test('H while driving a car honks: no taxi toast, no preventDefault', () => {
   assert.equal(taxiHotkeyAction('car', undefined), 'horn')
 })
 
-test('H while on a bike/bicycle prompts to dismount first', () => {
-  assert.equal(taxiHotkeyAction('bike', 'bike'), 'toast')
+test('H on an e-moto is its horn (ride HUD: H 喇叭); a bicycle prompts to dismount', () => {
+  assert.equal(taxiHotkeyAction('bike', 'bike'), 'horn')
   assert.equal(taxiHotkeyAction('bicycle', 'bicycle'), 'toast')
 })
 

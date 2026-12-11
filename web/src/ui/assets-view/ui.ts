@@ -170,9 +170,8 @@ function buildVehicleSpecs(v: OwnedPersonalEbike) {
     {label: '起步扭矩', valueText: `${accelPct}%`, ratio: Math.min(1, accelPct / 200)},
     {
       label: '压弯极限',
-      valueText:
-        v.modelId === 'xiangshan_gt' ? '高阶运动倾角' : v.modelId === 'city_range' ? '稳态巡航倾角' : '轻巧通勤倾角',
-      ratio: v.modelId === 'xiangshan_gt' ? 0.96 : v.modelId === 'city_range' ? 0.78 : 0.64,
+      valueText: `${PERSONAL_EBIKE_MODELS[v.modelId].feel}倾角`,
+      ratio: PERSONAL_EBIKE_MODELS[v.modelId].leanRating,
     },
     {
       label: '电池续航',
