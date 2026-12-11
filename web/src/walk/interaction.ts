@@ -5,6 +5,7 @@ import {getPlayMode} from '../game/play-mode'
 import {isModalOrOverlayOpen, isGlobalHotkeyBlocked} from './input-guard'
 import {findNearbyShopTrigger, findNearbyServiceBay, getShop, shopOpensInAnyMode} from '../game/shops'
 import {knockdown} from './knockdown'
+import {enterYouchaDoor, YOUCHA_SHOP_ID, youchaDoorCandidate} from '../youcha/site'
 import {createInteractArbiter} from './interact-arbiter'
 import {
   setPrompt,
@@ -58,6 +59,9 @@ export function buildInteractionContext(ctx: WalkCtx) {
       })
   const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
   const mldCand = !shopHit && !drinksCand ? (ctx.merrylandBridge?.getCandidate() ?? null) : null
+  // 解放西路金龍寨打油茶（docs/youcha.md）
+  const youchaCand =
+    !shopHit && !drinksCand && !mldCand && !ctx.cigarette.active ? youchaDoorCandidate(pos.x, pos.z, footY) : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
@@ -94,7 +98,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
             displayName: mldCand.displayName,
             distance: mldCand.distance,
           }
-        : null
+        : youchaCand
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
   const nearServiceBay = serviceHit
     ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
@@ -162,6 +166,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       }
       if (shopId === 'merryland_bus_stop') {
         ctx.merrylandBridge?.interact()
+        return
+      }
+      if (shopId === YOUCHA_SHOP_ID) {
+        enterYouchaDoor()
         return
       }
       const shop = getShop(shopId)

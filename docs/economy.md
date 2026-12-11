@@ -79,6 +79,7 @@ sequenceDiagram
 | `mission_errand:mixue_staff_shift` | 180 | 5400 | 1 分钟 |
 | `mission_errand:traffic_duty_jiefang` | 3000 | 15000 | 1 分钟 |
 | `mission_errand:lishang_street_snap` | 300 | 3600 | 1 分钟 |
+| `mission_errand:youcha_jinlongzhai` | 300 | 8000 | 15 秒 |
 
   "每天"按北京时间自然日（`shanghaiDay`）。不在表里的正数来源一律拒绝（`UNKNOWN_SOURCE`）。新玩法要发钱，先在这张表或任务表里登记。
 

@@ -89,6 +89,7 @@
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
+| [youcha.md](youcha.md) | 打油茶 · 金龍寨：解放西路一楼现捶现煮、客流计价、钱匣入账 | 现行 |
 | [noodle-delivery.md](noodle-delivery.md) | 米粉外卖：手感、送达反馈、赏金拆项、好玩指标 | 现行 |
 | [stamina.md](stamina.md) | 跑步体力：一段式冲刺、力竭与回充数值、体力匣 HUD | 现行 |
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |

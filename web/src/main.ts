@@ -768,7 +768,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(getPlayMode()==='solo'&&!walker?.active){playModules.pausedFrame(now);if(cityBus.active)cityBus.abort();taxiRide.abort();if(contextLoss.awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
     // IDOK-852：大地图不再盖住全屏，四周露着城、开着也能走，所以地图打开时照常画、照常跑。
-    if((paused||document.body.dataset.cardsOpen==='1')&&frame>2){
+    if((paused||document.body.dataset.cardsOpen==='1'||document.body.dataset.youchaOpen==='1')&&frame>2){
       previous=0
       if(!resized){playModules.pausedFrame(now);if(contextLoss.awaitingRestoredFrame)draw();return}
     }

@@ -124,8 +124,8 @@ test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图�
 
   assert.equal(
     GAMEPLAY_ICON_IDS.length,
-    33,
-    `预期 33 枚矢量图标（28 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+    34,
+    `预期 34 枚矢量图标（29 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
   )
 
   for (const iconId of GAMEPLAY_ICON_IDS) {
@@ -455,6 +455,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   const tagged = Object.fromEntries(GAMEPLAY_CATEGORIES.filter(c => c.money?.length).map(c => [c.id, [...c.money]]))
   assert.deepEqual(tagged, {
     drinks: ['earn', 'spend'],
+    youcha: ['earn'],
     ebike_shop: ['spend'],
     clothing_shop: ['earn', 'spend'],
     smoke_shop: ['spend'],
@@ -474,6 +475,7 @@ test('兴趣点钱包标记：能赚钱的类别都有服务端入账来源，�
   // 入账来源必须在服务端登记过，否则这个「能赚钱」是假的
   const source = {
     drinks: 'mission_errand:mixue_staff_shift',
+    youcha: 'mission_errand:youcha_jinlongzhai',
     clothing_shop: 'mission_errand:lishang_street_snap',
     cards: 'cards',
     fishing: 'fishing',
