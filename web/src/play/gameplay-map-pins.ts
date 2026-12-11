@@ -20,12 +20,14 @@ import {spots, waterDocks} from './spots'
 import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
 import {mapLandmarks} from './map-landmarks'
+import {YOUCHA_DOOR, YOUCHA_SHOP_NAME} from '../youcha/site'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
 
 export type GameplayCategoryId =
   | 'mifen'
   | 'drinks'
+  | 'youcha'
   | 'ebike_shop'
   | 'mod_garage'
   | 'clothing_shop'
@@ -187,6 +189,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/drinks',
     actionHint: '茶饮打工',
     keywords: '蜜雪 林城 茶饮 奶茶 饮品 打工 点单',
+  }),
+  cat({
+    id: 'youcha',
+    family: 'food_work',
+    iconId: 'youcha',
+    label: `${YOUCHA_SHOP_NAME}打油茶`,
+    shortLabel: '打油茶',
+    tier: 1,
+    placement: 'fixed',
+    money: ['earn'], // 客人付茶钱、打赏 mission_errand:youcha_jinlongzhai
+    modulePath: 'web/src/youcha',
+    actionHint: '现捶油茶',
+    keywords: '油茶 打油茶 恭城油茶 金龙寨 金龍寨 解放西路 捶茶 打工',
   }),
   cat({
     id: 'ebike_shop',
@@ -712,6 +727,16 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       sub: '东北入口 · 下行进商业街',
       x: round(SZJ_ORIGIN.x + ne.x),
       z: round(SZJ_ORIGIN.z + ne.z),
+    }),
+  )
+  out.push(
+    pin('youcha', {
+      id: 'youcha',
+      name: `${YOUCHA_SHOP_NAME}打油茶`,
+      shortName: `${YOUCHA_SHOP_NAME}油茶`,
+      sub: '解放西路湖光路口 · 一楼现捶现煮',
+      x: round(YOUCHA_DOOR.x),
+      z: round(YOUCHA_DOOR.z),
     }),
   )
   const portal = XXG_PORTAL_SPECS[0],

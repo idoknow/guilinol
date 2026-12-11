@@ -92,6 +92,18 @@ export function mountVenues(ctx: {
     },
     showToast,
   })
+  // 解放西路金龍寨打油茶（docs/youcha.md）：门面和门口按需加载，进店再加载玩法
+  void import('../youcha/door')
+    .then(m =>
+      m.mountYouchaDoor({
+        scene,
+        walker: () => live.walker,
+        groundAt: (x, z) => stream.groundAt(x, z),
+        hour: () => clock.hour,
+        toast: showToast,
+      }),
+    )
+    .catch(error => console.warn('Youcha shop unavailable', error))
   if (shouldMountDrinksShop({isDev: import.meta.env.DEV, search: location.search})) {
     const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
     const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')

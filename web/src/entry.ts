@@ -251,6 +251,7 @@ function hud(main: typeof import('./main')) {
       document.body.dataset.mifenStoryActive === '1' ||
       document.body.dataset.layoutEditor === '1' ||
       document.body.dataset.cardsOpen === '1' ||
+      document.body.dataset.youchaOpen === '1' ||
       // IDOK-1149：这些面板自己处理 Esc（或点 × 关闭），Esc 不能先弹出暂停菜单。
       document.querySelector('.chat-dock[data-open="1"],.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.ml-editor:not([hidden])') ||
       document.querySelector('dialog[open],.about-mask:not([hidden]),.atlas:not([hidden]),.book:not([hidden]),.spot-card:not([hidden]),.photo-bar:not([hidden]),.render-pop:not([hidden]),.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.drinks-order-panel:not([hidden]),.mifen-cook-panel:not([hidden]),.mifen-upgrade-drawer:not([hidden]),.mifen-econ-panel:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden])')
