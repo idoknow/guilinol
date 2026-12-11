@@ -258,6 +258,12 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     const key = `street_show:${runId}`
     const gap = (REWARD_RULES['mission_errand:street_show']?.minGapMs ?? 0) + 1500
     const pay = () => {
+      // 锁屏 / 切后台回来几笔定时器会挤在同一刻到期：没隔够就再顺延
+      const wait = lastPaidAt + gap - Date.now()
+      if (wait > 0) {
+        window.setTimeout(pay, wait)
+        return
+      }
       lastPaidAt = Date.now()
       creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: key})
     }
