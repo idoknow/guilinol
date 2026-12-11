@@ -38,7 +38,9 @@ import {
 import {
   clampCameraToObstacleVolumes,
   expandVolumeToCuboids,
+  isInsideShell,
   resolveObstacleVolumesStep,
+  worldToVolumeLocal,
   type ObstacleStepActor,
   type ObstacleStepResult,
   type ObstacleVolumeSpec,
@@ -394,6 +396,17 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     safeStep('syncObstacleVolume')
   }
   function getObstacleVolumeIds(){return [...obstacleVolumeSpecs.keys()]}
+  function insideNoTripShell(x:number,y:number,z:number){
+    for(const spec of obstacleVolumeSpecs.values()){
+      const shell=spec.shell
+      if(!spec.indoorNoTrip||!shell)continue
+      const ly=y-spec.origin[1]
+      if(ly<shell.minY||ly>=shell.maxY)continue
+      const [lx,lz]=worldToVolumeLocal(x,z,spec.origin,spec.rotationY)
+      if(isInsideShell(lx,lz,shell))return true
+    }
+    return false
+  }
   function resolveObstacleStep(
     prev:{x:number;y:number;z:number},
     next:{x:number;y:number;z:number},
@@ -1403,7 +1416,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
   registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey,pending:collisionPending})
   return {
-    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,insideNoTripShell,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},

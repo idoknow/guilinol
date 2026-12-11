@@ -592,6 +592,8 @@ export function moveCar(
   } else {
     const preColVx = ctx.vx,
       preColVz = ctx.vz
+    // IDOK-1231：进店后厨房/店堂过道窄、灶台冰柜密，全速跑动碰一下就被绊倒飞扑；室内只挡不摔。
+    const noTripIndoors = ctx.sim.insideNoTripShell(next.x, next.y, next.z)
     let tripColNx = 0,
       tripColNz = 0,
       hasTripCollider = false,
@@ -610,7 +612,7 @@ export function moveCar(
       const cKind = coll ? ctx.sim.kinds.get(coll.handle) : undefined
       const isObstacleCollider =
         !!coll && (cKind === 'rail' || (cKind === 'building' && ctx.sim.sources.has(coll.handle)))
-      if (isObstacleCollider && dot < 0) {
+      if (isObstacleCollider && dot < 0 && !noTripIndoors) {
         tripColNx += ux
         tripColNz += uz
         hasTripCollider = true
@@ -737,6 +739,7 @@ export function moveCar(
     }
     if (
       !aboardGround &&
+      !noTripIndoors &&
       !knockdown.isDown &&
       !ctx.standUpSession &&
       !ctx.pickupSession &&
