@@ -233,7 +233,8 @@ if (uGroundUpgrade < 0.5) {
       : `if(tilesReady && ${building?'distance(vFogWorld,cameraPosition)':'stDist'}<${tileConfig.radius.toFixed(1)}){${building?
         `if(vRoof>=.5){diffuseColor.rgb*=${sample('roof','vFogWorld.xz')};}else if(vKind<15.5){diffuseColor.rgb*=${sample('wall','vec2(vFacade,vFloor*3.1)')};}`:
         `float stNearFade = 1.0 - smoothstep(140.0, ${tileConfig.radius.toFixed(1)}, stDist);
-        if(vSurface<.5){
+        // vertical faces keep plain colour: the xz top-surface projection smears into streaks on walls (IDOK-961)
+        if(vSurface<.5 && !stIsVertical){
           float rd = texture2D(tile_road, vFogWorld.xz/${tileConfig.metres.road.toFixed(2)}).r;
           if(uGroundUpgrade > 0.5){
             float micro = texture2D(uStreetMicroTex, vFogWorld.xz/6.8).r;
@@ -243,7 +244,7 @@ if (uGroundUpgrade < 0.5) {
             gDetail = rd;
             diffuseColor.rgb *= vec3(rd);
           }
-        }else if(vSurface<1.5){
+        }else if(vSurface>=.5 && vSurface<1.5){
           if(stIsMedianGrass && uGroundUpgrade > 0.5){
             float tg = texture2D(uStreetMicroTex, vFogWorld.xz/3.8).g;
             float tg2 = texture2D(uStreetMicroTex, (mat2(0.8,-0.6,0.6,0.8)*vFogWorld.xz)/11.5).g;
@@ -265,7 +266,7 @@ if (uGroundUpgrade < 0.5) {
               diffuseColor.rgb *= vec3(sw);
             }
           }
-        }else if(vSurface<2.5){
+        }else if(vSurface>=1.5 && vSurface<2.5 && !stIsVertical){
           if(uGroundUpgrade > 0.5){
             float mk = texture2D(tile_road, vFogWorld.xz/${tileConfig.metres.road.toFixed(2)}).r;
             gDetail = mix(1.0, 0.90 + mk * 0.10, stNearFade);
