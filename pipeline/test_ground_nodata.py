@@ -118,6 +118,18 @@ class ApplyTest(unittest.TestCase):
         self.assertFalse((filled < FLOOR_DM).any())
         self.assertEqual(int(filled[64, 18]), 1762)
 
+    def test_an_edge_cell_left_alone_by_the_filled_cells_is_raised(self):
+        # an edge sample with only two valid neighbours is not judged a spike before the fill; once the no-data cells
+        # beside it are filled it is a lone pit, and the check after the fill must see that across the window
+        own = np.full((65, 65), 2000, dtype='<i2')
+        own[64, 18] = 917
+        own[63, 17:20] = -32768
+        folder = _world([('0_0.glc', 0, 0, own)])
+        ground_nodata.apply(folder, {'params': {'floor': 50.0, 'iterations': 3000}})
+        filled = _terrain(folder, '0_0.glc')
+        self.assertFalse((filled < FLOOR_DM).any())
+        self.assertGreater(int(filled[64, 18]), 1900)
+
     def test_clean_tile_untouched(self):
         plateau = np.full((65, 65), 1570, dtype='<i2')
         folder = _world([('0_0.glc', 0, 0, plateau)])

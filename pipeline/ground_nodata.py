@@ -51,8 +51,36 @@ def holes(tile, floor_dm):
     return mask
 
 
-def fill(world, manifest, entry, floor_dm, iterations):
-    """Refill the no-data cells of one tile; the window covers its 8 neighbours as fixed boundary."""
+def _window(tiles, name, floor_dm):
+    """The 3x3-tile window of one grid as float (NaN below the floor) and its dry mask."""
+    size = 3 * (CELLS - 1) + 1
+    field = np.full((size, size), np.nan)
+    drywin = np.zeros((size, size), dtype=bool)
+    for (dx, dz), tile in tiles.items():
+        grid = getattr(tile, name) if getattr(tile, name) is not None else tile.terrain
+        r0, c0 = (dz + CHUNK) // GRID, (dx + CHUNK) // GRID
+        valid = np.where(grid < floor_dm, np.nan, grid.astype(np.float64))
+        window = field[r0:r0 + CELLS, c0:c0 + CELLS]
+        field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(window), valid, window)
+        drywin[r0:r0 + CELLS, c0:c0 + CELLS] = tile.water == DRY
+    return field, drywin
+
+
+def _own_holes(tiles, name, floor_dm):
+    """Cells of the centre tile below the floor or a spike, judged in the window: a tile-edge cell is a pit or not by
+    its neighbours across the seam too (alone the tile sees five of its eight, and a valley crossing the seam reads as
+    a pit)."""
+    grid = getattr(tiles[(0, 0)], name)
+    field, drywin = _window(tiles, name, floor_dm)
+    spike = _spikes(field, drywin)
+    r0 = CHUNK // GRID
+    return (grid < floor_dm) | spike[r0:r0 + CELLS, r0:r0 + CELLS], field, spike
+
+
+def fill(world, manifest, entry, floor_dm, iterations, passes=4):
+    """Refill the no-data cells of one tile; the window covers its 8 neighbours as fixed boundary. A cell the first
+    fill turns into a lone pit (an edge sample with too few valid neighbours to be judged before) is caught by the
+    next pass, judged again in the filled window."""
     chunks = {(c['x'], c['z']): c for c in manifest['chunks']}
     tiles = {}
     for dx in (-CHUNK, 0, CHUNK):
@@ -60,43 +88,24 @@ def fill(world, manifest, entry, floor_dm, iterations):
             chunk = chunks.get((entry['x'] + dx, entry['z'] + dz))
             if chunk:
                 tiles[(dx, dz)] = Tile(world, chunk)
-    size = 3 * (CELLS - 1) + 1
+    own = tiles[(0, 0)]
+    r0 = CHUNK // GRID
+    count = 0
     for name in ('terrain', 'underlay'):
-        field = np.full((size, size), np.nan)
-        drywin = np.zeros((size, size), dtype=bool)
-        for (dx, dz), tile in tiles.items():
-            grid = getattr(tile, name) if getattr(tile, name) is not None else tile.terrain
-            r0, c0 = (dz + CHUNK) // GRID, (dx + CHUNK) // GRID
-            valid = np.where(grid < floor_dm, np.nan, grid.astype(np.float64))
-            window = field[r0:r0 + CELLS, c0:c0 + CELLS]
-            field[r0:r0 + CELLS, c0:c0 + CELLS] = np.where(np.isnan(window), valid, window)
-            drywin[r0:r0 + CELLS, c0:c0 + CELLS] = tile.water == DRY
-        spike = _spikes(field, drywin)
-        field[spike] = np.nan
-        missing = np.isnan(field)
-        if not missing.any():
-            continue
-        if missing.all():
-            raise ValueError(f'{entry["file"]}: no valid {name} cells to fill from')
-        filled = membrane(np.where(missing, 0, field), missing, iterations)
-        own = tiles[(0, 0)]
         grid = getattr(own, name)
         if grid is None:
             continue
-        r0 = c0 = CHUNK // GRID
-        local = filled[r0:r0 + CELLS, c0:c0 + CELLS]
-        bad = (grid < floor_dm) | spike[r0:r0 + CELLS, c0:c0 + CELLS]
-        grid[bad] = np.rint(local[bad]).astype('<i2')
-    own = tiles[(0, 0)]
-    # a cell on the tile edge is a spike or not by its neighbours across the seam too: the window above judged it with
-    # them, the tile alone sees only five of its eight (a valley crossing the seam would read as a pit). Edge cells are
-    # checked against the floor only
-    left = holes(own, floor_dm)
-    below = own.terrain < floor_dm
-    if own.underlay is not None:
-        below |= own.underlay < floor_dm
-    left[[0, -1], :], left[:, [0, -1]] = below[[0, -1], :], below[:, [0, -1]]
-    count = int(left.sum())
+        for _ in range(passes):
+            bad, field, spike = _own_holes(tiles, name, floor_dm)
+            if not bad.any():
+                break
+            field[spike] = np.nan
+            missing = np.isnan(field)
+            if missing.all():
+                raise ValueError(f'{entry["file"]}: no valid {name} cells to fill from')
+            filled = membrane(np.where(missing, 0, field), missing, iterations)
+            grid[bad] = np.rint(filled[r0:r0 + CELLS, r0:r0 + CELLS][bad]).astype('<i2')
+        count += int(_own_holes(tiles, name, floor_dm)[0].sum())
     if count:
         raise ValueError(f'{entry["file"]}: {count} cells still below the floor')
     own.raw[24:24 + 2 * CELLS * CELLS] = own.terrain.tobytes()
