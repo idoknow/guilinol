@@ -21,6 +21,7 @@ import type {ShopCloseReason} from '../ui/shop-overlay'
 import type {EquippedOutfit, PersonalEbikeModelId} from '../game/state'
 import type {ObstacleVolumeSpec, ObstacleBox} from './obstacle-volumes'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import type {TrafficDutyController} from '../traffic-duty'
 import {dutyEmoteByKey} from '../emote/emotes'
 import {shouldPersistSpot} from '../safe-spot'
@@ -943,6 +944,9 @@ export function createWalkerApi(ctx: WalkCtx) {
     },
     setDrinksBridge(bridge: {getCandidate(): DrinksInteractCandidate | null; interact(): boolean} | null) {
       ctx.drinksBridge = bridge
+    },
+    setMerrylandBridge(bridge: {getCandidate(): MldInteractCandidate | null; interact(): boolean} | null) {
+      ctx.merrylandBridge = bridge
     },
     setTrafficDuty(ctrl: TrafficDutyController | null) {
       ctx.trafficDutyRef = ctrl

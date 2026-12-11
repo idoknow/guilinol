@@ -8,6 +8,7 @@ export type Walker = Awaited<ReturnType<typeof import('../walk').walk>>
 export type Tour = Awaited<ReturnType<typeof import('../play').play>>
 export type SoloLayer = Awaited<ReturnType<typeof import('../game/solo-layer').mountSoloLayer>>
 export type DrinksShop = Awaited<ReturnType<typeof import('../drinks').mountDrinksShop>>
+export type Merryland = import('../merryland/entry').LazyMerrylandHandle
 export type TrafficTick = Awaited<ReturnType<typeof import('../traffic').traffic>>
 export type AirportHall = ReturnType<typeof import('../airport-hall/entry').mountLazyAirportHall>
 export type Hospital = ReturnType<typeof import('../hospital/entry').mountLazyHospital>
@@ -35,6 +36,7 @@ export type BootLive = {
   readonly tour: Tour | undefined
   readonly solo: SoloLayer | undefined
   drinks: DrinksShop | undefined
+  merryland: Merryland | undefined
   trafficDuty: import('../traffic-duty').TrafficDutyController | undefined
   readonly trafficTick: TrafficTick | undefined
   readonly bootClosed: boolean

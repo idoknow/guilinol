@@ -31,7 +31,8 @@ export function gfxState(params:URLSearchParams){
       slow=ms>25?slow+ms:0
       if(slow<3000)return
       if(quality==='low'){direct=true;slow=0}else select(quality==='high'?'mid':'low')
-      if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 菜单 → 设置 → 画质可调`,ms:4200}}))}
+      // 笑满天内（含直达）静默降档：提示会盖住竖屏人物；不占 notified，出园后主城照旧提示一次
+      if(!notified&&globalThis.document?.body?.dataset.merrylandActive!=='1'){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 菜单 → 设置 → 画质可调`,ms:4200}}))}
     }}
 }
 export function sample(config:GfxConfig,hour:number):Options{

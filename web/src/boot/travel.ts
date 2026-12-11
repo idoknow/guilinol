@@ -60,6 +60,11 @@ export function createTravel(ctx: {
             ? {getCandidate: () => live.drinks!.getInteractCandidate(), interact: () => live.drinks!.interact()}
             : null,
         )
+        player.setMerrylandBridge?.(
+          live.merryland
+            ? {getCandidate: () => live.merryland!.getInteractCandidate(), interact: () => live.merryland!.interact()}
+            : null,
+        )
         player.setTrafficDuty?.(live.trafficDuty ?? null)
         return player
       })
