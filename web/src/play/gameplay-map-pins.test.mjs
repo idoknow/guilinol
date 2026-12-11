@@ -435,7 +435,12 @@ test('茶饮店随 ?drinksSite / ?drinks=0 联动，品牌词与玩家常搜词�
 
 test('玩法徽章顶替的区域地标：id 真实存在、离点位不超过 150 m、一处地标只被顶替一次', () => {
   const replaced = landmarksReplacedByPins(GAMEPLAY_FIXED_PINS)
-  assert.deepEqual([...replaced.keys()].sort(), ['liangjiang-t2', 'merryland-express', 'qixing-park', 'renmin-hospital'])
+  assert.deepEqual([...replaced.keys()].sort(), [
+    'liangjiang-t2',
+    'merryland-express',
+    'qixing-park',
+    'renmin-hospital',
+  ])
   const byId = new Map(mapLandmarks.map(m => [m.id, m]))
   for (const [id, p] of replaced) {
     const m = byId.get(id)
