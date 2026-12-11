@@ -98,6 +98,24 @@ class TargetTest(unittest.TestCase):
         self.assertNotEqual(before, 5)
         self.assertEqual(seat.target_shift(group, self.P, shop=True, relief=cut), before)
 
+    def test_a_frontage_buried_only_once_lowered_gets_the_cut_prediction(self):
+        # the wall foot is nowhere above the base now (0.6 m under it in front, level with it at the back) but the
+        # pavement is 2 m down: lowered to the street (door at most stepUp over it) the back is buried 1.5 m, which
+        # the cut can clear. Without the prediction the building stays where it is, floating 2 m over the street
+        group = [part(np.linspace(-0.6, 0.0, 20), front=[-2.0] * 10)]
+        made = []
+
+        def make():
+            made.append(1)
+            return lambda fg, dm: np.clip(fg - (dm / 10 + 0.1), 0, None)
+
+        relief = seat.frontage_relief(group, self.P, make)
+        self.assertEqual(seat.target_shift(group, self.P), 0)
+        self.assertEqual(seat.target_shift(group, self.P, relief=relief), -15)
+        self.assertEqual(made, [1])  # built once, on first use
+        # without a frontage there is nothing to build
+        self.assertIsNone(seat.frontage_relief([part([0.0] * 4)], self.P, make))
+
     def test_no_wall_foot_means_no_move(self):
         self.assertIsNone(seat.target_shift([part([])], self.P))
 

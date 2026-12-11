@@ -137,14 +137,18 @@ class WallFootTest(unittest.TestCase):
             self.assertTrue((ground(world) == dem).all())
 
     def test_reach_predicts_the_cut_the_step_makes(self):
-        # the seat plans with wall_foot.Reach: what it predicts at each wall-foot sample is what the step then cuts
-        g = np.full((CELLS, CELLS), 1500)
+        # the seat plans with wall_foot.Reach: what it predicts at each wall-foot sample is what the step then cuts.
+        # The level half stands 0.2 m over the base: over the cut target but not buried (cutAbove), so it comes down
+        # only where a buried sample's triangle reaches it - a prediction that took every sample as buried would cut
+        # it everywhere. The building runs from x = 80 to 112 m so its west end lies two 8 m cells from the bank
+        building = footprint(80, 96, 112, 112)
+        g = np.full((CELLS, CELLS), 1502)
         g[:, 26:] = 1510
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
-            pack(world, g)
+            pack(world, g, buildings=[building])
             entry = json.loads((world / 'manifest.json').read_text())['chunks'][0]
-            fx, fz = wall_foot.wall_samples(BUILDING[2], PARAMS.get('edgeStep', 0.5))
+            fx, fz = wall_foot.wall_samples(building[2], PARAMS.get('edgeStep', 0.5))
 
             def sample(reach):
                 tile = next(iter(reach.grade.tiles.values()))
@@ -159,6 +163,7 @@ class WallFootTest(unittest.TestCase):
             self.assertGreater(predicted.max(), 0.8)
             # moved 3 m down, the bank and the level ground alike stand more than maxCut over the new base: no cut
             self.assertEqual(reach.relief(cuts, before - 150, 1500, -30).max(), 0)
+            self.assertTrue(((before - 150 > 0.15) & (predicted == 0)).any())  # level ground left at 0.2 m
             wall_foot.apply(world, {'params': PARAMS})
             np.testing.assert_allclose(before - sample(wall_foot.Reach(world, PARAMS)), predicted, atol=1e-9)
 

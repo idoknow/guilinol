@@ -143,7 +143,7 @@ def target_shift(group, p, shop=False, relief=None):
                 best = (key, dm)
         return best
 
-    if relief is not None:
+    if relief is not None and any((fg - dm / 10 > 0).any() for dm in (rule, top, 0)):
         # the cut may only turn the choice to a building it leaves with no finding at all: where it cannot clear the
         # wall foot (deeper than maxCut, by a street) the choice is the one without it, so a floating base is never
         # traded for a buried wall
@@ -257,6 +257,22 @@ def load_overrides(directory):
     return grounded, shops
 
 
+def frontage_relief(group, p, make):
+    """The relief target_shift judges a building with a frontage by, built by `make()` (group_relief) the first time
+    it is asked for: target_shift asks only when some choice buries part of the wall, so a building whose wall foot is
+    at or under its base now but would be buried once lowered to the street gets it too. None without a frontage
+    (the cut never changes the choice there: every choice is judged on the same wall foot)."""
+    if sum(len(part['front']) for part in group) < p['frontMin']:
+        return None
+    built = []
+
+    def relief(fg, dm):
+        if not built:
+            built.append(make())
+        return np.zeros_like(fg) if built[0] is None else built[0](fg, dm)
+    return relief
+
+
 def group_relief(reach, group, by_name):
     """wall_foot.Reach.relief for one building (its parts in the audit's order), or None when a part's wall-foot
     samples cannot be matched to the audit's."""
@@ -315,7 +331,7 @@ def plan(world, manifest, p, jobs, city_upgrade):
             if index not in hidden:
                 keyed[(part[5], part[0], part[1], part[3], part[4])].add((name, index))
     moves, report = {}, defaultdict(int)
-    reach = None  # what zzzz-2b-wall-foot will cut, built on the first building with a frontage and a buried foot
+    reach = None  # what zzzz-2b-wall-foot will cut, built the first time a building's relief is asked for
     for group in groups:
         members = sorted((part['tile'], part['part']) for part in group)
         key = tuple(group[0]['key'])
@@ -325,13 +341,13 @@ def plan(world, manifest, p, jobs, city_upgrade):
             report['skippedPartial'] += 1
             continue
         shop = any(f'{tiles_xy[name][0]},{tiles_xy[name][1]}:{index}' in shops for name, index in members)
-        relief = None
-        if (sum(len(part['front']) for part in group) >= p['frontMin']
-                and max((max(part['foot'][0], default=-math.inf) for part in group), default=-math.inf) > 0):
+        def make(group=group):
+            nonlocal reach
             if reach is None:
                 reach = wall_foot.Reach(world)
-            relief = group_relief(reach, group, by_name)
-        dm = target_shift(group, p, shop, relief)
+            return group_relief(reach, group, by_name)
+
+        dm = target_shift(group, p, shop, frontage_relief(group, p, make))
         if dm is None:
             report['noFoot'] += 1
             continue
