@@ -750,9 +750,9 @@ export function createRace(o: RaceOpts): Race {
       const inBand = j.d > 0 && j.r > j.pitR - COOL_EDGE
       if (cleared(j) && !inBand) continue
       // 已轮到进站却还压在弯心带里、且跑在我后面的车——停到它身后，让它先横穿出去，别并排卡死
-      // （12-10 自查：原先只在 V3 开；关 V3 后 2 圈冲线顺序一变就互锁，改常开）
+      // （12-10 自查：原先只在 V3 开；关 V3 后 2 圈冲线顺序一变就互锁，改常开；停等线不压到自己身后＝原地停，不往回拽）
       if (cleared(j) && inBand && j.r < c.r) {
-        wall = Math.min(wall, j.r - HOLD_GAP)
+        wall = Math.min(wall, Math.max(c.r, j.r - HOLD_GAP))
         continue
       }
       if (j.pitR - j.r < c.pitR - c.r || (j.pitR - j.r === c.pitR - c.r && j.k < c.k)) n++
