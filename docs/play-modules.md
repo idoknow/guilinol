@@ -72,6 +72,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 | `cards-countup` | — | `web/src/cards/anim.ts` | 结算数字开始滚动时进入，全部滚完或离桌（`stopCounts`）退出 | 纯 DOM |
 | `fishing-inspect` | — | `web/src/fishing/inspect.ts` | 高级/传说渔获检视对话框打开时进入；对话框 `close` 退出 | 自建 WebGLRenderer；鱼模型是 `buildFish` 缓存克隆，几何与材质共享（`shared`），不释放 |
 | `drinks-staff-beat` | — | `web/src/drinks/staff/hud.ts` | 店员班次节拍环显示时进入，隐藏或 HUD `dispose` 时退出 | 纯 DOM |
+| `street-show` | — | `web/src/mod-garage/street-show.ts` | 改装台「出街炸街」进入；收工、骑走、超时或离开交车位退出 | 主画布；热点标记与彩纸几何、材质、贴图和 HUD DOM，`dispose` 全部释放 |
 | `fine-terminal` | — | `web/src/traffic-duty/fine-terminal/ui.ts` | 罚单终端打开时进入；会话结束（`session.result` 落定）或取消时退出 | 终端模型，`dispose` 时释放 |
 
 无人机、直升机、米粉店、吸烟、交警执勤主流程目前没有自己的动画循环，仍由 `main.ts` 直接按帧调用（`heli.tick`、`mifen.step`、`drinks.step`、`trafficDuty.step` 等），之后迁成 `PlayModule` 时登记到这张表。

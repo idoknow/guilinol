@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {personalPaintIndex} from '../../game/catalog'
 import type {OwnedPersonalEbike} from '../../game/state'
 import {atmo} from '../../look/time'
 import {resetCharacterLight, setCharacterLight} from '../../walk/character-light'
@@ -73,7 +74,7 @@ function easeOutCubic(t: number): number {
 }
 
 function paintIndexFor(modelId: OwnedPersonalEbike['modelId']): number {
-  return modelId === 'lijiang_light' ? 0 : modelId === 'city_range' ? 2 : 3
+  return personalPaintIndex(modelId)
 }
 
 function measureCrownHeight(subject: THREE.Object3D): number {

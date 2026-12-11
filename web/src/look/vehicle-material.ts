@@ -168,9 +168,13 @@ export function createVehicleMaterial(options: VehicleMaterialOptions = {}): T.M
   const material = new T.MeshStandardMaterial({vertexColors: true, flatShading: false, roughness: 0.6, metalness: 0})
   const lampNight = {value: options.lampNight ?? 0}
   material.userData.lampNight = lampNight
+  // Paint finish override (roughness, metalness) for the painted class only; negative keeps the class table.
+  const finish = {value: new T.Vector2(-1, -1)}
+  material.userData.finish = finish
   material.onBeforeCompile = shader => {
     shareAtmosphere(shader)
     shader.uniforms.uVehLampNight = lampNight
+    shader.uniforms.uVehFinish = finish
     const attr = batched ? 'attribute vec4 aMask; varying vec3 vVehMask;' : 'attribute float aMat;'
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -199,7 +203,7 @@ vVehMat = aMat;`,
       .replace(
         '#include <fog_pars_fragment>',
         `#include <fog_pars_fragment>
-uniform float uNight; uniform float uTime; uniform float uVehLampNight;
+uniform float uNight; uniform float uTime; uniform float uVehLampNight; uniform vec2 uVehFinish;
 varying float vVehMat;
 ${batched ? 'varying vec3 vVehMask;' : ''}
 ${VEHICLE_ENV_GLSL}
@@ -209,12 +213,14 @@ ${VEHICLE_LAMP_GLSL}`,
         '#include <roughnessmap_fragment>',
         `float vehMat = floor(vVehMat + .5);
 float roughnessFactor = ${pick(0)};
+if (vehMat < .5 && uVehFinish.x >= 0.) roughnessFactor = uVehFinish.x;
 float vehRain = uRain * (vehMat < 2.5 ? 1. : .55);
 roughnessFactor = mix(roughnessFactor, roughnessFactor * .55, vehRain);`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `float metalnessFactor = ${pick(1)};
+if (vehMat < .5 && uVehFinish.y >= 0.) metalnessFactor = uVehFinish.y;
 // Glass: deep ink-teal tinted body (never milky grey); the look comes from the Fresnel mirror below.
 if (vehMat > .5 && vehMat < 1.5) diffuseColor.rgb = diffuseColor.rgb * .1 + vec3(.0008, .0022, .0042);
 // Light paints: cap the base-coat albedo (~0.9× at pearl white) so whites keep their shading under the sun.

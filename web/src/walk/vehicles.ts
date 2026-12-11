@@ -33,7 +33,7 @@ import {EBIKE_AXLES, fitTwoWheelPose} from './two-wheel-ground'
 import {createBoatLanternRig, type BoatLanternProbe} from './vehicle-lights'
 import type {BoatCandidateSnapshot, VehicleCandidateSnapshot} from './interact-arbiter'
 import {soloServices} from '../game/play-mode'
-import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
+import {isPersonalEbikeModelId, PERSONAL_EBIKE_MODELS, personalBikeLook, personalPaintIndex, personalRideMods} from '../game/catalog'
 import {getShop} from '../game/shops'
 import {parkingOf,lastRidden} from '../game/bike-location'
 import {nearbyParking,parkingUid} from '../game/room-parking'
@@ -712,8 +712,8 @@ export async function vehicles(
     upgrades: EbikeUpgradeMods,
     visual: PersistedEbikeVisual,
   ): T.Mesh {
-    const paintIdx = modelId === 'lijiang_light' ? 0 : modelId === 'city_range' ? 2 : 3
-    const mesh = makeVehicleMesh('bike', paintIdx, {visual})
+    const paintIdx = personalPaintIndex(modelId)
+    const mesh = makeVehicleMesh('bike', paintIdx, {visual: personalBikeLook(modelId, visual)})
     mesh.position.set(x, y, z)
     mesh.rotation.set(0, yaw, 0, 'YXZ')
     mesh.userData.paint = paintIdx
@@ -1047,7 +1047,7 @@ export async function vehicles(
     targetMesh.userData.spawnCoordKey = spawnCoordKey
     const savedBat = liveOwned?.batteryPct ?? saved?.batteryPct ?? (targetMesh.userData.battery as number | undefined) ?? (ownership === 'shared' ? restoredBattery(spawnCoordKey) : undefined) ?? 100
     const savedDur = liveOwned?.durabilityPct ?? saved?.durabilityPct ?? (targetMesh.userData.durability as number | undefined) ?? 100
-    const mods = vehicleType === 'shared' ? null : (liveOwned?.upgrades ?? saved?.mods ?? null)
+    const mods = vehicleType === 'shared' ? null : (liveOwned ? personalRideMods(liveOwned) : saved?.mods ?? null)
     if (liveOwned) {
       targetMesh.userData.visualMods = {...liveOwned.visual}
       targetMesh.userData.modPreset = liveOwned.visual.preset
@@ -1245,7 +1245,7 @@ export async function vehicles(
       for(const mesh of roomMeshes.values())mesh.removeFromParent()
       roomMeshes.clear()
       for(const parked of nearbyParking){
-        const mesh=makeVehicleMesh('bike',parked.model==='city_range'?2:parked.model==='xiangshan_gt'?3:0)
+        const mesh=isPersonalEbikeModelId(parked.model)?makeVehicleMesh('bike',personalPaintIndex(parked.model),{visual:personalBikeLook(parked.model,PERSONAL_EBIKE_MODELS[parked.model].defaultVisual)}):makeVehicleMesh('bike',0)
         mesh.userData.ownership='personal';mesh.userData.foreignBike=parked.id
         mesh.position.set(parked.x,parked.y,parked.z);mesh.rotation.set(0,parked.yaw,0,'YXZ')
         store(mesh);roomMeshes.set(parked.id,mesh)
@@ -1457,7 +1457,7 @@ export async function vehicles(
       bikeYaw,
       ownedBike.batteryPct,
       ownedBike.durabilityPct,
-      ownedBike.upgrades,
+      personalRideMods(ownedBike),
       ownedBike.visual,
     )
     personalMeshes.set(ownedBike.id,mesh)
@@ -1545,7 +1545,7 @@ export async function vehicles(
       bay.yaw,
       ownedBike.batteryPct,
       ownedBike.durabilityPct,
-      ownedBike.upgrades,
+      personalRideMods(ownedBike),
       ownedBike.visual,
     )
     personalMeshes.set(ownedBike.id,mesh)
@@ -1564,20 +1564,20 @@ export async function vehicles(
       if (saved) {
         saved.batteryPct = ownedBike.batteryPct
         saved.durabilityPct = ownedBike.durabilityPct
-        saved.mods = {...ownedBike.upgrades}
+        saved.mods = personalRideMods(ownedBike)
         saved.visualMods = {...ownedBike.visual}
       }
       activePersonalMesh.userData.battery = ownedBike.batteryPct
       activePersonalMesh.userData.durability = ownedBike.durabilityPct
       activePersonalMesh.userData.modPreset = ownedBike.visual.preset
       activePersonalMesh.userData.visualMods = {...ownedBike.visual}
-      const paintIdx = ownedBike.modelId === 'lijiang_light' ? 0 : ownedBike.modelId === 'city_range' ? 2 : 3
-      const nextGeom = makeVehicleMesh('bike', paintIdx, {visual: ownedBike.visual}).geometry
+      const paintIdx = personalPaintIndex(ownedBike.modelId)
+      const nextGeom = makeVehicleMesh('bike', paintIdx, {visual: personalBikeLook(ownedBike.modelId, ownedBike.visual)}).geometry
       if (activePersonalMesh.geometry !== nextGeom) activePersonalMesh.geometry = nextGeom
     }
     if (bike && bike.userData.instanceId === vehicleId) {
       bikeCtrl.setPersonalModel(ownedBike.modelId as PersonalEbikeTierId, ownedBike.durabilityPct)
-      bikeCtrl.setUpgrades(ownedBike.upgrades)
+      bikeCtrl.setUpgrades(personalRideMods(ownedBike))
       bikeCtrl.setBattery(ownedBike.batteryPct)
     }
     return true

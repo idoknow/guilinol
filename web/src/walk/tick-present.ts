@@ -308,6 +308,7 @@ export function presentBikeRide(
           braking: rawTel.braking,
           parked: false,
           leanRisk: rawTel.leanDangerRatio,
+          burnout: rawTel.burnout,
           dt: clampedFrameDt,
         })
       }
@@ -350,6 +351,7 @@ export function presentBikeRide(
             blinkOn: rawTel.blinkOn,
             hornActive: rawTel.hornActive,
             hornSeq: rawTel.hornSeq,
+            burnout: rawTel.burnout,
             cruiseControl: rawTel.cruiseControl,
             cruiseTargetKmh: rawTel.cruiseTargetKmh,
           }

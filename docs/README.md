@@ -95,6 +95,7 @@
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [shops.md](shops.md) | 商铺与全城分店 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
+| [emoto-mod.md](emoto-mod.md) | 电摩车型与改装件、炫酷值、乐群路改装台、「炸街」计分挑战 | 现行 |
 | [car-rental.md](car-rental.md) | 路边租车：街边汽车闯荡模式 ¥8 租用、车顶「租车 ¥8」提示 | 现行 |
 | [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |

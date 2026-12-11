@@ -35,6 +35,7 @@ import {
   createDefaultVisualForModel,
   isPersonalEbikeModelId,
   resolvePersonalEbikeProfile,
+  stockPatchForSlot,
   type EquippedOutfit,
   type OutfitSlot,
   type PersistedEbikeUpgrades,
@@ -605,6 +606,31 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
  */
 export function commitWalletBalance(money: number): void {
   _commitPersistedSlice({money, bumpWalletSeq: true})
+}
+
+/**
+ * 改装台「卸回原厂」：把一个改装槽恢复成这款车的出厂样子（docs/emoto-mod.md）。
+ * 不退钱、不删购买记录（再点「装」免费装回）。共享车或不存在的车返回 false。
+ */
+export function revertEbikeSlot(vehicleId: string, slotKey: string): boolean {
+  const baseSave = getActiveSaveSnapshot()
+  if (isSharedVehicleId(vehicleId) || !baseSave.garage.vehicles[vehicleId]) return false
+  const nextSave = cloneSave(baseSave)
+  const vehicle = nextSave.garage.vehicles[vehicleId]
+  const patch = stockPatchForSlot(vehicle.modelId, slotKey)
+  if (!Object.keys(patch).length) return false
+  vehicle.visual = {...vehicle.visual, ...patch}
+  // 底盘灯带由两类件共用：灯带套件（漓江青 / 鬼火全套）和灯效（呼吸 / 流水）。卸一类不熄另一类，两类都没了才回原厂。
+  const stockGlow = !!PERSONAL_EBIKE_MODELS[vehicle.modelId].defaultVisual.underglow
+  const kitOn = vehicle.visual.preset === 'neon' || vehicle.visual.preset === 'ghostfire'
+  const fxOn = !!vehicle.visual.glowMode && vehicle.visual.glowMode !== 'steady'
+  if (slotKey === 'glow' && !kitOn) vehicle.visual.underglow = stockGlow
+  if ((slotKey === 'neon' || slotKey === 'ghostfire') && fxOn) vehicle.visual.underglow = true
+  nextSave.updatedAt = Date.now()
+  if (!persistSaveSync(nextSave)) return false
+  _commitPersistedSlice({garage: {activeVehicleId: nextSave.garage.activeVehicleId, vehicles: nextSave.garage.vehicles}})
+  emit({type: 'garage:mod', vehicleId: vehicle.id, upgrades: {...vehicle.upgrades}, visual: {...vehicle.visual}})
+  return true
 }
 
 /** 钱包命令：换装同步写盘后把衣柜提交到内存状态。 */

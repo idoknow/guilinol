@@ -19,6 +19,7 @@ import {
   type PersonalEbikeModelId,
 } from '../../game/catalog'
 import type {CatalogItemType} from '../../game/commerce'
+import {flexTier, maxFlexScore} from '../../game/emoto-flex'
 import type {GameState} from '../../game/state'
 import {
   craftSwatchHtml,
@@ -72,6 +73,10 @@ export interface RenderCard {
   tags?: string[]
   /** 服装卡：在试搭里但还没穿上。 */
   inDraft?: boolean
+  /** 外观卡：占的槽位（改装台「卸回原厂」用）。 */
+  slotKey?: string
+  /** 改装台：装上后炫酷值能涨多少（0 = 不涨或已装）。 */
+  flexGain?: number
 }
 
 export type ShelfMode = 'smoke' | 'shop' | 'service' | 'wardrobe' | 'garage'
@@ -93,10 +98,11 @@ const UPGRADE_PART: Record<
   battery: {label: '电池 · 管续航', field: 'batteryLevel'},
 }
 
-const VISUAL_SECTION: Record<'paint' | 'accessory' | 'kit', string> = {
+const VISUAL_SECTION: Record<'paint' | 'accessory' | 'kit' | 'mod', string> = {
   paint: '车漆 · 换一种颜色',
   accessory: '实用配件 · 风挡 / 尾箱 / 大灯',
   kit: '灯效与套件',
+  mod: '改装件 · 乐群路桂火改装',
 }
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`
@@ -236,26 +242,26 @@ function modelCards(q: ShelfQuery, s: Readonly<GameState>): RenderCard[] {
         {label: '起步', valueText: `${Math.round(m.accelScale * 100)}%`, ratio: Math.min(1, m.accelScale / 1.6)},
         {
           label: '压弯',
-          valueText: m.modelId === 'xiangshan_gt' ? '运动' : m.modelId === 'city_range' ? '稳健' : '轻巧',
-          ratio: m.modelId === 'xiangshan_gt' ? 0.96 : m.modelId === 'city_range' ? 0.78 : 0.64,
+          valueText: m.feel,
+          ratio: m.leanRating,
         },
         {label: '续航', valueText: `${m.capacityScale.toFixed(2)}×`, ratio: Math.min(1, m.capacityScale / 1.95)},
         {
           label: '夜灯',
           valueText: headlight ? '双透镜' : '暖白灯',
-          ratio: m.modelId === 'xiangshan_gt' ? 1 : headlight ? 0.76 : 0.45,
+          ratio: m.defaultVisual.headlightTier === 2 ? 1 : headlight ? 0.76 : 0.45,
         },
         {
-          label: '可改装',
-          valueText: `${m.allowedVisuals.length} 项外观`,
-          ratio: Math.min(1, m.allowedVisuals.length / 10),
+          label: '炫酷上限',
+          valueText: `${flexTier(maxFlexScore(m.modelId)).name} · ${maxFlexScore(m.modelId)}`,
+          ratio: Math.min(1, maxFlexScore(m.modelId) / 220),
         },
       ],
     }
   })
 }
 
-function upgradeCards(s: Readonly<GameState>): RenderCard[] {
+export function upgradeCards(s: Readonly<GameState>): RenderCard[] {
   const veh = activeVehicleOf(s)
   const modelDef = veh ? PERSONAL_EBIKE_MODELS[veh.modelId] : null
   return EBIKE_UPGRADE_CATALOG.map(upg => {
@@ -289,7 +295,8 @@ function upgradeCards(s: Readonly<GameState>): RenderCard[] {
 function visualCards(s: Readonly<GameState>): RenderCard[] {
   const veh = activeVehicleOf(s)
   const modelDef = veh ? PERSONAL_EBIKE_MODELS[veh.modelId] : null
-  return [...EBIKE_VISUAL_CATALOG]
+  // 改装件（轮毂、车膜、恶魔眼……）只在乐群路桂火改装的改装台卖，电驴行只卖漆、配件和套件。
+  return EBIKE_VISUAL_CATALOG.filter(vis => vis.category !== 'mod')
     .sort(
       (a, b) => ['paint', 'accessory', 'kit'].indexOf(a.category) - ['paint', 'accessory', 'kit'].indexOf(b.category),
     )

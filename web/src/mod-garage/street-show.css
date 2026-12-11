@@ -1,0 +1,657 @@
+/* 「炸街」界面（docs/emoto-mod.md、docs/ui.md 五区）。画面上的读数和余额同一套：不垫底牌，粗体白字 + 1.5px 黑描边；
+   只有战报卡是深色圆角面板，可点。桂火金 --ui-flex 只给分数、热点和连击这些「炸」的读数用。 */
+.ss-hud {
+  --ss-stroke: 1.5px 0 0 #000, -1.5px 0 0 #000, 0 1.5px 0 #000, 0 -1.5px 0 #000, 1px 1px 0 #000, -1px 1px 0 #000,
+    1px -1px 0 #000, -1px -1px 0 #000, 0 2px 6px rgba(0, 0, 0, 0.55);
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--ui-text);
+  font-family: var(--ui-serif);
+  color-scheme: only light;
+  forced-color-adjust: none;
+}
+body[data-shop-open] .ss-hud,
+body[data-photo="on"] .ss-hud,
+body[data-home] .ss-hud {
+  display: none;
+}
+/* 炸街期间收起任务入口和任务简卡：区 2、区 4 让给炸街读数 */
+body[data-street-show] .gl-mission-entry,
+body[data-street-show] .gl-mission-hud {
+  display: none !important;
+}
+
+/* 战报卡和「骑我的电摩」都在底中：战报开着时先藏起来（F 键照样能骑，骑上就收掉战报） */
+body:has(.ss-hud[data-phase="result"]) .vehicle-action {
+  visibility: hidden;
+}
+
+/* ── 区 2：时间 / 分数 / 热点 ── */
+.ss-card {
+  position: absolute;
+  top: calc(72px + env(safe-area-inset-top));
+  right: calc(18px + env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-family: var(--ui-num);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: var(--ss-stroke);
+}
+.ss-hud:not([data-phase="run"]) .ss-card {
+  display: none;
+}
+.ss-time {
+  font-size: 18px;
+  letter-spacing: 0.04em;
+}
+.ss-time[data-low="1"] {
+  color: var(--ui-seal-light);
+}
+.ss-time.tick {
+  animation: ss-tick 0.42s var(--ui-ease);
+}
+.ss-score {
+  font-size: 30px;
+  line-height: 1.05;
+  color: var(--ui-flex);
+  transform-origin: right center;
+}
+.ss-score.bump {
+  animation: ss-bump 0.34s var(--ui-ease);
+}
+.ss-spot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  font: 700 13px/1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+}
+.ss-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.ss-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.ss-dots i[data-on="1"] {
+  background: var(--ui-flex);
+  box-shadow: 0 0 0 1.5px var(--ui-flex), 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.ss-dots i[data-on="now"] {
+  animation: ss-blink 0.9s ease-in-out infinite alternate;
+}
+.ss-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ui-text);
+}
+.ss-card[data-inside="1"] .ss-where {
+  color: var(--ui-flex);
+}
+.ss-arrow {
+  display: inline-grid;
+  width: 13px;
+  height: 13px;
+  filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+.ss-arrow[hidden] {
+  display: none;
+}
+.ss-arrow svg {
+  width: 100%;
+  height: 100%;
+}
+.ss-heat {
+  width: 132px;
+  height: 5px;
+  margin-top: 3px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.ss-heat b {
+  display: block;
+  height: 100%;
+  background: var(--ui-flex);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.18s var(--ui-ease);
+}
+
+/* ── 区 4：弹字 + 连击 ── */
+.ss-combo {
+  position: absolute;
+  left: 50%;
+  bottom: calc(138px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 220px;
+  text-shadow: var(--ss-stroke);
+  font-family: var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ss-hud:not([data-phase="run"]) .ss-combo {
+  display: none;
+}
+.ss-combo.shake {
+  animation: ss-shake 0.38s linear;
+}
+.ss-feed {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 6px;
+}
+.ss-pop {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 19px;
+  animation: ss-pop 1.15s var(--ui-ease) forwards;
+}
+.ss-pop-name {
+  font-family: var(--ui-serif);
+  letter-spacing: var(--ui-track);
+}
+.ss-pop[data-kind="hot"] .ss-pop-pts,
+.ss-pop[data-kind="big"] {
+  color: var(--ui-flex);
+}
+.ss-pop[data-kind="big"] {
+  font-size: 25px;
+}
+.ss-pop[data-kind="bank"] {
+  font-size: 21px;
+  color: var(--ui-money-gain);
+}
+.ss-pop[data-kind="bank"] .ss-pop-name {
+  font-size: 14px;
+  color: var(--ui-text);
+}
+.ss-pop[data-kind="bust"] {
+  color: var(--ui-money-loss);
+}
+.ss-live {
+  min-height: 18px;
+  font: 700 15px/1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  color: var(--ui-text);
+}
+.ss-mult,
+.ss-pend,
+.ss-window {
+  visibility: hidden;
+}
+.ss-hud[data-combo="1"] :is(.ss-mult, .ss-pend, .ss-window) {
+  visibility: visible;
+}
+.ss-mult {
+  font-size: 40px;
+  font-weight: 900;
+  line-height: 1.05;
+}
+.ss-mult[data-hot="1"] {
+  color: var(--ui-flex);
+}
+.ss-mult.bump {
+  animation: ss-bump 0.3s var(--ui-ease);
+}
+.ss-pend {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ui-text-2);
+}
+.ss-window {
+  width: 168px;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.ss-window b {
+  display: block;
+  height: 100%;
+  background: var(--ui-text);
+  transform-origin: center;
+}
+.ss-window[data-low="1"] b {
+  background: var(--ui-seal-light);
+}
+
+/* ── 取车提示（区 4）── */
+.ss-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(138px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-h);
+  padding: 0 14px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  white-space: nowrap;
+}
+.ss-tip[hidden],
+.ss-hud:not([data-phase="mount"]) .ss-tip {
+  display: none;
+}
+
+/* ── 倒数 / 横幅（画面上部，不挡中央）── */
+.ss-count,
+.ss-banner {
+  position: absolute;
+  left: 50%;
+  top: 25%;
+  translate: -50% 0;
+  font-family: var(--ui-num);
+  font-weight: 900;
+  text-shadow: var(--ss-stroke);
+  white-space: nowrap;
+  opacity: 0;
+}
+.ss-count {
+  font-size: 104px;
+  line-height: 1;
+}
+.ss-count[data-go="1"] {
+  color: var(--ui-flex);
+  font-family: var(--ui-serif);
+}
+.ss-count.pop {
+  animation: ss-count 0.9s var(--ui-ease) forwards;
+}
+.ss-banner {
+  top: 31%;
+  font: 900 34px/1.1 var(--ui-serif);
+  letter-spacing: var(--ui-track-title);
+  color: var(--ui-flex);
+}
+.ss-banner.pop {
+  animation: ss-banner 1.8s var(--ui-ease) forwards;
+}
+
+/* ── 战报卡（区 4，可点）── */
+.ss-result {
+  position: absolute;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  padding: 18px 20px 16px;
+  border-radius: var(--ui-r-lg);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  pointer-events: auto;
+  user-select: text;
+}
+.ss-result[hidden] {
+  display: none;
+}
+.ss-result.in {
+  animation: ss-in var(--ui-slow) var(--ui-ease);
+}
+.ss-r-tier {
+  margin: 0;
+  font: 800 var(--ui-fs-lg) / 1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track-title);
+  color: var(--ui-flex);
+}
+.ss-r-tier[data-none="1"] {
+  color: var(--ui-text-2);
+}
+.ss-r-score {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 2px 0 12px;
+}
+.ss-r-score b {
+  font: 900 var(--ui-fs-2xl) / 1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+}
+.ss-r-best {
+  font: 700 var(--ui-fs-sm) / 1 var(--ui-serif);
+  color: var(--ui-text-3);
+}
+.ss-r-score[data-best="1"] .ss-r-best {
+  color: var(--ui-seal-light);
+}
+.ss-r-ladder {
+  position: relative;
+  height: 4px;
+  margin: 0 0 26px;
+  border-radius: 2px;
+  background: var(--ui-fill-2);
+}
+.ss-r-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--ui-flex);
+  transform-origin: left center;
+}
+.ss-result.in .ss-r-fill {
+  animation: ss-fill 1.1s var(--ui-ease) both;
+}
+.ss-r-ladder i {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--ui-text-3);
+}
+.ss-r-ladder i[data-on="1"] {
+  background: var(--ui-text);
+}
+.ss-r-ladder i span {
+  position: absolute;
+  top: 13px;
+  left: 50%;
+  translate: -50% 0;
+  font: 600 11px/1 var(--ui-num);
+  font-style: normal;
+  color: var(--ui-text-3);
+}
+.ss-r-ladder i[data-on="1"] span {
+  color: var(--ui-text);
+}
+.ss-r-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 22px;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-line);
+}
+.ss-r-stats div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.ss-r-stats dt {
+  font: 500 var(--ui-fs-sm) / 1.3 var(--ui-serif);
+  color: var(--ui-text-3);
+}
+.ss-r-stats dd {
+  margin: 0;
+  font: 700 var(--ui-fs-sm) / 1.3 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+}
+.ss-r-reward {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 12px 0 0;
+  font: 600 var(--ui-fs-sm) / 1.4 var(--ui-serif);
+  color: var(--ui-text-2);
+}
+.ss-r-reward b {
+  font: 800 var(--ui-fs-lg) / 1 var(--ui-num);
+  color: var(--ui-money-gain);
+}
+.ss-r-next {
+  margin: 4px 0 0;
+  font: 500 var(--ui-fs-xs) / 1.4 var(--ui-serif);
+  color: var(--ui-text-3);
+}
+.ss-r-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ss-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--ui-h-lg);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-fill);
+  color: var(--ui-text);
+  font: 700 var(--ui-fs-md) / 1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  cursor: pointer;
+  transition: background var(--ui-fast) var(--ui-ease), transform var(--ui-fast) var(--ui-ease);
+}
+.ss-btn:hover {
+  background: var(--ui-fill-2);
+}
+.ss-btn:active {
+  transform: scale(var(--ui-press, 0.97));
+}
+.ss-btn--primary {
+  flex: 1.4;
+  border-color: transparent;
+  background: var(--ui-seal);
+}
+.ss-btn--primary:hover {
+  background: var(--ui-seal-hi);
+}
+.ss-btn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+/* ── 触屏：骑行条和拇指区占了下半屏，连击读数挪到顶部居中，弹字往下长；字号收一档 ── */
+html[data-input-mode="touch"] .ss-combo {
+  top: calc(50px + env(safe-area-inset-top));
+  bottom: auto;
+}
+html[data-input-mode="touch"] .ss-feed {
+  bottom: auto;
+  top: 100%;
+  flex-direction: column;
+  padding: 4px 0 0;
+}
+html[data-input-mode="touch"] .ss-mult {
+  font-size: 30px;
+}
+html[data-input-mode="touch"] .ss-count {
+  font-size: 76px;
+}
+html[data-input-mode="touch"] .ss-banner {
+  font-size: 24px;
+}
+
+/* 横屏手机这种矮屏：战报卡改宽一点、矮一点，数据三列 */
+@media (max-height: 480px) {
+  .ss-result {
+    width: min(560px, calc(100vw - 24px));
+    padding: 12px 18px;
+  }
+  .ss-r-score {
+    margin-bottom: 8px;
+  }
+  .ss-r-score b {
+    font-size: 36px;
+  }
+  .ss-r-ladder {
+    margin-bottom: 22px;
+  }
+  .ss-r-stats {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px 18px;
+    padding: 8px 0;
+  }
+  .ss-r-reward {
+    margin-top: 8px;
+  }
+  .ss-r-actions {
+    margin-top: 10px;
+  }
+}
+
+@keyframes ss-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scale(1.12);
+  }
+  26% {
+    transform: scale(1);
+  }
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+@keyframes ss-bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes ss-tick {
+  0% {
+    transform: scale(1.3);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes ss-blink {
+  from {
+    background: transparent;
+  }
+  to {
+    background: rgba(255, 255, 255, 0.85);
+  }
+}
+@keyframes ss-shake {
+  0%,
+  100% {
+    translate: -50% 0;
+  }
+  20% {
+    translate: calc(-50% - 9px) 0;
+  }
+  40% {
+    translate: calc(-50% + 7px) 0;
+  }
+  60% {
+    translate: calc(-50% - 5px) 0;
+  }
+  80% {
+    translate: calc(-50% + 3px) 0;
+  }
+}
+@keyframes ss-count {
+  0% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  30% {
+    transform: scale(1);
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+@keyframes ss-banner {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.86);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1.06);
+  }
+  22% {
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ss-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes ss-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-hud *,
+  .ss-hud {
+    animation-duration: 1ms !important;
+    transition: none !important;
+  }
+  .ss-pop,
+  .ss-count.pop,
+  .ss-banner.pop {
+    animation: ss-fade 1.2s linear forwards !important;
+  }
+}
+@keyframes ss-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

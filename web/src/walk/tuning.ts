@@ -6,7 +6,13 @@
 
 export type EbikeVehicleType = 'normal' | 'shared'
 export type EbikeTier = EbikeVehicleType
-export type PersonalEbikeTierId = 'lijiang_light' | 'city_range' | 'xiangshan_gt'
+export type PersonalEbikeTierId =
+  | 'lijiang_light'
+  | 'pebble_retro'
+  | 'city_range'
+  | 'guiwang_classic'
+  | 'guihuo_street'
+  | 'xiangshan_gt'
 export type EbikeBatteryStatus = 'normal' | 'low' | 'critical' | 'empty'
 
 export interface EbikeGearProfile {
@@ -28,6 +34,10 @@ export interface EbikeUpgradeMods {
   controllerLevel?: number
   batteryLevel?: number
   topKmhBonus?: number
+  /** 桂火改装手感（catalog.ts ebikeHandling）：倒地角、刹车力、起步扭矩倍率，缺省 1。 */
+  gripMul?: number
+  brakeMul?: number
+  launchMul?: number
   accelMul?: number
   capacityScale?: number
   drainMul?: number
@@ -63,6 +73,10 @@ export interface ResolvedEbikeProfile {
   gears: readonly EbikeGearProfile[]
   upgrades: NormalizedEbikeUpgrades
   upgraded: boolean
+  /** 轮胎 / 刹车改装手感倍率（只有私家车有，缺省 1）。 */
+  gripMul?: number
+  brakeMul?: number
+  launchMul?: number
 }
 
 export const EBIKE_COMPLIANT_CAP_KMH = 25
@@ -260,6 +274,45 @@ export const personalEbikeTuningConfigs: Record<PersonalEbikeTierId, PersonalEbi
     maxControllerLevel: 2,
     maxBatteryLevel: 3,
   },
+  pebble_retro: {
+    id: 'pebble_retro',
+    tierLabel: '鹅卵石复古踏板',
+    badge: '复古',
+    stockGearsKmh: [16, 25, 40, 52],
+    hardCapKmh: 70,
+    baseCapacityScale: 1.25,
+    baseAccelMul: 1.1,
+    baseDrainMul: 0.9,
+    maxMotorLevel: 2,
+    maxControllerLevel: 1,
+    maxBatteryLevel: 2,
+  },
+  guiwang_classic: {
+    id: 'guiwang_classic',
+    tierLabel: '大龟王巡城踏板',
+    badge: '龟王',
+    stockGearsKmh: [18, 25, 46, 66],
+    hardCapKmh: 90,
+    baseCapacityScale: 1.75,
+    baseAccelMul: 1.3,
+    baseDrainMul: 0.88,
+    maxMotorLevel: 2,
+    maxControllerLevel: 2,
+    maxBatteryLevel: 3,
+  },
+  guihuo_street: {
+    id: 'guihuo_street',
+    tierLabel: '鬼火战斗街车',
+    badge: '鬼火',
+    stockGearsKmh: [20, 25, 56, 84],
+    hardCapKmh: 110,
+    baseCapacityScale: 1.2,
+    baseAccelMul: 1.7,
+    baseDrainMul: 1.05,
+    maxMotorLevel: 3,
+    maxControllerLevel: 3,
+    maxBatteryLevel: 2,
+  },
   xiangshan_gt: {
     id: 'xiangshan_gt',
     tierLabel: '象山疾风电摩',
@@ -333,5 +386,13 @@ export function resolvePersonalEbikeProfile(
       drainMul: posFactor(mods?.drainMul),
     },
     upgraded,
+    gripMul: handlingMul(mods?.gripMul),
+    brakeMul: handlingMul(mods?.brakeMul),
+    launchMul: handlingMul(mods?.launchMul),
   }
+}
+
+/** 改装手感倍率只认 1–1.3（防改档把抓地刹车拉爆）。 */
+function handlingMul(v: number | undefined): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(1.3, Math.max(1, v)) : 1
 }

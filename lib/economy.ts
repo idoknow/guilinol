@@ -163,6 +163,8 @@ export const REWARD_RULES: Readonly<Record<string, RewardRule>> = {
   shared_ebike_compensation: {maxPerTx: 200, maxPerDay: 1_000, minGapMs: 10 * 60_000},
   'mission_errand:mixue_staff_shift': {maxPerTx: 180, maxPerDay: 180 * 30, minGapMs: 60_000},
   'mission_errand:traffic_duty_jiefang': {maxPerTx: 3_000, maxPerDay: 15_000, minGapMs: 60_000},
+  // 乐群路桂火改装「炸街」：一趟 ≤ 90 s，最高档车王 ¥1500（web/src/mod-garage/street-show-score.ts）。
+  'mission_errand:street_show': {maxPerTx: 1_500, maxPerDay: 12_000, minGapMs: 60_000},
 }
 
 /**

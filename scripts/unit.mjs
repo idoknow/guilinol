@@ -42,6 +42,8 @@ export const UNIT_TESTS = [
   'web/src/flora/flora.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
   'web/src/game/shop-branches.test.mjs',
+  'web/src/game/emoto-mod.test.mjs',
+  'web/src/mod-garage/street-show-score.test.mjs',
   'web/src/map/atlas.test.mjs',
   'web/src/bus/axle-pose.test.mjs',
   'web/src/city-upgrade/seat.test.mjs',

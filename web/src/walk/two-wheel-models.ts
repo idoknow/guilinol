@@ -1484,8 +1484,8 @@ export function ebikeBodyStyleFor(paint: number, shared = false, modelId?: strin
 }
 
 /** Material class helper for ebike-mounts accessories merged into static or traffic meshes. */
-export function accessoryClass(joint: 'front' | 'body' | 'glow', color: number, lampColors: readonly number[]) {
-  if (joint === 'glow' || color === 0xfff3d4 || lampColors.includes(color)) return M.LAMP
+export function accessoryClass(joint: string, color: number, lampColors: readonly number[]) {
+  if (joint === 'glow' || joint === 'lit' || color === 0xfff3d4 || lampColors.includes(color)) return M.LAMP
   if (color === 0xc2e0ec || color === 0xd4eef8 || color === 0x16202a) return M.GLASS
   if (color === 0xb6bec4 || color === 0xe3b23c) return M.METAL
   return M.TRIM

@@ -113,6 +113,7 @@ export interface ExternalEbikeTelemetry {
   blinkOn?: boolean
   hornActive?: boolean
   hornSeq?: number
+  burnout?: number
   cruiseControl?: boolean
   cruiseTargetKmh?: number
   crashPhase?: EbikeCrashPhase
@@ -164,6 +165,7 @@ export interface EbikeTelemetrySnapshot {
   blinkOn?: boolean
   hornActive?: boolean
   hornSeq?: number
+  burnout?: number
   cruiseControl?: boolean
   cruiseTargetKmh?: number
   crashPhase: EbikeCrashPhase
@@ -536,6 +538,7 @@ export function createEbikeFxController() {
       blinkOn: external?.blinkOn ?? false,
       hornActive: external?.hornActive ?? false,
       hornSeq: external?.hornSeq ?? 0,
+      burnout: external?.burnout ?? 0,
       cruiseControl: external?.cruiseControl ?? false,
       cruiseTargetKmh: external?.cruiseTargetKmh ?? 0,
       crashPhase,
@@ -671,6 +674,7 @@ export function applyEbikeVisualAndRider(params: {
     hazard: !!state.hazard,
     leftSignalLit: !!state.leftSignalLit,
     rightSignalLit: !!state.rightSignalLit,
+    burnout: state.crashPhase === 'none' ? (state.burnout ?? 0) : 0,
     dt: cdt,
   })
 
