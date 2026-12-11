@@ -161,12 +161,15 @@ const glslFloat = (value: number) => (Number.isFinite(value) ? value : 0).toFixe
 export function craftSignature(u: CreatorClothUniforms) {
   return CRAFT_KEYS.map(key => u[key].value.toArray().map(glslFloat).join(',')).join(';')
 }
+const PLAIN_CRAFT = CRAFT_KEYS.map(key => `const vec4 ${key} = vec4(0.0);`).join('\n')
 function craftConstants(u: CreatorClothUniforms) {
   return CRAFT_KEYS.map(key => `const vec4 ${key} = vec4(${u[key].value.toArray().map(glslFloat).join(', ')});`).join('\n')
 }
 /**
- * Passers-by: the construction stays uniforms too, so every NPC outfit shares one program and re-dressing a
- * crowd template never recompiles. Call before the material's first compile; the player keeps baked constants.
+ * Passers-by share one program, so re-dressing a crowd template never recompiles. That program bakes the plain
+ * construction (all zero): as uniforms the construction keeps every fabric / collar / pocket branch alive and fxc took
+ * 45 s on it (IDOK-846). Passers-by keep colours, patterns and shoes. Call before the material's first compile; the
+ * player keeps the real construction baked in.
  */
 export function shareCraftProgram(material: T.Material) {
   const clothing = material.userData.clothing as CreatorClothUniforms | undefined
@@ -1164,7 +1167,7 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
     T.Material.prototype.onBeforeCompile.call(material, shader, renderer)
     if (garment) {
       Object.assign(shader.uniforms, clothing)
-      if (!shared()) for (const key of CRAFT_KEYS) delete shader.uniforms[key]
+      for (const key of CRAFT_KEYS) delete shader.uniforms[key]
       // A zone is a per-face ID. Interpolating it can turn e.g. 1 into 0.99999994
       // between vertices and make fragments switch between cloth and skin.
       shader.vertexShader =
@@ -1175,7 +1178,7 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
       shader.fragmentShader =
         'flat in float zone; varying vec3 rest; varying vec3 vSmoothN; uniform float sleeve, shortHem, sandal, schoolTop, pattern, legStripe; uniform vec3 skinTone, schoolBlue, patA, patB;\n' +
         'uniform vec4 shoeA, shoeB, shoeC, shoeD; uniform vec3 shoeTrim, shoeSole, shoeLace;\n' +
-        (shared() ? GW_HELPERS : GW_HELPERS.replace(CRAFT_UNIFORMS, craftConstants(clothing))) +
+        GW_HELPERS.replace(CRAFT_UNIFORMS, shared() ? PLAIN_CRAFT : craftConstants(clothing)) +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
