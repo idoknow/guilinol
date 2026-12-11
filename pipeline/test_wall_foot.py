@@ -168,6 +168,19 @@ class WallFootTest(unittest.TestCase):
         finally:
             wall_foot.MAX_ROUNDS = rounds
 
+    def test_a_missing_landmark_model_stops_the_step_without_writing(self):
+        g = np.full((CELLS, CELLS), 1500)
+        g[:, 26:] = 1510
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, g)
+            manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+            manifest['landmarks'] = [{'id': 'gone', 'file': 'landmarks/no-such-model.glb', 'position': [0, 0, 0]}]
+            (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                wall_foot.apply(world, {'params': PARAMS})
+            self.assertTrue((ground(world) == g).all())
+
 
 if __name__ == '__main__':
     unittest.main()

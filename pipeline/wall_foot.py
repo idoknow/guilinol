@@ -21,6 +21,8 @@ Rule, per building part the audit measures (same skips: hidden, raised, walk-pla
   brought that ground up to the street edge, or the street is drawn on it: a cut would open the kerb), nor where its
   triangles come within `landmarkReach` m of a landmark model's footprint (its edge would stand over the cut), nor on water, on a tile border (drawn from the 32 m
   edge nodes), or within the `skip` places of z-road-terrain-grade. Where two buildings ask, the lower target wins.
+  Every landmark model the manifest lists must be in public/landmarks: a missing one stops the step before it writes
+  (and fixes.py does not record it as baked), since the cut could not keep clear of that model.
 
 - Only the drawn grid changes: segment 11 where the tile has one, and segment 3 with it (lowered to the cut where it
   stood higher, so the walk collider, which stands on the higher of the two, follows the cut), and the overview heights
@@ -105,6 +107,12 @@ def near_landmark(x, z, reach):
     return any(ab.LANDMARKS.geometries[i].distance(point) <= reach for i in ab.LANDMARKS.query(point.buffer(reach)))
 
 
+def missing_landmarks(manifest, directory):
+    """Model files the manifest lists that `directory` lacks: without them the cut cannot keep clear of those models."""
+    return [entry['file'] for entry in manifest.get('landmarks') or []
+            if not (directory / entry['file'].removeprefix('landmarks/')).is_file()]
+
+
 def plan(world, p, grade, entries, origin):
     """{global sample: target dm} for every vertex a buried wall foot pulls down, and per-part counts. `origin` is
     the flat ground grid before the step: `maxCut` is measured from it, not from an earlier round's cut."""
@@ -170,7 +178,12 @@ def run(world, params=None, dry_run=False):
     grade = rtg.Grade(world, load('z-road-terrain-grade').get('params') or {}, restore=True)
     if grade.restored:
         raise SystemExit('zzzz-2b-wall-foot: tiles still graded under the 8 m rule; run zzz-regrade first')
-    ab.init_landmarks(ab.landmark_coverage(world, ROOT / 'public/landmarks'))
+    models = ROOT / 'public/landmarks'
+    missing = missing_landmarks(manifest, models)
+    if missing:
+        raise SystemExit(f'zzzz-2b-wall-foot: {len(missing)} landmark models the pack lists are missing from {models} '
+                         f'(first {missing[0]}); the cut would not keep clear of them, nothing written')
+    ab.init_landmarks(ab.landmark_coverage(world, models))
     flat = grade.g.reshape(-1)
     before = flat.copy()
     parts = 0
