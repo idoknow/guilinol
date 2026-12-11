@@ -99,6 +99,8 @@
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
 | [emoto-mod.md](emoto-mod.md) | 电摩车型与改装件、炫酷值、乐群路改装台、「炸街」计分挑战 | 现行 |
 | [car-rental.md](car-rental.md) | 路边租车：街边汽车闯荡模式 ¥8 租用、车顶「租车 ¥8」提示 | 现行 |
+| [stall.md](stall.md) | 三轮车摆摊底座：展开收摊、选点、客流、顾客、钱箱结算、摊种插件接口、酸嘢摊 | 现行 |
+| [tricycle-rental.md](tricycle-rental.md) | 三多路三轮车行：租车 / 还车、押金退款与没收、租约看门狗、商用三轮载具 | 现行 |
 | [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |

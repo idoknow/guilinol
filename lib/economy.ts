@@ -169,6 +169,10 @@ export const REWARD_RULES: Readonly<Record<string, RewardRule>> = {
   'mission_errand:street_show': {maxPerTx: 1_500, maxPerDay: 12_000, minGapMs: 60_000},
   // 漓尚服饰街拍局：一组至少 60 秒，每 10 分 ¥1，高手一组封顶 ¥300；一天按 12 组算。
   'mission_errand:lishang_street_snap': {maxPerTx: 300, maxPerDay: 300 * 12, minGapMs: 60_000},
+  // 三轮车摆摊（docs/stall.md）：钱箱收摊或每 3 分钟结一次，客户端两次结算至少隔 35 s。
+  'mission_errand:stall_suanye': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
+  'mission_errand:stall_luosifen': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
+  'mission_errand:stall_bbq': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
 }
 
 /**
@@ -180,10 +184,11 @@ export function isDebugRef(refId: string): boolean {
 }
 
 /**
- * 客户端能发起退款的来源。目前只有饮品（做坏了退钱，web/src/drinks/hold/payment-core.ts）；
+ * 客户端能发起退款的来源：饮品（做坏了退钱，web/src/drinks/hold/payment-core.ts）、
+ * 三轮车押金（按时还车退回同一 refId 的押金，web/src/stall/rental/wallet.ts）；
  * 服装、车辆、称号、直升机票、牌局输掉的钱等都不能由客户端退款，服务端退款（如直升机未登机）直接记账。
  */
-export const CLIENT_REFUND_SOURCES: readonly string[] = ['drink']
+export const CLIENT_REFUND_SOURCES: readonly string[] = ['drink', 'trike_deposit']
 
 /** 带目录价、服务端核价的购买来源（`来源:商品 id`）。其余购买（香烟、饮品、渔具、牌局）只核对余额。 */
 export const PRICED_PURCHASE_SOURCES = ['outfit_item', 'outfit_preset', 'ebike_model', 'ebike_upgrade', 'ebike_visual', 'title'] as const

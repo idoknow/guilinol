@@ -113,6 +113,7 @@ export function* tickWalk(
   ctx.branchStorefronts?.tick(start.x, start.z)
   ctx.smokeStorefront?.tick(start.x, start.z)
   ctx.modGarageStorefront?.tick(start.x, start.z)
+  ctx.stall?.tick(start.x, start.z, dt, start.y)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
       ctx.cancelSmokeForDuty(ctx.cigarette.active, dt)

@@ -126,8 +126,9 @@ export function createParkingCells<S>(deps: ParkingDeps<S>) {
         y: mesh.position.y,
         z: mesh.position.z,
         yaw: mesh.rotation.y,
-        halfWidth: car ? 0.9 * CAR_SCALE : 0.33,
-        halfLength: car ? 2.12 * CAR_SCALE : 0.85,
+        // 商用三轮（docs/tricycle-rental.md）后斗宽，碰撞体按整车放大
+        halfWidth: car ? 0.9 * CAR_SCALE : mesh.userData.trike ? 0.62 : 0.33,
+        halfLength: car ? 2.12 * CAR_SCALE : mesh.userData.trike ? 1.25 : 0.85,
         height: car ? 1.5 : mesh.userData.downed ? 0.5 : 1.15,
       }
       pickupHandles.get(mesh)?.()

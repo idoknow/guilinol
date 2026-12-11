@@ -221,7 +221,8 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       ctx.ebikeMountStartRot.set(name, r ? [r.x, r.y, r.z] : [0, 0, 0])
     }
     ctx.mountedStaticBike = ctx.rides.bike
-    ctx.mountedStaticBike.visible = false
+    // 商用三轮（docs/tricycle-rental.md）骑的就是停放车模本身，不换成两轮骑行模型
+    ctx.mountedStaticBike.visible = ctx.mountedStaticBike.userData.trike === true
     const paint = (ctx.mountedStaticBike.userData.paint as number | undefined) ?? 0
     const rKind = ctx.rides.rideKind === 'bicycle' ? 'bicycle' : 'bike'
     ctx.rides.setEbikeEnvironmentHour(env.hour, env.night)
@@ -250,7 +251,7 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
     if (ctx.rides.rideKind === 'bike') {
       const {vType, visualMods} = ctx.resetEbikeForMount(ctx.rides, ctx.rides.bike)
       ctx.bicycleRig.root.visible = false
-      ctx.ebikeRig.root.visible = true
+      ctx.ebikeRig.root.visible = ctx.rides.bike.userData.trike !== true
       ctx.ebikeRig.setVehicleType(vType, paint)
       ctx.ebikeRig.applyMods(visualMods ?? ctx.ebikeFx.customMods ?? ctx.ebikeFx.modPreset, paint)
       ctx.ebikeAudio.setHornTone(vType === 'shared' ? 'stock' : (visualMods?.horn ?? 'stock'))

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {vehicleForbiddenAt} from './game/car-free'
 import {inBranchFrontage} from './game/shop-branches'
 import {inModGarageFrontage} from './mod-garage/site'
+import {inRentalFrontage} from './stall/rental/site'
 import {buildingMaterial} from './look/buildings'
 import {bridgeMaterial} from './look/bridge'
 import {WATER_LAYER, waterMaterial} from './look/water'
@@ -113,9 +114,9 @@ export function isWangchengDrinksExcludedParkedBike(wx:number, wz:number):boolea
 }
 
 /** 城市生成的路边电驴不摆在这些店门口：田园米粉、望城饮品、全城分店门前（game/shop-branches.ts inBranchFrontage）、
- * 乐群路桂火改装门前（mod-garage/site.ts）。 */
+ * 乐群路桂火改装门前（mod-garage/site.ts）、三多路三轮车行（stall/rental/site.ts）。 */
 export function isExcludedParkedBike(wx:number, wz:number):boolean {
-  return isTianyuanExcludedParkedBike(wx,wz)||isWangchengDrinksExcludedParkedBike(wx,wz)||inBranchFrontage(wx,wz)||inModGarageFrontage(wx,wz)
+  return isTianyuanExcludedParkedBike(wx,wz)||isWangchengDrinksExcludedParkedBike(wx,wz)||inBranchFrontage(wx,wz)||inModGarageFrontage(wx,wz)||inRentalFrontage(wx,wz)
 }
 
 function filterExcludedParkedBikes(parked:Float32Array):Float32Array {

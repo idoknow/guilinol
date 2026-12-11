@@ -50,11 +50,13 @@ export function currentActivity(ctx: WalkCtx) {
     return {
       act: 'ebike',
       detail:
-        ctx.rides.bikeOwnership === 'test_ride'
-          ? '试驾电车'
-          : ctx.rides.bikeOwnership === 'personal'
-            ? '个人电车'
-            : '共享电车',
+        ctx.rides.bike?.userData.trike === true
+          ? '三轮车'
+          : ctx.rides.bikeOwnership === 'test_ride'
+            ? '试驾电车'
+            : ctx.rides.bikeOwnership === 'personal'
+              ? '个人电车'
+              : '共享电车',
     }
   if (ctx.cigarette.wire > 0) return {act: 'smoke', detail: '抽烟'}
   if (

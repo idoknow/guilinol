@@ -166,7 +166,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
       if (ctx.rides.rideKind === 'bicycle')
         ctx.bicycleRig.setPaint((ctx.mountedStaticBike.userData.paint as number | undefined) ?? 0)
     }
-    ctx.mountedStaticBike.visible = false
+    ctx.mountedStaticBike.visible = ctx.mountedStaticBike.userData.trike === true
     if (ctx.crashSession) {
       const c = ctx.crashSession
       const cdt = Math.min(0.12, Math.max(0, dt))
@@ -266,7 +266,8 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
       if (ctx.actionButtonEl && knockdown.phase !== 'mashing') ctx.actionButtonEl.hidden = true
     } else if (ctx.rides.rideKind === 'bike') {
       ctx.bicycleRig.root.visible = false
-      ctx.ebikeRig.root.visible = true
+      // 三轮骑的是停放车模本身（docs/tricycle-rental.md）
+      ctx.ebikeRig.root.visible = ctx.rides.bike?.userData.trike !== true
       ctx.ebikeState ??= ctx.ebikeFx.step(
         0,
         {
