@@ -57,6 +57,8 @@ interface Piece {
 }
 
 const BOX_HOME = new T.Vector3(SY.box.x, 0, SY.box.z)
+/** 倒秤积分步长（秒），跟帧率无关。 */
+const POUR_SUB_S = 1 / 60
 const BOX_POUR = new T.Vector3(SY.scale.x + 0.11, 0.2, SY.scale.z)
 const LID_REST = new T.Vector3(SY.lidRest.x, 0.012, SY.lidRest.z)
 const BOARD_C = new T.Vector3(SY.board.x + 0.02, SY.board.t, SY.board.z + 0.01)
@@ -738,8 +740,12 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   function pour(dt: number) {
     if (pourBy !== null && box.grams > 0) {
       if (carry >= 0.95) {
-        pourHeld += dt
-        transfer(pourRate(pourHeld, pourLeft()) * dt)
+        // 按 1/60 s 分步积分：卡帧时一帧 dt 很大，按帧初速度一口气倒会直接冲过「离斤两越近越慢」那段
+        for (let rest = dt; rest > 1e-6 && box.grams > 0; rest -= POUR_SUB_S) {
+          const h = Math.min(rest, POUR_SUB_S)
+          pourHeld += h
+          transfer(pourRate(pourHeld, pourLeft()) * h)
+        }
         if (Math.random() < dt * 14) w.dust(BOX_POUR.x - 0.07, BOX_POUR.y - 0.02, BOX_POUR.z, 0xd8361e, 1) // rng:visual
       }
     } else if (pourTail > 0) {
