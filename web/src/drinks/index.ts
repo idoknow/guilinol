@@ -716,6 +716,7 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       origin: [site.worldX, groundY, site.worldZ],
       rotationY: site.worldYaw,
       boxes,
+      indoorNoTrip: true,
       shell: {
         minX: DRINKS_SHOP_INTERIOR.minX + 0.15,
         maxX: DRINKS_SHOP_INTERIOR.maxX - 0.15,

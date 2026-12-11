@@ -92,6 +92,19 @@ test('expandVolumeToCuboids generates wall, fixture, ceiling, and 12 curved-arc 
   }
 })
 
+test('IDOK-1231: shop interior declares indoorNoTrip while kitchen fixtures still block sprint steps', () => {
+  const foot = { radius: FOOT_RADIUS, height: FOOT_HEIGHT }
+  for (const lv of [1, 2, 3]) {
+    const vol = buildTianyuanObstacleVolume(SITE_ORIGIN, SITE_ROT, lv)
+    assert.equal(vol.indoorNoTrip, true)
+    const sprint = pushRepeatedly(vol, 0, -1.1, 0, -1, 30, 0.15, foot)
+    assert.ok(sprint.hitCount > 0)
+    assert.ok(sprint.inside)
+    assert.ok(Math.abs(sprint.endLz - (-2.7 + FOOT_RADIUS)) < 0.05)
+  }
+  assert.ok(!buildJiefangRailingObstacleVolume().indoorNoTrip)
+})
+
 test('all 3 levels (Lv1/Lv2/Lv3) block walk, sprint, diagonal slide, and jump against every wall/glass/arc from inside', () => {
   const foot = { radius: FOOT_RADIUS, height: FOOT_HEIGHT }
   for (const lv of [1, 2, 3]) {
