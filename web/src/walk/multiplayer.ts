@@ -16,6 +16,30 @@ import * as THREE from 'three'
 import {resolveRestoreFloorY} from './resume-height'
 import {isAssetsViewOpen} from './shop-hooks'
 import type {WalkCtx} from './walker-ctx'
+import {createWalkerAuthorityBindings, setAuthorityPhysicsCredit} from './authority-bindings'
+import {createWalkerAuthorityAdapter} from './authority-client-adapter'
+import type {WalkerAuthorityAdapter} from '../net-authority-client'
+
+type ContextAuthority = {
+  bindings: ReturnType<typeof createWalkerAuthorityBindings>
+  adapter: Promise<WalkerAuthorityAdapter>
+  disposed: boolean
+}
+const contextAuthorities = new WeakMap<WalkCtx, ContextAuthority>()
+function authorityFor(ctx: WalkCtx): ContextAuthority {
+  const existing = contextAuthorities.get(ctx)
+  if (existing) return existing
+  const bindings = createWalkerAuthorityBindings(ctx)
+  const entry: ContextAuthority = {bindings, disposed: false, adapter: Promise.resolve(undefined as never)}
+  entry.adapter = bindings.ready.then(() => {
+    if (entry.disposed) throw Error('Walker authority binding was disposed before the collision world was ready')
+    setAuthorityPhysicsCredit(ctx, true)
+    return createWalkerAuthorityAdapter(ctx, bindings) as unknown as WalkerAuthorityAdapter
+  })
+  entry.adapter.catch(() => setAuthorityPhysicsCredit(ctx, false))
+  contextAuthorities.set(ctx, entry)
+  return entry
+}
 
 export function currentActivity(ctx: WalkCtx) {
   const speed = ctx.rides?.bike ? Math.abs(ctx.rides.speed) : Math.hypot(ctx.vx, ctx.vz)
@@ -508,6 +532,7 @@ export function attachMp(ctx: WalkCtx) {
         }
         throw Error('landing collision unavailable')
       },
+      authorityFor(ctx).adapter,
     )
     ctx.net.emote(ctx.emote.id)
     ctx.net.tick(0)
@@ -529,6 +554,13 @@ export function disconnect(ctx: WalkCtx) {
     ctx.net.dispose()
     ctx.net = undefined
   } else if (mpJoining()) ctx.joinStatus(false)
+  const authority = contextAuthorities.get(ctx)
+  if (authority) {
+    authority.disposed = true
+    setAuthorityPhysicsCredit(ctx, false)
+    authority.bindings.dispose()
+    contextAuthorities.delete(ctx)
+  }
 }
 
 export function leave(ctx: WalkCtx) {

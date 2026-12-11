@@ -42,6 +42,7 @@ import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCo
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
 import {createSharedEbikeOccupancy, requestSharedEbikeUnlock, type SharedEbikeReleaseReason} from './shared-ebike-unlock'
 import {createCarRental} from './car-rental'
+import {attachAuthorityReplay} from './authority-bindings'
 
 const SUMMON_COOLDOWN_MS = 10_000
 const TEST_RIDE_DURATION_MS = 90_000
@@ -434,8 +435,21 @@ export async function vehicles(
   let externalArbiter = !!env?.externalArbiter
 
   const bikeCtrl = createBikeControl()
+  const bikeAuthority = attachAuthorityReplay(bikeCtrl as unknown as Record<string, unknown>, {
+    initial: 'mount', initialArgs: [0, 0, 'bike'], barriers: ['mount', 'reset'], readOnly: ['telemetry'],
+  })
   const carRental = createCarRental(group) // street cars cost ¥8 to drive off in solo mode (car-rental.ts)
   const carCtrl = createCarControl()
+  const carAuthority = attachAuthorityReplay(carCtrl as unknown as Record<string, unknown>, {
+    initial: 'mount', initialArgs: [0], barriers: ['mount', 'reset'], readOnly: ['telemetry'],
+  })
+  let freeBoatAuthority: ReturnType<typeof attachAuthorityReplay> | null = null
+  if (freeBoats) {
+    freeBoatAuthority = attachAuthorityReplay(freeBoats as unknown as Record<string, unknown>, {
+      initial: 'reset', barriers: ['reset'],
+      readOnly: ['nearby', 'moorings', 'probe', 'lightProbe', 'pose', 'clearPoseJoints', 'clearance', 'syncLanterns'],
+    })
+  }
   let bike: T.Mesh | null = null
   let lastBike: T.Mesh | null = null
   let car: T.Mesh | null = null
@@ -1555,6 +1569,97 @@ export async function vehicles(
   }
 
   return {
+    captureAuthorityState() {
+      const captureMesh = (mesh: T.Mesh | null) => mesh ? {
+        uuid: mesh.uuid,
+        position: [...mesh.position.toArray()] as [number, number, number],
+        quaternion: [...mesh.quaternion.toArray()] as [number, number, number, number],
+        rotationOrder: mesh.rotation.order,
+        visible: mesh.visible,
+      } : null
+      return {
+        schema: 'rides-authority/v1' as const,
+        bike: bikeAuthority.snapshot(),
+        car: carAuthority.snapshot(),
+        boat: freeBoatAuthority?.snapshot() ?? null,
+        rideKind: bikeCtrl.kind,
+        active, route, segment, heading, disembark,
+        carMesh: captureMesh(car),
+        bikeMesh: captureMesh(bike),
+      }
+    },
+    restoreAuthorityState(snapshot: ReturnType<typeof this.captureAuthorityState>) {
+      const record = (value: unknown): value is Record<string, unknown> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+      if (!record(snapshot) || snapshot.schema !== 'rides-authority/v1') throw new TypeError('invalid rides authority snapshot')
+      const finiteVec = (value: unknown, length: number): value is number[] =>
+        Array.isArray(value) && value.length === length && value.every(v => typeof v === 'number' && Number.isFinite(v))
+      reset({keepSharedOccupancy: true})
+      const resolveMesh = (saved: unknown): T.Mesh | null => {
+        if (saved === null) return null
+        if (!record(saved) || typeof saved.uuid !== 'string' || !finiteVec(saved.position, 3) ||
+            !finiteVec(saved.quaternion, 4) || typeof saved.visible !== 'boolean') {
+          throw new TypeError('invalid rides mesh snapshot')
+        }
+        const found = group.getObjectByProperty('uuid', saved.uuid)
+        if (!(found instanceof T.Mesh)) throw Error(`authority vehicle mesh ${saved.uuid} is absent`)
+        detachMeshFromCells(found)
+        group.add(found)
+        found.position.fromArray(saved.position)
+        found.quaternion.fromArray(saved.quaternion)
+        if (typeof saved.rotationOrder === 'string') found.rotation.order = saved.rotationOrder as T.EulerOrder
+        found.visible = saved.visible
+        return found
+      }
+      car = resolveMesh(snapshot.carMesh)
+      bike = resolveMesh(snapshot.bikeMesh)
+      bikeAuthority.restore(snapshot.bike)
+      carAuthority.restore(snapshot.car)
+      if (freeBoatAuthority && snapshot.boat) freeBoatAuthority.restore(snapshot.boat)
+      active = Boolean(snapshot.active)
+      route = Number.isSafeInteger(snapshot.route) ? snapshot.route : -1
+      segment = Number.isSafeInteger(snapshot.segment) ? Math.max(1, snapshot.segment) : 1
+      heading = Number.isFinite(snapshot.heading) ? snapshot.heading : bikeCtrl.heading
+      disembark = Boolean(snapshot.disembark)
+      syncHud()
+      return true
+    },
+    applyAuthorityPose(pose: {x: number; y: number; z: number; yaw: number; v: number}) {
+      if (![pose.x, pose.y, pose.z, pose.yaw, pose.v].every(v => typeof v === 'number' && Number.isFinite(v))) {
+        throw new TypeError('invalid authoritative vehicle pose')
+      }
+      if (car) {
+        car.position.set(pose.x, pose.y, pose.z)
+        car.rotation.order = 'YXZ'
+        car.rotation.set(0, pose.yaw, 0)
+        carCtrl.mount(pose.yaw, pose.v)
+      } else if (bike) {
+        bike.position.set(pose.x, pose.y, pose.z)
+        bike.rotation.order = 'YXZ'
+        bike.rotation.set(0, pose.yaw, 0)
+        bikeCtrl.mount(pose.yaw, pose.v, bikeCtrl.kind)
+      } else if (freeBoats?.active) {
+        freeBoats.relocate(pose.x, pose.z)
+      } else {
+        throw Error('no active real vehicle to receive an authoritative vehicle pose')
+      }
+      syncHud()
+      return true
+    },
+    /** Owner-approved reset used only when the server restores foot authority. */
+    resetAuthorityState() { reset() },
+    /** Real mounted vehicle pose/speed for the authority snapshot; no invented motion. */
+    authorityState() {
+      const mesh = car ?? bike
+      if (!mesh) return null
+      return {
+        kind: car ? 'car' : bikeCtrl.kind,
+        id: spotOf(mesh),
+        x: mesh.position.x, y: mesh.position.y, z: mesh.position.z,
+        yaw: mesh.rotation.y,
+        v: car ? Math.hypot(carCtrl.velX, carCtrl.velZ) : Math.abs(bikeCtrl.speed),
+      }
+    },
     nearby,
     advance,
     interact,

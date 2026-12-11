@@ -27,6 +27,7 @@ import type {Peaks} from './peaks'
 import {peakBoreGeometry} from './peak-bores'
 import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {freezeStatic} from './static-freeze'
+import {playableBounds} from '../../lib/projection'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
@@ -62,6 +63,15 @@ export interface Manifest {
   formatVersion?:number
   version:number; bbox:[number,number,number,number]; extent:[number,number,number,number]; grid:number; chunkSize:number; chunks:Tile[];
   peaks:Peaks; atlas:Asset; vehicles?:Asset; overview:{step:number; heights:Asset; underlay:Asset; packedUnderlay?:Asset; texture:Asset; waterMask?:string}
+}
+export type CollisionBoundary =
+  |{kind:'rect';minX:number;maxX:number;minZ:number;maxZ:number}
+  |{kind:'region';local:[number,number][]}
+/** Plain boundary data for the shared (non-Three/DOM) collision runtime. */
+export function collisionBoundary(manifest:Pick<Manifest,'bbox'|'region'>):CollisionBoundary{
+  if(manifest.region)return {kind:'region',local:manifest.region.local}
+  const {min,max}=playableBounds(manifest.bbox)
+  return {kind:'rect',minX:min.x,maxX:max.x,minZ:min.z,maxZ:max.z}
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void

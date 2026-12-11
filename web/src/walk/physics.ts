@@ -7,7 +7,9 @@ import R from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
 import type {PeakColliderData, PeaksGroup} from '../peaks'
 import type {Stream} from '../stream'
-import {fetchAsset,type Manifest,type Tile} from '../world'
+import {collisionBoundary,fetchAsset,type Manifest,type Tile} from '../world'
+import {collisionPackDigest,describeCollider,encodeTypedArray,sealCollisionPack} from '../../../lib/sim/collision-world.mjs'
+import type {CollisionRaySample} from '../../../lib/sim/collision-world.mjs'
 import {look} from '../look/config'
 import {isStrictMobileDevice} from '../render-config'
 import {bikeConfig, walkConfig as cfg} from './config'
@@ -118,6 +120,13 @@ function houses(rings:Outline[]):TrimeshData|null{
     }offset+=loop.length}
   }
   return indices.length?{vertices:Float32Array.from(verts),indices:Uint32Array.from(indices)}:null
+}
+
+let activeCollisionPackExporter:(()=>Promise<unknown>)|undefined
+/** Export the live game's actual Rapier colliders. Intended for trusted offline/verification bakers, not client uploads. */
+export async function exportActiveCollisionPack(){
+  if(!activeCollisionPackExporter)throw Error('No live createPhysics world is ready')
+  return activeCollisionPackExporter()
 }
 
 export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksGroup,rapierInit?:Promise<void>){
@@ -310,6 +319,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     })
     if(coll){
       kinds.set(coll.handle,kind)
+      sources.set(coll.handle,label)
       colliderTris.set(coll.handle,builtTris)
       totalTriangles+=builtTris
       tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
@@ -328,7 +338,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       },
       onFailure:(diag,error)=>noteColliderFailure('rapier-heightfield',diag,error,label,scope),
     })
-    if(coll)kinds.set(coll.handle,kind)
+    if(coll){kinds.set(coll.handle,kind);sources.set(coll.handle,label)}
     return coll
   }
   let worldSteps=0,stepLog:string[]=[]
@@ -1401,9 +1411,132 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     return false
   }
+  function authorityControllerState(){
+    const up=controller.up()
+    return {
+      offset:controller.offset(),up:[up.x,up.y,up.z],maxSlopeClimbAngle:controller.maxSlopeClimbAngle(),minSlopeSlideAngle:controller.minSlopeSlideAngle(),
+      autostep:controller.autostepEnabled()?[controller.autostepMaxHeight()??cfg.step,controller.autostepMinWidth()??cfg.stepWidth,controller.autostepIncludesDynamicBodies()??false]:null,
+      snapToGround:controller.snapToGroundEnabled()?controller.snapToGroundDistance()??cfg.snap:null,
+      slideEnabled:controller.slideEnabled(),normalNudgeFactor:controller.normalNudgeFactor(),
+    }
+  }
+  /** Full Rapier island plus the handles needed to rebind every live city-collider registry. */
+  function captureAuthorityState(){
+    const at=body.translation(),next=body.nextTranslation()
+    return {
+      schema:'rapier-world/v1',world:world.takeSnapshot(),bodyHandle:body.handle,capsuleHandle:capsule.handle,
+      controller:authorityControllerState(),bodyPose:{x:at.x,y:at.y,z:at.z},nextBodyPose:{x:next.x,y:next.y,z:next.z},
+      cachedBodyPose:{...lastValidBodyPose},worldSteps,stepLog:[...stepLog],ordered,
+      obstacleSpecs:[...obstacleVolumeSpecs].map(([id,spec])=>[id,structuredClone(spec)]),
+    }
+  }
+  function restoreAuthorityState(snapshot:ReturnType<typeof captureAuthorityState>){
+    if(worldLocked)throw Error('Cannot restore a locked Rapier World')
+    if(!snapshot||snapshot.schema!=='rapier-world/v1'||!(snapshot.world instanceof Uint8Array))throw TypeError('Invalid full Rapier snapshot')
+    let restored:R.World
+    try{restored=R.World.restoreSnapshot(snapshot.world)}catch(error){throw Error(`RapierWorld restore failed: ${String(error)}`)}
+    const restoredBody=restored.getRigidBody(snapshot.bodyHandle),restoredCapsule=restored.getCollider(snapshot.capsuleHandle)
+    if(!restoredBody||!restoredCapsule){restored.free();throw Error('Rapier snapshot lost the real Walker body/capsule')}
+    const colliders=new Map<number,R.Collider>()
+    restored.colliders.forEach(coll=>colliders.set(coll.handle,coll))
+    for(const handle of kinds.keys())if(!colliders.has(handle)){restored.free();throw Error(`Rapier snapshot lost city collider ${handle}`)}
+    const rebind=(coll:R.Collider)=>colliders.get(coll.handle)!
+    for(const region of regions.values()){
+      region.colliders=region.colliders.map(rebind)
+      region.barrierColliders=region.barrierColliders.map(rebind)
+    }
+    for(const [peak,coll] of mountains)mountains.set(peak,rebind(coll))
+    for(const [model,list] of modelMountains)modelMountains.set(model,list.map(rebind))
+    for(const [tree,coll] of trunks)trunks.set(tree,rebind(coll))
+    for(const [root,list] of landmarks)landmarks.set(root,list.map(rebind))
+    for(const [id,list] of obstacleColliders)obstacleColliders.set(id,list.map(rebind))
+    if(gateFooting)gateFooting=rebind(gateFooting)
+    const oldWorld=world,oldController=controller
+    world=restored;body=restoredBody;capsule=restoredCapsule
+    const settings=snapshot.controller
+    controller=world.createCharacterController(settings.offset)
+    const [ux,uy,uz]=settings.up
+    controller.setUp({x:ux,y:uy,z:uz});controller.setMaxSlopeClimbAngle(settings.maxSlopeClimbAngle);controller.setMinSlopeSlideAngle(settings.minSlopeSlideAngle)
+    if(settings.autostep)controller.enableAutostep(...settings.autostep as [number,number,boolean]);else controller.disableAutostep()
+    if(settings.snapToGround!==null)controller.enableSnapToGround(settings.snapToGround);else controller.disableSnapToGround()
+    controller.setSlideEnabled(settings.slideEnabled);controller.setNormalNudgeFactor(settings.normalNudgeFactor)
+    canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+    try{oldWorld.removeCharacterController(oldController);oldWorld.free()}catch(error){console.warn('[physics] free restored-from world failed',error)}
+    worldSteps=snapshot.worldSteps;stepLog=[...snapshot.stepLog];ordered=snapshot.ordered
+    lastValidBodyPose.x=snapshot.cachedBodyPose.x;lastValidBodyPose.y=snapshot.cachedBodyPose.y;lastValidBodyPose.z=snapshot.cachedBodyPose.z
+    obstacleVolumeSpecs.clear();for(const [id,spec] of snapshot.obstacleSpecs as [string,ObstacleVolumeSpec][])obstacleVolumeSpecs.set(id,spec)
+    // The next sync reconciles current streaming roots with this exact restored island; never
+    // silently replaces the saved island with a freshly flattened world.
+    lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false
+    return true
+  }
+  async function exportCollisionPack(options:{requireDetailed?:boolean}={}){
+    if(worldLocked)throw Error('Cannot export a locked Rapier World')
+    const at=body.translation()
+    if(!rebuildOrdered(at.x,at.z))throw Error('Could not rebuild collision geometry in fixed order')
+    if(collisionPending(at.x,at.z))throw Error('Collision streaming is still pending')
+    const colliders:ReturnType<typeof describeCollider>[]=[],liveColliders:R.Collider[]=[]
+    world.colliders.forEach(coll=>{
+      if(coll===capsule)return
+      liveColliders.push(coll)
+      colliders.push(describeCollider(coll,kinds.get(coll.handle)!,sources.get(coll.handle)))
+    })
+    const rays:CollisionRaySample[]=[]
+    for(const [colliderIndex,coll] of liveColliders.entries()){
+      if(rays.length>=128)break
+      const t=coll.translation(),spec=colliders[colliderIndex]
+      let x=t.x,z=t.z
+      if(spec.type==='trimesh'||spec.type==='convexPolyhedron'){
+        const vertices=coll.vertices()
+        if(vertices.length>=9){
+          x+=(vertices[0]+vertices[3]+vertices[6])/3
+          z+=(vertices[2]+vertices[5]+vertices[8])/3
+        }
+      }
+      const origin=[x,4000,z] as [number,number,number],direction=[0,-1,0] as [number,number,number]
+      const ray=new R.Ray({x,y:4000,z},{x:0,y:-1,z:0})
+      const hit=world.castRayAndGetNormal(ray,6000,false,undefined,undefined,capsule,undefined,c=>c===coll)
+      if(!hit)continue
+      rays.push({
+        colliderIndex,kind:kinds.get(coll.handle),source:sources.get(coll.handle),
+        origin,direction,maxToi:6000,solid:false,timeOfImpact:hit.timeOfImpact,
+        normal:[hit.normal.x,hit.normal.y,hit.normal.z],point:[x,4000-hit.timeOfImpact,z],
+      })
+    }
+    const autostep=controller.autostepEnabled()
+      ?[controller.autostepMaxHeight()??cfg.step,controller.autostepMinWidth()??cfg.stepWidth,controller.autostepIncludesDynamicBodies()??false] as [number,number,boolean]
+      :null
+    const snap=controller.snapToGroundEnabled()?controller.snapToGroundDistance()??cfg.snap:null
+    const up=controller.up(),manifestSha256=await collisionPackDigest(manifest)
+    return sealCollisionPack({
+      schema:'authority-collision/v1',rapier:'0.21.0',
+      manifest:manifest as unknown as typeof manifest & Record<string,unknown>,source:{kind:'createPhysics',manifestSha256},
+      bounds:collisionBoundary(manifest),
+      coverage:{
+        kind:'loaded-stream',center:[at.x,at.z],radius:radiusLimit(),
+        colliderTiles:[...regions.keys()].map(tile=>tile.file).sort(),manifestTileCount:manifest.chunks.length,
+      },
+      physics:{gravity:[world.gravity.x,world.gravity.y,world.gravity.z],timestep:world.timestep},
+      actor:{
+        halfHeight:shape.halfHeight,radius:shape.radius,height:2*(shape.halfHeight+shape.radius),
+        controller:{
+          offset:controller.offset(),up:[up.x,up.y,up.z],
+          maxSlopeClimbAngle:controller.maxSlopeClimbAngle(),minSlopeSlideAngle:controller.minSlopeSlideAngle(),
+          autostep,snapToGround:snap,slideEnabled:controller.slideEnabled(),normalNudgeFactor:controller.normalNudgeFactor(),
+        },
+      },
+      colliders,
+      water:manifest.chunks.flatMap(tile=>{
+        const data=stream.loaded.get(tile)
+        return data?[{file:tile.file,x:tile.x,z:tile.z,water:encodeTypedArray(data.water),terrain:encodeTypedArray(data.terrain)}]:[]
+      }),
+      verification:{rays},
+    })
+  }
+  activeCollisionPackExporter=exportCollisionPack
   registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey,pending:collisionPending})
   return {
-    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},exportCollisionPack,captureAuthorityState,restoreAuthorityState,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},

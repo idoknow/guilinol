@@ -33,6 +33,7 @@ import {isFirstPerson} from './view-mode'
 import {getActiveSaveSnapshot} from '../game/save'
 import {interrupted, emotesEnabled} from '../emote/emotes'
 import type {WalkCtx} from './walker-ctx'
+import {authorityTickInput} from './authority-bindings'
 
 export function* tickWalk(
   ctx: WalkCtx,
@@ -214,9 +215,10 @@ export function* tickWalk(
   }
   // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
   const fishingOnFoot = false
+  const authorityInput = authorityTickInput(ctx)
   const read = ctx.input.read(dt),
-    keys = stuck || piloting || fishingOnFoot ? ctx.still : read
-  const rideCtrl = stuck || piloting ? ctx.ZERO_RIDE_INPUT : ctx.input.readRideControls()
+    keys = stuck || piloting || fishingOnFoot ? ctx.still : (authorityInput?.keys ?? read)
+  const rideCtrl = stuck || piloting ? ctx.ZERO_RIDE_INPUT : (authorityInput?.ride ?? ctx.input.readRideControls())
   const kdSnap = knockdown.step(Math.min(0.12, Math.max(0, dt)))
   if (!kdSnap.isDown && ctx.crashSession) {
     ctx.beginStandUpFromCrash(false)

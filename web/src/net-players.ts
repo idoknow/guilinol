@@ -24,7 +24,7 @@ import {avatar as figure} from './look/avatar'
 import {touchUi} from './ui/input-mode'
 import {registerNameplate,removeNameplate} from './look/nameplates'
 
-export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;bu?:string;k?:number}
+export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;bu?:string;k?:number;/** Already interpolated by snapshot-v5; bypass the legacy arrival-time smoother. */authority?:boolean}
 export interface Player extends Pose {hp?:number;dn?:number;helper?:string;progress?:number;remaining?:number;em?:number;es?:number;expires?:number;id:string;uid?:number;jt?:number;name:string;avatar:Avatar}
 
 const busSeatPos=new THREE.Vector3(), busSeatQuat=new THREE.Quaternion()
@@ -111,8 +111,9 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 不可能落在不同时间线上。兜底路径换算到同一条时间轴，避免两条轴的延迟差。
       const buffer=buffers.get(id)
       const drawTick=drawTicks.get(id)??anyTick
-      const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
-      if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
+      const sample=!p.authority&&buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
+      if(p.authority){v.x=p.bx;v.y=p.y+(p.vo??0);v.z=p.bz;v.yaw=p.byaw}
+      else if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
       // 兜底时把 drawTick 换算成载具轨道自己的时间轴（毫秒），人车仍在同一刻
       else if(!track.sample(drawTick!==undefined?drawTick*TICK_MS:now,v))continue
       const run=Math.hypot(v.x-x,v.z-z),ahead=-Math.sin(v.yaw)*(v.x-x)-Math.cos(v.yaw)*(v.z-z),k=1-Math.exp(-6*dt)
@@ -187,8 +188,12 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 与何时到达无关，所以网络抖动不会变成画面抖动。
       const buffer=buffers.get(id)
       const ownTick=drawTicks.get(id)
-      const sampled=buffer&&ownTick!==undefined?buffer.at(ownTick,smoothPoint):null
-      if(sampled){
+      const sampled=!player.authority&&buffer&&ownTick!==undefined?buffer.at(ownTick,smoothPoint):null
+      if(player.authority){
+        // snapshot-v5 已在 100ms 服务端时间轴上插值，不再叠加本地到达时间平滑。
+        pos.set(player.x,player.y,player.z)
+        view.root.rotation.y=player.yaw
+      }else if(sampled){
         // 残差校正：断流恢复、传送这类情况插值结果会和画面当前位置差一截，
         // 直接钉过去就是跳。apply 内部判断这是抖动还是传送，再把结果写回。
         corrections.apply(id,dt,sampled,out)
@@ -313,6 +318,27 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   }
   function helping(id:string,target:string,progress=0){const f=fighters.get(id);if(f){f.helping=target;f.assistProgress=progress}}
   function reveal(id:string){const f=fighters.get(id);if(f)f.hpShownUntil=performance.now()+config.overheadBarHideSeconds*1000}
+  function move(id:string,pose:Pose,authority=false){const player=records.get(id);if(!player)return
+    if(!authority&&Math.hypot(pose.x-player.x,pose.z-player.z)>25){
+      visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
+      buffers.get(id)?.clear();poses.delete(id);tracks.delete(id);corrections.delete(id)
+    }
+    if(authority){buffers.delete(id);corrections.delete(id)}
+    else if(typeof pose.k==='number'){
+      clock.receive(pose.k,performance.now())
+      poseBuffer(id).receive(pose.k,{
+        x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v,
+        bx:pose.bx,bz:pose.bz,byaw:pose.byaw,vo:pose.vo,
+        riding:!!kindOf(pose as unknown as Player),
+      },performance.now())
+    }
+    if(player.sd!==undefined && pose.sd!==undefined && player.sd!==pose.sd){
+      const view=visible.get(id)
+      view?.kit?.drop(view.smoke.view().length)
+    }
+    noteRemoteRider(id,pose.bu)
+    Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0,bu:undefined},pose,{authority})
+    if(!authority)push(player)}
   return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!);noteRemoteRider(player.id,player.bu)
       // 入场快照同时作为时间轴的第一帧：新进视野的人从第一帧起就有历史，
       // 否则会先用一阵「不知道哪一刻」的位置，表现为入场瞬间的抖动。
@@ -323,31 +349,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
-    move(id:string,pose:Pose){const player=records.get(id);if(!player)return
-      // 传送/复活/上下载具会让位置突然跳很远。时间轴只会把它当成一个普通包，
-      // 于是新位置闪一帧又被拉回旧位置、再高速滑过去——正是「频闪+瞬移」。
-      // 超过 25m 视为不连续：清掉这条缓冲，让新包成为起点。
-      if(Math.hypot(pose.x-player.x,pose.z-player.z)>25){
-        visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
-        buffers.get(id)?.clear();poses.delete(id);tracks.delete(id);corrections.delete(id)
-      }
-      // 带 tick 的包进共享时间轴（远端移动的主路径）
-      if(typeof pose.k==='number'){
-        clock.receive(pose.k,performance.now())
-        poseBuffer(id).receive(pose.k,{
-          x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v,
-          bx:pose.bx,bz:pose.bz,byaw:pose.byaw,vo:pose.vo,
-          riding:!!kindOf(pose as unknown as Player),
-        },performance.now())
-      }
-      if(player.sd!==undefined && pose.sd!==undefined && player.sd!==pose.sd){
-        const view=visible.get(id)
-        view?.kit?.drop(view.smoke.view().length)
-      }
-      // 这些字段只在需要时才发，缺了就是没有
-      noteRemoteRider(id,pose.bu)
-      Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0,bu:undefined},pose)
-      push(player)},
+    move:(id:string,pose:Pose)=>move(id,pose,false),
+    moveAuthority:(id:string,pose:Pose)=>move(id,pose,true),
     /** 共乘载具当前位姿（乘客镜头用）。 */
     vehicle:(vh:string)=>crews.get(vh),
     /** 附近有座位的车：to 是车上任意一个人。 */

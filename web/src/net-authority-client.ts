@@ -1,0 +1,257 @@
+import type {InputV5Frame} from '../../lib/input-v5.mjs'
+import type {CommandInputFrame} from './walk/command-input.mjs'
+import type {AuthorityPose, AuthoritySelf} from './net-authority.ts'
+import {
+  createAuthorityTransport,
+  type AuthorityProtocolFault,
+  type AuthoritySocket,
+  type AuthoritySocketImpl,
+  type AuthorityWelcome,
+} from './net-authority-transport.ts'
+import {createPrediction} from './net-prediction.ts'
+
+/** Minimum state projected by snapshot-v5. Adapters may carry richer real vehicle/physics state. */
+export interface AuthoritySimulationState {
+  id: string
+  x: number
+  y: number
+  z: number
+  yaw: number
+  v: number
+  grounded: boolean
+  mode: string
+  vehicle?: unknown
+}
+
+export interface AuthorityPresentationCorrection<S extends AuthoritySimulationState> {
+  /** Predicted target after rollback/replay. This is the state the real Walker must own. */
+  target: S
+  /** Pre-reconciliation prediction, retained for discrete grounded/mode/vehicle correction. */
+  from: S
+  /** Last server row, before unacknowledged inputs were replayed. */
+  authoritative: AuthoritySelf
+  /** render = target + offset; offsets decay independently of the physical simulation. */
+  position: {x: number; y: number; z: number}
+  yaw: number
+  velocity: number
+  grounded: {from: boolean; to: boolean; changed: boolean}
+  mode: {from: string; to: string; changed: boolean}
+  vehicle: {from: unknown; to: unknown; changed: boolean}
+  replayed: number
+  /** True for initial placement or a teleport-sized correction; offsets are then exactly zero. */
+  hard: boolean
+}
+
+/**
+ * Boundary supplied by walk/index.ts. restore/step are the same deterministic Walker
+ * simulation used by the server, not a second network-only physics implementation.
+ * present is the only method allowed to mutate the live Walker and its visual pose.
+ */
+export interface WalkerAuthorityAdapter<S extends AuthoritySimulationState = AuthoritySimulationState> {
+  readIntent: () => CommandInputFrame
+  restore: (state: AuthoritySelf | S) => S
+  step: (state: S, input: InputV5Frame) => S
+  present: (state: S, correction: AuthorityPresentationCorrection<S>) => void
+  begin?: (welcome: AuthorityWelcome) => void
+  end?: () => void
+}
+
+export type AuthorityClientOptions<S extends AuthoritySimulationState = AuthoritySimulationState> = {
+  socket?: AuthoritySocket
+  WebSocketImpl?: AuthoritySocketImpl
+  url?: string
+  ticket: string
+  adapter: WalkerAuthorityAdapter<S>
+  capabilities?: readonly string[]
+  now?: () => number
+  onOpen?: () => void
+  onReady?: () => void
+  onMessage?: (message: Record<string, unknown>) => void
+  onBinary?: (data: ArrayBuffer | ArrayBufferView) => void
+  onClose?: (event: CloseEvent) => void
+  onWarning?: (warning: {code: string}) => void
+  onFatal?: (fault: AuthorityProtocolFault) => void
+}
+
+const wrap = (value: number) => Math.atan2(Math.sin(value), Math.cos(value))
+const copy = <T>(value: T): T => structuredClone(value)
+
+/**
+ * Owns one negotiated socket, raw sent-input history, rollback/replay and presentation
+ * residuals. It never invents a local physics state: the first state is the server's row.
+ */
+export function createAuthorityClient<S extends AuthoritySimulationState>(options: AuthorityClientOptions<S>) {
+  const {adapter} = options
+  if (!adapter || typeof adapter.readIntent !== 'function' || typeof adapter.restore !== 'function' ||
+      typeof adapter.step !== 'function' || typeof adapter.present !== 'function') {
+    throw new TypeError('A real Walker authority adapter is required')
+  }
+  const now = options.now ?? (() => performance.now())
+  let prediction: ReturnType<typeof createPrediction<S>> | undefined
+  let welcome: AuthorityWelcome | undefined
+  let ready = false
+  let ended = false
+  let lastFrom: S | undefined
+  let lastAuthoritative: AuthoritySelf | undefined
+  let replayed = 0
+  let hard = true
+  const residual = {x: 0, y: 0, z: 0, yaw: 0, velocity: 0}
+
+  function present() {
+    if (!prediction || !lastFrom || !lastAuthoritative) return
+    const target = prediction.getState()
+    const from = lastFrom
+    adapter.present(target, {
+      target: copy(target),
+      from: copy(from),
+      authoritative: copy(lastAuthoritative),
+      position: {x: residual.x, y: residual.y, z: residual.z},
+      yaw: residual.yaw,
+      velocity: residual.velocity,
+      grounded: {from: from.grounded, to: target.grounded, changed: from.grounded !== target.grounded},
+      mode: {from: from.mode, to: target.mode, changed: from.mode !== target.mode},
+      vehicle: {from: copy(from.vehicle), to: copy(target.vehicle), changed: from.vehicle !== target.vehicle},
+      replayed,
+      hard,
+    })
+    hard = false
+    replayed = 0
+  }
+
+  function reconcileResidual(from: S, target: S) {
+    const distance = Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z)
+    const limit = Math.max(5, Math.abs(target.v) * 0.5)
+    hard = distance > limit
+    if (hard) {
+      residual.x = residual.y = residual.z = residual.yaw = residual.velocity = 0
+      return
+    }
+    // Include the still-visible old residual: from is the physical target, not necessarily
+    // what the previous frame drew. Recomputing from target alone would cancel the decay.
+    residual.x += from.x - target.x
+    residual.y += from.y - target.y
+    residual.z += from.z - target.z
+    residual.yaw = wrap(residual.yaw + wrap(from.yaw - target.yaw))
+    residual.velocity += from.v - target.v
+  }
+
+  function finish() {
+    if (ended) return
+    ended = true
+    ready = false
+    prediction = undefined
+    adapter.end?.()
+  }
+
+  const transport = createAuthorityTransport({
+    socket: options.socket,
+    WebSocketImpl: options.WebSocketImpl,
+    url: options.url,
+    ticket: options.ticket,
+    capabilities: options.capabilities,
+    now,
+    readIntent: adapter.readIntent,
+    onOpen: options.onOpen,
+    onMessage: options.onMessage,
+    onBinary: options.onBinary,
+    onWarning: options.onWarning,
+    onFatal: options.onFatal,
+    onWelcome(value) {
+      welcome = value
+      adapter.begin?.(copy(value))
+    },
+    onInput(frame) {
+      if (!prediction) { transport.fail('input_before_snapshot', 'input-before-snapshot', 1011); return }
+      const accepted = prediction.predict(frame)
+      if (!accepted.accepted) {
+        transport.fail(`prediction_${accepted.reason}`, `prediction-${accepted.reason}`, 4002)
+      }
+      // present() runs once after all inputs flushed by this render tick.
+    },
+    onSelf(state) {
+      if (!welcome || state.id !== welcome.id) { transport.fail('self_session_mismatch', 'self-session-mismatch'); return }
+      if (!prediction) {
+        const restored = adapter.restore(copy(state))
+        transport.syncInput(state.ackSeq)
+        const ack = state.ackSeq === -1 ? null : state.ackSeq
+        prediction = createPrediction<S>({
+          session: welcome.session,
+          tick: 0,
+          state: restored,
+          lastSeq: ack,
+          lastAckSeq: ack,
+          restore: adapter.restore,
+          step: (state, input) => adapter.step(state, input as InputV5Frame),
+        })
+        lastFrom = copy(restored)
+        lastAuthoritative = copy(state)
+        residual.x = residual.y = residual.z = residual.yaw = residual.velocity = 0
+        hard = true
+        present()
+        ready = true
+        options.onReady?.()
+        return
+      }
+      const from = prediction.getState()
+      const result = prediction.reconcile({
+        session: welcome.session,
+        tick: state.tick,
+        ackSeq: state.ackSeq,
+        // restore() converts the wire row into the richer real Walker state.
+        state: state as unknown as S,
+      })
+      if (!result.accepted) {
+        transport.fail(`prediction_${result.reason}`, `prediction-${result.reason}`)
+        return
+      }
+      lastFrom = from
+      lastAuthoritative = copy(state)
+      replayed = result.replayed
+      reconcileResidual(from, result.state)
+      present()
+    },
+    onClose(event) {
+      finish()
+      options.onClose?.(event)
+    },
+  })
+
+  return {
+    send: (packet: object) => transport.send(packet as Record<string, unknown>),
+    tick(dt = 0) {
+      if (ready && prediction) {
+        transport.tick()
+        const keep = Math.exp(-Math.max(0, Math.min(0.25, dt)) * 12)
+        residual.x *= keep
+        residual.y *= keep
+        residual.z *= keep
+        residual.yaw = wrap(residual.yaw * keep)
+        residual.velocity *= keep
+        present()
+        return transport.status()
+      }
+      return transport.status()
+    },
+    remotes: {
+      tick(nowMs = now(), bufferMs = 100): AuthorityPose[] { return transport.remotes.tick(nowMs, bufferMs) },
+    },
+    self: transport.self,
+    ready: () => ready && !ended && !transport.status().closed,
+    status() {
+      return {
+        ...transport.status(),
+        ready: this.ready(),
+        prediction: prediction?.stats(),
+        residual: {x: residual.x, y: residual.y, z: residual.z, yaw: residual.yaw, velocity: residual.velocity},
+      }
+    },
+    close() {
+      transport.disconnect()
+      finish()
+    },
+    disconnect() {
+      transport.disconnect()
+      finish()
+    },
+  }
+}

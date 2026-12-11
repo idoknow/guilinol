@@ -44,6 +44,7 @@ import {avatar} from '../look/avatar'
 import {bikeConfig, walkConfig as cfg, type EbikeHeadlightMode, type EbikeUpgradeMods} from './config'
 import {createStaminaController, type StaminaSnapshot} from './stamina'
 import {createPhysics} from './physics'
+import {consumeAuthorityPhysicsCredit} from './authority-bindings'
 import {playerSupport} from './support'
 import {createTwoWheelGround} from './two-wheel-ground'
 import {
@@ -1015,6 +1016,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // 手动单步在主循环之外：以角色拥有者身份执行，和注册表里的 player 槽同权。
   function tick(dt:number,steps?:number,alpha=0){withOwner('player',()=>sim.guardTrap('walk:tick',()=>{
     for(const phase of tickWalk(dt,steps,alpha)){
+      if((phase==='walk:tick'||phase==='vehicle:tick')&&consumeAuthorityPhysicsCredit(ctx))continue
       if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
     }
   },undefined))}
