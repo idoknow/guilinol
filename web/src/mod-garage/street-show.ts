@@ -92,8 +92,6 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
   const spotPos = new THREE.Vector3()
   let spotGrounded = false
   let lastPaidAt = 0
-  /** 最后一笔排上队的奖金几点入账：连着几趟都要晚到时，一笔一笔往后排开，不挤在同一刻被服务端拒。 */
-  let queuedAt = 0
   /** 战报出来时人在不在车上：从「不在」变成「在」= 骑走了，收掉战报。 */
   let resultMounted = false
   const camDir = new THREE.Vector3()
@@ -254,38 +252,45 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     if (left <= 0 || offT > OFF_BIKE_END || Math.hypot(pos.x - CENTER.x, pos.z - CENTER.z) > AREA_RADIUS) finish()
   }
 
-  function payReward(amount: number) {
-    const key = `street_show:${runId}`
-    const gap = (REWARD_RULES['mission_errand:street_show']?.minGapMs ?? 0) + 1500
-    const pay = () => {
-      // 锁屏 / 切后台回来几笔定时器会挤在同一刻到期：没隔够就再顺延
-      const wait = lastPaidAt + gap - Date.now()
-      if (wait > 0) {
-        window.setTimeout(pay, wait)
-        return
-      }
-      lastPaidAt = Date.now()
-      creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: key})
-    }
-    // 刷新页面后内存清零，从流水里找上一笔炸街奖金
-    for (const tx of getActiveSaveSnapshot().economy.txHistoryRing)
-      if (tx.idempotencyKey.startsWith('street_show:')) lastPaidAt = Math.max(lastPaidAt, tx.at)
-    // 服务端同一来源两笔要隔开：赶得太快的一趟晚一点入账，不丢。
+  /**
+   * 这趟能领多少。服务端同一来源两笔要隔 `minGapMs`、每天有上限（按北京时间日），
+   * 赶不上就这趟不发、战报写明原因；不排队补发（补发要跨刷新、跨账号保存，容易丢或发错人）。
+   */
+  function payable(amount: number): {pay: number; why: string} {
+    const rule = REWARD_RULES['mission_errand:street_show']
+    if (!rule) return {pay: 0, why: ''}
     const now = Date.now()
-    const at = Math.max(now, lastPaidAt + gap, queuedAt ? queuedAt + gap : 0)
-    queuedAt = at
-    if (at <= now) pay()
-    else window.setTimeout(pay, at - now)
+    const day = (at: number) => Math.floor((at + 8 * 3_600_000) / 86_400_000)
+    let last = lastPaidAt
+    let dayTotal = 0
+    for (const tx of getActiveSaveSnapshot().economy.txHistoryRing) {
+      if (!tx.idempotencyKey.startsWith('street_show:')) continue
+      last = Math.max(last, tx.at)
+      if (day(tx.at) === day(now)) dayTotal += tx.delta
+    }
+    const wait = (rule.minGapMs ?? 0) + 1500 - (now - last)
+    if (wait > 0) return {pay: 0, why: `奖金隔 1 分钟才发一笔，${Math.ceil(wait / 1000)} 秒后再跑才有`}
+    if (dayTotal + amount > rule.maxPerDay) return {pay: 0, why: '今天的炸街奖金已经领满'}
+    return {pay: amount, why: ''}
   }
 
   function finish() {
     for (const ev of score.flush()) onEvent(ev)
     const final = score.score
     const tier = showTierIndex(final)
-    const reward = tier >= 0 ? SHOW_TIERS[tier].reward : 0
+    const prize = tier >= 0 ? SHOW_TIERS[tier].reward : 0
+    const {pay: reward, why} = prize > 0 ? payable(prize) : {pay: 0, why: ''}
     const newBest = recordStreetShow(final, modelId)
     const best = readStreetShow(getActiveSaveSnapshot().streetShow).best
-    if (reward > 0) payReward(reward)
+    if (reward > 0) {
+      lastPaidAt = Date.now()
+      creditReward({
+        source: 'mission_errand',
+        refId: 'street_show',
+        amount: reward,
+        idempotencyKey: `street_show:${runId}`,
+      })
+    }
     playFinale(Math.max(0, tier))
     phase = 'result'
     resultMounted = onOwnBike(ctx.rides)
@@ -305,7 +310,8 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
       ['翻车', `${st.busts} 次`],
     ]
     let hint = ''
-    if (next) hint = `离「${next.name}」还差 ${fmt(next.min - final)}${reward > 0 ? '' : '，到了才有奖金'}`
+    if (next) hint = `离「${next.name}」还差 ${fmt(next.min - final)}${prize > 0 ? '' : '，到了才有奖金'}`
+    if (why) hint = hint ? `${why}。${hint}` : why
     if (mult < 1.6 && tier < SHOW_TIERS.length - 1) hint += `${hint ? '。' : ''}回改装台加件，倍率还能往上提`
     const view: ResultView = {score: final, tier, best, newBest, reward, rows, next: hint}
     hud?.result(view, again, quit)

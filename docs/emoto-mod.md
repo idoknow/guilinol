@@ -56,7 +56,7 @@
 ### 钱包与存档
 
 - 买车、买件走钱包 `executePurchase`；卸回原厂走 `revertEbikeSlot(vehicleId, slotKey)`，只改外观不动钱，事件 `garage:mod`。
-- 炸街奖金走 `creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: 'street_show:<开场时间戳>'})`，服务端规则登记在 `lib/economy.ts` 的 `REWARD_RULES['mission_errand:street_show']`：单笔 ≤ ¥1,500、单日 ≤ ¥12,000、两笔间隔 ≥ 60 s。两趟太快时后一趟的奖金延后到间隔满了再发（读流水里上一笔 `street_show:*` 的时间，刷新页面也不撞限）。
+- 炸街奖金走 `creditReward({source: 'mission_errand', refId: 'street_show', amount, idempotencyKey: 'street_show:<开场时间戳>'})`，服务端规则登记在 `lib/economy.ts` 的 `REWARD_RULES['mission_errand:street_show']`：单笔 ≤ ¥1,500、单日 ≤ ¥12,000、两笔间隔 ≥ 60 s。结算时按本地流水里的 `street_show:*` 先核间隔和当天（北京时间）已领总额：离上一笔不到 61.5 s 或会超日上限，这趟不发奖金，战报写明原因（几秒后再跑才有 / 今天已领满）。不延后补发：补发要跨刷新、跨账号保存，容易丢单或发错人。
 - 存档顶层字段 `streetShow`（`SAVE_V2_FIELDS` 已登记，样本 `scripts/fixtures/saves/v2-current.json`）：`{version: 1, best, bestModel, plays, lastAt}`。只记战绩，`recordStreetShow(score, modelId)` 写盘并返回是否破纪录；云端合并只增不减（`mergeStreetShow`）。
 
 ### 「炸街」模块

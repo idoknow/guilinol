@@ -1056,6 +1056,6 @@ export function recordStreetShow(score: number, modelId: string): boolean {
   const best = recordShow(block, score, modelId, Date.now())
   next.streetShow = block
   next.updatedAt = Date.now()
-  persistSaveSync(next)
-  return best
+  // 没写进去就不报新纪录
+  return persistSaveSync(next) && best
 }
