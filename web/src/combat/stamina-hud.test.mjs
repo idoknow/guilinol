@@ -303,9 +303,11 @@ test('外部避让 / 隐藏规则都已迁到 .cb-vitals，不再给 .cb-hp 单�
     editor: '../ui/mobile-layout-editor.css',
     vehicle: '../ui/vehicle-controls.css',
   }
+  // IDOK-1226：上车时气血匣贴底由 combat.css 自己定位，载具样式不再挪气血匣，只需守住「不单独定位 .cb-hp」。
+  const placesVitals = new Set(['bus', 'mifen', 'dialogue', 'drinksStaff', 'editor'])
   for (const [name, rel] of Object.entries(files)) {
     const css = read(rel)
-    assert.match(css, /\.cb-vitals/, `${name} 应引用 .cb-vitals`)
+    if (placesVitals.has(name)) assert.match(css, /\.cb-vitals/, `${name} 应引用 .cb-vitals`)
     for (const r of rules(css)) {
       // 只允许 `:has(.cb-ui:not([hidden]) .cb-hp:not([hidden]))` 这类「气血匣在场」判断
       const bare = r.sel.replace(/:has\((?:[^()]|\([^()]*\))*\)/g, '')
