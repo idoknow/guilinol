@@ -91,6 +91,13 @@ export function createBurnoutSmoke(): BurnoutSmoke {
   return {
     meshes,
     step(dt, intensity, at, back, color, rateMul) {
+      // 同步摆位（dt = 0）不推进烟：否则松开爆的那团会冻在空中
+      if (dt <= 0) return
+      const [dense, thin] = meshes
+      if (intensity <= 0.01 && prevIntensity <= 0.3 && dense.count + thin.count === 0) {
+        prevIntensity = intensity
+        return
+      }
       base.setHex(SMOKE_COLORS[color] ?? SMOKE_COLORS.white).lerp(HAZE, 0.42)
       if (intensity > 0.01) {
         carry += dt * intensity * 30 * rateMul
@@ -104,7 +111,6 @@ export function createBurnoutSmoke(): BurnoutSmoke {
       }
       prevIntensity = intensity
 
-      const [dense, thin] = meshes
       let nd = 0
       let nt = 0
       const drag = Math.exp(-1.7 * dt)
@@ -143,7 +149,10 @@ export function createBurnoutSmoke(): BurnoutSmoke {
     },
     dispose() {
       geo.dispose()
-      for (const mesh of meshes) (mesh.material as T.Material).dispose()
+      for (const mesh of meshes) {
+        mesh.dispose()
+        ;(mesh.material as T.Material).dispose()
+      }
     },
   }
 }

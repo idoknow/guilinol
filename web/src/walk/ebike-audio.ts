@@ -408,15 +408,18 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   }
 
   let previewTimers: ReturnType<typeof setTimeout>[] = []
-  function previewHorn(tone: EbikeHornTone) {
-    if (isDisposed || muted || hornActive || !ensureContext()) return
+  function cancelPreview() {
     for (const id of previewTimers) clearTimeout(id)
     previewTimers = []
+  }
+  function previewHorn(tone: EbikeHornTone) {
+    if (isDisposed || muted || hornActive || !ensureContext()) return
+    cancelPreview()
     stopElectricHorn()
     const blip = (atMs: number, lenMs: number) => {
       previewTimers.push(
         setTimeout(() => {
-          if (hornActive) return
+          if (hornActive || muted || isDisposed) return
           const ride = hornTone
           hornTone = tone
           startElectricHorn()
@@ -448,6 +451,8 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     if (muted) {
       setHorn(false)
       stopContinuous()
+      cancelPreview()
+      stopElectricHorn()
     }
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL * masterVolume(), ctx.currentTime, 0.02)
@@ -461,6 +466,11 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     if (active === hornActive) return
     hornActive = active
     if (active) {
+      // 试听还在响就让位给真按的喇叭（换回骑行音色）
+      if (previewTimers.length) {
+        cancelPreview()
+        stopElectricHorn()
+      }
       counts.hornOn++
       if (kind === 'bicycle') {
         bicycleBellTimer = 0.42
@@ -780,7 +790,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   window.addEventListener(VOLUME_EVENT, syncVolume)
   function dispose() {
     window.removeEventListener(VOLUME_EVENT, syncVolume)
-    for (const id of previewTimers) clearTimeout(id)
+    cancelPreview()
     isDisposed = true
     stopContinuous()
     try {

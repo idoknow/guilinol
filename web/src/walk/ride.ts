@@ -1528,8 +1528,8 @@ export function createBikeControl() {
 
       const torqueMul = kind === 'bike' ? profile.accelMul * batLim.accelBatteryMul : 1
       braking = (uFwd < -.05 && speed > .05) || (uFwd > .05 && speed < -.05)
-      const burnDv = kind === 'bike' && vehicleType !== 'shared' ? stepBurnout(burnout, !!control?.tuck, uFwd, speed, profile.launchMul ?? 1, cdt) : 0
-      if (burnout.holding) { speed = T.MathUtils.damp(speed, 0, 8, cdt); braking = true } else if (burnDv > 0) { speed = Math.min(Math.max(effMax, speed), speed + burnDv); if (canWheelie) wheelie = Math.max(wheelie, Math.min(.3, burnDv * .04)) }
+      const burnDv = kind === 'bike' && vehicleType !== 'shared' ? stepBurnout(burnout, !!control?.tuck && batteryPct > 0, uFwd, speed, profile.launchMul ?? 1, cdt) : 0
+      if (burnout.holding) { speed = T.MathUtils.damp(speed, 0, 8, cdt); braking = true; cruiseControl = false } else if (burnDv > 0) { speed = Math.min(Math.max(effMax, speed), speed + burnDv); if (canWheelie) wheelie = Math.max(wheelie, Math.min(.3, burnDv * .04)) }
 
       if (uFwd < -.05 || (kind === 'bike' && batteryPct <= 0) || capMs < ebikeRealFeaturesConfig.cruiseMinSpeedKmh / 3.6) {
         if (cruiseControl) cruiseControl = false

@@ -292,9 +292,15 @@ export function createShowScore(flexMult: number): ShowScore {
     },
     flush() {
       const out: ShowEvent[] = []
-      if (wheelieT >= 0 && wheelieT >= 0.4) {
-        stats.longestWheelie = Math.max(stats.longestWheelie, wheelieT)
-        award(out, 'wheelie', '翘头', 120 * wheelieT + 60 * wheelieT * wheelieT, wheelieHot)
+      // 时间到还翘着 / 压着：跟落地一样给分
+      const t = wheelieT
+      if (t >= 0.4) {
+        stats.longestWheelie = Math.max(stats.longestWheelie, t)
+        award(out, 'wheelie', t >= 2.5 ? '天地翘' : '翘头', 120 * t + 60 * t * t, wheelieHot, t >= 2.5)
+      }
+      if (leanT >= 0.35) {
+        const edge = leanPeak >= 0.85
+        award(out, 'lean', edge ? '贴地压弯' : '压弯', 180 * leanT + (edge ? 260 : 0), leanHot, edge)
       }
       wheelieT = -1
       leanT = -1

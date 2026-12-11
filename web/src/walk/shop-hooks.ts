@@ -383,6 +383,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
           const fx = ctx.modGarageStorefront?.bench(true)
           if (fx) {
             fx.reset()
+            ctx.shopEbikeShowcaseRig.clearSmoke()
             fx.active = true
             fx.focus('side')
           }
@@ -521,6 +522,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
       if (fx?.active) {
         fx.active = false
         fx.reset()
+        ctx.shopEbikeShowcaseRig.clearSmoke()
       }
       const restored = ctx.savedStreetPose
       ctx.savedStreetPose = null

@@ -83,6 +83,8 @@ function hiss(
   const {ctx} = o
   const src = ctx.createBufferSource()
   src.buffer = noiseBuf(ctx)
+  // 噪声缓冲只有 0.6 s，长的（烧胎 1.5 s）要循环，结尾由 stop 截
+  src.loop = true
   const bp = ctx.createBiquadFilter()
   bp.type = 'bandpass'
   bp.frequency.value = freq
@@ -234,7 +236,8 @@ export function playRoar(big: boolean): void {
  */
 export function playBurnoutRev(holdSec: number): void {
   const o = bus()
-  if (!o) return
+  // 太短的一截（中途切进来只剩零点几秒）包络排不开，不放
+  if (!o || holdSec < 0.3) return
   const {ctx} = o
   const t = ctx.currentTime + 0.01
   const end = t + holdSec

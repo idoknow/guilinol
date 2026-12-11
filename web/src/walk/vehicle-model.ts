@@ -103,7 +103,7 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
       part(g,color,(x1+x2)/2,(y1+y2)/2,(z1+z2)/2)
     }
     if(effectiveKind==='bike'||isSharedBike){
-      const color=isSharedBike?EBIKE_SHARED_COLOR:vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4]
+      const color=isSharedBike?EBIKE_SHARED_COLOR:staticWrapColor(vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4],vis?.wrap)
       // A top box or tail wing replaces the scooter's U grab rail; shared bikes get their own identifiers.
       const grabRail=!vis||!((vis.topbox&&vis.topbox!=='none')||vis.tailWing)
       parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId,stockScreen:false}))
@@ -237,6 +237,8 @@ export interface EbikeModConfig extends EbikeModLook {
 export const EBIKE_SHARED_COLOR = 0x5e7680
 /** Paint finish (roughness, metalness) per wrap; gloss keeps the class table. */
 const WRAP_FINISH: Record<NonNullable<EbikeModConfig['wrap']>, [number, number]> = {gloss: [-1, -1], matte: [.82, 0], chrome: [.08, .95], chameleon: [.22, .6]}
+/** Parked bikes are vertex-coloured (no wrap shader): chrome reads as a brighter paint, chameleon holds its mid-flip violet. */
+function staticWrapColor(hex: number, wrap?: EbikeModConfig['wrap']) { return wrap === 'chameleon' ? new T.Color().setHSL(.66, .82, .3).getHex() : wrap === 'chrome' ? new T.Color(hex).lerp(_white, .3).getHex() : hex }
 const _white = new T.Color(0xffffff), _smokeAt = new T.Vector3(), _smokeBack = new T.Vector3()
 const FRONT_AXLE_Z = -.66
 
@@ -345,6 +347,8 @@ export interface EbikeVisualRig extends TwoWheelVisualRig {
   applyMods: (next: EbikeModPreset | Partial<EbikeModConfig>, basePaint?: number) => void
   /** Rebuilds the six body meshes and lamp clusters for the national-standard e-bike or the wide scooter. */
   setBodyStyle: (style: TwoWheelStyle, modelId?: TwoWheelModelId) => void
+  /** Drops every live tyre-smoke puff (mod-bench showcase open / close). */
+  clearSmoke: () => void
 }
 
 export interface BicycleVisualRig extends TwoWheelVisualRig {
@@ -946,6 +950,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       lastBrakeLamp = brakeOn
       tailCluster.setChannel(0, brakeOn ? 1.45 : hlMode !== 'off' ? 0.65 : 0)
     },
+    clearSmoke: () => smoke.clear(),
     dispose() {
       beamRig.dispose(); smoke.dispose()
       headCluster.dispose()

@@ -74,6 +74,8 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
   const lastBikePos = new THREE.Vector3()
   let hasBikePos = false
   let mountT = 0
+  /** 取车阶段人离车多远算放弃：至少 70 m；车被送回店门时按当时离店的距离再放宽 40 m。 */
+  let mountLeash = 70
   let countT = 0
   let countN = 0
   let left = 0
@@ -90,6 +92,8 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
   const spotPos = new THREE.Vector3()
   let spotGrounded = false
   let lastPaidAt = 0
+  /** 最后一笔排上队的奖金几点入账：连着几趟都要晚到时，一笔一笔往后排开，不挤在同一刻被服务端拒。 */
+  let queuedAt = 0
   /** 战报出来时人在不在车上：从「不在」变成「在」= 骑走了，收掉战报。 */
   let resultMounted = false
   const camDir = new THREE.Vector3()
@@ -130,6 +134,8 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     startPos.copy(pos)
     const y = groundY(pos.x, pos.z, pos.y)
     if (y !== undefined) startPos.y = y
+    const me = ctx.figure.position
+    mountLeash = Math.max(70, Math.hypot(me.x - pos.x, me.z - pos.z) + 40)
     hud?.phase('mount')
     hud?.tip('骑上你的车就开炸', 'F')
     marks?.start(startPos)
@@ -137,7 +143,9 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
   }
 
   function toCount() {
-    const veh = activeVehicle()
+    // 倍率按这趟绑定的参赛车算（战报开着时换了主力车也不串）
+    const veh = getState().garage.vehicles[vehicleId] ?? activeVehicle()
+    if (veh) modelId = veh.modelId
     flex = veh ? flexScore({modelId: veh.modelId, visual: veh.visual, upgrades: veh.upgrades}) : 0
     mult = flexMultiplier(flex)
     score = createShowScore(mult)
@@ -155,6 +163,7 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     inside = false
     const p = ctx.rides?.bike?.position ?? ctx.figure.position
     spotIdx = Math.max(0, nearestSpot(p.x, p.z))
+    spotDist = Math.hypot(p.x - HOTSPOTS[spotIdx].x, p.z - HOTSPOTS[spotIdx].z)
     hud?.phase('count')
     hud?.tip(null)
     marks?.start(null)
@@ -255,10 +264,12 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
     // 刷新页面后内存清零，从流水里找上一笔炸街奖金
     for (const tx of getActiveSaveSnapshot().economy.txHistoryRing)
       if (tx.idempotencyKey.startsWith('street_show:')) lastPaidAt = Math.max(lastPaidAt, tx.at)
-    const wait = lastPaidAt + gap - Date.now()
     // 服务端同一来源两笔要隔开：赶得太快的一趟晚一点入账，不丢。
-    if (wait <= 0) pay()
-    else window.setTimeout(pay, wait)
+    const now = Date.now()
+    const at = Math.max(now, lastPaidAt + gap, queuedAt ? queuedAt + gap : 0)
+    queuedAt = at
+    if (at <= now) pay()
+    else window.setTimeout(pay, at - now)
   }
 
   function finish() {
@@ -332,7 +343,7 @@ export function createStreetShow(ctx: WalkCtx): StreetShowHandle {
         mountT += dt
         if (onOwnBike(ctx.rides)) return toCount()
         const p = ctx.figure.position
-        if (mountT > 120 || Math.hypot(p.x - startPos.x, p.z - startPos.z) > 70) playModules.exit(module)
+        if (mountT > 120 || Math.hypot(p.x - startPos.x, p.z - startPos.z) > mountLeash) playModules.exit(module)
       } else if (phase === 'count') {
         countT -= dt
         const n = Math.ceil(countT)

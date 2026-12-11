@@ -91,6 +91,10 @@ test('烧胎：低速按住蓄力，松压弯键弹射；先松油门不弹', ()
   const fast = createBurnout()
   assert.equal(stepBurnout(fast, true, 1, 5, 1, 1 / 60), 0)
   assert.equal(fast.holding, false, '跑起来按压弯是压弯，不是烧胎')
+  const back = createBurnout()
+  stepBurnout(back, true, 1, -1.5, 1, 1 / 60)
+  assert.equal(back.holding, false, '倒车时不进烧胎')
+  assert.ok(BURNOUT.minCharge * BURNOUT.launchDv > BURNOUT.maxSpeed, '最小弹射要冲出烧胎区间，不能原地连刷')
 })
 
 let seq = 0

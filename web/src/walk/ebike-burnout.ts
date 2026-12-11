@@ -1,10 +1,11 @@
 /**
  * 原地烧胎 → 弹射起步（docs/emoto-mod.md）。固定步长里由 ride.ts 调用，纯状态机，不碰别的系统。
- * - 低速（< 1.6 m/s）按住压弯键 + 油门：车不走、后轮空转冒烟，蓄力 1.1 s 满。
+ * - 低速（0 ~ 1.6 m/s，倒车不算；没电不行）按住压弯键 + 油门：车不走、后轮空转冒烟，蓄力 1.1 s 满。
  * - 松开压弯键、油门还按着：按蓄力把速度直接往上推（满蓄力 +6.2 m/s，乘直线胎的起步倍率）。
  * - 先松油门：泄力，不弹。
  */
-export const BURNOUT = {maxSpeed: 1.6, chargeSec: 1.1, minCharge: 0.25, launchDv: 6.2} as const
+// minCharge × launchDv（1.86 m/s）要高过 maxSpeed：弹出去就出了烧胎区间，得先刹停才能再烧，不能原地连刷弹射。
+export const BURNOUT = {maxSpeed: 1.6, chargeSec: 1.1, minCharge: 0.3, launchDv: 6.2} as const
 
 export interface BurnoutState {
   charge: number
@@ -29,7 +30,7 @@ export function stepBurnout(
   dt: number,
 ): number {
   const gas = throttle > 0.05
-  if (hold && gas && (st.holding || Math.abs(speed) < BURNOUT.maxSpeed)) {
+  if (hold && gas && (st.holding || (speed > -0.3 && speed < BURNOUT.maxSpeed))) {
     st.holding = true
     st.charge = Math.min(1, st.charge + dt / BURNOUT.chargeSec)
     return 0
