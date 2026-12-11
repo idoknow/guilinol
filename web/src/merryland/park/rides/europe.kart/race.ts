@@ -1,7 +1,7 @@
 /**
  * D式漂移 V2 大奖赛（纯逻辑，零 three；karts.ts 经 helm.ts 钩子来问位姿）。
  *
- * 一场 = 同一班（V1 同一出发时刻 depT）坐上的全部车：维修道车位 → 出站并线 → 跑一圈到龙门冲线 → 收油巡航一圈 → 西端进站 → 回自己车位停稳。
+ * 一场 = 同一班（V1 同一出发时刻 depT）坐上的全部车：维修道车位 → 出站并线 → 跑 RACE_LAPS 圈到龙门冲线 → 收油巡航一圈 → 西端进站 → 回自己车位停稳。
  * - 坐标：主赛道用「展开弧长 r + 横向偏移 d」（d 右正，弯心在右 = 顺时针发夹弯内侧 d > 0）；维修道出站 / 进站各一条开放路线，用路线弧长 q。
  * - 驾驶：W / S 油门刹车，松手回巡航；A / D 横移（夹在路面内，过弯超速会被甩向外侧并掉速）；往弯心打满 = 漂移攒气，攒满松开 = 短冲刺。
  * - 名次：先冲线的按冲线时刻排，没冲线的按里程排；限时到了还没冲线的按当时里程定名次、直接回站。
@@ -16,10 +16,14 @@ import {
 
 // ── 赛制 ─────────────────────────────────────────────────────────────
 
-/** 圈数：乘坐段只有 40 s，一圈 ≈ 105 m + 冷却圈 87 m + 回站 ≈ 35 s 已贴线（2 圈收不回车位，见 PLAN）。 */
-export const RACE_LAPS = 1
-/** 出发后限时（秒）：到点还没冲线的按里程定名次，直接回站。 */
-export const CLOSE_S = 20
+/**
+ * 圈数（12-10 自查改 2）：乘坐结束看 rideMovingHook（车回车位停稳才算完），不再受 40 s rideS 限制。
+ * 2 圈（离线时间线，6 车位）：好好开 24–27 s 冲线、自己停稳 42–62 s；不踩油门 34–37 s 冲线、53–55 s 停稳；一直刹车 40 s 限时到、57–58 s 停稳。
+ * 全场停稳最晚 ≈ 65 s，比玩家排队时的 60 s 发车间隔晚 ≤ 5 s：下一班过闸走到车位要 5–7 s，车没停稳框架也不让坐（见 PLAN「12-10 自查」）。
+ */
+export const RACE_LAPS = 2
+/** 出发后限时（秒）：到点还没冲线的按里程定名次，直接回站（2 圈巡航 ≈ 35 s，留 5 s）。 */
+export const CLOSE_S = 40
 /** 五盏起跑灯：灯灭（GO）前 LIGHT_S 秒起逐盏亮。 */
 export const LIGHTS = 5
 export const LIGHT_S = 1.5
@@ -259,6 +263,8 @@ export interface RaceView {
   flash: boolean
   driving: boolean
   lapT: number
+  /** V3：当前漂移蓄力档位（仅 arcadeV3 开启时给出）。 */
+  driftTier?: 0 | 1 | 2 | 3
 }
 
 export interface RaceResult {
@@ -272,6 +278,52 @@ export interface RaceOpts {
   /** 车位数（桌面 6、移动 4）。 */
   seats: number
   seed: number
+}
+
+// ── V3 极速深度玩法（setConfig({ arcadeV3: true }) 开启；不开 = 与 V2 逐帧一致） ──
+
+export interface RacePadSpec { readonly id: number; readonly s: number; readonly d: number; readonly len: number; readonly wid: number }
+export interface RaceApexSpec { readonly id: number; readonly s0: number; readonly s1: number; readonly inside: 1 | -1 }
+export interface RaceV3Config {
+  readonly arcadeV3?: boolean
+  readonly speedMul?: number
+  readonly chargeMul?: number
+  readonly boostAddS?: number
+  readonly gripMul?: number
+  readonly draftMul?: number
+  readonly launchMul?: number
+  readonly driftMult?: number
+  readonly eliteAi?: boolean
+  readonly boostPads?: readonly RacePadSpec[]
+  readonly apexZones?: readonly RaceApexSpec[]
+}
+export type RaceEvent =
+  | { readonly kind: 'count_beep'; readonly step: number }
+  | { readonly kind: 'go' }
+  | { readonly kind: 'rocket' }
+  | { readonly kind: 'drift_tier'; readonly tier: 1 | 2 | 3 }
+  | { readonly kind: 'apex'; readonly combo: number; readonly bonus: number }
+  | { readonly kind: 'boost_pad'; readonly padId: number }
+  | { readonly kind: 'overtake'; readonly newRank: number; readonly bonus: number }
+  | { readonly kind: 'finish'; readonly rank: number; readonly win: boolean }
+
+export interface RaceTelemetry {
+  readonly speedMps: number
+  /** 赛道速度映射为卡丁赛感时速：v × 8.2。 */
+  readonly speedKmh: number
+  readonly driftTier: 0 | 1 | 2 | 3
+  readonly charge: number
+  readonly boosting: boolean
+  readonly drafting: boolean
+  readonly inApex: boolean
+  readonly combo: number
+  readonly maxCombo: number
+  readonly driftScore: number
+  readonly apexHits: number
+  readonly rocketLaunch: boolean
+  readonly topSpeedKmh: number
+  readonly steer: number
+  readonly ghostLog: readonly { readonly t: number; readonly x: number; readonly z: number; readonly yaw: number; readonly roll: number }[]
 }
 
 const clampAbs = (v: number, m: number) => Math.max(-m, Math.min(m, v))
@@ -386,6 +438,12 @@ export interface Race {
   readonly heats: Heat[]
   clock(): number
   rankOf(c: Car): number
+  /** V3：随时安全更新配置；不调用或 arcadeV3 不为 true 时行为与 V2 完全一致。 */
+  setConfig(cfg: RaceV3Config): void
+  /** V3：玩家车当前局实时遥测；不在玩家场时返回全 0 静态快照。 */
+  telemetry(): RaceTelemetry
+  /** V3：取出并清空自上次调用以来产生的高光事件。 */
+  consumeEvents(): RaceEvent[]
 }
 
 export function createRace(o: RaceOpts): Race {
@@ -408,6 +466,52 @@ export function createRace(o: RaceOpts): Race {
   let bgCallT = -Infinity
   const BG_HEAT: Heat = { id: 0, depT: NaN, go: NaN, closed: false, player: false, wait: false, cars: [] }
   const isBg = (c: Car | null | undefined): boolean => !!c && c.bg >= 0 && c.role !== 'race'
+
+  // ── V3 状态（arcadeV3 不开时下面这些全部不参与物理） ──
+  const v3 = {
+    on: false, speedMul: 1, chargeMul: 1, boostAddS: 0, gripMul: 1, draftMul: 1, launchMul: 1, driftMult: 1, eliteAi: false,
+    pads: [] as readonly RacePadSpec[], zones: [] as readonly RaceApexSpec[],
+  }
+  const events: RaceEvent[] = []
+  const tierOf = (charge: number): 0 | 1 | 2 | 3 => (charge >= 1 ? 3 : charge >= 0.7 ? 2 : charge >= 0.38 ? 1 : 0)
+  let scoreAcc = 0
+  let apexHits = 0
+  let combo = 0
+  let maxCombo = 0
+  let rocketLaunch = false
+  let rocketPending = false
+  let topV = 0
+  let drafting = false
+  let draftAccum = 0
+  let lastTier: 0 | 1 | 2 | 3 = 0
+  let lastLit = 0
+  let lastGo = false
+  let prevRank = 0
+  let throttleT = -Infinity
+  let ghostAcc = 0
+  const ghost: { t: number; x: number; z: number; yaw: number; roll: number }[] = []
+  const padCool = new Map<number, number>()
+  const apexDone = new Set<string>()
+  const v3Reset = () => {
+    scoreAcc = 0; apexHits = 0; combo = 0; maxCombo = 0
+    rocketLaunch = false; rocketPending = false; topV = 0
+    drafting = false; draftAccum = 0; lastTier = 0; lastLit = 0; lastGo = false; prevRank = 0
+    ghostAcc = 0; ghost.length = 0; padCool.clear(); apexDone.clear()
+  }
+  /** 玩家车当前压着的弯心区（弧段按圈取模）。 */
+  const zoneAt = (c: Car): RaceApexSpec | null => {
+    const w = ((c.r % LOOP_L) + LOOP_L) % LOOP_L
+    for (const z of v3.zones) {
+      const span = (((z.s1 - z.s0) % LOOP_L) + LOOP_L) % LOOP_L
+      const off = (((w - z.s0) % LOOP_L) + LOOP_L) % LOOP_L
+      if (off <= span) return z
+    }
+    return null
+  }
+  const ZERO_TELEMETRY: RaceTelemetry = {
+    speedMps: 0, speedKmh: 0, driftTier: 0, charge: 0, boosting: false, drafting: false, inApex: false,
+    combo: 0, maxCombo: 0, driftScore: 0, apexHits: 0, rocketLaunch: false, topSpeedKmh: 0, steer: 0, ghostLog: [],
+  }
 
   const goTarget = (h: Heat): number => {
     if (h.wait) return Infinity
@@ -473,6 +577,7 @@ export function createRace(o: RaceOpts): Race {
     h.wait = false
     h.depT = c.dep
     last = null
+    v3Reset()
   }
   const addCar = (k: number, h: Heat, dep: number): Car => {
     const r = rng((o.seed ^ (h.id * 0x9e37)) + k * 7919)
@@ -498,6 +603,7 @@ export function createRace(o: RaceOpts): Race {
     }
     const front = c.heat.player && pk >= 0 && c.k < pk
     c.pace = front ? 0.7 + 0.08 * c.u : 0.86 + 0.08 * c.u
+    if (v3.on && v3.eliteAi) c.pace = Math.min(0.96, c.pace + 0.05)
     c.drifter = c.pace > 0.9
   }
   const removeCar = (c: Car) => {
@@ -588,6 +694,7 @@ export function createRace(o: RaceOpts): Race {
     b.place = NaN
     b.dnf = 0
     b.pace = OPP_PACE + OPP_PACE_U * b.u
+    if (v3.on && v3.eliteAi) b.pace = Math.min(0.96, b.pace + 0.05)
     b.drifter = b.pace > 0.88
     b.sideT = -Infinity
     h.cars.push(b)
@@ -637,12 +744,20 @@ export function createRace(o: RaceOpts): Race {
    */
   const holdWall = (c: Car): number => {
     let n = 0
+    let wall = c.pitR - HOLD_BACK
     for (const j of c.heat.cars) {
       if (j === c || j.ph !== 'loop' || Number.isNaN(j.pitR)) continue
-      if (cleared(j) && !(j.d > 0 && j.r > j.pitR - COOL_EDGE)) continue
+      const inBand = j.d > 0 && j.r > j.pitR - COOL_EDGE
+      if (cleared(j) && !inBand) continue
+      // 已轮到进站却还压在弯心带里、且跑在我后面的车——停到它身后，让它先横穿出去，别并排卡死
+      // （12-10 自查：原先只在 V3 开；关 V3 后 2 圈冲线顺序一变就互锁，改常开）
+      if (cleared(j) && inBand && j.r < c.r) {
+        wall = Math.min(wall, j.r - HOLD_GAP)
+        continue
+      }
       if (j.pitR - j.r < c.pitR - c.r || (j.pitR - j.r === c.pitR - c.r && j.k < c.k)) n++
     }
-    return c.pitR - HOLD_BACK - n * HOLD_GAP
+    return Math.min(wall, c.pitR - HOLD_BACK - n * HOLD_GAP)
   }
   /** 当前模式：玩家亲自开 / 比赛 AI / 冷却回站。 */
   const mode = (c: Car, t: number): 'drive' | 'race' | 'cool' => {
@@ -692,10 +807,18 @@ export function createRace(o: RaceOpts): Race {
     }
     if (c.ph === 'park') return
     if (c.ph === 'grid') {
-      if (!Number.isNaN(h.go) && t >= h.go + (isPlayer(c) ? 0 : c.react)) c.ph = 'out'
-      else return
+      if (!Number.isNaN(h.go) && t >= h.go + (isPlayer(c) ? 0 : c.react)) {
+        c.ph = 'out'
+        if (v3.on && rocketPending && isPlayer(c)) {
+          rocketPending = false
+          c.boostT = 0.95
+          scoreAcc += 150 * v3.driftMult
+          events.push({ kind: 'rocket' })
+        }
+      } else return
     }
     const m = mode(c, t)
+    const v3p = v3.on && isPlayer(c)
     if (c.ph === 'out' || c.ph === 'in') {
       const tr = c.ph === 'out' ? OUT : IN
       const k = kartFrame(tr, c.q, fr).k
@@ -706,8 +829,16 @@ export function createRace(o: RaceOpts): Race {
       } else if (m === 'drive') vt = inp.y > 0.05 ? V_TOP : inp.y < -0.05 ? 0 : V_CRUISE
       else vt = c.pace * V_TOP
       for (let x = 0; x <= 6; x += 2) vt = Math.min(vt, Math.sqrt(capOf(kartFrame(tr, c.q + x, fr).k, 1) ** 2 + 2 * 6 * x))
-      const a = vt > c.v ? (m === 'drive' && inp.y > 0.05 ? A_THR * inp.y : A_THR) : m === 'drive' && inp.y < -0.05 ? A_BRAKE * -inp.y : 4
+      // V3 火箭起步：出站段也吃冲刺推力（沿路线走，不会出路）
+      let boostOut = false
+      if (v3p && c.ph === 'out' && c.boostT > 0) {
+        c.boostT = Math.max(0, c.boostT - dt)
+        vt = Math.max(vt, c.v) + BOOST_DV
+        boostOut = true
+      }
+      const a = vt > c.v ? (boostOut ? BOOST_A : m === 'drive' && inp.y > 0.05 ? A_THR * inp.y * (v3p ? v3.launchMul : 1) : A_THR) : m === 'drive' && inp.y < -0.05 ? A_BRAKE * -inp.y : 4
       c.v = vt > c.v ? Math.min(vt, c.v + a * dt) : Math.max(vt, c.v - a * dt)
+      if (v3p) c.v = Math.min(c.v, 15.5)
       c.q += c.v * dt
       // 横向速度只管车头朝向：进站口并线那 3 m 按并线斜率，其余回 0（平滑，不甩头）
       const dlT = c.ph === 'in' && c.q < 3 ? -((c.dEntry - D_EDGE) / 3) * c.v : 0
@@ -727,7 +858,19 @@ export function createRace(o: RaceOpts): Race {
     if (m === 'drive') {
       latT = LAT_V * inp.x
       wantDrift = Math.abs(inp.x) > DRIFT_X && Math.sign(inp.x) === inside && Math.abs(k) > DRIFT_K && c.v > DRIFT_V
-      vt = inp.y > 0.05 ? V_TOP : inp.y < -0.05 ? 0 : V_CRUISE
+      vt = inp.y > 0.05 ? (v3p ? V_TOP * v3.speedMul : V_TOP) : inp.y < -0.05 ? 0 : V_CRUISE
+      if (v3p) {
+        // 尾流吸气：前方 2..8 m 同横带有车且自己够快，攒满 0.45 s 进入 drafting
+        let near = false
+        for (const e of obs) {
+          if (e.lane !== 0 || e.c === c) continue
+          const ds = wrapL(e.s - c.r)
+          if (ds >= 2 && ds <= 8 && Math.abs(e.d - c.d) < 1.35) { near = true; break }
+        }
+        draftAccum = near && c.v > 4.5 ? draftAccum + dt : 0
+        drafting = draftAccum >= 0.45
+        if (drafting) vt += 1.35 * v3.draftMul
+      }
     } else {
       // AI 走线：弯里往弯心、直道按偏位；超车 / 让绕圈车 / 回站靠左
       const kA = loopK(c.r + 4)
@@ -791,20 +934,38 @@ export function createRace(o: RaceOpts): Race {
       }
     }
     // 漂移 / 冲刺
+    const apexZone = v3p ? zoneAt(c) : null
+    const apexNow = !!apexZone && c.d * apexZone.inside > 0.55
     if (wantDrift) {
       c.drift = true
       const was = c.charge
-      c.charge = Math.min(1, c.charge + dt / CHARGE_S)
+      if (v3p) {
+        c.charge = Math.min(1, c.charge + (dt / (CHARGE_S / v3.chargeMul)) * (apexNow ? 1.45 : 1))
+        scoreAcc += dt * c.v * 18 * Math.max(1, combo) * v3.driftMult
+        const tier = tierOf(c.charge)
+        for (let tt = lastTier + 1; tt <= tier; tt++) events.push({ kind: 'drift_tier', tier: tt as 1 | 2 | 3 })
+        lastTier = tier
+      } else {
+        c.charge = Math.min(1, c.charge + dt / CHARGE_S)
+      }
       if (was < 1 && c.charge >= 1) c.fullT = t
     } else if (c.drift) {
       c.drift = false
-      if (c.charge >= 1) c.boostT = BOOST_S
+      if (v3p) {
+        const tier = tierOf(c.charge)
+        c.boostT = tier >= 3 ? BOOST_S + v3.boostAddS : tier === 2 ? 0.9 : tier === 1 ? 0.55 : 0
+      } else if (c.charge >= 1) c.boostT = BOOST_S
       c.charge = 0
+      lastTier = 0
     }
-    if (fireReq && isPlayer(c) && c.charge >= 1) {
+    if (fireReq && isPlayer(c) && (v3p ? c.charge >= 0.7 : c.charge >= 1)) {
       c.drift = false
+      if (v3p) {
+        const tier = tierOf(c.charge)
+        c.boostT = tier >= 3 ? BOOST_S + v3.boostAddS : 0.9
+      } else c.boostT = BOOST_S
       c.charge = 0
-      c.boostT = BOOST_S
+      lastTier = 0
     }
     const boosting = c.boostT > 0
     if (boosting) {
@@ -813,13 +974,13 @@ export function createRace(o: RaceOpts): Race {
     }
     // 纵向
     let a: number
-    if (vt > c.v) a = boosting ? BOOST_A : m === 'drive' ? (inp.y > 0.05 ? A_THR * inp.y : A_CRUISE) : A_THR * (0.8 + 0.2 * c.pace)
+    if (vt > c.v) a = boosting ? BOOST_A : m === 'drive' ? (inp.y > 0.05 ? A_THR * inp.y * (v3p ? v3.launchMul : 1) : A_CRUISE) : A_THR * (0.8 + 0.2 * c.pace)
     else a = m === 'drive' ? (inp.y < -0.05 ? A_BRAKE * -inp.y : A_COAST) : 6
     c.v = vt > c.v ? Math.min(vt, c.v + a * dt) : Math.max(vt, c.v - a * dt)
-    c.v = Math.min(c.v, V_TOP + BOOST_DV)
+    c.v = Math.min(c.v, v3p ? 15.5 : V_TOP + BOOST_DV)
     const d0 = c.d
     // 超速：掉速并甩向弯外
-    const cap = capOf(kE, c.drift ? DRIFT_GRIP : 1)
+    const cap = capOf(kE, (c.drift ? DRIFT_GRIP : 1) * (v3p ? v3.gripMul : 1))
     if (c.v > cap) {
       const over = c.v - cap
       c.v = Math.max(cap, c.v - (2.5 + 3 * over) * dt)
@@ -921,8 +1082,9 @@ export function createRace(o: RaceOpts): Race {
       }
       if (near && (racing && !nearR ? true : racing === nearR && Math.abs(ds) < Math.abs(nearDs))) {
         nearDs = ds
-        // 出站并线 / 冲线后回站的比赛车都要贴左边线（D_EDGE）：一律往右让，别挡在它要去的边线上
-        nearD = racing && (e.c!.ph !== 'loop' || Number.isFinite(e.c!.finT)) ? -D_MAX : e.d
+        // 出站并线 / 已轮到进站的比赛车要贴左边线（D_EDGE）：往右让；还没轮到进站、正靠右 HOLD_D 停等的车按真实位置让（免得背景车也挤到右侧把停等带锁死）
+        // （12-10 自查：原先只在 V3 开；关 V3 时背景车全挤到右侧停等带，和停等车互锁，改常开）
+        nearD = racing && (e.c!.ph !== 'loop' || (Number.isFinite(e.c!.finT) && cleared(e.c!))) ? -D_MAX : e.d
         nearR = racing
       }
     }
@@ -1040,6 +1202,10 @@ export function createRace(o: RaceOpts): Race {
         if (Number.isNaN(c.finT) && !c.heat.closed && c.r >= FINISH_R) {
           c.finT = t - (c.r - FINISH_R) / Math.max(0.5, c.v)
           c.pitR = PIT_R2
+          if (v3.on && isPlayer(c)) {
+            const rank = rankOf(c)
+            events.push({ kind: 'finish', rank, win: rank === 1 })
+          }
         }
         const clr = cleared(c)
         if (!Number.isNaN(c.pitR) && c.r >= (clr ? c.pitR : holdWall(c))) {
@@ -1064,6 +1230,75 @@ export function createRace(o: RaceOpts): Race {
     }
   }
 
+  /** V3 每步高光结算（只在 arcadeV3 开启时跑；只读物理结果 + 记事件，不改车辆运动）。 */
+  const v3Tick = (t: number, dt: number) => {
+    const c = playerCar()
+    if (!c) return
+    const h = c.heat
+    const goNow = !Number.isNaN(h.go) && t >= h.go
+    const goT = Number.isNaN(h.go) ? goTarget(h) : h.go
+    const lit = goNow ? 0 : Math.max(0, Math.min(LIGHTS, Math.floor(((t - (goT - LIGHT_S)) / LIGHT_S) * LIGHTS) + 1))
+    if (!goNow) {
+      for (let s = lastLit + 1; s <= lit; s++) events.push({ kind: 'count_beep', step: s })
+    } else if (!lastGo) {
+      events.push({ kind: 'go' })
+    }
+    lastLit = lit
+    lastGo = goNow
+    topV = Math.max(topV, c.v)
+    if (mode(c, t) !== 'drive') { drafting = false; draftAccum = 0 }
+    // 弯心切线：每弯每圈一次
+    if (c.ph === 'loop' && c.drift) {
+      const z = zoneAt(c)
+      if (z && c.d * z.inside > 0.55) {
+        const key = `${z.id}:${Math.floor(c.r / LOOP_L)}`
+        if (!apexDone.has(key)) {
+          apexDone.add(key)
+          apexHits++
+          combo = Math.min(6, combo + 1)
+          maxCombo = Math.max(maxCombo, combo)
+          const bonus = Math.round(120 * combo * v3.driftMult)
+          scoreAcc += bonus
+          events.push({ kind: 'apex', combo, bonus })
+        }
+      }
+    }
+    // 加速箭带（单带 2.5 s 冷却）
+    if (c.ph === 'loop') {
+      for (const pad of v3.pads) {
+        if (Math.abs(wrapL(c.r - pad.s)) > pad.len * 0.55 || Math.abs(c.d - pad.d) > pad.wid * 0.75) continue
+        const lastT = padCool.get(pad.id) ?? -Infinity
+        if (t - lastT < 2.5) continue
+        padCool.set(pad.id, t)
+        c.boostT = Math.max(c.boostT, 0.85 + v3.boostAddS * 0.4)
+        scoreAcc += Math.round(80 * v3.driftMult)
+        events.push({ kind: 'boost_pad', padId: pad.id })
+      }
+    }
+    // 实打实超车：主赛道阶段名次比上一帧变小
+    if (c.ph === 'loop' && goNow && Number.isNaN(c.finT) && !h.closed) {
+      const rank = rankOf(c)
+      if (prevRank > 0 && rank < prevRank) {
+        const bonus = Math.round(100 * v3.driftMult)
+        combo = Math.min(6, combo + 1)
+        maxCombo = Math.max(maxCombo, combo)
+        scoreAcc += bonus
+        events.push({ kind: 'overtake', newRank: rank, bonus })
+      }
+      prevRank = rank
+    } else prevRank = 0
+    // 幽灵车采样：灯灭到冲线，每 0.10 s 一帧
+    if (goNow && Number.isNaN(c.finT) && c.ph !== 'grid') {
+      ghostAcc += dt
+      while (ghostAcc >= 0.1 && ghost.length < 300) {
+        ghostAcc -= 0.1
+        carPose(c, tmpPose)
+        ghost.push({ t, x: tmpPose.x, z: tmpPose.z, yaw: tmpPose.yaw, roll: tmpPose.roll })
+      }
+      if (ghost.length >= 300) ghostAcc = 0
+    }
+  }
+
   const step = (t: number, dt: number) => {
     // 有比赛就接管全部绕圈车（钩子活着才接：没接 karts.ts 钩子时照旧当推不动的障碍）
     if (t - bgCallT < BG_LIVE_S && raceOn()) for (let i = 0; i < KART_RACERS; i++) if (!bgs[i]) takeBg(i, t - dt)
@@ -1073,6 +1308,11 @@ export function createRace(o: RaceOpts): Race {
         for (const c of h.cars) setPace(c)
         // 独跑：绕圈车下场陪跑
         if (h.player && h.cars.length === 1) recruit(h, t)
+        // V3 火箭弹射：灯灭前 0.7 s 内或灯灭瞬间踩着油门
+        if (v3.on && h.player && driving && (inp.y > 0.35 || (Number.isFinite(throttleT) && h.go - throttleT <= 0.7))) {
+          rocketPending = true
+          rocketLaunch = true
+        }
       }
       if (!h.closed && !Number.isNaN(h.go) && t >= h.go + CLOSE_S) closeHeat(h)
     }
@@ -1090,6 +1330,7 @@ export function createRace(o: RaceOpts): Race {
     }
     resolve(t)
     transitions(t)
+    if (v3.on) v3Tick(t, dt)
     releaseBg()
     fireReq = false
   }
@@ -1166,6 +1407,7 @@ export function createRace(o: RaceOpts): Race {
       rank: rankOf(c), field: h.cars.length, finished: Number.isFinite(c.finT), timeUp: h.closed && c.finT === Infinity,
       drift: c.drift, charge: c.charge, boost: c.boostT > 0, flash: t - c.fullT < 0.5, driving: mode(c, t) === 'drive',
       lapT: Number.isFinite(c.finT) ? c.finT - h.go : go ? t - h.go : 0,
+      ...(v3.on ? { driftTier: (c.drift ? tierOf(c.charge) : 0) as 0 | 1 | 2 | 3 } : {}),
     }
   }
 
@@ -1186,10 +1428,11 @@ export function createRace(o: RaceOpts): Race {
     input(x, y) {
       inp.x = Number.isFinite(x) ? clampAbs(x, 1) : 0
       inp.y = Number.isFinite(y) ? clampAbs(y, 1) : 0
+      if (inp.y > 0.35) throttleT = T
     },
     fire() {
       const c = playerCar()
-      if (!c || c.charge < 1) return false
+      if (!c || c.charge < (v3.on ? 0.7 : 1)) return false
       fireReq = true
       return true
     },
@@ -1210,5 +1453,45 @@ export function createRace(o: RaceOpts): Race {
     heats,
     clock: () => T,
     rankOf,
+    setConfig(cfg) {
+      const num = (v: number | undefined, lo: number, hi: number, cur: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : cur
+      if (typeof cfg.arcadeV3 === 'boolean') v3.on = cfg.arcadeV3
+      v3.speedMul = num(cfg.speedMul, 0.5, 1.55, v3.speedMul)
+      v3.chargeMul = num(cfg.chargeMul, 0.25, 4, v3.chargeMul)
+      v3.boostAddS = num(cfg.boostAddS, 0, 2, v3.boostAddS)
+      v3.gripMul = num(cfg.gripMul, 0.5, 2, v3.gripMul)
+      v3.draftMul = num(cfg.draftMul, 0, 3, v3.draftMul)
+      v3.launchMul = num(cfg.launchMul, 0.5, 2, v3.launchMul)
+      v3.driftMult = num(cfg.driftMult, 0, 5, v3.driftMult)
+      if (typeof cfg.eliteAi === 'boolean') v3.eliteAi = cfg.eliteAi
+      if (Array.isArray(cfg.boostPads)) v3.pads = cfg.boostPads
+      if (Array.isArray(cfg.apexZones)) v3.zones = cfg.apexZones
+    },
+    telemetry() {
+      const c = playerCar()
+      if (!c) return ZERO_TELEMETRY
+      const z = c.ph === 'loop' ? zoneAt(c) : null
+      return {
+        speedMps: c.v,
+        speedKmh: c.v * 8.2,
+        driftTier: c.drift ? tierOf(c.charge) : 0,
+        charge: c.charge,
+        boosting: c.boostT > 0,
+        drafting,
+        inApex: !!z && c.drift && c.d * z.inside > 0.55,
+        combo,
+        maxCombo,
+        driftScore: Math.round(scoreAcc),
+        apexHits,
+        rocketLaunch,
+        topSpeedKmh: topV * 8.2,
+        steer: c.sy,
+        ghostLog: ghost,
+      }
+    },
+    consumeEvents() {
+      return events.splice(0, events.length)
+    },
   }
 }

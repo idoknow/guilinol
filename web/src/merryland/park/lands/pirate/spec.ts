@@ -225,7 +225,7 @@ function attraction(id: PirateQueueId, name: string, site: string, entrance: XZ,
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
   attraction('ship', '海盗船', 'pirateShip', SHIP_GATE, SHIP_EXIT, 40, PIRATE_CYCLE.cycle, 3),
-  attraction('storm', '惊涛骇浪', 'stormWaves', STORM_GATE, PIRATE_SPURS.storm.entrance, 24, 48, 2),
+  attraction('storm', '惊涛骇浪', 'stormWaves', STORM_GATE, PIRATE_SPURS.storm.entrance, 24, 60, 2),
 ]
 
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────

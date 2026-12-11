@@ -272,7 +272,7 @@ function attraction(id: DreamQueueId, name: string, kind: AttractionSpec['kind']
 
 // 惊声尖叫队首闸在摆动包络西端外（place 局部 x −11.6，过低位扫掠 11.5 m）：包络运行时是碰撞，闸落在里面迷宫就排不上。
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  { ...attraction('flying', '高空飞翔', 'ride', 'flyingTower', 32, 48, 2), entrance: [110, -49] },
+  { ...attraction('flying', '高空飞翔', 'ride', 'flyingTower', 32, 96, 2), entrance: [110, -49] },
   { ...attraction('scream', '惊声尖叫', 'ride', 'screamSwing', 24, SCREAM_SWING_CYCLE.cycle, 3, SCREAM_EXIT), entrance: [191.8, -72.4] },
   { ...attraction('castle', '梦幻城堡', 'walkthrough', 'dreamCastle', 30, 180, 0), entrance: [229, -61.5] },
   { ...attraction('water', '梦幻水世界', 'ride', 'waterWorld', 20, 120, 2, WATER_EXIT), entrance: [274, -58] },

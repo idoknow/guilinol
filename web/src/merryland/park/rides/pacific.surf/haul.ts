@@ -1,11 +1,20 @@
 /**
- * 飞艇冲浪 V2 拾珠的纯逻辑（无 three；单测 haul.test.mjs）。
+ * 飞艇冲浪拾珠的纯逻辑（无 three；单测 haul.test.mjs / v3-haul.test.mjs）。
  *
  * 坐标：航程弧长 s（米，从白槽落水点 K9 起）+ 横偏 lat（米，向右为正）。航线采样 Route 由 route.ts 按真实水道算好交来。
  * - 偏航：A / D 推船横移，有惯性、有上限（每个采样点按水域与木栏给左右上限），松手阻尼回中。
  * - 拾珠：船身扫过（|珠 − 船| ≤ SWEEP）记玩家；船身外一臂宽的船边带，同船 NPC 在珠子经过自己那排时按各自命中率捞一次，
  *   玩家按 F 捞自己那侧、自己那排附近的。全船 = 玩家 + NPC。
  * - 达标：全船 ≥ targetOf(n) 就在终点前开水门；成就 = 达标且自己 ≥ mineGoalOf(n)。
+ *
+ * V3 动作冲浪（全部可选、不传新参数时与 V2 逐位一致）：
+ * - 珍珠三阶稀有度（normal / gold / relic）按序号定，计分与涡轮补气不同。
+ * - 4 座涡流加速环 layoutRings（createHaul 传 rings 启用，默认无环）：船心过环且横向在半径内 → +300 × 倍率、连击 +1、涡轮 +38。
+ * - 火山顶完美起航蓄力窗 DROP_WINDOW：窗内首次 grab() 按标尺锁定 perfect / good 起航（一次性）。
+ * - 涡轮气槽 boost 0..100：W（ay > 0.35）点燃 boosting，每秒耗 34；激活时 ax ×1.3、扫珠 +0.22 m、得分 ×1.5。
+ * - 连击 combo（3.8 s 保持）→ 倍率 min(5, 1 + ⌊combo/2⌋)；6 连击点燃 FEVER 5.2 s（得分 ×2、磁吸 +0.18 m），一波连击只燃一次。
+ * - F 险捞：捞到记 clutch-grab 暴击 +200 × 倍率、补气 +16；空挥 wave-miss。秘宝：magnet 扫珠 +0.36 m、double 得分 ×2、turbo 满气出发。
+ * - 事件队列 takeEvents()：splashdown / arch-open / ring-pass / perfect-drop / good-drop / turbo-start / fever-start / clutch-grab / wave-miss。
  */
 
 export interface Route {
@@ -191,6 +200,108 @@ export function layoutPearls(route: Route, seed = SEED): Pearl[] {
   return out
 }
 
+// ── V3：珍珠稀有度 ──────────────────────────────────────────────────────
+
+export type PearlRarity = 'normal' | 'gold' | 'relic'
+
+/** 第 8 / 14 颗（不足 15 颗时最后一颗）为遗珠；每串第 3 颗为金珠；其余普通。 */
+export function pearlRarity(index: number, total = 18): PearlRarity {
+  if (index === 8 || index === 14 || (total < 15 && index === total - 1)) return 'relic'
+  return index % 3 === 2 ? 'gold' : 'normal'
+}
+
+export function pearlBaseScore(rarity: PearlRarity): number {
+  return rarity === 'relic' ? 500 : rarity === 'gold' ? 250 : 100
+}
+
+/** 拾珠补涡轮气：普通 +14、金 +24、遗珠 +50。 */
+const RARITY_BOOST: Readonly<Record<PearlRarity, number>> = { normal: 14, gold: 24, relic: 50 }
+
+// ── V3：涡流加速环 ──────────────────────────────────────────────────────
+
+export interface RingGate {
+  readonly id: number
+  readonly s: number
+  readonly lat: number
+  readonly radius: number
+}
+
+export const RING_N = 4
+export const RING_R = 1.28
+
+/** 可偏航起点 +4 m 到水门 −5 m 均匀 4 座（跨击水池与导流槽）；按种子确定性交替左右，窄水道贴中道 ±0.18。 */
+export function layoutRings(route: Route, seed = SEED): RingGate[] {
+  const [a] = steerSpan(route)
+  if (Number.isNaN(a)) return []
+  const lo = a + 4
+  const hi = route.arch - 5
+  if (!(hi > lo)) return []
+  const start = hash01(seed, 0x51) < 0.5 ? -1 : 1
+  const out: RingGate[] = []
+  for (let i = 0; i < RING_N; i++) {
+    const s = lo + ((hi - lo) * (i + 0.5)) / RING_N
+    const capL = sample(route, route.capL, s)
+    const capR = sample(route, route.capR, s)
+    const side = start * (i % 2 === 0 ? 1 : -1)
+    const k = 0.35 + 0.3 * hash01(seed, i)
+    let lat = side < 0 ? -k * capL : k * capR
+    if (Math.max(capL, capR) < 0.6) lat = side * Math.min(0.18, capL, capR)
+    out.push({ id: i, s, lat, radius: RING_R })
+  }
+  return out
+}
+
+// ── V3：完美起航蓄力窗 ──────────────────────────────────────────────────
+
+export const DROP_WINDOW = { u0: 25.2, u1: 28.0, sweet0: 0.38, sweet1: 0.62 } as const
+const DROP_PERIOD = 1.15
+
+/** 窗内三角波标尺 0..1（约 1.15 s 一个来回），窗外 null。 */
+export function dropNeedle(u: number): number | null {
+  if (!(u >= DROP_WINDOW.u0 && u <= DROP_WINDOW.u1)) return null
+  const t = ((u - DROP_WINDOW.u0) / DROP_PERIOD) % 1
+  return t < 0.5 ? t * 2 : 2 - t * 2
+}
+
+// ── V3：连击 / FEVER / 涡轮 ─────────────────────────────────────────────
+
+export const COMBO_HOLD_S = 3.8
+export const FEVER_COMBO = 6
+export const FEVER_DUR_S = 5.2
+/** 涡轮：点燃门槛 / 每秒耗气 / 激活时 ax 倍率、扫珠容差、得分倍率。 */
+const BOOST_IGNITE = 12
+const BOOST_DRAIN = 34
+const TURBO_AX = 1.3
+const TURBO_SWEEP = 0.22
+const TURBO_SCORE = 1.5
+const MAGNET_SWEEP = 0.36
+const FEVER_SWEEP = 0.18
+const WAVE_PULSE_S = 0.42
+
+export type HaulEvent =
+  | { readonly type: 'ring-pass'; readonly id: number; readonly combo: number; readonly points: number }
+  | { readonly type: 'perfect-drop'; readonly points: number }
+  | { readonly type: 'good-drop'; readonly points: number }
+  | { readonly type: 'turbo-start' }
+  | { readonly type: 'fever-start'; readonly combo: number }
+  | { readonly type: 'clutch-grab'; readonly i: number; readonly rarity: PearlRarity; readonly combo: number; readonly points: number }
+  | { readonly type: 'wave-miss' }
+  | { readonly type: 'splashdown' }
+  | { readonly type: 'arch-open' }
+
+export interface HaulSummary {
+  readonly score: number
+  readonly maxCombo: number
+  readonly perfectDrop: boolean
+  readonly goodDrop: boolean
+  readonly ringsPassed: number
+  readonly totalRings: number
+  readonly clutchGrabs: number
+  readonly feverCount: number
+  /** 全船一颗不剩。 */
+  readonly fullClear: boolean
+}
+
 // ── 拾取与计数 ──────────────────────────────────────────────────────────
 
 /** 船体半宽 / 半长（boats.ts drawSurfBoat：2.0 × 5.4）。 */
@@ -258,18 +369,49 @@ export interface Haul {
   /** 船心弧长；不在航线上为 NaN。 */
   readonly s: number
   readonly on: boolean
-  step(dt: number, u: number, ax: number): void
-  /** 玩家 F：捞到返回 true（冷却中 / 够不着返回 false）。 */
+  /** 最新相位（step 的 u）。 */
+  readonly u: number
+  readonly rings: readonly RingGate[]
+  readonly ringPassed: readonly boolean[]
+  readonly score: number
+  readonly combo: number
+  readonly maxCombo: number
+  readonly comboTimer: number
+  /** 涡轮气槽 0..100。 */
+  readonly boost: number
+  readonly boosting: boolean
+  /** >0 表示 FEVER 星潮狂热激活中。 */
+  readonly feverT: number
+  /** 翡翠浪弧脉冲 0..1（grab 置 1，0.42 s 衰减到 0）。 */
+  readonly wavePulse: number
+  /** 起航窗标尺 0..1，窗外 null。 */
+  readonly dropPhase: number | null
+  readonly perfectDrop: boolean
+  readonly goodDrop: boolean
+  step(dt: number, u: number, ax: number, ay?: number): void
+  /** 玩家 F：捞到返回 true（冷却中 / 够不着返回 false）；起航窗内首次按锁定起航结果。 */
   grab(): boolean
   total(): number
   mine(): number
   reached(): boolean
   /** 水门喷水进度 [0, 1)；没在喷返回 null。 */
   spray(): number | null
+  /** 取出并清空本帧事件队列。 */
+  takeEvents(): HaulEvent[]
+  summary(): HaulSummary
   result(): HaulResult
 }
 
-export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew[]; pearls?: readonly Pearl[]; seed?: number }): Haul {
+export function createHaul(o: {
+  route: Route
+  slot: number
+  crew?: readonly Crew[]
+  pearls?: readonly Pearl[]
+  seed?: number
+  charms?: readonly ('magnet' | 'double' | 'turbo')[]
+  craftScoreMult?: number
+  rings?: readonly RingGate[]
+}): Haul {
   const route = o.route
   const pearls = o.pearls ?? layoutPearls(route, o.seed ?? SEED)
   const slot = o.slot
@@ -287,11 +429,66 @@ export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew
   let got = 0
   let mineN = 0
 
+  // V3 动作冲浪状态
+  const charms = o.charms ?? []
+  const magnet = charms.includes('magnet')
+  const double = charms.includes('double')
+  const craftMult = o.craftScoreMult ?? 1
+  // 加速环默认关闭：不传 rings 时与 V2 逐位一致（环的连击会点燃 FEVER 磁吸，改变拾珠判定）；V3 调用方传 layoutRings(route)
+  const rings = o.rings ?? []
+  const ringPassed = new Array<boolean>(rings.length).fill(false)
+  const events: HaulEvent[] = []
+  let score = 0
+  let combo = 0
+  let maxCombo = 0
+  let comboTimer = 0
+  let boost = charms.includes('turbo') ? 100 : 25
+  let boosting = false
+  let feverT = 0
+  let feverCount = 0
+  let feverReady = true
+  let wavePulse = 0
+  let clutchGrabs = 0
+  let lastU = NaN
+  let dropLocked = false
+  let perfectDrop = false
+  let goodDrop = false
+  let archOpened = false
+
   const take = (i: number, seat: number) => {
     owner[i] = seat
     got++
     if (seat === slot) mineN++
     log.push({ i, seat, me: seat === slot, T })
+  }
+
+  const scoreMult = () =>
+    Math.min(5, 1 + Math.floor(combo / 2)) * craftMult * (double ? 2 : 1) * (boosting ? TURBO_SCORE : 1) * (feverT > 0 ? 2 : 1)
+
+  /** 玩家拾珠 / 穿环：连击 +1、保持窗重置；6 连击点燃 FEVER（一波连击只燃一次，连击断了才重新待命）。 */
+  const bumpCombo = () => {
+    combo++
+    maxCombo = Math.max(maxCombo, combo)
+    comboTimer = COMBO_HOLD_S
+    if (combo >= FEVER_COMBO && feverReady && feverT <= 0) {
+      feverT = FEVER_DUR_S
+      feverCount++
+      feverReady = false
+      events.push({ type: 'fever-start', combo })
+    }
+  }
+
+  const addBoost = (v: number) => {
+    boost = clamp(boost + v, 0, 100)
+  }
+
+  /** 玩家拾珠：稀有度基础分 × 倍率，按稀有度补气。 */
+  const takeMine = (i: number) => {
+    take(i, slot)
+    const rarity = pearlRarity(i, pearls.length)
+    bumpCombo()
+    score += pearlBaseScore(rarity) * scoreMult()
+    addBoost(RARITY_BOOST[rarity])
   }
 
   const h: Haul = {
@@ -313,22 +510,78 @@ export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew
     get on() {
       return Number.isFinite(s)
     },
-    step(dt, u, ax) {
+    get u() {
+      return lastU
+    },
+    rings,
+    ringPassed,
+    get score() {
+      return score
+    },
+    get combo() {
+      return combo
+    },
+    get maxCombo() {
+      return maxCombo
+    },
+    get comboTimer() {
+      return comboTimer
+    },
+    get boost() {
+      return boost
+    },
+    get boosting() {
+      return boosting
+    },
+    get feverT() {
+      return feverT
+    },
+    get wavePulse() {
+      return wavePulse
+    },
+    get dropPhase() {
+      return dropNeedle(lastU)
+    },
+    get perfectDrop() {
+      return perfectDrop
+    },
+    get goodDrop() {
+      return goodDrop
+    },
+    step(dt, u, ax, ay = 0) {
       T += dt
       cd = Math.max(0, cd - dt)
+      lastU = u
+      if (comboTimer > 0) {
+        comboTimer = Math.max(0, comboTimer - dt)
+        if (comboTimer === 0) {
+          combo = 0
+          feverReady = true
+        }
+      }
+      feverT = Math.max(0, feverT - dt)
+      wavePulse = Math.max(0, wavePulse - dt / WAVE_PULSE_S)
       const prev = s
       const sb = sOfPhase(route, u)
       const on = Number.isFinite(sb)
+      if (on && !Number.isFinite(prev)) events.push({ type: 'splashdown' })
+      // 涡轮：W（ay > 0.35）且气够（点燃 ≥12，点燃后烧到 0 才熄）
+      const want = on && ay > 0.35 && (boosting ? boost > 0 : boost >= BOOST_IGNITE)
+      if (want && !boosting) events.push({ type: 'turbo-start' })
+      boosting = want
+      if (boosting) boost = Math.max(0, boost - BOOST_DRAIN * dt)
       const capL = on ? sample(route, route.capL, sb) : 0
       const capR = on ? sample(route, route.capR, sb) : 0
-      stepHelm(helm, on ? ax : 0, dt, capL, capR)
+      stepHelm(helm, on ? ax * (boosting ? TURBO_AX : 1) : 0, dt, capL, capR)
       s = sb
       if (!on) return
+      const activeSteer = Math.abs(helm.lat) > 0.05 || Math.abs(helm.v) > 0.08
+      const sweep = SWEEP + (boosting ? TURBO_SWEEP : 0) + (magnet ? MAGNET_SWEEP : 0) + (feverT > 0 && activeSteer ? FEVER_SWEEP : 0)
       // 船身扫：珠子进了船长、横向在船舷内
       for (let i = 0; i < pearls.length; i++) {
         if (owner[i] >= 0) continue
         const p = pearls[i]
-        if (Math.abs(p.s - sb) <= HULL_HL + PEARL_R && Math.abs(p.lat - helm.lat) <= SWEEP) take(i, slot)
+        if (Math.abs(p.s - sb) <= HULL_HL + PEARL_R && Math.abs(p.lat - helm.lat) <= sweep) takeMine(i)
       }
       // NPC：珠子越过自己那排的一瞬，在自己那舷的船边带里就按命中率捞一次
       if (Number.isFinite(prev) && sb > prev) {
@@ -344,11 +597,54 @@ export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew
           }
         }
       }
-      if (sprayT < 0 && got >= target && sb >= route.arch - ARCH_LEAD && sb <= route.arch) sprayT = T
+      // 加速环：船心过环（或首次进入环带）且横向在半径内
+      for (let k = 0; k < rings.length; k++) {
+        if (ringPassed[k]) continue
+        const ring = rings[k]
+        const crossed = Number.isFinite(prev) && prev < ring.s && sb >= ring.s
+        const entered = Math.abs(sb - ring.s) <= 1.2 && (!Number.isFinite(prev) || Math.abs(prev - ring.s) > 1.2)
+        if ((crossed || entered) && Math.abs(helm.lat - ring.lat) <= ring.radius) {
+          ringPassed[k] = true
+          bumpCombo()
+          const points = 300 * scoreMult()
+          score += points
+          addBoost(38)
+          events.push({ type: 'ring-pass', id: ring.id, combo, points })
+        }
+      }
+      if (sprayT < 0 && got >= target && sb >= route.arch - ARCH_LEAD && sb <= route.arch) {
+        sprayT = T
+        if (!archOpened) {
+          archOpened = true
+          events.push({ type: 'arch-open' })
+        }
+      }
     },
     grab() {
+      // 起航蓄力窗：窗内首次按锁定结果，不可重复触发
+      const needle = dropNeedle(lastU)
+      if (needle !== null && !dropLocked) {
+        dropLocked = true
+        if (needle >= DROP_WINDOW.sweet0 && needle <= DROP_WINDOW.sweet1) {
+          perfectDrop = true
+          score += 600
+          combo = 2
+          boost = 100
+          events.push({ type: 'perfect-drop', points: 600 })
+        } else {
+          goodDrop = true
+          score += 250
+          combo = 1
+          boost = 55
+          events.push({ type: 'good-drop', points: 250 })
+        }
+        maxCombo = Math.max(maxCombo, combo)
+        comboTimer = COMBO_HOLD_S
+        return true
+      }
       if (!Number.isFinite(s) || cd > 0) return false
       cd = GRAB_CD
+      wavePulse = 1
       const row = s + seatRow(slot)
       const side = seatSide(slot)
       let best = -1
@@ -363,8 +659,16 @@ export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew
           bestD = d
         }
       }
-      if (best < 0) return false
-      take(best, slot)
+      if (best < 0) {
+        events.push({ type: 'wave-miss' })
+        return false
+      }
+      takeMine(best)
+      clutchGrabs++
+      const points = 200 * scoreMult()
+      score += points
+      addBoost(16)
+      events.push({ type: 'clutch-grab', i: best, rarity: pearlRarity(best, pearls.length), combo, points })
       return true
     },
     total: () => got,
@@ -374,6 +678,24 @@ export function createHaul(o: { route: Route; slot: number; crew?: readonly Crew
       if (sprayT < 0) return null
       const k = (T - sprayT) / ARCH_T
       return k < 1 ? k : null
+    },
+    takeEvents() {
+      const out = events.slice()
+      events.length = 0
+      return out
+    },
+    summary(): HaulSummary {
+      return {
+        score,
+        maxCombo,
+        perfectDrop,
+        goodDrop,
+        ringsPassed: ringPassed.filter(Boolean).length,
+        totalRings: rings.length,
+        clutchGrabs,
+        feverCount,
+        fullClear: pearls.length > 0 && got >= pearls.length,
+      }
     },
     result() {
       const reached = got >= target

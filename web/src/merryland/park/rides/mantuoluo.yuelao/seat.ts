@@ -62,3 +62,10 @@ export const tourSeat: SeatFn = (_t, eye, forward, ctx) => {
   forward.set(-x, .55 + outside * LOOK_UP, -2.25 * (1 - outside) - z).normalize()
   return true
 }
+
+/** 27 秒殿内巡礼三幕（与 oracle.ts 状态机同边界）：0..9s 敬香聚气，9..17s 摇筒问卜，17s 起环岛放灯；越界 / 非法取端点幕。 */
+export function tourPhase(rideT: number): 'incense' | 'oracle' | 'lantern' {
+  if (!Number.isFinite(rideT) || rideT < 9) return 'incense'
+  if (rideT < 17) return 'oracle'
+  return 'lantern'
+}

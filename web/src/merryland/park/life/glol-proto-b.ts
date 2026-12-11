@@ -18,7 +18,8 @@ import type { DisposeCounts } from '../../kit.ts'
 import type { MldTier } from '../core/types.ts'
 import { createToonMaterial, type ToonSet } from '../style/toon.ts'
 import type { AvatarRig } from '../../../walk/avatar-rig.ts'
-import { PARK_MOBILE_COUNT, PARK_TEMPLATE_SPECS, buildParkTemplates, type ParkTemplate } from './glol-merge.ts'
+import { buildParkTemplates, parkTemplateIndex, type ParkTemplate } from './glol-merge.ts'
+import { parkSeason } from './looks.ts'
 import { isBrowserRuntime, waitWithTimeout, type GlolBakedTemplate, type GlolCrowdPool, type GlolTrackFn, type RiggedCandidate } from './glol-people.ts'
 import { HAIR_TONES, SKIN_TONES, TONE_STRIDE, paletteFn } from './mesh.ts'
 import { seatedSkinMatrix } from './glol-gpu-skin.ts'
@@ -100,24 +101,32 @@ function applySitPose(rig: AvatarRig): void {
 }
 
 /**
- * 外观 → 模板匹配（性别 + 年龄；儿童落学生模板）：同分模板按 look 散列轮换避免撞衫。
- * crowd.ts 在池就绪后用它填 tplOfLook / tplScale / tplShirt / tplPants。
+ * 外观 → 模板匹配：同性别池里按「轮廓愿望得分 − 年龄距离」挑（下装 kind 一致 +2、帽 / 包各 +1；
+ * 年龄轴 学生 0 · 青年 1 · 中年 3 · 老人 5，学生与青年最可互换；儿童落学生），得分在最高分 1 分以内的都算候选，
+ * 候选按 look 散列轮换避免撞衫。crowd.ts 在池就绪后用它填 tplOfLook / tplScale / tplShirt / tplPants。
  */
-export function matchProtoTemplate(templates: readonly ParkTemplate[], sex: number, age: number, look: number): number {
+export function matchProtoTemplate(templates: readonly ParkTemplate[], sex: number, age: number, look: number, kind = 0, acc = 0): number {
   if (templates.length === 0) return -1
   const wantBody = sex ? 'f' : 'm'
-  const wantAge = Math.min(3, age)
+  const wantPos = AGE_POS[age === 4 ? 0 : Math.min(3, age)]
   const sameSex: number[] = []
   templates.forEach((t, i) => {
     if (t.spec.body === wantBody) sameSex.push(i)
   })
   const pool = sameSex.length > 0 ? sameSex : templates.map((_, i) => i)
-  let best = 9
-  for (const i of pool) best = Math.min(best, Math.abs(PARK_AGE_IDX[templates[i].spec.age] - wantAge))
-  const hits = pool.filter(i => Math.abs(PARK_AGE_IDX[templates[i].spec.age] - wantAge) === best)
+  const score = (i: number) => {
+    const t = templates[i]
+    const fit = t.fit
+    const fitScore = fit ? (fit.kind === kind ? 2 : 0) + ((fit.acc & 1) === (acc & 1) ? 1 : 0) + ((fit.acc & 2) === (acc & 2) ? 1 : 0) : 0
+    return fitScore - Math.abs(AGE_POS[PARK_AGE_IDX[t.spec.age]] - wantPos)
+  }
+  let best = -99
+  for (const i of pool) best = Math.max(best, score(i))
+  const hits = pool.filter(i => score(i) >= best - 1)
   return hits[((look * 2654435761) >>> 0) % hits.length]
 }
 const PARK_AGE_IDX: Readonly<Record<string, number>> = { student: 0, young: 1, middle: 2, elder: 3 }
+const AGE_POS = [0, 1, 3, 5] as const
 
 /** 方案 B 池：baked 恒空（近圈全走真身槽位，中圈色块只在 > 35 m 兜底）。 */
 export function createProtoBPool(
@@ -128,7 +137,7 @@ export function createProtoBPool(
   cap: number | null,
   lift: THREE.IUniform<number>,
 ): ProtoBPool {
-  const count = tier === 'desktop' ? PARK_TEMPLATE_SPECS.length : PARK_MOBILE_COUNT
+  const index = parkTemplateIndex(tier)
   const maxRigged = Math.max(1, cap ?? (tier === 'desktop' ? 20 : 14))
   const group = new THREE.Group()
   group.name = 'mld-crowd-protob'
@@ -372,7 +381,7 @@ export function createProtoBPool(
           if (disposed) return false
           ensureRigFn = rigMod.ensureAvatarRig
           disposePartsFn = charMod.disposeCharacterParts
-          const built = await buildParkTemplates(count)
+          const built = await buildParkTemplates(index, parkSeason())
           if (disposed) {
             for (const t of built) {
               t.merged.geometry.dispose()

@@ -1,11 +1,14 @@
-// 乐满地园内北京时间营业闭环单测：全时段边界 + 跨午夜 + 清场广播分级 + URL 覆盖解析。
+// 笑满天园内北京时间营业闭环单测：全时段边界 + 跨午夜 + 清场广播分级 + URL 覆盖解析。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const {
   BJ_UTC_OFFSET_MS,
   CLEARING_BROADCASTS,
+  DEFAULT_LOCAL_TIME_MIN,
+  PARK_OPEN_MIN,
   beijingMsOfDay,
+  msUntilParkOpen,
   parkClockAt,
   parseBjTimeOverride,
   phaseAtMs,
@@ -25,9 +28,13 @@ test('六个时段的基本归属', () => {
   assert.equal(at(23, 30).phase, 'closed')
 })
 
-test('时段边界：左闭右开', () => {
-  assert.equal(at(5, 59, 59).phase, 'closed')
-  assert.equal(at(6, 0).phase, 'day')
+test('时段边界：左闭右开（北京时间 10:00 开园）', () => {
+  assert.equal(PARK_OPEN_MIN, 10 * 60)
+  assert.equal(DEFAULT_LOCAL_TIME_MIN, 10 * 60)
+  assert.equal(at(9, 59, 59).phase, 'closed')
+  assert.equal(at(9, 59, 59).beforeOpen, true)
+  assert.equal(at(10, 0).phase, 'day')
+  assert.equal(at(10, 0).beforeOpen, false)
   assert.equal(at(16, 59, 59).phase, 'day')
   assert.equal(at(17, 0).phase, 'dusk')
   assert.equal(at(18, 59, 59).phase, 'dusk')
@@ -38,6 +45,11 @@ test('时段边界：左闭右开', () => {
   assert.equal(at(22, 0).phase, 'clearing')
   assert.equal(at(22, 29, 59).phase, 'clearing')
   assert.equal(at(22, 30).phase, 'closed')
+  assert.equal(at(22, 30).beforeOpen, false)
+  // 距开园倒计时：09:30 差 30 分，23:00 差 11 小时，10:00 营业中为 0
+  assert.equal(msUntilParkOpen(0, 9 * 60 + 30), 30 * 60_000)
+  assert.equal(msUntilParkOpen(0, 23 * 60), 11 * 3_600_000)
+  assert.equal(msUntilParkOpen(0, 10 * 60), 0)
 })
 
 test('19:59 → 20:00：烟花准点开演', () => {
@@ -70,11 +82,12 @@ test('22:29 → 22:30：最后一分钟广播后闭园强制返程', () => {
   assert.equal(closed.clearingStage, -1)
 })
 
-test('跨午夜 00:30 与凌晨全段闭园', () => {
-  for (const [h, m] of [[0, 30], [2, 0], [4, 59], [5, 59]]) {
+test('跨午夜 00:30 与上午 10:00 前未开园闭园', () => {
+  for (const [h, m] of [[0, 30], [2, 0], [5, 59], [9, 0], [9, 59]]) {
     const v = at(h, m)
     assert.equal(v.phase, 'closed')
     assert.equal(v.shouldForceExit, true)
+    assert.equal(v.beforeOpen, true)
   }
 })
 

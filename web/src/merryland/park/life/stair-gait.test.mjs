@@ -5,10 +5,12 @@ import { MLD_PARK_Y, MLD_PLAYER } from '../../contract.ts'
 import { floorAt, resolveMove, walkable } from '../../collision.ts'
 import { RELIEF_STAIRS, onStair, onStairApron, reliefHeight } from '../relief.ts'
 import { FEET_SNAP_M, STAIR_NPC_PACE, STAIR_RUN_MAX, followFeet, playerMaxSpeed } from './gait-rules.ts'
+import { stepFeel } from '../move-feel.ts'
 
 const DT = 1 / 60
+const feel = { vx: 0, vz: 0 }
 
-/** player.ts update 同式：限速（台阶上跑收到 STAIR_RUN_MAX）→ 加速度平滑 → resolveMove → followFeet。 */
+/** player.ts update 同式：限速（台阶上跑收到 STAIR_RUN_MAX）→ 主城同款线性加减速（move-feel.ts）→ resolveMove → followFeet。 */
 function walkStair(from, to, running) {
   let x = from[0]
   let z = from[1]
@@ -26,9 +28,9 @@ function walkStair(from, to, running) {
     const d = Math.hypot(ex, ez)
     if (d < 0.25) break
     const max = playerMaxSpeed(MLD_PLAYER.walk, MLD_PLAYER.run, running, running && onStair(x, z))
-    const a = 1 - Math.exp(-MLD_PLAYER.accel * DT)
-    vx += ((ex / d) * max - vx) * a
-    vz += ((ez / d) * max - vz) * a
+    stepFeel(vx, vz, (ex / d) * max, (ez / d) * max, 1, DT, feel)
+    vx = feel.vx
+    vz = feel.vz
     const n = resolveMove({ x, z }, { x: x + vx * DT, z: z + vz * DT }, MLD_PLAYER.radius)
     vx = (n.x - x) / DT
     vz = (n.z - z) / DT

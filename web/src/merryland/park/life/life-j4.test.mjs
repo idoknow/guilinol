@@ -59,14 +59,14 @@ const CAROUSEL_FOCUS = [MLD_SITES.carousel.x, MLD_SITES.carousel.z + 9.7]
 
 test('CROWD_TIER 档位参数与总数恒定（含夜间）', () => {
   assert.deepEqual(CROWD_TIER.desktop, {
-    simulated: 400,
+    simulated: 480,
     nearDraw: 120,
     midDraw: 300,
     nearHz: 30,
     farHz: 2,
   })
   assert.deepEqual(CROWD_TIER.mobile, {
-    simulated: 200,
+    simulated: 240,
     nearDraw: 50,
     midDraw: 120,
     nearHz: 30,

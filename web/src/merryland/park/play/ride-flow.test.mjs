@@ -280,7 +280,8 @@ test('装载窗：按 ride-phase 时钟；放行的那批走到站台正赶上�
     const walkS = 9
     let lastKey = NaN
     let batches = 0
-    for (let t = 0; t < 130; t += 0.1) {
+    // 观察 160 s：过山车 71 s 一班（三圈），130 s 只够一个放行窗
+    for (let t = 0; t < 160; t += 0.1) {
       const w = loadWindow(big, t)
       assert.equal(w.open, !rideMoving(big, t))
       if (!bigAdmitDue(big, t, walkS)) continue
@@ -293,7 +294,7 @@ test('装载窗：按 ride-phase 时钟；放行的那批走到站台正赶上�
       const ok = !rideMoving(big, arrive) || !rideMoving(big, arrive + 0.3)
       assert.ok(ok, `${big} t=${t.toFixed(1)} 放行，${arrive.toFixed(1)} 到站还在转`)
     }
-    assert.ok(batches >= 2, `${big} 130 s 只放了 ${batches} 批`)
+    assert.ok(batches >= 2, `${big} 160 s 只放了 ${batches} 批`)
   }
 })
 

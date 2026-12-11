@@ -294,20 +294,66 @@ function bunting(k: Kit, poles: readonly XZ[], mobile: boolean, palette: readonl
   }
 }
 
-/** 气球拱门：跨园路竖立半椭圆，foot 两脚（世界点），高 h。 */
+/**
+ * 9m 级园外“一眼入魂”双螺旋珠光气球与立体花艺迎宾巨拱（彻底取代 5×3 马赛克球拱门）：
+ * - 两侧雕石花艺基座 + 金色迎宾立柱；
+ * - 双股交织 12×9 圆润珠光/香槟金/玫瑰粉/天空蓝气球链，高 7.8m，顶冠簇拥金色太阳星与巨型珠光主球！
+ */
 function balloonArch(k: Kit, a: XZ, c: XZ, h: number, mobile: boolean): void {
-  const n = mobile ? 16 : 20
+  const n = mobile ? 28 : 42
   const ya = groundHeight(a[0], a[1])
   const yc = groundHeight(c[0], c[1])
+  const dx = c[0] - a[0], dz = c[1] - a[1]
+  const span = Math.hypot(dx, dz) || 1
+  const tx = dx / span, tz = dz / span
+  const nx = -tz, nz = tx
+  const archPal = [0xff5a82, 0xffd244, 0x4bc4ff, 0xfff8e6, 0xc286ff, 0xff8c48, 0x52dfa0]
+  const segU = mobile ? 9 : 12
+  const segV = mobile ? 7 : 9
+
+  // 两侧雕石花艺基座 + 丰盈鲜花绿叶裙边
+  for (const [fx, fz, fy] of [[a[0], a[1], ya], [c[0], c[1], yc]] as const) {
+    k.cyl(0xede5d4, 0.88, 0.76, 0.55, 14, fx, fy, fz)
+    k.cyl(0xdab656, 0.82, 0.82, 0.12, 14, fx, fy + 0.55, fz)
+    for (let j = 0; j < 8; j++) {
+      const ang = (j / 8) * Math.PI * 2
+      k.ball(j % 2 ? 0x4b943e : 0xff6b94, 0.34, fx + Math.cos(ang) * 0.6, fy + 0.78, fz + Math.sin(ang) * 0.6, 8, 6)
+    }
+  }
+
+  // 高密双螺旋饱满气球花环 + 缠绕绿叶与金花点缀（零空隙、迪士尼盛典级厚实感！）
+  const archH = h + 1.85
   for (let i = 0; i <= n; i++) {
     const th = (i / n) * Math.PI
     const t = (1 - Math.cos(th)) / 2
-    const x = a[0] + (c[0] - a[0]) * t
-    const z = a[1] + (c[1] - a[1]) * t
-    const y = ya + (yc - ya) * t + 0.35 + Math.sin(th) * h
-    k.ball(BALLOON[i % BALLOON.length], 0.42, x, y, z, 5, 3)
-    if (!mobile) k.ball(BALLOON[(i + 3) % BALLOON.length], 0.36, x, y + 0.42, z + (i % 2 ? 0.25 : -0.25), 5, 3)
+    const cx = a[0] + dx * t
+    const cz = a[1] + dz * t
+    const cy = ya + (yc - ya) * t + 0.72 + Math.sin(th) * archH
+    const spiral = i * 0.68
+    const rOff = 0.38
+    const sSin = Math.sin(spiral) * rOff
+    const sCos = Math.cos(spiral) * rOff
+    // 股 A（厚实主彩球）
+    const rA = 0.48 + Math.sin(th) * 0.14
+    k.ball(archPal[i % archPal.length], rA, cx + nx * sCos, cy + sSin * 0.78, cz + nz * sCos, segU, segV)
+    // 股 B（反相交织香槟金/珠光白，紧贴股 A 形成立体双螺旋）
+    const rB = 0.42 + Math.sin(th) * 0.12
+    const colB = i % 3 === 0 ? 0xffd85c : archPal[(i + 3) % archPal.length]
+    k.ball(colB, rB, cx - nx * sCos, cy - sSin * 0.78 + 0.18, cz - nz * sCos, segU, segV)
+    // 花艺绿叶与玫瑰点缀团沿拱门攀升
+    if (!mobile && i % 4 === 0) {
+      k.ball(0x4a923c, 0.34, cx + nx * (i % 8 === 0 ? 0.64 : -0.64), cy - 0.12, cz + nz * (i % 8 === 0 ? 0.64 : -0.64), 8, 6)
+      k.ball(0xff78a4, 0.24, cx + nx * (i % 8 === 0 ? 0.72 : -0.72), cy + 0.08, cz + nz * (i % 8 === 0 ? 0.72 : -0.72), 8, 6)
+    }
   }
+  // 拱顶中心超大皮索蓝熊王冠雕塑球
+  const mx = (a[0] + c[0]) * 0.5
+  const mz = (a[1] + c[1]) * 0.5
+  const my = (ya + yc) * 0.5 + 0.72 + archH
+  k.ball(0x46a6f6, 0.92, mx, my + 0.78, mz, 16, 12)
+  k.ball(0x6ec2ff, 0.38, mx - tx * 0.7, my + 1.46, mz - tz * 0.7, 10, 8)
+  k.ball(0x6ec2ff, 0.38, mx + tx * 0.7, my + 1.46, mz + tz * 0.7, 10, 8)
+  k.ball(0xffd24a, 0.42, mx, my + 1.78, mz, 10, 8)
 }
 
 /**
@@ -360,15 +406,18 @@ function stall(k: Kit, tone: number, goods: StallGoods, mobile: boolean): void {
 
 // ── 动画件 ─────────────────────────────────────────────────────────────────────
 
-/** 气球束：knot = 绳结世界点；n 只气球在结上方 2.4–3.3 m。 */
+/** 气球束：knot = 绳结世界点；n 只高细分珠光/夜光气球在结上方 2.4–3.4 m 错落飘曳。 */
 function balloonBunch(out: FloatItem[], knot: THREE.Vector3, n: number, seed: number): void {
+  const pal = [0xff6b8b, 0x58c4ff, 0xffd24a, 0xc98eff, 0x5ee0a4, 0xff9a52, 0xfff0d0]
   for (let i = 0; i < n; i++) {
-    const a = i * 2.4 + seed * 6.283
-    const r = 0.3 + 0.18 * (i % 3)
-    const top = new THREE.Vector3(Math.sin(a) * r, 2.4 + 0.3 * (i % 4), Math.cos(a) * r)
+    const a = i * 2.399 + seed * 6.283
+    const r = 0.26 + 0.22 * (i % 3)
+    const top = new THREE.Vector3(Math.sin(a) * r, 2.35 + 0.32 * (i % 4), Math.cos(a) * r)
+    const col = pal[(i + Math.floor(seed * 10)) % pal.length]
     const g = bucketGeo(k => {
-      k.beam(0xf4efe4, new THREE.Vector3(0, 0, 0), top, 0.015)
-      k.ball(BALLOON[(i + Math.floor(seed * 10)) % BALLOON.length], 0.32, top.x, top.y + 0.34, top.z, 6, 4, 1.18)
+      k.beam(0xf7efe0, new THREE.Vector3(0, 0, 0), top, 0.011)
+      k.ball(col, 0.31, top.x, top.y + 0.34, top.z, 12, 9, 1.18)
+      k.cone(col, 0.05, 0.06, 6, top.x, top.y - 0.02, top.z, 0, Math.PI)
     })
     if (!g) continue
     g.translate(knot.x, knot.y, knot.z)
@@ -377,17 +426,20 @@ function balloonBunch(out: FloatItem[], knot: THREE.Vector3, n: number, seed: nu
 }
 
 function escapingBalloon(out: FloatItem[], at: THREE.Vector3, seed: number): void {
+  const pal = [0xff6b8b, 0x58c4ff, 0xffd24a, 0xc98eff, 0x5ee0a4, 0xff9a52, 0xfff2c8]
+  const col = pal[Math.floor(seed * 60) % pal.length]
   const g = bucketGeo(k => {
-    k.beam(0xf4efe4, new THREE.Vector3(0, -0.9, 0), new THREE.Vector3(0, -0.3, 0), 0.015)
-    k.ball(BALLOON[Math.floor(seed * 60) % BALLOON.length], 0.32, 0, 0, 0, 6, 4, 1.18)
+    k.beam(0xf7efe0, new THREE.Vector3(0, -1.05, 0), new THREE.Vector3(0, -0.32, 0), 0.011)
+    k.ball(col, 0.34, 0, 0, 0, 12, 9, 1.18)
+    k.cone(col, 0.05, 0.06, 6, 0, -0.37, 0, 0, Math.PI)
   })
   if (!g) return
   g.translate(at.x, at.y, at.z)
   out.push({ geo: g, center: at.clone(), fx: 2, seed })
 }
 
-/** 泡泡：八面体（8 面，Polyhedron 本身即非索引）；owned → 合批后释放。 */
-const bubbleTpl = () => new THREE.OctahedronGeometry(1, 0)
+/** 泡泡：平滑圆润球体（告别灰紫八面体菱块！）；owned → 合批后释放。 */
+const bubbleTpl = () => new THREE.SphereGeometry(1, 10, 8)
 
 function bubbles(out: FloatItem[], at: THREE.Vector3, n: number, seed: number): void {
   for (let i = 0; i < n; i++) {
@@ -452,8 +504,30 @@ vec3 transformed = vec3( position );
 }
 `
 
+const FX_FRAG_GLOSS = /* glsl */ `
+{
+  // 电影级气球清漆 Fresnel 高光 + 彩虹珠光 + 夜场内置 LED 柔和自发光（0 额外 DC！）
+  vec3 vDir = normalize( cameraPosition - vMldW );
+  vec3 wN = normalize( mldN );
+  float ndv = clamp( abs( dot( wN, vDir ) ), 0.0, 1.0 );
+  float fres = pow( 1.0 - ndv, 2.4 );
+  vec3 halfV = normalize( vDir + normalize( vec3( 0.45, 0.82, 0.38 ) ) );
+  float spec = pow( clamp( dot( wN, halfV ), 0.0, 1.0 ), 36.0 );
+  vec3 irid = 0.5 + 0.5 * cos( 6.28318 * ( fres * 0.85 + vec3( 0.0, 0.33, 0.67 ) ) );
+  reflectedLight.directDiffuse += vec3( 1.0, 0.98, 0.94 ) * spec * 0.78 + irid * fres * 0.34;
+  // 入夜自动透出温润星河内光
+  totalEmissiveRadiance += diffuseColor.rgb * ( 0.12 + fres * 0.45 ) * uMldNight * 0.72;
+}
+`
+
 function fxMaterial(toon: ToonSet): THREE.MeshLambertMaterial {
-  const mat = createToonMaterial(toon.tier, { key: 'festive-fx', side: THREE.DoubleSide, uniforms: { uFxTime: atmo.uTime }, clear: true }, toon.uniforms)
+  const mat = createToonMaterial(
+    toon.tier,
+    { key: 'festive-fx', side: THREE.DoubleSide, fragmentPars: 'uniform float uMldNight;', uniforms: { uFxTime: atmo.uTime }, clear: true },
+    toon.uniforms,
+  )
+  // 顶点着色器里飞的彩纸 / 气球：far-keep 不烘进代理（静止位全叠在爆点）
+  mat.userData.mldFx = true
   const toonCompile = mat.onBeforeCompile
   mat.onBeforeCompile = (shader, renderer) => {
     toonCompile.call(mat, shader, renderer)
@@ -461,6 +535,7 @@ function fxMaterial(toon: ToonSet): THREE.MeshLambertMaterial {
     v = v.replace('#include <common>', () => `#include <common>\n${FX_PARS}`)
     v = v.replace('#include <begin_vertex>', () => FX_BEGIN)
     shader.vertexShader = v
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FX_FRAG_GLOSS}`)
   }
   return mat
 }
@@ -1058,7 +1133,9 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       an.push({ kind: 'stall', x: q[0], z: q[1], y: 1.5 })
       if (d.goods === 'balloon') {
         const knot = new THREE.Vector3(q[0] + Math.cos(ry) * 1.3, y + 1.2, q[1] - Math.sin(ry) * 1.3)
-        balloonBunch(fl, knot, mobile ? 5 : 9, 0.11 * i)
+        balloonBunch(fl, knot, mobile ? 5 : 10, 0.11 * i)
+        // 让门外落客迎宾气球花车可直接按 F 打开气球工坊（免费尝鲜夜光波波球！）
+        extra.push(circle(knot.x, knot.z, 0.25, 'dress-balloon-stall'))
         an.push({ kind: 'balloons', x: knot.x, z: knot.z, y: 3.5 })
       }
     })
@@ -1074,11 +1151,11 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       an.push({ kind: 'balloons', x: q[0], z: q[1], y: 3.5 })
       if (figure) an.push({ kind: 'vendor', x: q[0], z: q[1], y: 1.2 })
     }
-    // 逃逸气球
-    for (const [i, [x, z]] of ([[130, 246], [110, 263], [95, 240]] as const).entries()) {
-      escapingBalloon(fl, new THREE.Vector3(x, groundHeight(x, z) + 2.2, z), i / 3 + 0.05)
+    // 逃逸/许愿气球流：园内灵湖与门楼墙后定时升空（园外刚下大巴就能看见墙内溢出的浪漫气球雨！）
+    for (const [i, [x, z]] of ([[130, 246], [110, 263], [95, 240], [102, 246], [92, 258], [114, 243], [86, 224]] as const).entries()) {
+      escapingBalloon(fl, new THREE.Vector3(x, groundHeight(x, z) + 2.2, z), i / 7 + 0.04)
     }
-    // 泡泡：门内泡泡机（t10 机位左前）+ 门洞透出
+    // 泡泡：门内泡泡机（t10 机位左前）+ 门洞与正门广场迎宾彩虹泡泡流
     {
       const q = settle([88.0, 244.5], 0.45, extra)
       if (q) {
@@ -1087,10 +1164,11 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
         k.box(0xffc83a, 0.44, 0.3, 0.44, q[0], y + 0.85, q[1])
         k.cyl(0xffffff, 0.12, 0.16, 0.25, 6, q[0], y + 1.0, q[1] + 0.15)
         extra.push(circle(q[0], q[1], 0.45, 'festive-bubbles'))
-        bubbles(fl, new THREE.Vector3(q[0], y + 1.2, q[1]), mobile ? 10 : 20, 0.2)
+        bubbles(fl, new THREE.Vector3(q[0], y + 1.2, q[1]), mobile ? 10 : 22, 0.2)
         an.push({ kind: 'bubbles', x: q[0], z: q[1], y: 2.5 })
       }
-      bubbles(fl, new THREE.Vector3(100.5, groundHeight(100.5, 256.5) + 1.6, 256.5), mobile ? 5 : 10, 0.6)
+      bubbles(fl, new THREE.Vector3(100.5, groundHeight(100.5, 256.5) + 1.6, 256.5), mobile ? 6 : 14, 0.6)
+      bubbles(fl, new THREE.Vector3(122.0, groundHeight(122.0, 252.5) + 1.6, 252.5), mobile ? 5 : 12, 0.33)
       an.push({ kind: 'bubbles', x: 100.5, z: 256.5, y: 2.5 })
     }
     // 彩纸：过闸处（闸机内侧）每 7 s 一爆

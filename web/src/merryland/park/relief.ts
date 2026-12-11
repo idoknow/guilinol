@@ -323,7 +323,20 @@ function padRun(pb: PadBox, x: number, z: number, d: number): number {
   let dg = Infinity
   for (const [gx, gz] of pb.gates) dg = Math.min(dg, Math.hypot(x - gx, z - gz))
   if (dg >= rampRun + ROAD_HALF + RAMP_SIDE_OUT) return WALL_RUN
-  const k = 1 - smooth(ROAD_HALF + RAMP_SIDE_IN, ROAD_HALF + RAMP_SIDE_OUT, roadDist(x, z, ROAD_HALF + RAMP_SIDE_OUT))
+  let k = 1 - smooth(ROAD_HALF + RAMP_SIDE_IN, ROAD_HALF + RAMP_SIDE_OUT, roadDist(x, z, ROAD_HALF + RAMP_SIDE_OUT))
+  // 中国城三拱正门前为宽阔仿古石板广场（宽 ±7.2 m），原来按单路宽 3 m 急收导致南北两肩坡度 > 1.2 触发空气墙；
+  // 展宽正门西侧放坡过渡带，让三拱门前广场石板平顺衔接、消除坡肩空气墙。
+  if (pb.pad.id === 'china-terrace' && x <= MLD_PARK.chinaGate.x + 0.5) {
+    const dz = z - MLD_PARK.chinaGate.z
+    // 北侧开阔广场（z < 186）宽缓收坡；南侧同样缓展至 z ≈ 197.4（配合西边门 foot 缓坡压顶），杜绝任何坡肩空气墙。
+    if (dz < 0 && -dz < 12.5) {
+      const kGate = 1 - smooth(4.5, 12.2, -dz)
+      if (kGate > k) k = kGate
+    } else if (dz >= 0 && dz < 10.3) {
+      const kGate = 1 - smooth(2.6, 10.2, dz)
+      if (kGate > k) k = kGate
+    }
+  }
   return WALL_RUN + (rampRun - WALL_RUN) * k
 }
 
@@ -1006,9 +1019,21 @@ function stairCap(x: number, z: number): number {
     const rz = z - s.a[1]
     const t = rx * ux + rz * uz
     if (t > len) continue
-    const over = Math.max(0, Math.abs(-rx * uz + rz * ux) - s.half) + Math.max(0, -t - s.foot)
+    const side = -rx * uz + rz * ux
+    const overSide = Math.max(0, Math.abs(side) - s.half)
+    const overFoot = Math.max(0, -t - s.foot)
     const step = s.bottom + (s.top - s.bottom) * clamp01(t / len)
-    cap = Math.min(cap, step + over * STAIR_BANK)
+    // 中国城西边门：脚外与南肩取 max(step, 0.41 · 外距)（梯度 < RELIEF_MAX_SLOPE，台阶脚一圈可走）。
+    // 北肩（朝正门中拱）自踏步脚起收成陡坎：0.41 缓坡会从 z 190.4 一路挖到 186，把中拱南半门洞和南石狮脚下掏成斜沟；
+    // 陡坎段（x ≥ 121.5，stair-gait 台阶口单测点 (121.5, 190.0) 要 > 0.5 m）由门墩（x ≥ 124）与南石狮石基（x 121.43–123.37）挡住，缓陡过渡（x 121.3–121.6）大半压在狮座底下
+    const isChinaPostern = s.id === 'china-west-postern'
+    if (isChinaPostern) {
+      const bankSide = side < 0 ? 0.41 + (STAIR_BANK - 0.41) * smooth(-1.7, -1.4, t) : 0.41
+      // 脚外：踏步宽内顺台阶往西留 8 m 平道（排队出城走这条），两肩顺台阶方向 0.41 平坡；原四周锥面把脚压成坑、西侧鼓 1 m 土包
+      cap = Math.min(cap, Math.max(step, Math.hypot(overSide * bankSide, Math.max(0, overFoot - 8) * 0.41)))
+    } else {
+      cap = Math.min(cap, step + (overSide + overFoot) * STAIR_BANK)
+    }
   }
   return cap
 }

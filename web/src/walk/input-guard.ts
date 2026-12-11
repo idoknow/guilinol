@@ -71,7 +71,7 @@ function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean; igno
   if (doc.body?.dataset?.fishMenu === '1') return true
   if (doc.body?.dataset?.mifenStoryActive === '1') return true
   if (!options?.ignoreIndoor && isIndoorSceneActive(doc)) return true
-  // IDOK-644：乐满地园区 / 换场遮罩期间主城输入一律让路（不并入 isIndoorSceneActive：那条会把移动键带回街上）。
+  // IDOK-644：笑满天园区 / 换场遮罩期间主城输入一律让路（不并入 isIndoorSceneActive：那条会把移动键带回街上）。
   if (doc.body?.dataset?.merrylandActive === '1') return true
   if (doc.body?.dataset?.tdStoryActive === '1') return true
   if (doc.body?.dataset?.drinksUiOpen === '1') return true

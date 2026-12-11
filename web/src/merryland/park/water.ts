@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import { atmo, env } from '../../look/time'
 import { MLD_PARK_Y } from '../contract.ts'
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER } from './build.ts'
-import { GRID, WATER_Y, terrainCache } from './terrain.ts'
+import { GRID, WATER_Y, coarseLines, inFineGrid, surfaceAt, terrainCache } from './terrain.ts'
 import { GATE_NDC_X, GATE_NDC_Y, MIRROR_MIN_HITS, MIRROR_NEAR_M, rayHitsWater, stepMirrorWeight } from './water-gate.ts'
 
 const JADE = new THREE.Color(0x3f7f6c)
@@ -26,7 +26,10 @@ export interface ParkWater {
    * 先于主相机渲染倒影；返回本次 draw call 数。enabled = false（移动档）时不画，水面退回天色反射。
    * level（帧预算让位，core/pass-yield.ts）：0 全量 REFLECT_LAYER；1 天际线层 + 桥梁镜像；2 只天际线层。
    */
-  renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled?: boolean, level?: 0 | 1 | 2): number
+  /** photoPx（拍票根出片，12-09）：本次跳过门控按满权重画、倒影贴图用给定尺寸。 */
+  renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled?: boolean, level?: 0 | 1 | 2, photoPx?: readonly [number, number]): number
+  /** 出片后：平时不画倒影（live = false，移动档）就释放倒影贴图显存（下次用到时自动重建）。 */
+  trimMirror?(live: boolean): void
   update(night: number): void
   /** 可选氛围滤镜水面色偏与烟花全彩波光倒影增益（festival-mood.ts 用，默认未启用时零影响）。 */
   setMoodTint?(sky: THREE.Color, glint: number, lampGlow: number, shallow?: THREE.Color, deep?: THREE.Color, fireworkRefl?: number): void
@@ -57,11 +60,36 @@ function depthTexture(): THREE.DataTexture {
   return tex
 }
 
+/**
+ * 水面网格：细网格整块 + 外圈粗网格里沾水的格子（按行并段）。只铺细网格时园外灵湖是粗网格留的洞，
+ * 塔顶朝园外看透出天色浅蓝块（12-10）；粗网格湖底压在水下（landscape.ts buildCoarseRing），岸线由这块水面切出。
+ */
+function waterGeometry(): THREE.BufferGeometry {
+  const rects: number[][] = [[GRID.x0, GRID.z0, GRID.x0 + (GRID.nx - 1) * GRID.step, GRID.z0 + (GRID.nz - 1) * GRID.step]]
+  const xs = coarseLines('x')
+  const zs = coarseLines('z')
+  const wet = (i: number, j: number) => surfaceAt(xs[i], zs[j]) === 'water'
+  for (let j = 0; j + 1 < zs.length; j++) {
+    let run = -1
+    for (let i = 0; i < xs.length; i++) {
+      const on = i + 1 < xs.length && !(inFineGrid(xs[i], zs[j]) && inFineGrid(xs[i + 1], zs[j + 1])) && (wet(i, j) || wet(i + 1, j) || wet(i, j + 1) || wet(i + 1, j + 1))
+      if (on && run < 0) run = i
+      if (!on && run >= 0) {
+        rects.push([xs[run], zs[j], xs[i], zs[j + 1]])
+        run = -1
+      }
+    }
+  }
+  const pos = new Float32Array(rects.length * 18)
+  rects.forEach(([x0, z0, x1, z1], k) => pos.set([x0, WATER_Y, z0, x0, WATER_Y, z1, x1, WATER_Y, z0, x1, WATER_Y, z0, x0, WATER_Y, z1, x1, WATER_Y, z1], k * 18))
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, q) => (q % 3 === 1 ? 1 : 0)), 3))
+  return geo
+}
+
 export function createWater(root: THREE.Group): ParkWater {
-  const w = (GRID.nx - 1) * GRID.step
-  const h = (GRID.nz - 1) * GRID.step
-  const geo = new THREE.PlaneGeometry(w, h, 1, 1).rotateX(-Math.PI / 2)
-  geo.translate(GRID.x0 + w / 2, WATER_Y, GRID.z0 + h / 2)
+  const geo = waterGeometry()
 
   const rt = new THREE.WebGLRenderTarget(512, 288, { type: THREE.HalfFloatType, depthBuffer: true })
   rt.texture.name = 'mld-mirror'
@@ -140,7 +168,10 @@ export function createWater(root: THREE.Group): ParkWater {
         float cosT = clamp(dot(n, V), 0.0, 1.0);
         // M5 菲涅尔 2.0：远看掠射 → 近全反射平滑如镜；近看垂直 → 低反射透翡翠水色清澈见底
         float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);
-        float depth = texture2D(uDepth, (p - uDepthRect.xy) * uDepthRect.zw).r;
+        // 细网格外（园外灵湖）岸距贴图取不到：出界 24 m 内渐变成深水色，不把贴图边缘一行拉成条纹
+        vec2 duv = (p - uDepthRect.xy) * uDepthRect.zw;
+        vec2 outM = max(-duv, duv - 1.0) / uDepthRect.zw;
+        float depth = mix(texture2D(uDepth, duv).r, 1.0, smoothstep(0.0, 24.0, max(outM.x, outM.y)));
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.9, depth));
         vec2 muv = vMirror.xy / vMirror.w + n.xz * (0.03 / (1.0 + dist * 0.01));
         vec3 reflRaw = mix(uSky, texture2D(uMirror, clamp(muv, 0.001, 0.999)).rgb, uHasMirror);
@@ -274,7 +305,7 @@ export function createWater(root: THREE.Group): ParkWater {
     mesh,
     resources: { renderTarget: rt, textures: [rt.texture, depth] },
     textureBytes: () => rt.width * rt.height * (8 + 4) + GRID.nx * GRID.nz * 4,
-    renderMirror(renderer, scene, camera, enabled = true, level = 0) {
+    renderMirror(renderer, scene, camera, enabled = true, level = 0, photoPx) {
       if (disposed) return 0
       camPos.setFromMatrixPosition(camera.matrixWorld)
       if (!enabled || camPos.y <= planeY + 0.02) {
@@ -283,16 +314,21 @@ export function createWater(root: THREE.Group): ParkWater {
         return 0
       }
       const now = performance.now()
-      const dt = Math.min(0.1, Math.max(0, (now - mirrorAt) / 1000))
-      mirrorAt = now
       mainCam = camera
-      if (pollWaterPix(renderer) && waterHits(camera) >= MIRROR_MIN_HITS) waterSeenAt = now
-      mirrorW = stepMirrorWeight(mirrorW, now - waterSeenAt <= 600, dt)
-      uniforms.uHasMirror.value = mirrorW
-      if (mirrorW <= 0) return 0
+      if (photoPx) {
+        // 出片：各块同一口径（满权重），门控与渐变状态不动
+        uniforms.uHasMirror.value = 1
+      } else {
+        const dt = Math.min(0.1, Math.max(0, (now - mirrorAt) / 1000))
+        mirrorAt = now
+        if (pollWaterPix(renderer) && waterHits(camera) >= MIRROR_MIN_HITS) waterSeenAt = now
+        mirrorW = stepMirrorWeight(mirrorW, now - waterSeenAt <= 600, dt)
+        uniforms.uHasMirror.value = mirrorW
+        if (mirrorW <= 0) return 0
+      }
       renderer.getDrawingBufferSize(size)
-      const rw = Math.max(256, Math.round(size.x * 0.5))
-      const rh = Math.max(144, Math.round(size.y * 0.5))
+      const rw = photoPx ? Math.max(256, photoPx[0]) : Math.max(256, Math.round(size.x * 0.5))
+      const rh = photoPx ? Math.max(144, photoPx[1]) : Math.max(144, Math.round(size.y * 0.5))
       if (rt.width !== rw || rt.height !== rh) rt.setSize(rw, rh)
 
       // 反射相机：位置 / 视线 / up 关于水面镜像。
@@ -347,6 +383,10 @@ export function createWater(root: THREE.Group): ParkWater {
       renderer.shadowMap.autoUpdate = prevAuto
       renderer.shadowMap.needsUpdate = prevNeeds
       return calls
+    },
+    trimMirror(live) {
+      uniforms.uHasMirror.value = mirrorW
+      if (!live && !disposed) rt.dispose()
     },
     update(night) {
       uniforms.uShallow.value.copy(env.water).lerp(JADE, 0.5 * (1 - night * 0.7))

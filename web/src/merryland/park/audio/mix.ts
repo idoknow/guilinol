@@ -1,5 +1,5 @@
 /**
- * 乐满地声景纯逻辑模块（L0：零 THREE / DOM / WebAudio 依赖）。
+ * 笑满天声景纯逻辑模块（L0：零 THREE / DOM / WebAudio 依赖）。
  * 负责片区 BGM 权重平滑、空间声源挑选、距离衰减、人群/虫鸣增益、纯音序器与 8 种主题乐园 BGM 曲谱。
  */
 import type { BgmMood, LandId, SoundSourceSpec } from '../core/types.ts'
@@ -151,6 +151,39 @@ export function bgmWeightsSmooth(
     }
   }
   return out
+}
+
+/**
+ * 片区权重里落在「没有曲子」的区域（桥、未迁移片区）的那份，交给最近一次有曲的片区 fallback。
+ * 返回新权重和无曲份额 orphan（0..1，给总线略降用）；fallback 为空则原样丢掉（静音，同旧行为）。
+ */
+export function bgmCarryWeights(
+  weights: Readonly<Partial<Record<LandId, number>>>,
+  hasBgm: (land: LandId) => boolean,
+  fallback: LandId | null,
+): { weights: Partial<Record<LandId, number>>; orphan: number; top: LandId | null } {
+  const out: Partial<Record<LandId, number>> = {}
+  let orphan = 0
+  let total = 0
+  let top: LandId | null = null
+  let topW = 0
+  for (const k of Object.keys(weights) as LandId[]) {
+    const v = weights[k]
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) continue
+    total += v
+    if (!hasBgm(k)) {
+      orphan += v
+      continue
+    }
+    out[k] = v
+    if (v > topW) {
+      top = k
+      topW = v
+    }
+  }
+  const carry = top ?? fallback
+  if (orphan > 0 && carry) out[carry] = (out[carry] ?? 0) + orphan
+  return { weights: out, orphan: total > 0 && carry ? orphan / total : 0, top }
 }
 
 interface VoiceCandidate {

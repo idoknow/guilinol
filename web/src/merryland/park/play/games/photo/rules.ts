@@ -1,11 +1,12 @@
 /**
  * IDOK-644 V1 合影打卡（L0 · 纯逻辑 · 零 THREE / DOM，Node 单测）。
  *
- * 欢乐中国城老照相馆：一排站位面朝木箱相机，连拍三张；每张 3·2·1 倒数后按快门，快门前按 F 笑。
+ * 欢乐中国城老照相馆：一排站位面朝木箱相机，连拍三张；每张 3·2·1 倒数（一拍 1 秒）后按快门，快门前按 F 笑。
  * - 计分（每张）：快门时站在自己的位上、笑还挂着（按下后 smileS 秒内）= 2 分；笑早了笑僵 = 1 分；没笑 / 出框 = 0。
  * - 只认倒数里的笑、一张只认第一次（连按不刷分）；全员都笑得正好 → 每人再 +1（齐）。
- * - 三张之间换站位（左右对调 → 依次轮位），站位全员到齐提前倒数。
- * - NPC：按手感掷这张笑得准不准（准 / 早 / 走神），总在位上（宿主把人领过去）。
+ * - 三张之间换站位（左右对调 → 依次轮位），全员（含 NPC）到齐提前倒数，最多等 gatherS / moveS 上限。
+ * - NPC：按手感掷这张笑得准不准（准 / 早 / 走神）；到没到位由宿主按真实位置报（place），没报的当已到位。
+ * - 快门签（宿主 HUD）：countU() 倒数走到哪（0..1）、pressU(id) 本张在哪一刻按的笑，金格 = 最后 smileS 秒（SMILE_U 起）。
  * - 同 seed + 同输入序列 → 同结果。
  */
 import { between, createScoreBoard, mulberry32, pickSkill, type BotSkill, type Minigame, type MinigameEvent } from '../../minigame.ts'
@@ -15,16 +16,16 @@ export const PHOTO = {
   shots: 3,
   /** 一排站位数。 */
   spots: 6,
-  /** 第一张走位（开局集合）：最少 / 最多秒，全员到位提前倒数。 */
-  gatherS: [2, 6] as const,
+  /** 第一张走位（开局集合）：最少 / 最多秒，全员到位提前倒数（NPC 从远处借来要走一阵）。 */
+  gatherS: [2, 9] as const,
   /** 之后每张换位。 */
-  moveS: [1.2, 3] as const,
-  /** 3·2·1 倒数，到点快门。 */
-  countS: 2.4,
+  moveS: [1.2, 4] as const,
+  /** 3·2·1 倒数（一拍 1 秒），到点快门。 */
+  countS: 3,
   /** 快门后亮灯 + 看分。 */
   flashS: 1.1,
-  /** 笑挂多久。 */
-  smileS: 0.6,
+  /** 笑挂多久（= 快门签金格宽）。 */
+  smileS: 0.7,
   good: 2,
   stiff: 1,
   /** 全员笑得正好每人加。 */
@@ -32,6 +33,9 @@ export const PHOTO = {
   /** NPC：笑准概率 = good[0] + good[1] × 准度；不准时 early 概率笑早，其余走神。 */
   bot: { good: [0.4, 0.45] as const, early: 0.6 },
 } as const
+
+/** 快门签金格起点（倒数进度 0..1）：此后按笑，快门时笑还挂着。 */
+export const SMILE_U = 1 - PHOTO.smileS / PHOTO.countS
 
 export const PHOTO_ROOM: RoomRules = { min: 1, max: 6, spectators: 10, lobbyS: 8, countdownS: 3, resultS: 6, npcFill: 4, lateJoin: false }
 
@@ -63,6 +67,14 @@ export interface PhotoGame extends Minigame<PhotoInput, PhotoFx> {
   phaseLeft(): number
   /** 倒数读秒 3 / 2 / 1（不在倒数 0）。 */
   count(): number
+  /** 倒数进度 0..1（快门签指针）；不在倒数时 flash = 1、其余 0。 */
+  countU(): number
+  /** 本张在倒数进度几时按的笑（0..1）；没按 null。快门后到下一张开拍前仍可读。 */
+  pressU(id: string): number | null
+  /** 宿主报 NPC 到没到自己的站位（只认 NPC；真人走 input 'at'）。 */
+  place(id: string, ok: boolean): void
+  /** 本张还没到位的人数（含 NPC）。 */
+  waiting(): number
   /** 本张站第几个位。 */
   spot(id: string): number
   /** 笑还挂着。 */
@@ -91,7 +103,8 @@ export function createPhoto(o: PhotoOptions): PhotoGame {
   const rng = mulberry32(o.seed)
   const board = createScoreBoard(ids)
   const dropped = new Set<string>()
-  const inSpot = new Map(ids.map(id => [id, false]))
+  // 真人等宿主报 'at'；NPC 没人报就当已到位（纯逻辑单测 / 无宿主）
+  const inSpot = new Map(ids.map(id => [id, o.bots.has(id)]))
   /** 本张第一次笑的时刻（clock）。 */
   const smileAt = new Map<string, number>()
   const last = new Map<string, ShotGrade>()
@@ -104,7 +117,6 @@ export function createPhoto(o: PhotoOptions): PhotoGame {
   let t0 = 0
   let opened = false
   const ev: MinigameEvent<PhotoFx>[] = []
-  const humans = () => ids.filter(id => !bots.has(id) && !dropped.has(id))
   const live = () => ids.filter(id => !dropped.has(id))
   const smile = (id: string) => {
     if (phase !== 'count' || smileAt.has(id)) return false
@@ -172,6 +184,20 @@ export function createPhoto(o: PhotoOptions): PhotoGame {
       const i = ids.indexOf(id)
       return i < 0 ? -1 : spotOf(i, shot, ids.length)
     },
+    countU() {
+      if (phase === 'flash') return 1
+      return phase === 'count' ? Math.min(1, (clock - t0) / P.countS) : 0
+    },
+    pressU(id) {
+      const at = smileAt.get(id)
+      if (at === undefined || (phase !== 'count' && phase !== 'flash')) return null
+      const c0 = phase === 'count' ? t0 : t0 - P.countS
+      return Math.max(0, Math.min(1, (at - c0) / P.countS))
+    },
+    place(id, ok) {
+      if (bots.has(id) && !dropped.has(id)) inSpot.set(id, !!ok)
+    },
+    waiting: () => live().filter(id => !inSpot.get(id)).length,
     smiling(id) {
       const at = smileAt.get(id)
       return at !== undefined && clock - at <= P.smileS && phase !== 'done'
@@ -188,7 +214,7 @@ export function createPhoto(o: PhotoOptions): PhotoGame {
       if (phase === 'move') {
         const [lo, hi] = moveLimits()
         const e = clock - t0
-        if (e >= hi || (e >= lo && humans().every(id => inSpot.get(id)))) {
+        if (e >= hi || (e >= lo && live().every(id => inSpot.get(id)))) {
           enter('count')
           plan()
         }

@@ -1,5 +1,5 @@
 /**
- * IDOK-644 v2 · 桂林兴安乐满地 1:1 真实测绘底座（纯数据 + 纯函数，零 THREE / DOM）。
+ * IDOK-644 v2 · 桂林兴安笑满天 1:1 真实测绘底座（纯数据 + 纯函数，零 THREE / DOM）。
  *
  * 数据来源：`.research-idok644/survey-closed-rings.json`（OSM API 0.6 闭合多边形 + 高德 / Esri Z18 POI 核验）。
  * 统一真北：x 东、z 南（米），原点 = 园区测绘基准点 (110.6711215E, 25.5857742N)。

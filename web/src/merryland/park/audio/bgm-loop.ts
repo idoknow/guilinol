@@ -29,21 +29,41 @@ for (let i = 0; i < CURVE_POINTS; i++) {
   FADE_OUT_CURVE[i] = Math.cos(a)
 }
 
-/** 实际交叉淡化时长：不超过曲长的 1/4，保证两段淡化互不重叠。 */
-export function bgmXfadeS(durationS: number): number {
+/**
+ * 单曲循环形状：接缝交叠时长 + 首尾裁掉的静音（秒）。
+ * 无缝整切的曲子交叠只需几毫秒（防爆点），有静音边 / 收尾渐弱的曲子先裁再长淡化。
+ */
+export interface BgmLoopShape {
+  readonly xfadeS?: number
+  readonly headS?: number
+  readonly tailS?: number
+}
+
+/** 实际交叉淡化时长：不超过（循环段）长度的 1/4，保证两段淡化互不重叠。 */
+export function bgmXfadeS(durationS: number, wantS: number = BGM_XFADE_S): number {
   if (!Number.isFinite(durationS) || durationS <= 0) return 0
-  return Math.min(BGM_XFADE_S, durationS / 4)
+  const want = Number.isFinite(wantS) && wantS > 0 ? wantS : BGM_XFADE_S
+  return Math.min(want, durationS / 4)
+}
+
+/** 循环区间 [head, end) 与交叠时长；首尾各最多裁曲长的 1/4，非法值按 0。 */
+export function bgmLoopSpan(durationS: number, shape?: BgmLoopShape): { head: number; end: number; xfade: number } {
+  if (!Number.isFinite(durationS) || durationS <= 0) return { head: 0, end: 0, xfade: 0 }
+  const trim = (v: number | undefined) => (Number.isFinite(v) && (v as number) > 0 ? Math.min(v as number, durationS / 4) : 0)
+  const head = trim(shape?.headS)
+  const end = durationS - trim(shape?.tailS)
+  return { head, end, xfade: bgmXfadeS(end - head, shape?.xfadeS) }
 }
 
 /**
- * 续播起点：位置落在曲末 2 个淡化段以内（来不及放完整淡入 + 淡出）就回到曲头；
- * 非法值（负数 / NaN）同样回到曲头。
+ * 续播起点：位置落在循环段末 2 个淡化段以内（来不及放完整淡入 + 淡出）、或在裁掉的片头里，就回到段头；
+ * 非法值（负数 / NaN）同样回到段头。
  */
-export function bgmResumeOffset(posS: number, durationS: number): number {
-  if (!Number.isFinite(posS) || posS <= 0 || !Number.isFinite(durationS) || durationS <= 0) return 0
-  const x = bgmXfadeS(durationS)
+export function bgmResumeOffset(posS: number, durationS: number, shape?: BgmLoopShape): number {
+  const { head, end, xfade } = bgmLoopSpan(durationS, shape)
+  if (!Number.isFinite(posS) || posS <= head || !(end > head)) return head
   const p = posS % durationS
-  return durationS - p < 2 * x + 0.5 ? 0 : p
+  return p <= head || end - p < 2 * xfade + 0.5 ? head : p
 }
 
 export interface BgmSegment {
@@ -61,6 +81,9 @@ export interface BgmLoop {
   readonly out: GainNode
   readonly buffer: AudioBuffer
   readonly xfade: number
+  /** 循环段：续排的段从 head 起放到 end（裁掉首尾静音）。 */
+  readonly head: number
+  readonly end: number
   readonly segments: BgmSegment[]
   /** 下一段应开始发声的 ctx 时间（= 上一段末尾 - XFADE_S）。 */
   nextStartCtx: number
@@ -94,8 +117,7 @@ function disposeSegment(loop: BgmLoop, seg: BgmSegment): void {
 }
 
 function scheduleSegment(ac: AudioContext, loop: BgmLoop, startCtx: number, offset: number, fadeInS: number): void {
-  const dur = loop.buffer.duration
-  const rem = dur - offset
+  const rem = loop.end - offset
   const endCtx = startCtx + rem
 
   const src = ac.createBufferSource()
@@ -126,13 +148,15 @@ export function startBgmLoop(
   buffer: AudioBuffer,
   resumePosS: number,
   now: number,
+  shape?: BgmLoopShape,
 ): BgmLoop {
   const out = ac.createGain()
   out.gain.value = 1
   out.connect(dest)
-  const loop: BgmLoop = { out, buffer, xfade: bgmXfadeS(buffer.duration), segments: [], nextStartCtx: now }
-  const offset = bgmResumeOffset(resumePosS, buffer.duration)
-  scheduleSegment(ac, loop, now + START_DELAY_S, offset, offset > 0 ? RESUME_FADE_IN_S : START_FADE_IN_S)
+  const { head, end, xfade } = bgmLoopSpan(buffer.duration, shape)
+  const loop: BgmLoop = { out, buffer, xfade, head, end, segments: [], nextStartCtx: now }
+  const offset = bgmResumeOffset(resumePosS, buffer.duration, shape)
+  scheduleSegment(ac, loop, now + START_DELAY_S, offset, offset > head ? RESUME_FADE_IN_S : START_FADE_IN_S)
   pumpBgmLoop(ac, loop, now)
   return loop
 }
@@ -147,7 +171,7 @@ export function pumpBgmLoop(ac: AudioContext, loop: BgmLoop, now: number): void 
       start = now + START_DELAY_S
       fadeIn = LATE_FADE_IN_S
     }
-    scheduleSegment(ac, loop, start, 0, Math.min(fadeIn, loop.buffer.duration / 4))
+    scheduleSegment(ac, loop, start, loop.head, Math.min(fadeIn, (loop.end - loop.head) / 4))
   }
 }
 
@@ -160,7 +184,8 @@ export function bgmLoopPosition(loop: BgmLoop, now: number): number {
     if (seg.startCtx <= now && (!primary || seg.startCtx > primary.startCtx)) primary = seg
   }
   if (!primary) return loop.segments[0].offset
-  return (primary.offset + (now - primary.startCtx)) % dur
+  const p = primary.offset + (now - primary.startCtx)
+  return p < loop.end ? p : loop.head + ((p - loop.end) % Math.max(1e-3, loop.end - loop.head))
 }
 
 /** 停排：出口推子快速淡出，随后停掉全部 source 并断开节点（不留残余）。 */

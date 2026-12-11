@@ -1,17 +1,17 @@
 /**
- * 乐满地旅游专线时刻表状态机（纯函数，零 THREE / DOM）。
+ * 笑满天旅游专线时刻表状态机（纯函数，零 THREE / DOM）。
  *
- * 时间源是全服世界时钟（global-time.ts worldNow → lib/world-time.ts 同一套映射，1 游戏小时 = 1 现实分钟），
- * 不读 sky.ts 的本地预览钟：本地把天色拨到 15:50 不会让大巴提前进站。`?merryland=bus` 只给时刻表加一个
- * 彩排偏移（offsetMs），同样不碰 sky.ts 的 anchored 钉死钟。
- *
- * 每日一班，16:00 准点发车：
- *   idle（停运倒计时）→ arriving（进站）→ boarding（候客）→ lastCall（检票催登）→ closing（关门发车）→ departing（驶离）→ idle
+ * 真实环境采用双重匹配：
+ *   1) 先校验真实北京时间处于笑满天营业时段（10:00–22:30，park-clock.ts）；北京时间 10:00 前或 22:30 后不开班。
+ *   2) 北京时间 10:00 以后，再匹配全服世界时钟（global-time.ts worldNow → lib/world-time.ts，1 游戏小时 = 1 现实分钟）
+ *      的每日上午 10:00 发车班次（08:30 进站 → 08:45 候客 → 09:45 催登 → 10:00 发车 → 10:21 驶离）。
+ * 不读 sky.ts 的本地预览钟；`?merryland=bus` 彩排偏移（offsetMs）同样不碰 sky.ts。
  */
 import { DAY_MS, EPOCH_MS, GAME_HOUR_MS } from '../../../lib/world-time.ts'
+import { msUntilParkOpen, parkClockAt } from './park/style/park-clock.ts'
 
-/** 发车整点（游戏小时）。单独一个常量，调班次只改这里。 */
-export const departHour = 16
+/** 发车整点（游戏上午 10:00）。单独一个常量，调班次只改这里。 */
+export const departHour = 10
 
 export const MLD_SCHEDULE = {
   departHour,
@@ -56,6 +56,12 @@ export interface MldScheduleSnapshot {
   readonly pillWindow: boolean
   /** 本阶段名（站牌与卡片用）。 */
   readonly label: string
+  /** 真实北京时间未在 10:00–22:30 营业时段内（未开园或已闭园，暂停发班）。 */
+  readonly parkClosed: boolean
+  /** 闭园原因为「尚未到北京时间 10:00 开园」（false = 今日 22:30 已闭园）。 */
+  readonly bjBeforeOpen: boolean
+  /** 距下次北京时间 10:00 开园的现实毫秒数（营业中为 0）。 */
+  readonly msToOpen: number
 }
 
 const H = GAME_HOUR_MS
@@ -85,13 +91,43 @@ function lastDepartureAtOrBefore(t: number): number {
   return t - mod(t - anchor, DAY_MS)
 }
 
-export function scheduleAt(worldNowMs: number, offsetMs = 0): MldScheduleSnapshot {
+export function scheduleAt(
+  worldNowMs: number,
+  offsetMs = 0,
+  bjNowMs?: number,
+  bjOverrideMin: number | null = null,
+): MldScheduleSnapshot {
   const now = Number.isFinite(worldNowMs) ? worldNowMs + (Number.isFinite(offsetMs) ? offsetMs : 0) : EPOCH_MS
   const off = Number.isFinite(offsetMs) ? offsetMs : 0
   const last = lastDepartureAtOrBefore(now)
   const sinceLast = now - last
   const next = last + DAY_MS
   const untilNext = next - now
+
+  // 真实环境双重匹配：非彩排（offsetMs === 0）且传入真实北京时间时，北京时间 < 10:00 或 >= 22:30 暂停开班。
+  if (off === 0 && bjNowMs !== undefined && Number.isFinite(bjNowMs)) {
+    const bj = parkClockAt(bjNowMs, bjOverrideMin)
+    if (bj.shouldForceExit) {
+      const msToOpen = msUntilParkOpen(bjNowMs, bjOverrideMin)
+      return {
+        phase: 'idle',
+        scheduleNowMs: now,
+        offsetMs: off,
+        departAtMs: next,
+        msToDepart: untilNext,
+        msToArrive: Math.max(0, next - T.arriveLead - now),
+        progress: 0,
+        hour: mod(now - EPOCH_MS, DAY_MS) / H,
+        boardable: false,
+        busPresent: false,
+        pillWindow: false,
+        label: bj.beforeOpen ? '未到开园' : '今日已闭园',
+        parkClosed: true,
+        bjBeforeOpen: bj.beforeOpen,
+        msToOpen,
+      }
+    }
+  }
 
   let phase: MldBusPhase
   let departAt: number
@@ -140,6 +176,9 @@ export function scheduleAt(worldNowMs: number, offsetMs = 0): MldScheduleSnapsho
     busPresent: phase !== 'idle',
     pillWindow: phase === 'arriving' || phase === 'boarding' || phase === 'lastCall' || (phase === 'idle' && msToDepart <= T.pillLead),
     label: MLD_PHASE_LABEL[phase],
+    parkClosed: false,
+    bjBeforeOpen: false,
+    msToOpen: 0,
   }
 }
 
@@ -205,9 +244,14 @@ export function busPoseAt(snap: MldScheduleSnapshot, approach: number, leave: nu
   }
 }
 
-/** mm:ss（负数按 0）。 */
+/** mm:ss（负数按 0）；超过 1 小时显示 HhMMm（供北京时间开园倒计时）。 */
 export function formatCountdown(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600)
+    const m = Math.floor((total % 3600) / 60)
+    return `${h}小时${String(m).padStart(2, '0')}分`
+  }
   const m = Math.floor(total / 60)
   const s = total % 60
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
@@ -216,18 +260,25 @@ export function formatCountdown(ms: number): string {
 /** 站牌 / 卡片状态行：阶段 + 倒计时。 */
 export function statusLine(snap: MldScheduleSnapshot): { title: string; detail: string; countdown: string } {
   const depart = `${String(departHour).padStart(2, '0')}:00`
+  if (snap.parkClosed) {
+    return {
+      title: snap.bjBeforeOpen ? '未到开园时间' : '今日已闭园',
+      detail: `北京时间 10:00 开园后再匹配游戏 ${depart} 发车`,
+      countdown: formatCountdown(snap.msToOpen),
+    }
+  }
   switch (snap.phase) {
     case 'idle':
-      return { title: '停运候班', detail: `下一班 ${depart} 发车`, countdown: formatCountdown(snap.msToDepart) }
+      return { title: '停运候班', detail: `下一班 游戏 ${depart} 发车`, countdown: formatCountdown(snap.msToDepart) }
     case 'arriving':
-      return { title: '专线进站', detail: `${depart} 发车 · 请到站台候车`, countdown: formatCountdown(snap.msToDepart) }
+      return { title: '专线进站', detail: `游戏 ${depart} 发车 · 请到站台候车`, countdown: formatCountdown(snap.msToDepart) }
     case 'boarding':
-      return { title: '候客上车', detail: `${depart} 准点发车`, countdown: formatCountdown(snap.msToDepart) }
+      return { title: '候客上车', detail: `游戏 ${depart} 准点发车`, countdown: formatCountdown(snap.msToDepart) }
     case 'lastCall':
       return { title: '检票催登', detail: '即将关门 · 请尽快上车', countdown: formatCountdown(snap.msToDepart) }
     case 'closing':
       return { title: '关门发车', detail: '本班已停止检票', countdown: '00:00' }
     case 'departing':
-      return { title: '已发车', detail: `下一班 明日 ${depart}`, countdown: formatCountdown(snap.departAtMs + DAY_MS - snap.scheduleNowMs) }
+      return { title: '已发车', detail: `下一班 游戏次日 ${depart}`, countdown: formatCountdown(snap.departAtMs + DAY_MS - snap.scheduleNowMs) }
   }
 }

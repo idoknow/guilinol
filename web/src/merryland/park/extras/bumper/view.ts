@@ -467,13 +467,13 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
     for (let i = 0; i < n; i++) {
       const s = list[next]!
       next = (next + 1) % list.length
-      const a = Math.random() * Math.PI * 2
-      const r = out * (0.5 + Math.random() * 0.6)
+      const a = Math.random() * Math.PI * 2 // rng:visual
+      const r = out * (0.5 + Math.random() * 0.6) // rng:visual
       s.pos.set(x, y, z)
-      s.v.set(Math.cos(a) * r, up * (0.6 + Math.random() * 0.6), Math.sin(a) * r)
-      s.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
-      s.spin.set((Math.random() - 0.5) * 24, (Math.random() - 0.5) * 24, (Math.random() - 0.5) * 24)
-      s.life = life * (0.7 + Math.random() * 0.5)
+      s.v.set(Math.cos(a) * r, up * (0.6 + Math.random() * 0.6), Math.sin(a) * r) // rng:visual
+      s.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6) // rng:visual
+      s.spin.set((Math.random() - 0.5) * 24, (Math.random() - 0.5) * 24, (Math.random() - 0.5) * 24) // rng:visual
+      s.life = life * (0.7 + Math.random() * 0.5) // rng:visual
       s.max = s.life
     }
     return next

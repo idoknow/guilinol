@@ -69,27 +69,36 @@ test('真实城门进出、绕喷泉、左梯上右梯下，30 位连续完成�
   }
 })
 
-test('立体书逐塔点灯，离园复位；两档网格和距离预算', () => {
+test('立体书四章翻页与离园复位；双档高精预算护栏与视距隐藏', async () => {
+  const { CASTLE_BUDGET } = await import('./contract.ts')
   for (const tier of ['desktop', 'mobile']) {
     const player = { x: 240.79, z: -39.70 }, extra = []
     const mat = new THREE.MeshBasicMaterial()
     const item = mod.mount({ tier, player, extra, toon: { slot: () => mat }, blocked: () => false })
-    assert.equal(item.group.children.length, 1)
-    const geo = item.group.children[0].geometry
-    assert.equal(geo.attributes.position.count / 3, 360)
-    const colors = geo.attributes.color.array
-    const initial = colors.slice()
-    for (let i = 0; i < 3; i++) {
-      const prev = colors.slice()
-      assert.ok(item.interact())
-      assert.notDeepEqual(colors, prev)
+    const b = item.group.userData.budget
+    assert.ok(b && b.drawCalls > 1, `${tier} 应上报多层级高精预算`)
+    assert.ok(b.drawCalls <= CASTLE_BUDGET[tier].maxDC + 1, `${tier} DC=${b.drawCalls} 超限`)
+    assert.ok(b.triangles <= CASTLE_BUDGET[tier].maxTris, `${tier} tris=${b.triangles} 超限`)
+    assert.ok(b.triangles >= 1500, `${tier} 高精雕塑三角形不应退回极简积木 (${b.triangles})`)
+    // 牌坊立体书连续翻页四章 + 回到序章
+    for (let i = 0; i < 4; i++) {
+      assert.equal(item.interact(), true)
+      assert.ok(item.takeToast(), '翻页应弹出章节提示')
     }
+    assert.equal(item.group.userData.castle.getState().session.bookChapter, 0)
+    // 离园复位
+    item.interact()
+    assert.equal(item.group.userData.castle.getState().session.bookChapter, 1)
     item.reset()
-    assert.deepEqual(colors, initial)
-    player.x += 50
-    item.step(0, 0, 0)
+    assert.equal(item.group.userData.castle.getState().session.bookChapter, 0)
+    // 视距裁剪：移动 55 m 远离城堡和立体书后，桌面可见、移动隐藏；移动 95 m 后双档全隐藏
+    player.x += 55
+    item.step(0.016, 1, 0)
     assert.equal(item.group.visible, tier === 'desktop')
     assert.equal(item.interact(), false)
+    player.x += 45
+    item.step(0.016, 2, 0)
+    assert.equal(item.group.visible, false)
     assert.equal(item.group.userData.exitHook.kind, 'photo')
     item.dispose()
     assert.equal(extra.length, 0)

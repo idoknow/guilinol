@@ -1,5 +1,5 @@
 /**
- * 乐满地园区声景运行时（L2）。
+ * 笑满天园区声景运行时（L2）。
  * 复用宿主 city-audio.ts 共享 AudioContext（绝不 new / close）；
  * 每帧在 update() 内推进片区 BGM 文件循环（懒加载 AAC + 接缝交叉淡化，见 bgm-loop.ts）、
  * 空间化点声源、人群底噪与夜间虫鸣。
@@ -12,6 +12,7 @@ import type {
   SoundSourceSpec,
 } from '../core/types.ts'
 import {
+  bgmCarryWeights,
   bgmWeightsSmooth,
   createSeededRng,
   crowdBedGain,
@@ -22,7 +23,11 @@ import {
   nightInsectGain,
   pickVoices,
 } from './mix.ts'
-import { BGM_FILE_URL } from './bgm-files.ts'
+import { BGM_FILE_URL, BGM_LOOP_SHAPE } from './bgm-files.ts'
+import { watchParkAudioCtx } from './ctx-life.ts'
+import { existingCityAudio } from '../../../city-audio.ts'
+import { masterVolume, VOLUME_EVENT } from '../../../walk/ride-sound-pref.ts'
+import { PARK_BGM_DUCK_DB, parkBgmDuckOn } from './park-out.ts'
 import {
   bgmLoopPosition,
   disposeBgmLoopNow,
@@ -62,18 +67,33 @@ const LISTENER_EAR_Y = 1.5
 const MAX_ACTIVE_VOICES = 8
 /**
  * 设施点声源降噪（老板反馈「镜头对准设施就很嘈杂」）：合成噪声做的机械嗡鸣 / 尖叫 / 棘轮 / 引擎听着全是沙沙底噪，
- * 在换成实录素材前一律静音；水声、人群底噪减半，其余（铃、八音盒、锣、鸟、闸机）照旧。
+ * 在换成实录素材前一律静音。
+ * 2026-12-09 老板：「蓝调之后一直有一个很吵的声音，嘈杂尖锐的声音都不需要」——
+ * 实测入夜虫鸣（4.2/4.8 kHz 双纯音 + 4.6 kHz 窄带噪声）让 3 kHz 以上能量 +17 dB、盖住整个混音；
+ * 离线测各音色：鸟 / 闸机哔 / 海鸥 / 溅水高频占比 17–100%，水声与人群底噪是持续沙沙噪声（水声比 BGM 还响 ~14 dB）、口哨偏尖。
+ * 这些一律静音，只留乐音类（铃、锣、八音盒、广播提示音）。
  */
 const SFX_KIND_GAIN: Partial<Record<SoundSourceSpec['kind'], number>> = {
   machine: 0,
   engine: 0,
   scream: 0,
   'chain-lift': 0,
-  water: 0.5,
-  splash: 0.5,
-  insects: 0.6,
+  water: 0,
+  splash: 0,
+  insects: 0,
+  bird: 0,
+  gull: 0,
+  turnstile: 0,
+  whistle: 0,
 }
-const CROWD_BED_SCALE = 0.4
+/** 人群底噪（合成噪声）同上静音；夜间虫鸣床不再创建。 */
+const CROWD_BED_SCALE = 0
+const NIGHT_INSECT_BED = false
+
+/** 被静音的音色不进点声源池（否则白占 8 个发声位、照样建节点）。 */
+export function audibleSources(sources: readonly SoundSourceSpec[]): SoundSourceSpec[] {
+  return sources.filter(s => (SFX_KIND_GAIN[s.kind] ?? 1) > 0)
+}
 
 function sfx(ac: AudioContext, dest: AudioNode, kind: SoundSourceSpec['kind'], t: number, gain: number, seed: number): SfxHandle | undefined {
   const k = SFX_KIND_GAIN[kind] ?? 1
@@ -89,6 +109,11 @@ export const BGM_BUS_GAIN = 0.4
  * 0.45 ≈ 与旧合成曲响度持平（-7 dB），BGM_BUS_GAIN 0.4 不动。
  */
 const BGM_FILE_TRIM = 0.45
+/** BGM 总线跟随时间常数（秒）：坐设施让位 / 过桥略降都走这一档。 */
+const BGM_BUS_TAU_S = 0.4
+/** 桥上等无曲区域：沿用上一片区的曲子，总线最多降到 0.6（≈ -4.4 dB），不再整段静音。 */
+const BGM_ORPHAN_DIP = 0.4
+
 
 /** 一个片区的 BGM：片区总推子（权重 × spec.gain × 夜间系数）→ 总线；loop 为 null 即停排。 */
 interface BgmLandRuntime {
@@ -207,13 +232,15 @@ export function createAmbience(opts: {
   sources: readonly SoundSourceSpec[]
   bgm: Readonly<Partial<Record<LandId, BgmSpec>>>
 }): Ambience {
-  const sourceList = [...opts.sources]
+  const sourceList = audibleSources(opts.sources)
   const sourceById = new Map<string, SoundSourceSpec>()
   for (const s of sourceList) sourceById.set(s.id, s)
 
   let ctx: AudioContext | null = null
   let chain: ParkMasterChain | null = null
   let bgmBus: GainNode | null = null
+  /** BGM 总线当前目标（坐设施 / 玩小游戏时让位 PARK_BGM_DUCK_DB）。 */
+  let bgmBusTarget = BGM_BUS_GAIN
   let crowdBed: SfxHandle | null = null
   let insectBed: SfxHandle | null = null
 
@@ -229,10 +256,16 @@ export function createAmbience(opts: {
   const pickedIds: string[] = []
   const pickedSet = new Set<string>()
   const nightLinearAtten = dbToGain(nightBgmDb)
+  const bgmDuckGain = dbToGain(PARK_BGM_DUCK_DB)
+  const hasBgmFile = (land: LandId): boolean => Boolean(opts.bgm[land] && BGM_FILE_URL[land])
+  /** 最近一次权重最大的有曲片区：过桥时沿用它的曲子。 */
+  let lastBgmLand: LandId | null = null
 
   let disposed = false
   let muted = readSharedMuted()
   let masterTarget = 1
+  /** 主城总音量（设置里的滑条，glol.masterVolume）。 */
+  let cityVolume = masterVolume()
   let smoothedWeights: Partial<Record<LandId, number>> = {}
   let nightBlend = 0
   let mutePollAcc = 0
@@ -240,7 +273,7 @@ export function createAmbience(opts: {
   let oneShotTriggerSeq = 0
 
   function effectiveMaster(): number {
-    return muted || isPageHidden() ? 0 : masterTarget
+    return muted || isPageHidden() ? 0 : masterTarget * cityVolume
   }
 
   function applyMasterGain(rampS: number): void {
@@ -310,7 +343,8 @@ export function createAmbience(opts: {
   function buildGraph(ac: AudioContext): void {
     chain = createParkMasterChain(ac, effectiveMaster())
     bgmBus = ac.createGain()
-    bgmBus.gain.value = BGM_BUS_GAIN
+    bgmBusTarget = BGM_BUS_GAIN
+    bgmBus.gain.value = bgmBusTarget
     bgmBus.connect(chain.input)
 
     for (const land of Object.keys(opts.bgm) as LandId[]) {
@@ -322,8 +356,8 @@ export function createAmbience(opts: {
       bgmRuntimes.push({ land, spec, gain, loop: null, resumePos: 0 })
     }
 
-    crowdBed = createCrowdBed(ac, chain.input, 0)
-    insectBed = playSfx(ac, chain.input, 'insects', ac.currentTime, 0, 7717) ?? null
+    crowdBed = CROWD_BED_SCALE > 0 ? createCrowdBed(ac, chain.input, 0) : null
+    insectBed = NIGHT_INSECT_BED ? (playSfx(ac, chain.input, 'insects', ac.currentTime, 0, 7717) ?? null) : null
   }
 
   /** 停排某片区：记下曲内位置（恢复时续上），出口快速淡出后释放 source。 */
@@ -356,7 +390,7 @@ export function createAmbience(opts: {
       return
     }
     if (rt.loop) pumpBgmLoop(ac, rt.loop, now)
-    else rt.loop = startBgmLoop(ac, rt.gain, buffer, rt.resumePos, now)
+    else rt.loop = startBgmLoop(ac, rt.gain, buffer, rt.resumePos, now, BGM_LOOP_SHAPE[rt.land])
   }
 
   /** 懒加载：fetch + decodeAudioData，成功后缓存；失败静默（限次重试），绝不抛错。 */
@@ -479,8 +513,16 @@ export function createAmbience(opts: {
     }
   }
 
+  function onVolumeEvent(): void {
+    if (disposed) return
+    cityVolume = masterVolume()
+    applyMasterGain(0.08)
+  }
+
   function onStorageEvent(ev: StorageEvent): void {
-    if (disposed || ev.key !== RIDE_SOUND_STORAGE_KEY) return
+    if (disposed) return
+    if (ev.key === 'glol.masterVolume') onVolumeEvent()
+    if (ev.key !== RIDE_SOUND_STORAGE_KEY) return
     const nextMuted = ev.newValue === '1'
     if (nextMuted !== muted) {
       muted = nextMuted
@@ -491,8 +533,11 @@ export function createAmbience(opts: {
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener(RIDE_SOUND_EVENT, onRideSoundEvent)
+    window.addEventListener(VOLUME_EVENT, onVolumeEvent)
     window.addEventListener('storage', onStorageEvent)
   }
+  // 手势直解锁（手机触屏）+ 切后台挂起 / 回前台续上，见 ctx-life.ts
+  const ctxWatch = watchParkAudioCtx(() => ctx ?? existingCityAudio())
 
   return {
     start(ac: AudioContext): void {
@@ -519,10 +564,13 @@ export function createAmbience(opts: {
           if (muted) pauseAllBgmTracks()
           applyMasterGain(0.08)
         }
+        if (masterVolume() !== cityVolume) onVolumeEvent()
       }
 
       // 纯逻辑状态持续平滑推进
-      smoothedWeights = bgmWeightsSmooth(smoothedWeights, listener.weights, safeDt, 3)
+      const carried = bgmCarryWeights(listener.weights, hasBgmFile, lastBgmLand)
+      if (carried.top) lastBgmLand = carried.top
+      smoothedWeights = bgmWeightsSmooth(smoothedWeights, carried.weights, safeDt, 3)
       const targetNight = Math.max(0, Math.min(1, Number.isFinite(listener.night) ? listener.night : 0))
       const nightStep = safeDt / NIGHT_MOOD_CROSSFADE_S
       if (nightBlend < targetNight) {
@@ -536,7 +584,7 @@ export function createAmbience(opts: {
       bgmClockS += safeDt
       if (ctx && !muted && !isPageHidden()) {
         for (const rt of bgmRuntimes) {
-          if ((listener.weights[rt.land] ?? 0) > 0) {
+          if ((carried.weights[rt.land] ?? 0) > 0) {
             bgmLastWantedS.set(rt.land, bgmClockS)
             ensureBgmBuffer(ctx, rt.land)
           }
@@ -549,9 +597,9 @@ export function createAmbience(opts: {
         evictBgmBuffers()
       }
 
-      // AudioContext 未运行则静默等待，不报错
+      // AudioContext 未运行则静默等待，不报错；切后台被冻住的不停排（恢复后原样续上，不重起淡入）
       if (!ctx || !chain || ctx.state !== 'running') {
-        pauseAllBgmTracks()
+        if (!ctxWatch.suspendedForHidden) pauseAllBgmTracks()
         return
       }
 
@@ -561,6 +609,13 @@ export function createAmbience(opts: {
 
       // 切后台/恢复时同步主音量
       applyMasterGain(0.08)
+
+      // 坐设施 / 玩小游戏：BGM 让位 PARK_BGM_DUCK_DB（runtime 每帧报）；桥上无曲区域略降
+      const busTarget = BGM_BUS_GAIN * (parkBgmDuckOn() ? bgmDuckGain : 1) * (1 - BGM_ORPHAN_DIP * carried.orphan)
+      if (bgmBus && Math.abs(busTarget - bgmBusTarget) > 1e-4) {
+        bgmBusTarget = busTarget
+        bgmBus.gain.setTargetAtTime(busTarget, now, BGM_BUS_TAU_S)
+      }
 
       // 1. 监听者位置与朝向
       setListenerPose(ctx, listener.x, LISTENER_EAR_Y, listener.z, listener.yaw)
@@ -661,8 +716,10 @@ export function createAmbience(opts: {
     dispose(): void {
       if (disposed) return
       disposed = true
+      ctxWatch.dispose()
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener(RIDE_SOUND_EVENT, onRideSoundEvent)
+        window.removeEventListener(VOLUME_EVENT, onVolumeEvent)
         window.removeEventListener('storage', onStorageEvent)
       }
       tearDownGraph()

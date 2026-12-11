@@ -8,6 +8,7 @@ import type { GameHostOptions } from '../play/games/host.ts'
 import type { StationBox } from '../core/types.ts'
 import type { SeatFn } from '../life/seats.ts'
 import type { NpcWalk, RideStage } from '../play/ride-flow.ts'
+import type { FlowListener } from '../flow-session.ts'
 
 type XZ = readonly [number, number]
 
@@ -40,6 +41,15 @@ export interface RideFlowConfig {
   /** 站台台面高（米，离地）：上客闸尾段平滑上坡（≤ 1:3）、上座点站在台面、离座在台面起身再下坡。缺省 0 = 平地。 */
   readonly loadY?: number
   /**
+   * 玩家这一趟自带时钟（如蹦极：笼载人爬升 → 跳 → 艇靠码头，长短由玩法定）：按玩家此刻的流程段返回
+   * true = 设施在动（不能上座、坐着的不下）/ false = 停稳（可上座 / 停站下车）/ null = 照公共周期。只管玩家，NPC 不读。
+   */
+  readonly playerMoving?: (stage: string) => boolean | null
+  /** 玩家停稳（landed）几秒后自动离座；缺省 = 框架 AUTO_UNSEAT_S。 */
+  readonly autoUnseatS?: number
+  /** 一趟乘坐时长（秒，玩家与 NPC 同一口径）；缺省 = rideDuration(cycleS)（18–40 s）。演出类长节目（魔术城堡）自定。 */
+  readonly rideS?: number
+  /**
    * 乘坐相机：mode 缺省 first（第一人称，鼠标 / 触屏自由看，R 回正，C 切 orbit）；eyeY 座位眼高补偿（米）；orbitM 环绕半径；
    * orbitYaw(slot, t) = 环绕首选吊臂角（rad，同 player.yaw：相机在座位眼位的 (sin yaw, cos yaw) 方向），切到环绕 / R 回正时落到它，
    * 乘坐中被拖开后松手一会儿缓回（不锁死）；null = 座位后方。
@@ -64,7 +74,11 @@ export interface RideNow {
  * 乘坐内互动（V1-PLAY P05–P17）：ride().id === 本项目 && stage === 'ride' 时 busy() 返回 true，F 先给插件
  * （interact 返回 false 则回落到乘坐流程）；blocked() 在乘坐中恒为 true，本项目乘坐段内不看它。到 landed 必须让出 busy，F 才能离座。
  */
-export type ModCtx = Omit<GameHostOptions, 'storage'> & { readonly ride?: () => RideNow }
+export type ModCtx = Omit<GameHostOptions, 'storage'> & {
+  readonly ride?: () => RideNow
+  /** 排队接触信号（flow-session onSync / onCrowd，只读订阅，返回退订）；extras/talk 用 cut / shove。 */
+  readonly flow?: { listen(l: FlowListener): () => void }
+}
 
 export interface ModHud {
   readonly prompt: string
@@ -108,6 +122,8 @@ export interface ModInstance {
    * 改了人群骨骼的插件自己在下一帧 step 里还原（step 在 crowd.step 之前）。
    */
   postCrowd?(dt: number, t: number, night: number): void
+  /** 让镜焦点（玩家坐在插件自摆的位置上，如木马鞍上）：同 player.pose() 口径（园区局部 x / z、绝对 y 脚点）；null = 照玩家位姿。 */
+  clearAt?(): { readonly x: number; readonly y: number; readonly z: number } | null
   takeToast?(): ModToast | null
   /** 离园复位。 */
   reset?(): void
@@ -137,6 +153,8 @@ export interface ModHost {
   step(dt: number, t: number, night: number): void
   /** 转发各插件的 postCrowd（park.ts 帧循环 crowd.step 之后调）；没有插件实现时什么都不做。 */
   postCrowd(dt: number, t: number, night: number): void
+  /** 第一个给出让镜焦点的插件的焦点（见 ModInstance.clearAt）。 */
+  clearAt(): { readonly x: number; readonly y: number; readonly z: number } | null
   takeToast(): ModToast | null
   reset(): void
   dispose(): void
@@ -223,6 +241,13 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
     },
     postCrowd(dt, t, night) {
       for (const x of live) x.m.postCrowd?.(dt, t, night)
+    },
+    clearAt() {
+      for (const x of live) {
+        const p = x.m.clearAt?.()
+        if (p) return p
+      }
+      return null
     },
     takeToast() {
       for (const x of live) {

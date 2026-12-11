@@ -32,6 +32,26 @@ interface BoneEntry {
 }
 
 const rigs = new WeakMap<object, BoneEntry[]>()
+
+interface MoverEntry {
+  readonly ride: BigRideId
+  readonly at: (t: number, out: THREE.Vector3) => number
+}
+/** 不走 rideBone 的动件（partRig 画的蹦极绳 / 跳客、过山车列车）：只进运转统计，不画、不占骨。 */
+const movers = new WeakMap<object, MoverEntry[]>()
+
+/**
+ * 登记一个画在别处（partRig）的大设施动件进 movingInView（atmos.ridesMovingInView）：
+ * at(t, out) 写动件包围球心（root 局部系），返回半径（米）。运转判定同骨：rideMoving(ride, t)。
+ */
+export function rideMover(b: object, ride: BigRideId, at: (t: number, out: THREE.Vector3) => number): void {
+  let list = movers.get(b)
+  if (!list) {
+    list = []
+    movers.set(b, list)
+  }
+  list.push({ ride, at })
+}
 /** 常驻静态件（塔架 / 摆架 / 轨道）：末位骨 = 单位矩阵，和会动的部件同一网格常画，不随流式降级。 */
 const statics = new WeakMap<object, Bucket>()
 /** 末位骨留给静态件。 */
@@ -77,7 +97,7 @@ export interface RideLayer {
   readonly triangles: number
   /** 推进全部骨（t = atmo.uTime）。 */
   step(t: number): void
-  /** 视锥内且此刻在运转的大设施 id（球心 = 各骨原点，世界系 = root 局部 + offset）。 */
+  /** 视锥内且此刻在运转的大设施 id（球心 = 各骨原点 / rideMover 登记的动件中心，世界系 = root 局部 + offset）。 */
   movingInView(frustum: THREE.Frustum, t: number, offset: THREE.Vector3, out: Set<string>): void
   /**
    * IDOK-644 第一视角乘坐：该设施首根骨上的座位点（root 局部系，随当前骨矩阵）。座位 = 骨局部离原点最远的顶点
@@ -104,6 +124,8 @@ vec3 transformed = ( uMldBones[ int( aBone + 0.5 ) ] * vec4( position, 1.0 ) ).x
 export function finishRideLayer(b: object, toon: ToonSet): RideLayer {
   const list = rigs.get(b) ?? []
   rigs.delete(b)
+  const mv = movers.get(b) ?? []
+  movers.delete(b)
   const geos: { g: THREE.BufferGeometry; bone: number }[] = []
   const seats = list.map(() => new THREE.Vector3())
   list.forEach((e, i) => {
@@ -146,6 +168,13 @@ export function finishRideLayer(b: object, toon: ToonSet): RideLayer {
       if (out.has(id) || !rideMoving(id, t)) continue
       sphere.center.setFromMatrixPosition(bones[i]).add(offset)
       sphere.radius = 8
+      if (frustum.intersectsSphere(sphere)) out.add(id)
+    }
+    for (let i = 0; i < mv.length; i++) {
+      const id = mv[i].ride
+      if (out.has(id) || !rideMoving(id, t)) continue
+      sphere.radius = mv[i].at(t, sphere.center)
+      sphere.center.add(offset)
       if (frustum.intersectsSphere(sphere)) out.add(id)
     }
   }

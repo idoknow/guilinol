@@ -11,11 +11,11 @@
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
-import { DARK, WOOD_D, bm, glow, hip, isWater, place, shade, triGeo, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { DARK, WOOD_D, bm, glow, hip, isWater, place, shade, signH, triGeo, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import {
   CONCRETE, STEEL, booth, fenceLine, fencePath, gate, litSign, partRig, stairs,
 } from '../../kits/ride-parts-pirate-pacific.ts'
-import { BUNGEE_CYCLE, BUNGEE_JUMP, BUNGEE_UNHOOK, bungeeDepth, rideHeightK, rideStatic } from '../../life/rides.ts'
+import { BUNGEE_CYCLE, BUNGEE_JUMP, BUNGEE_UNHOOK, bungeeDepth, rideHeightK, rideMover, rideStatic } from '../../life/rides.ts'
 import { registerSceneRiders, registerSeat } from '../../life/seats.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import {
@@ -25,7 +25,7 @@ import { COASTER_SEAT, coasterRide } from './coaster.ts'
 import { coasterSeat } from '../../rides/pacific.coaster/seat.ts'
 import { surfDispatch } from '../../rides/pacific.surf/seat.ts'
 import { laserSeat } from '../../rides/pacific.laser/seat.ts'
-import { BUNGEE_UNLOAD, bungeeLandBlend, bungeeSlotDx } from '../../rides/pacific.bungee/seat.ts'
+import { BUNGEE_UNLOAD, bungeeCageK, bungeeLandBlend, bungeeLive, bungeeSlotDx } from '../../rides/pacific.bungee/seat.ts'
 import { lerp, mod, smooth } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -155,13 +155,8 @@ function bungeeTower(b: ParkBuild, desk: boolean): Bungee {
     wait: [hw.x, hw.z],
     pier: [pierX + 7.1, pierZ],
     waterY: WATER_Y,
-    cageT(t) {
-      const c = mod(t, BUNGEE_CYCLE)
-      if (c < 4 || c >= 28) return tTop
-      if (c < 12) return lerp(tTop, tBot, smooth((c - 4) / 8))
-      if (c < 22.5) return tBot
-      return lerp(tBot, tTop, smooth((c - 22.5) / 5.5))
-    },
+    // 演示周期 0–4 顶 → 4–12 下 → 12–22.5 底 → 22.5–28 上；玩家坐这一趟时按玩家的编排（rides/pacific.bungee/run.ts）
+    cageT: t => lerp(tBot, tTop, bungeeCageK(t)),
   }
 }
 
@@ -232,6 +227,8 @@ function bungeeStation(b: ParkBuild, p: Place, desk: boolean, ty: number, tz: nu
   // 塔身侧招牌（朝东南主路 / 入园视廊）
   const st = 9 / ty
   litSign(p, 'bungee', 4.2, 2.2 - st + 0.6, 9, st * tz, Math.PI / 2)
+  // 牌后钢立杆：图腾拱门横梁顶（4.02）→ 牌底，贴塔腿前侧（牌板挂塔腿 = 常驻层，杆让中 / 远圈的牌也有落地支撑链）
+  k.block(0x546e7a, 0.16, 9 - (signH('bungee', 4.2) + 0.4) / 2 + 0.18 - 4.02, 0.16, 2.3, 4.02, 4.75)
   shade(p, 6.6, 7.6)
   // 回收艇小码头（岸上 → 湖面，园区坐标）
   const wk = b.solid.pacific
@@ -272,7 +269,8 @@ function drawCage(k: Kit): void {
   for (const [x, z] of [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]] as const) k.box(STEEL, 0.08, h, 0.08, x, 0, z)
   k.box(0x455a64, 1.6, 0.1, 1.6, 0, -h / 2, 0)
   k.box(0xd84315, 1.7, 0.12, 1.7, 0, h / 2, 0)
-  for (const [w, d, x, z] of [[1.5, 0.03, 0, -0.75], [0.03, 1.5, -0.75, 0], [0.03, 1.5, 0.75, 0]] as const) k.box(0x90a4ae, w, h * 0.55, d, x, -h * 0.15, z)
+  // 背板 + 左板；右侧（站台上客闸那边）与前侧（塔顶出笼走台口）敞开
+  for (const [w, d, x, z] of [[1.5, 0.03, 0, -0.75], [0.03, 1.5, -0.75, 0]] as const) k.box(0x90a4ae, w, h * 0.55, d, x, -h * 0.15, z)
 }
 
 /** 跳客在塔局部系的位姿：台口站立 → 倒挂绳端 → 回收艇上 → 升降笼里 → 走回台口。 */
@@ -318,6 +316,13 @@ export function pacificRides(b: ParkBuild): void {
 
   // 回收艇（园区 root 局部）
   const boatRoot = (t: number, out: THREE.Matrix4): THREE.Matrix4 => {
+    const own = bungeeLive.run
+    if (own && own.boatX === own.boatX) {
+      // 玩家坐这一趟：艇按玩家编排让开落点 / 接人 / 靠码头
+      out.makeRotationY(own.boatYaw)
+      out.setPosition(own.boatX, WATER_Y + 0.02 + 0.04 * Math.sin(t * 2.1), own.boatZ)
+      return out
+    }
     const r = rescueAt(bg.wait, bg.pier, t, BUNGEE_CYCLE)
     out.makeRotationY(r.yaw)
     out.setPosition(r.x, WATER_Y + 0.02 + 0.04 * Math.sin(t * 2.1), r.z)
@@ -342,7 +347,7 @@ export function pacificRides(b: ParkBuild): void {
     }
     if (i === iRope) {
       const c = mod(t, BUNGEE_CYCLE)
-      const d = c < BUNGEE_JUMP ? 0 : bungeeDepth(t, bg.boat)
+      const d = c < BUNGEE_JUMP || bungeeLive.run?.hideDemo ? 0 : bungeeDepth(t, bg.boat)
       if (d < 0.05) {
         out.copy(HIDE)
         return
@@ -367,6 +372,19 @@ export function pacificRides(b: ParkBuild): void {
     cPose,
   )
 
+  // 运转统计（atmos.ridesMovingInView）：蹦极绳 + 跳客、过山车列车画在 partRig 里不占骨，按动件中心登记
+  const mvM = new THREE.Matrix4()
+  rideMover(b, 'bungee', (t, out) => {
+    const d = bungeeDepth(t, bg.boat)
+    out.set(0, bg.hangY - d / 2, bg.hangZ).applyMatrix4(bg.m)
+    return Math.max(8, d / 2 + 3)
+  })
+  rideMover(b, 'coaster', (t, out) => {
+    coaster.pose(t, nTrain >> 1, mvM)
+    out.setFromMatrixPosition(mvM)
+    return 4 + nTrain * 1.5
+  })
+
   // 蹦极表演跳客（V2-A 场景乘客）：台口站 → 倒挂绳端 → 回收艇 → 升降笼 → 走回台口，位姿同 jumperLocal，站姿矩阵照搬（倒挂也照搬）
   const sjm = new THREE.Matrix4()
   const sjt = new THREE.Matrix4()
@@ -377,6 +395,8 @@ export function pacificRides(b: ParkBuild): void {
     // 移动档 rig 140 m 外藏（showM）
     maxM: desk ? undefined : 135,
     pose: (t, _k, out) => {
+      // 玩家坐这一趟：演示跳客不在场（玩家自己就是跳客）
+      if (bungeeLive.run?.hideDemo) return false
       const j = jumperLocal(bg, t, sjm, boatRoot, sjt)
       if (!j) return false
       out.copy(bg.m).multiply(j)
@@ -399,7 +419,7 @@ export function pacificRides(b: ParkBuild): void {
     { name: 'pacific-boats', parts: iRescue + 1, center: [(ls.x + 100) / 2, 4, (ls.z + 10) / 2], radius: 62, hideFar: true, updateM: 150, showM: desk ? undefined : 110 },
     (i, k) => {
       if (i < iSurf) drawLaserBoat(k, i, desk)
-      else if (i < iRescue) drawSurfBoat(k)
+      else if (i < iRescue) drawSurfBoat(k, i - iSurf + 1, desk)
       else drawRescueBoat(k, desk)
     },
     bPose,

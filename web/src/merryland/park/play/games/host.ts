@@ -18,32 +18,33 @@ import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
 import { asideSpot, camLine, laneSide } from './cam-lane.ts'
-import { DODGE_SITE, TOP_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { TOP_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
 import { createRingView } from './ringtoss/view.ts'
 import { DRAGON, DRAGON_ROOM, createDragon, dragonRoute, dragonTeamBonus, lobbySpot, type DragonGame, type Grade } from './dragon/rules.ts'
 import { createDragonView, type DragonHolder } from './dragon/view.ts'
-import { RIDDLE, RIDDLE_ROOM, createRiddle, homeSpot as riddleHome, inRiddle, lanternSpot, nearLantern, type RiddleGame } from './riddle/rules.ts'
+import { RIDDLE, RIDDLE_ROOM, boardSpot, createRiddle, homeSpot as riddleHome, inRiddle, lanternSpot, nearLantern, type RiddleGame } from './riddle/rules.ts'
 import { createRiddleView } from './riddle/view.ts'
+import { createRiddleBubble } from './riddle/bubble.ts'
+import { riddleSayAt } from './riddle/say.ts'
+import { groundHeight } from '../../terrain.ts'
 import { PARADE, PARADE_ROOM, createParade, cruiseV, floatS, homeSpot as paradeHome, inFloat, paradeCourse, paradeTeamBonus, travelS as paradeTravelS, type ParadeCourse, type ParadeGame } from './parade/rules.ts'
 import { createParadeView, type ParadeRing } from './parade/view.ts'
 import { LANTERN, LANTERN_ROOM, bankAt, createLantern, homeSpot as lanternHome, likeLen, nearSteps, onBank, stepsSpot, type LanternGame } from './lantern/rules.ts'
 import { createLanternView } from './lantern/view.ts'
 import { RAT, RAT_ROOM, createRat, holeAt, holeUnder, nearRatStall, ratFront, type RatGame } from './rat/rules.ts'
 import { createRatView } from './rat/view.ts'
-import { PHOTO, PHOTO_ROOM, createPhoto, nearPhoto, onSpot, photoHome, spotAt, spotOf, type PhotoGame, type ShotGrade } from './photo/rules.ts'
-import { createPhotoView } from './photo/view.ts'
+import { createPhotoTable } from './photo/table.ts'
+import { GAME_ME, isNpc, type GameHud, type GameKey, type GamePlayer, type Table } from './table.ts'
 import { FREEZE, FREEZE_ROOM, atFreezeStart, bellAt, callerAt, createFreeze, freezeHome, laneAt, laneOf as freezeLane, nearFreeze, type FreezeGame } from './freeze/rules.ts'
 import { createFreezeView } from './freeze/view.ts'
-import { DODGE, DODGE_ROOM, atDodge, courtAt, courtOf, createDodge, dodgeSpot, inCourt as inDodge, nearDodge, sideline, type DodgeGame } from './dodge/rules.ts'
-import { createDodgeView } from './dodge/view.ts'
+import { createDodgeTable, type DodgeAuto } from './dodge/table.ts'
 import { TOP, TOP_ROOM, atTop, createTop, nearTop, ringAt, ringOf, topSpot, type TopGame } from './top/rules.ts'
 import { createTopView } from './top/view.ts'
-import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
+import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView } from './panel.ts'
 
-export const GAME_ME = 'me'
 const ME_NAME = '我'
 /** 场景件显示半径（移动档收近，守预算）。 */
 const SHOW_M = { desktop: 70, mobile: 40 } as const
@@ -56,24 +57,8 @@ const WATCH_M = 6
 /** 游客步速（估 NPC 走到灯下几秒）。 */
 const GUEST_WALK = 1.6
 
-/** 宿主只用到玩家的这几样（ParkPlayer 满足）。x / z 可写：彩车开过来把人推出车身。 */
-export interface GamePlayer {
-  x: number
-  z: number
-  walkTo(x: number, z: number, face: number): void
-  stopWalk(): void
-  /** 舞龙开舞抬镜用（ParkPlayer 有；没有就不动镜头）。 */
-  pitch?: number
-  zoom?(deltaY: number): void
-  /** 结算让镜推镜头位置用（ParkPlayer 有；没有就不让）。 */
-  yaw?: number
-  cameraDistance?(): number
-}
-
-export interface GameHud {
-  readonly prompt: string
-  readonly act: string
-}
+export { GAME_ME }
+export type { GameHud, GameKey, GamePlayer }
 
 export interface GameHostOptions {
   readonly toon: ToonSet
@@ -88,9 +73,10 @@ export interface GameHostOptions {
   readonly blocked: () => boolean
   /** 奖券钱包存储；默认 localStorage，null = 只记内存。 */
   readonly storage?: StampStorage | null
+  /** 灯谜气泡尾巴对准灯楼用；不给就居中。 */
+  readonly camera?: THREE.Camera
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze' | 'dodge' | 'top'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -133,47 +119,6 @@ export interface GameHost {
   dispose(): void
 }
 
-interface Table {
-  readonly key: GameKey
-  readonly name: string
-  readonly seal: string
-  readonly room: SessionRoom
-  readonly at: readonly [number, number]
-  /** 本机站在能入座的地方。 */
-  canJoin(x: number, z: number): boolean
-  /** 本机在座时是否已经走出场子。 */
-  wandered(x: number, z: number): boolean
-  /** 入座后宿主接管本机走位（walkTo）。 */
-  readonly walks: boolean
-  /** 场边多远算在看。 */
-  readonly watchR: number
-  /** 本局里弃权。 */
-  drop(id: string): void
-  /** 名次奖券之外的全员加奖。 */
-  bonus(): number
-  /** 鼓点签（只有舞龙有）。 */
-  drum(): DrumView | null
-  /** 谜签（只有猜灯谜有；观战也看得到）。 */
-  card?(): RiddleCard | null
-  /** 名次之外的本局成就（猜灯谜全中）：成就 id + toast 尾注。 */
-  feat?(): { readonly id: string; readonly label: string } | null
-  begin(seed: number, ids: readonly string[]): void
-  end(): void
-  /** playing 中每帧；局终返回成绩。 */
-  stepGame(dt: number): readonly ResultRow[] | null
-  /** 大厅 / 倒数 / 结算：摆座位上的游客。 */
-  stepLobby(): void
-  stepView(dt: number): void
-  input(): boolean
-  playHud(): GameHud | null
-  playStatus(): string
-  scores(): readonly ResultRow[] | null
-  meter(): number | null
-  setVisible(v: boolean): void
-  result: { rank: number; tickets: number } | null
-}
-
-const isNpc = (id: string) => id.startsWith('npc:')
 
 export function createGameHost(o: GameHostOptions): GameHost {
   const verifyProbe = typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
@@ -482,6 +427,10 @@ export function createGameHost(o: GameHostOptions): GameHost {
   const gc = gs.court
   const gView = createRiddleView(o.toon, o.tier, gc)
   group.add(gView.group)
+  const gBubble = createRiddleBubble(o.camera)
+  const gBd = boardSpot(gc)
+  const gAim = new THREE.Vector3()
+  const gAimY = groundHeight(gBd.x, gBd.z) + 4.6
   let gg: RiddleGame | null = null
   /** `?verify` 自动答题：走到谜底灯下挂签（截图验收用）。 */
   let autoAnswer = false
@@ -507,19 +456,6 @@ export function createGameHost(o: GameHostOptions): GameHost {
     drop: id => gg?.drop(id),
     bonus: () => 0,
     drum: () => null,
-    card() {
-      const c = gg?.current()
-      if (!gg || !c) return null
-      const sitting = !!riddle.room.seat(GAME_ME)
-      return {
-        q: c.riddle.q,
-        kind: c.riddle.kind,
-        opts: c.opts,
-        pick: sitting ? gg.pick(GAME_ME) : -1,
-        near: sitting && gg.phase === 'ask' ? nearLantern(gc, o.player.x, o.player.z) : -1,
-        answer: c.answer,
-      }
-    },
     feat: () => (gg && gg.right(GAME_ME) === gg.rounds ? { id: 'merryland.riddle.all', label: '题题全中' } : null),
     begin(seed, ids) {
       gg = createRiddle({
@@ -573,6 +509,8 @@ export function createGameHost(o: GameHostOptions): GameHost {
       })
     },
     stepView(dt) {
+      const say = o.blocked() ? null : riddleSayAt(riddle.room, gg, gc, o.player.x, o.player.z, GAME_ME)
+      gBubble.set(say, gView.group.localToWorld(gAim.set(gBd.x, gAimY, gBd.z)))
       if (!gView.group.visible) return
       const c = gg?.current() ?? null
       gView.step(dt, {
@@ -1058,100 +996,11 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  // ── 合影打卡 ──
-  const hs = PHOTO_SITE
-  const hView = createPhotoView(o.toon, o.tier, hs)
+  // ── 合影打卡（photo/table.ts）──
+  const hp = createPhotoTable({ toon: o.toon, tier: o.tier, player: o.player, borrower, fill, verify: verifyProbe, watchM: WATCH_M })
+  const photo = hp.table
+  const hView = hp.view
   group.add(hView.group)
-  let hg: PhotoGame | null = null
-  /** `?verify` 自动笑：倒数最后 0.3 s 按（截图验收用）。 */
-  let autoPhoto = false
-  const GRADE: Record<ShotGrade, string> = { good: '笑得正好', stiff: '笑僵了', blank: '走神了', out: '出框了' }
-  /** 第 i 位入座者此刻该站哪（结算时退到排后散开）。 */
-  const hSpot = (id: string, i: number, n: number) => {
-    if (photo.room.phase === 'result') return photoHome(hs, i)
-    return spotAt(hs, hg && !hg.done ? hg.spot(id) : spotOf(i, 0, n))
-  }
-  const photo: Table = {
-    key: 'photo',
-    name: hs.name,
-    seal: '影',
-    room: createSessionRoom({ rules: PHOTO_ROOM, fill: fill(hs.c, () => photo.room.seats()) }),
-    at: hs.c,
-    canJoin: (x, z) => nearPhoto(hs, x, z),
-    wandered: () => false,
-    walks: true,
-    watchR: hs.joinR + WATCH_M,
-    drop: id => hg?.drop(id),
-    bonus: () => 0,
-    drum: () => null,
-    feat: () => (hg && hg.goods(GAME_ME) === PHOTO.shots ? { id: 'merryland.photo.smile', label: '张张都笑' } : null),
-    begin(seed, ids) {
-      hView.clear()
-      hg = createPhoto({ seed, ids, bots: new Set(ids.filter(isNpc)) })
-    },
-    end() {
-      hg = null
-      hView.clear()
-    },
-    stepGame(dt) {
-      const g = hg
-      if (!g) return null
-      if (photo.room.seat(GAME_ME)) {
-        g.input(GAME_ME, { kind: 'at', ok: onSpot(hs, g.spot(GAME_ME), o.player.x, o.player.z) })
-        if (verifyProbe && autoPhoto && g.phase === 'count' && g.phaseLeft() < 0.3) g.input(GAME_ME, { kind: 'smile' })
-      }
-      let rows: readonly ResultRow[] | null = null
-      for (const e of g.step(dt)) {
-        if (e.type === 'fx' && e.fx.kind === 'shutter') hView.shutter()
-        else if (e.type === 'done') rows = e.rows
-      }
-      photo.stepLobby()
-      return rows
-    },
-    stepLobby() {
-      const seats = photo.room.seats()
-      const ids = hg ? hg.players : seats.map(s => s.id)
-      for (const s of seats) {
-        const i = ids.indexOf(s.id)
-        if (i < 0 || i >= PHOTO.spots) continue
-        const p = hSpot(s.id, i, ids.length)
-        if (s.kind === 'npc') borrower.steer(s.id, p.x, p.z, Math.sin(p.face), Math.cos(p.face), hg ? 3 : undefined)
-        else if (s.id === GAME_ME && photo.room.phase !== 'result') o.player.walkTo(p.x, p.z, p.face)
-      }
-    },
-    stepView(dt) {
-      const g = hg && !hg.done ? hg : null
-      const ph = photo.room.phase
-      const seats = photo.room.seats()
-      hView.step(
-        dt,
-        g
-          ? g.players.map(id => ({ spot: g.spot(id), mine: id === GAME_ME, smile: g.smiling(id) }))
-          : ph === 'open' || ph === 'countdown'
-            ? seats.slice(0, PHOTO.spots).map((s, i) => ({ spot: spotOf(i, 0, seats.length), mine: s.id === GAME_ME, smile: false }))
-            : [],
-      )
-    },
-    input: () => !!hg && hg.input(GAME_ME, { kind: 'smile' }),
-    playHud() {
-      const g = hg
-      if (!g || g.done || g.phase !== 'count') return null
-      return { prompt: g.smiling(GAME_ME) ? '笑着别动' : `笑 · ${g.count()}`, act: '笑' }
-    },
-    playStatus() {
-      const g = hg
-      if (!g) return ''
-      const k = `第 ${g.shot + 1} 张`
-      const gr = g.grade(GAME_ME)
-      return g.phase === 'flash' && gr ? `${k} · ${GRADE[gr]}` : g.phase === 'move' ? `${k} · 换位` : k
-    },
-    scores: () => hg?.scores() ?? null,
-    meter: () => null,
-    setVisible(v) {
-      hView.group.visible = v
-    },
-    result: null,
-  }
 
   // ── 一二三木头人 ──
   const fs = FREEZE_SITE
@@ -1270,115 +1119,11 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  // ── 丢沙包 ──
-  const sd = DODGE_SITE
-  const sView = createDodgeView(o.toon, o.tier, sd)
+  // ── 躲避球（dodge/table.ts）──
+  const hd = createDodgeTable({ toon: o.toon, tier: o.tier, player: o.player, borrower, fill, verify: verifyProbe, watchM: WATCH_M })
+  const sView = hd.view
   group.add(sView.group)
-  let sg: DodgeGame | null = null
-  /** 本机正被这桌 walkTo（出局走到场边 / 验收站位）。 */
-  let sWalk = false
-  /** `?verify` 自动：catch = 站定、飞到跟前按 F 接；stand = 站着挨。 */
-  let autoDodge: false | 'catch' | 'stand' = false
-  const sRelease = () => {
-    if (!sWalk) return
-    sWalk = false
-    o.player.stopWalk()
-  }
-  const sWalkTo = (a: number, b: number) => {
-    const p = courtAt(sd, a, b)
-    const q = courtAt(sd, 0, 0)
-    o.player.walkTo(p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z))
-    sWalk = true
-  }
-  const dodge: Table = {
-    key: 'dodge',
-    name: sd.name,
-    seal: '包',
-    room: createSessionRoom({ rules: DODGE_ROOM, fill: fill(sd.c, () => dodge.room.seats()) }),
-    at: sd.c,
-    canJoin: (x, z) => atDodge(sd, x, z),
-    wandered: (x, z) => !nearDodge(sd, x, z, 3),
-    walks: false,
-    watchR: DODGE.throwA + WATCH_M,
-    drop: id => sg?.drop(id),
-    bonus: () => 0,
-    drum: () => null,
-    feat: () => (sg && sg.done && !sg.out(GAME_ME) && sg.hits(GAME_ME) === 0 ? { id: 'merryland.dodge.clean', label: '一包没挨' } : null),
-    begin(seed, ids) {
-      sView.clear()
-      sRelease()
-      sg = createDodge({ seed, ids, bots: new Set(ids.filter(isNpc)) })
-    },
-    end() {
-      sg = null
-      sRelease()
-      sView.clear()
-    },
-    stepGame(dt) {
-      const g = sg
-      if (!g) return null
-      if (dodge.room.seat(GAME_ME)) {
-        const me = courtOf(sd, o.player.x, o.player.z)
-        if (g.out(GAME_ME)) {
-          // 出局：按步行速度走到场边看，到了交还
-          const sl = sideline(g.pos(GAME_ME).a, g.pos(GAME_ME).b)
-          if (inDodge(me.a, me.b, 0.6)) sWalkTo(sl.a, sl.b)
-          else sRelease()
-        } else {
-          g.input(GAME_ME, { kind: 'pos', a: me.a, b: me.b })
-          if (verifyProbe && autoDodge) {
-            const h = dodgeSpot(0)
-            if (Math.hypot(me.a - h.a, me.b - h.b) > 0.3) sWalkTo(h.a, h.b)
-            else sRelease()
-            if (autoDodge === 'catch' && g.canCatch(GAME_ME)) g.input(GAME_ME, { kind: 'catch' })
-          } else sRelease()
-        }
-      } else sRelease()
-      let rows: readonly ResultRow[] | null = null
-      for (const e of g.step(dt)) if (e.type === 'done') rows = e.rows
-      dodge.stepLobby()
-      return rows
-    },
-    stepLobby() {
-      const g = sg
-      const seats = dodge.room.seats()
-      const ids = g ? g.players : seats.map(s => s.id)
-      const mid = courtAt(sd, 0, 0)
-      for (const s of seats) {
-        if (s.kind !== 'npc') continue
-        const i = ids.indexOf(s.id)
-        if (i < 0) continue
-        const q = g ? (g.out(s.id) ? sideline(g.pos(s.id).a, g.pos(s.id).b) : g.pos(s.id)) : dodgeSpot(i)
-        const p = courtAt(sd, q.a, q.b)
-        const fx = mid.x - p.x
-        const fz = mid.z - p.z
-        const n = Math.hypot(fx, fz) || 1
-        borrower.steer(s.id, p.x, p.z, fx / n, fz / n, g && !g.out(s.id) ? 4.6 : undefined)
-      }
-    },
-    stepView(dt) {
-      const g = sg && !sg.done ? sg : null
-      sView.step(dt, g ? g.bag() : null, g ? k => g.thrower(k) : null)
-    },
-    input: () => !!sg && sg.input(GAME_ME, { kind: 'catch' }),
-    playHud: () => (sg && !sg.done && !sg.out(GAME_ME) && sg.aimedAt(GAME_ME) ? { prompt: '接沙包', act: '接' } : null),
-    playStatus() {
-      const g = sg
-      if (!g) return ''
-      if (g.out(GAME_ME)) return '出局 · 场边看'
-      const t = `${Math.ceil(g.timeLeft())} 秒`
-      if (g.phase === 'ready') return `站进场里 · ${t}`
-      const me = courtOf(sd, o.player.x, o.player.z)
-      if (!inDodge(me.a, me.b, 0.3)) return `回场里 · ${t}`
-      return `${'●'.repeat(g.lives(GAME_ME))} · ${t}`
-    },
-    scores: () => sg?.scores() ?? null,
-    meter: () => null,
-    setVisible(v) {
-      sView.group.visible = v
-    },
-    result: null,
-  }
+  const dodge = hd.table
 
   // ── 斗陀螺 ──
   const td = TOP_SITE
@@ -1547,7 +1292,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
     const ph = t.room.phase
     const seat = t.room.seat(GAME_ME)
     let status = ''
-    if (ph === 'open') status = seat?.ready ? `开局 ${Math.ceil(t.room.remaining())} 秒` : `等人 ${Math.ceil(t.room.remaining())} 秒`
+    if (ph === 'open') status = !seat ? '' : seat.ready ? `开局 ${Math.ceil(t.room.remaining())} 秒` : `等人 ${Math.ceil(t.room.remaining())} 秒`
     else if (ph === 'playing') status = sitting ? t.playStatus() : '观战'
     else if (ph === 'result') status = t.result ? `奖券 +${t.result.tickets}` : '结算'
     return {
@@ -1559,7 +1304,8 @@ export function createGameHost(o: GameHostOptions): GameHost {
       rows: rowsOf(t),
       meter: sitting && ph === 'playing' ? t.meter() : null,
       drum: sitting && ph === 'playing' ? t.drum() : null,
-      riddle: ph === 'playing' || ph === 'result' ? (t.card?.() ?? null) : null,
+      shutter: sitting && ph === 'playing' ? (t.shutter?.() ?? null) : null,
+      tip: t.tip?.() ?? null,
     }
   }
 
@@ -1650,6 +1396,8 @@ export function createGameHost(o: GameHostOptions): GameHost {
         else t.room.unwatch(GAME_ME)
         if (sitting) shown = viewOf(t, true)
         else if (near && !shown) shown = viewOf(t, false)
+        // 带玩法说明的桌：站进能入座的范围就先亮匾说规则
+        else if (!shown && t.tip && (t.room.phase === 'open' || t.room.phase === 'countdown') && t.canJoin(px, pz)) shown = viewOf(t, false)
       }
       giveCam()
       borrower.step(dt)
@@ -1703,6 +1451,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       walking = false
       toasts.length = 0
       panel.set(null)
+      gBubble.set(null)
     },
     dispose() {
       host.reset()
@@ -1716,12 +1465,13 @@ export function createGameHost(o: GameHostOptions): GameHost {
       rView.dispose()
       dView.dispose()
       gView.dispose()
+      gBubble.dispose()
       pView.dispose()
       lView.dispose()
       tView.dispose()
-      hView.dispose()
+      hp.dispose()
       fView.dispose()
-      sView.dispose()
+      hd.dispose()
       group.removeFromParent()
     },
   }
@@ -1830,46 +1580,16 @@ export function createGameHost(o: GameHostOptions): GameHost {
         }),
         /** 合影打卡：本机倒数最后 0.3 s 自动笑。 */
         autoPhoto(on = true) {
-          autoPhoto = on
+          hp.setAuto(on)
         },
         /** 合影打卡站位 / 相机 / 本局（取景用）。 */
-        photoAt: () => ({
-          c: hs.c,
-          n: hs.n,
-          cam: [hs.c[0] + hs.n[0] * hs.camD, hs.c[1] + hs.n[1] * hs.camD],
-          spots: Array.from({ length: PHOTO.spots }, (_, j) => spotAt(hs, j)),
-          tri: hView.triangles,
-          meshes: hView.group.children.length,
-          phase: hg?.phase ?? null,
-          shot: hg?.shot ?? -1,
-          spot: hg ? hg.spot(GAME_ME) : -1,
-          grade: hg?.grade(GAME_ME) ?? null,
-          goods: hg ? hg.goods(GAME_ME) : 0,
-          scores: hg?.scores() ?? [],
-          view: hView.probe(),
-        }),
-        /** 丢沙包：本机自动站中间（catch = 飞到跟前按 F 接 / stand = 站着挨；false 关）。 */
-        autoDodge(mode: false | 'catch' | 'stand' = 'catch') {
-          autoDodge = mode
+        photoAt: () => hp.probe(),
+        /** 躲避球：stand = 站圈心挨 / throw = 站圈外当扔的人（false 关）。 */
+        autoDodge(mode: DodgeAuto = 'stand') {
+          hd.setAuto(mode)
         },
-        /** 丢沙包场子 / 两头扔的人 / 本局（取景用）。 */
-        dodgeAt: () => {
-          const g = sg
-          return {
-            c: sd.c,
-            u: sd.u,
-            throwA: DODGE.throwA,
-            home: courtAt(sd, dodgeSpot(0).a, dodgeSpot(0).b),
-            tri: sView.triangles,
-            meshes: sView.group.children.length,
-            phase: g?.phase ?? null,
-            me: g ? { ...g.pos(GAME_ME), lives: g.lives(GAME_ME), hits: g.hits(GAME_ME), catches: g.catches(GAME_ME), out: g.out(GAME_ME) } : null,
-            players: g ? g.players.map(id => ({ id, ...g.pos(id), lives: g.lives(id), out: g.out(id) })) : [],
-            bag: g?.bag() ?? null,
-            scores: g?.scores() ?? [],
-            view: sView.probe(),
-          }
-        },
+        /** 躲避球圈 / 扔球位 / 本局（取景用）。 */
+        dodgeAt: () => hd.probe(),
         /** 斗陀螺：本机自动追自己的陀螺、转速低就抽（false 关）。 */
         autoTop(on = true) {
           autoTop = on

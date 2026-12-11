@@ -4,9 +4,10 @@
 import { strokeMldIcon } from '../brand/icons.ts'
 import { MLD_PARK, MLD_ZONE_LABEL, type MldZoneId } from '../contract.ts'
 import { buildPathGraph } from './core/paths.ts'
-import type { MldTier } from './core/types.ts'
+import type { MldTier, PathNode } from './core/types.ts'
 import { PLAN, zoneOfPlan } from './plan.ts'
 import { PLAY_MARKS } from './play/marks.ts'
+import { rideEntrances } from './ride-entrances.ts'
 import type { Ring, XZ } from './survey.ts'
 
 export interface MapPose {
@@ -30,6 +31,23 @@ export interface ParkMapPainter {
 
 /** 小地图半径内看多少米（桌面方框半边 / 触屏圆盘半径）。 */
 export const MINI_VIEW_M = 78
+
+/** 项目入口 = 现场排队牌坊中心：contract 选址键（AttractionSpec.site）→ [x, z]，core/park.ts 按运行时迷宫规划给。 */
+export type RideEntrances = ReadonlyMap<string, XZ>
+
+/**
+ * 入口墨点：有牌坊的项目落现场牌坊（路网 entrance 节点是入口支线端点，离牌坊可差 10–46 m）；
+ * 没牌坊的设施（店铺 / 场馆门）仍落路网入口节点。
+ */
+export function entranceDots(nodes: readonly PathNode[], rides?: RideEntrances): XZ[] {
+  const out: XZ[] = []
+  for (const n of nodes) {
+    if (n.kind !== 'entrance' || (n.ref !== undefined && rides?.has(n.ref))) continue
+    out.push([n.x, n.z])
+  }
+  if (rides) out.push(...rides.values())
+  return out
+}
 
 const PAD_M = 36
 const ZONE_CELL_M = 4
@@ -116,7 +134,7 @@ function linePath(g: Ctx2D, pts: readonly XZ[], tx: (x: number) => number, tz: (
 
 const landRings = (): Ring[] => [PLAN.eastMainland, PLAN.westIsland, PLAN.mantuoluoWalk, PLAN.parkingLot]
 
-function bakeBase(tier: MldTier): Base {
+function bakeBase(tier: MldTier, rides?: RideEntrances): Base {
   const land = landRings()
   const b = ringsBounds(land)
   const x0 = b.minX - PAD_M
@@ -237,12 +255,11 @@ function bakeBase(tier: MldTier): Base {
       g.stroke()
     }
   }
-  // 设施入口：小墨点
+  // 设施入口：小墨点（有牌坊落牌坊）
   g.fillStyle = C.entrance
-  for (const n of graph.nodes) {
-    if (n.kind !== 'entrance') continue
+  for (const [x, z] of entranceDots(graph.nodes, rides)) {
     g.beginPath()
-    g.arc(tx(n.x), tz(n.z), 1.5 * ppm, 0, Math.PI * 2)
+    g.arc(tx(x), tz(z), 1.5 * ppm, 0, Math.PI * 2)
     g.fill()
   }
 
@@ -323,9 +340,10 @@ function drawPlayMark(g: CanvasRenderingContext2D, x: number, y: number, s: numb
 /** 屏幕上的朝向角（0 = 屏幕上方，顺时针为正）：世界方向 (dx, dz)，z 朝屏幕下方。 */
 const screenAngle = (dx: number, dz: number) => Math.atan2(dx, -dz)
 
-export function createParkMap(tier: MldTier): ParkMapPainter {
+/** rides = 各项目现场牌坊，缺省取 core/park.ts 建园时登记的（ride-entrances.ts）；还没建园则墨点全落路网入口节点。 */
+export function createParkMap(tier: MldTier, rides?: RideEntrances): ParkMapPainter {
   let base: Base | null = null
-  const ensure = () => (base ??= bakeBase(tier))
+  const ensure = () => (base ??= bakeBase(tier, rides ?? rideEntrances()))
   const bus = MLD_PARK.returnBus
   const lb = ringsBounds(landRings())
   const aspect = (lb.maxX - lb.minX + PAD_M * 2) / (lb.maxZ - lb.minZ + PAD_M * 2)

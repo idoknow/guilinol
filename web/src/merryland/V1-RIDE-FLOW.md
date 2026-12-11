@@ -20,7 +20,7 @@ idle ─enter-queue→ queue ─gate-open→ gate ─reach-load→ load ─seat�
 - `seating`：位姿从上座点限速过渡到座位（平均 3 m/s，0.8–5 s），坐好后等发车（大设施等开动）。
 - `ride`：第一人称；C 切「第一人称 / 第三人称环绕」，鼠标 / 触屏自由俯仰 + 偏航，R 回正（触屏：乘坐 / 停稳时右下出「环绕 · 回正」视角匾，环绕开着是宣纸签态）。窄屏第一视角水平视角放宽到 ≥ 74°（竖直 ≤ 96°），离座缓回原 FOV；座位自带俯角就不再额外下压。非大设施 `clamp(cycleS × 0.6, 18, 40)` s；大设施开动 → 停住为一轮。
 - `landed`：停稳仍坐着，F 离座（玩家 20 s 不按自动离）；大设施再开动就再坐一轮。
-- `unseating` → `exit`：从座位过渡到下客站台，再脚本走出口通道过单向出口闸到园路（全程脚本，不可接管），末点交还操控。
+- `unseating` → `exit`：从座位过渡到下客站台，再脚本走出口通道过单向出口闸到园路（全程脚本，不可接管），末点交还操控。12-10 晚起离座走线 + 出口通道上的人按离出口剩余米数排成一列（`Rider.exitLeft` / `setExitCap`，宿主 `life/platform.ts` `createExitFile`），前人身后 0.6 m（有真人 0.8 m）停、只停不退；没配或接不上离座走线的改成座前起身后按走速直线走到出口口（`exitLine` 选项，sim NPC 与 `queueWalk` 玩家打开，缺省逐帧同改前）；`free` + `queueWalk` 的玩家不在站台交还，走完出口通道才 released。
 
 每次换阶段发 `FlowEvent`（V2 挂动画 / 音效）：`enter-queue / leave-queue / gate-open / reach-load / seat / ride-start / ride-end / unseat / platform / exit-gate / released`，带位姿与动画槽（`FLOW_ANIM`：`walk / stand / sit-down / ride-idle / stand-up`）。
 
@@ -349,7 +349,16 @@ export default mod
 ### 遗留 / 要另派（本单无权改的文件）
 1. **木马 loadY**：`load` 放到汉白玉圆台上 r 9.4、`loadY` 0.45 后，`dress/queue-continuity.test.mjs` 判「上客闸离站台 4.06 m」——它不知道闸后 2 m 是上台引坡。要改那条测试（闸离坡脚 ≤ 3 m）才能上，`dress/*` 无权改，本单已撤回木马 `flow.ts`。补丁（flow.ts + 测试 2 处，已在本分支试过全绿）：`z-rubbish/mld-v2-seatflow/carousel-loadY.patch`。
 2. **秋千乘坐 40 s / 木马停稳窗 12 s**：现参数秋千运转 68 s（停稳 12 s，周期 80 s），木马停稳 10 s（周期 90 s）。要改 `lands/china/spec.ts` 分段表（`lands/*` 无权改）。建议补丁 `z-rubbish/mld-v2-seatflow/spec-clock-suggest.diff`：秋千周期 80 → 52 s（运转 40 s + 停稳 12 s，升冠 / 进动 / 回摆 / 降冠时刻同比收紧，`SLIPPER_TAU` 41.5 → 35 落在满速段）、木马首段 10 → 12 s（匀速段 46 → 44 s，周期仍 90 s）、`ride-phase-china.test.mjs` 门槛改 12 s。已在副本上配补丁跑 ride-phase-china / 秋千 / 木马 / 尖叫 / sim-board 36 条全绿。
+   - 12-10 老板改口：秋千在座 ≥ 90 s。周期 52 → 104 s（在座 92 s，停站窗仍 12 s），四幕时钟与玩法见 `park/rides/china.swing/PLAN.md` 第二节；其余设施仍 ≤ 40 s。
 3. **NPC 走线高度 / 同一条线**（要改 `life/seated.ts`、`life/crowd.ts`，本单无权改）：已核实 `crowd.ts` 画 NPC 一律取 `floorAt(x, z)`（`readRiderSeat(…, floorAt)` 与 board / exit 活动同），不读 ride-flow 位姿 y——NPC 在 loadY 台面等座会画在地面（陷进台面 0.4–0.6 m），走带高度的离座线会画进台体。建议：① `sim.flowSeat` 加 `h: r.pose.y`（NPC env.ground 恒 0，即脚离地高）；② `FlowSeatInfo.h?`；`readRiderSeat` 里 `py = ground(px, pz) + (info.h ?? 0)`；crowd 的 board / exit 活动同加 `h`；③ 再让 sim 的 NPC `flowEnv.seat` 读登记座位（`registerSeat` 同一份 SeatFn）而不是上座点，NPC 就从真座位起身走同一条线，`UNSEAT_SNAP_M` 接入与直线回退都可删。①② 已拼成补丁 `/Users/pan-work/z-rubbish/mld-v2-seatflow/npc-height-suggest.diff`（`seated.ts` / `sim.ts` / `crowd.ts`，`flowSeat(i, out?)` 复用槽零分配，没 h 时逐位不变）：副本上 tsc 0；`mld.sh test` 与未打补丁副本结果一致（副本缺工作树外资源的 5 条在补丁前后都失败，不是补丁引起）。
 4. **海盗船正式下船台阶**应在高台西端，台阶在围合外（`lands/pirate` + `dress/enclosure`）。12-06 复核：出口通道起点 E0 在船与高台之间空隙的地面层，北侧被出口通道栏整段封住，从西端台阶脚到 E0 没有不进栏的路（试走「座位 → 本排闸门 → 高台走道 → 西端台阶 → 台下 → E0」，台下段进 `flow:pirate.ship` 出口栏）。所以仍走空隙：第一视角沿船舷外侧、约高台面高走一段，再在空隙里按 1:3 隐形坡下到 E0（两侧是船舷与台壁，截图 `u-pirate.ship-9/10`）。要真台阶：围合把出口起点挪到西端台阶脚，或 `lands/pirate` 在空隙西端补一段真坡道。
 5. **轰天雷出口通道**横穿上客引道（`dress/enclosure` 让出口从左前台阶朝西北出，或引道栏留口）。
 6. **飞翔西沿停位**悬在栏上方：要 `lands/dream` 或围合把上客道 / 出口闸挪出飞椅停位圈（r ≥ 6.5）。
+
+## 队头闸前退让与玩家自编排（12-10）
+
+- **`RiderGeo.headBackM`**（`play/ride-flow.ts`，可选，米）：队头停在 `queue[0]` 往牌坊方向退这么多米。围合项目 `queue[0]` = 队首闸杆中心（杆 wallBox 半厚 0.08 m），`riderGeoOf`（`dress/enclosure.ts`）统一给 `GATE_HEAD_BACK_M` = 0.45 m，队头不再站进闸杆；上限 `QUEUE_SPACING_M`。`life/sim.ts` 开局铺队（`sampleQueueSlot` 的 `back`）同口径，入队不在杆中心落位再往回走。缺省 0 = 旧行为（黄金样本不变）。
+- **`RideFlowConfig.playerMoving(stage)`**（`mods/host.ts`，可选）：玩家这一趟由项目自己编排时（蹦极：升降笼登塔 → 走台口 → 跳 → 回收艇 → 上码头），flow-session 判「在动 / 停着」先问它，返回 null 再走大设施时钟 / 插件钩子。
+- **`RideFlowConfig.autoUnseatS`**（可选，秒）：`landed` 满这么久且 `canUnseat` 自动离座（蹦极 = 下艇走上码头的时长 `UNSEAT_AFTER_S`）。缺省 = 照旧等玩家按键。
+
+验收：`npm run test:merryland`；队头穿杆用 4194 `__mldBungee.agentsNear()` + `obstacles()` 逐帧采样，排队态 NPC 与闸杆盒（半径 0.25 m）相交 0 次。

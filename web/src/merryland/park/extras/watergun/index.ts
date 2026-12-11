@@ -97,6 +97,8 @@ function mount(ctx: ModCtx): ModInstance {
   const pl = ctx.player as unknown as ParkPlayer
   const cam = pl.camera
   const view = createWaterView(ctx.toon, ctx.tier)
+  // 12-09 主体不消失：建好就摆一帧（动态批次 flush），从没走近过也有完整本体给 core/far-keep 烘远景代理
+  view.step(0, null)
   const group = view.group
   const obstacles: MldObstacle[] = blocks(S).map(b => {
     const [x, z] = W(b.at)
@@ -814,6 +816,8 @@ function mount(ctx: ModCtx): ModInstance {
       },
       hide(v = true) {
         forceHide = v
+        // 量 DC 差值：整组连 far-keep 远看代理一起不画
+        group.userData.mldHideAll = v
       },
       /** 运行时碰撞表里压进围栏内（含 0.2 m）/ 两道门外通道的别家障碍。 */
       clash() {

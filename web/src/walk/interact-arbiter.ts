@@ -240,7 +240,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
-  // IDOK-644：乐满地旅游专线站台（漫游 / 单机都可乘车），标签直接用站台给的「上车 · …」/「时刻表 · …」。
+  // IDOK-644：笑满天旅游专线站台（漫游 / 单机都可乘车），标签直接用站台给的「上车 · …」/「时刻表 · …」。
   const merrylandStop = ctx.nearShop?.shopId === 'merryland_bus_stop'
   if ((ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop' || merrylandStop) && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
     const dn = ctx.nearShop.displayName

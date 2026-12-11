@@ -11,7 +11,7 @@ import type { MldObstacle } from '../../../contract.ts'
 import type { MldTier } from '../../core/types.ts'
 import { Bucket, Kit, T, triangleCount } from '../../../kit.ts'
 import type { ToonSet } from '../../style/toon.ts'
-import { groundHeight } from '../../terrain.ts'
+import { groundHeight, groundMinUnder } from '../../terrain.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import type { Act } from './rules.ts'
 import { BACKDOOR, DECK, DOOR, SEATS, STAGE_C, WALL_Z } from './sites.ts'
@@ -82,7 +82,9 @@ function deck(k: Kit, mobile: boolean): void {
   const cx = (DECK.x0 + DECK.x1) / 2
   const cz = (DECK.z0 + DECK.z1) / 2
   const y0 = gy(cx, cz)
-  k.block(WOOD, w, DECK.y, d, cx, y0, cz)
+  // 台身下探到占地最低地面（台面高度不变，坡上低侧不露缝）
+  const sink = Math.max(0, y0 - groundMinUnder(cx, cz, 0, w / 2, d / 2)) + 0.03
+  k.block(WOOD, w, DECK.y + sink, d, cx, y0 - sink, cz)
   // 伸台：半圆，前沿一圈红漆
   const seg = mobile ? 8 : 14
   k.geo(WOOD, halfDisc(DECK.apronR, DECK.y, seg), STAGE_C[0], y0 + DECK.y / 2, DECK.z1, 0, 0, 0, 1)
@@ -111,8 +113,10 @@ function frame(k: Kit, mobile: boolean): void {
   const half = DOOR.w / 2
   for (const s of [-1, 1]) {
     const x = DOOR.x + s * (half + 0.2)
-    k.block(CREAM, 0.42, DOOR.h + 0.5, 0.26, x, y0, z)
-    k.block(GOLD, 0.52, 0.16, 0.32, x, y0, z)
+    // 柱脚落各自脚下地面（门洞两侧地面有坡：低侧柱不悬空），柱顶仍齐 y0 基准
+    const yb = Math.min(y0, gy(x, z)) - 0.03
+    k.block(CREAM, 0.42, DOOR.h + 0.5 + y0 - yb, 0.26, x, yb, z)
+    k.block(GOLD, 0.52, 0.16, 0.32, x, Math.max(yb, gy(x, z) - 0.02), z)
     k.block(GOLD, 0.52, 0.18, 0.32, x, y0 + DOOR.h + 0.32, z)
     k.ball(GOLD2, 0.14, x, y0 + DOOR.h + 0.62, z + 0.05, mobile ? 6 : 8, 5)
   }
@@ -358,12 +362,12 @@ export function createTheatreView(toon: ToonSet, tier: MldTier): TheatreView {
 
   const dropRibbons = () => {
     ribbons.forEach((r, i) => {
-      r.x = DECK.x0 + 0.4 + Math.random() * (DECK.x1 - DECK.x0 - 0.8)
-      r.z = DECK.z0 + 0.6 + Math.random() * (DECK.z1 - DECK.z0 + 1.4)
-      r.y = gy(r.x, r.z) + 5.3 + Math.random() * 1.2 + (i % 3) * 0.3
-      r.vy = 0.9 + Math.random() * 0.6
-      r.spin = (Math.random() - 0.5) * 7
-      r.ph = Math.random() * 6
+      r.x = DECK.x0 + 0.4 + Math.random() * (DECK.x1 - DECK.x0 - 0.8) // rng:visual
+      r.z = DECK.z0 + 0.6 + Math.random() * (DECK.z1 - DECK.z0 + 1.4) // rng:visual
+      r.y = gy(r.x, r.z) + 5.3 + Math.random() * 1.2 + (i % 3) * 0.3 // rng:visual
+      r.vy = 0.9 + Math.random() * 0.6 // rng:visual
+      r.spin = (Math.random() - 0.5) * 7 // rng:visual
+      r.ph = Math.random() * 6 // rng:visual
       r.live = 6.5
     })
   }

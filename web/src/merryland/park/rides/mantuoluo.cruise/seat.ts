@@ -43,6 +43,24 @@ export function boatMatrix(rideT: number, out: Matrix4): Matrix4 {
   return out.makeRotationY(berth.yaw + turn).setPosition(point)
 }
 
+/** 航行归一化瞬时速度（0 = 停泊，1 = 巡航满速），供水波尾迹、垂幔风动与水声底噪同步。 */
+export function boatSpeed01(rideT: number): number {
+  const u = (rideT - 6) / 27
+  if (u <= 0 || u >= 1) return 0
+  const ramp = 0.12
+  if (u < ramp) return u / ramp
+  if (u > 1 - ramp) return (1 - u) / ramp
+  return 1
+}
+
+/** 三幕航程节拍标签。 */
+export function boatAct(rideT: number): { readonly id: 0 | 1 | 2 | 3; readonly label: string } {
+  if (rideT < 6) return { id: 0, label: '登舟 · 入座启航' }
+  if (rideT < 16.0) return { id: 1, label: '启航 · 荷灯迎宾' }
+  if (rideT < 22.5) return { id: 2, label: '湖心 · 影落星河' }
+  return { id: 3, label: '归舟 · 桂雨清辉' }
+}
+
 /** 座位眼位（船体局部）：x / z 见 crew.ts seatXZ（舱 × 8 + 凳 × 2 + 座）。 */
 export function seatLocal(slot: number, out: Vector3): Vector3 {
   const [x, z] = seatXZ(slot)
@@ -65,11 +83,11 @@ const end = new Vector3()
 function board(u: number, pier: Vector3, out: Vector3) {
   const points = [pier, gate, door, aisle, row, foot, end]
   let total = 0
-  for (let i = 1; i < points.length; i++) total += points[i].distanceTo(points[i - 1])
+  for (let i = 1; i < points.length; i++) total += points[i]!.distanceTo(points[i - 1]!)
   let d = total * Math.min(1, Math.max(0, u))
   for (let i = 1; i < points.length; i++) {
-    const length = points[i].distanceTo(points[i - 1])
-    if (d <= length && length > 0) return out.lerpVectors(points[i - 1], points[i], d / length)
+    const length = points[i]!.distanceTo(points[i - 1]!)
+    if (d <= length && length > 0) return out.lerpVectors(points[i - 1]!, points[i]!, d / length)
     d -= length
   }
   return out.copy(end)

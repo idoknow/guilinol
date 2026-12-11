@@ -14,7 +14,7 @@ export const CAPACITY = 12
 export const TOUR_S = Math.min(40, Math.max(18, 45 * 0.6))
 export const EYE = 1.62
 export const FLOOR_Y = 0.12
-export const CEIL_Y = 3.8
+export const CEIL_Y = 6.4
 
 export interface Frame {
   readonly x: number
@@ -67,20 +67,48 @@ export interface Key {
   readonly look: readonly [number, number, number]
 }
 
-/** 路线：门前 → 进门 → 橱窗 → 货架 → 柜台 → 原门出（终点 = spec.exit = 门前 5 m，endRide 落地不瞬移）。 */
+/**
+ * 路线：门前 → 进门 → 橱窗 → 货架 → 柜台 → 原门出（终点 = spec.exit = 门前 5 m，endRide 落地不瞬移）。
+ * look 构图：进门第一帧微仰扫过大吊灯与运河水镜 → 左前橱窗 → 左侧面具展廊 → 后方总督圣坛 → 右侧星火熔炉 → 出门。
+ * 前两角斜壁龛封死 |lx|>2.75 && lz>1.1（外部圆塔区），橱窗视点瞄墙内 (-2.7, 2.6) 展台，绝不怼墙角。
+ */
 export const KEYS: readonly Key[] = [
-  { t: 1.6, p: [0, 5.2], look: [0, 1.8, 1.9] },
-  { t: 3.6, p: [0, 3.3], look: [-1.4, 0.6, 1.8] },
-  { t: 5.2, p: [-0.7, 1.9], look: [-3.55, 2.9, 1.2] },
-  { t: 9.6, p: [-1.2, 1.5], look: [-3.55, 2.9, 1.1] },
-  { t: 11.6, p: [-1.7, 0.5], look: [-4.0, 0.2, 1.7] },
-  { t: 16.0, p: [-1.7, -0.9], look: [-4.0, -1.5, 1.4] },
-  { t: 18.4, p: [0.2, -0.6], look: [0.4, -2.4, 1.3] },
-  { t: 22.0, p: [0.5, -0.6], look: [1.5, -2.4, 1.3] },
-  { t: 23.4, p: [0.2, 1.2], look: [0, 5, 1.6] },
-  { t: 24.8, p: [0, 3.4], look: [0, 7, 1.6] },
+  { t: 1.6, p: [0, 5.2], look: [0, 1.8, 2.5] },
+  { t: 3.6, p: [0, 3.3], look: [0, 0.1, 3.2] },
+  { t: 5.2, p: [-0.7, 1.9], look: [-2.7, 2.6, 1.5] },
+  { t: 9.6, p: [-1.2, 1.5], look: [-2.7, 2.6, 1.4] },
+  { t: 11.6, p: [-1.7, 0.5], look: [-4.0, 0.2, 1.8] },
+  { t: 16.0, p: [-1.7, -0.9], look: [-4.0, -1.5, 1.5] },
+  { t: 18.4, p: [0.2, -0.6], look: [0.4, -2.4, 2.0] },
+  { t: 22.0, p: [0.5, -0.6], look: [2.2, -1.6, 1.6] },
+  { t: 23.4, p: [0.2, 1.2], look: [3.3, -0.55, 1.5] },
+  { t: 24.8, p: [0, 3.4], look: [0, 7, 1.7] },
   { t: TOUR_S, p: [0, 5.0], look: [0, 9, 1.5] },
 ]
+
+/** 工坊沉浸模式多机位相机锚点（商店局部系）。 */
+export interface WorkshopCam {
+  readonly eye: readonly [number, number, number]
+  readonly look: readonly [number, number, number]
+  readonly fov: number
+}
+
+export const WORKSHOP_CAMS: Readonly<Record<'overview' | 'furnace' | 'altar' | 'canal', WorkshopCam>> = {
+  // 大厅全景（配合 interiorGroup.position.y = +0.42 越过室外地形拱起）：同步尽收璀璨大吊灯、星夜穹顶、2.1m 碧蓝大运河、里亚托桥、贡多拉、圣坛与熔炉！
+  overview: { eye: [-0.35, 2.86, 2.82], look: [0.22, 1.72, -1.75], fov: 56 },
+  // 星火熔炉特写：正对高台大炉口熊熊熔岩与膨胀吹管液球，炉火稳落黄金右 1/3！
+  furnace: { eye: [0.62, 2.04, 0.88], look: [2.75, 1.80, -0.68], fov: 40 },
+  // 总督圣坛 360° 鉴赏与揭幕大片机位：微退完整框进白石深蓝圣坛基座 + 黄金展托盘 + 完整羽冠实体雕塑，绝不裁顶！
+  altar: { eye: [0.0, 2.38, 0.18], look: [0.0, 2.10, -2.25], fov: 42 },
+  // 运河水镜与黑金贡多拉赏景
+  canal: { eye: [-1.45, 2.58, 1.65], look: [0.25, 1.14, -0.45], fov: 50 },
+}
+
+/** 商店局部 (lx, ly, lz) → 世界 (x, gy + ly, z)。 */
+export function localPos3(f: Frame, gy: number, lx: number, ly: number, lz: number): [number, number, number] {
+  const [x, z] = toWorld(f, lx, lz)
+  return [x, gy + ly, z]
+}
 
 /** 店内站位错开（局部偏移，slot 0 = 本机玩家零偏移）：3 排 × 4 列的松散队形，远离柜台与货架。 */
 export const SLOT_OFFSETS: readonly XZ[] = [

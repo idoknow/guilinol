@@ -7,6 +7,7 @@
  * - 静音跟乘坐音效同一个开关（localStorage glol.rideSoundMuted = '1'）；页面隐藏不出声。
  */
 import { existingCityAudio, resumeCityAudio } from '../../../../city-audio.ts'
+import { PARK_SYNTH_NOISE, parkSfxOut } from '../../audio/park-out.ts'
 
 const MUTE_KEY = 'glol.rideSoundMuted'
 const MASTER = 0.42
@@ -50,7 +51,7 @@ export function createBumpAudio(): BumpAudio {
       ctx = ac
       out = ac.createGain()
       out.gain.value = MASTER
-      out.connect(ac.destination)
+      out.connect(parkSfxOut(ac))
       noise = null
     }
     return ac
@@ -61,7 +62,7 @@ export function createBumpAudio(): BumpAudio {
     const n = Math.floor(ac.sampleRate * 0.4)
     noise = ac.createBuffer(1, n, ac.sampleRate)
     const d = noise.getChannelData(0)
-    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * PARK_SYNTH_NOISE // rng:audio
     return noise
   }
 
@@ -102,7 +103,7 @@ export function createBumpAudio(): BumpAudio {
     const g = ac.createGain()
     envelope(g, t, peak, attack, decay)
     s.connect(f).connect(g).connect(out!)
-    s.start(t, Math.random() * 0.1)
+    s.start(t, Math.random() * 0.1) // rng:audio
     s.stop(t + attack + decay + 0.05)
     track(s, [s, f, g])
   }

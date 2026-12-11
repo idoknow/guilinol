@@ -9,6 +9,6 @@ const flow: RideFlowConfig = {
   // 出口落台阶脚支路端（lands/dream/spec.ts WATER_EXIT 同值）：前坪被排队迷宫占满，原西墙出口 (274, −55.72) 压在迷宫上。
   exit: [270.6, -46],
   // 环绕吊在行进方向后方（V2-CAMFIX）：走线转弯跟着转，不吊在墙外 / 厅外
-  camera: { mode: 'first', eyeY: 0, orbitM: 4, orbitYaw: () => ORBIT_TRAIL },
+  camera: { mode: 'first', eyeY: 0, orbitM: 4.4, orbitYaw: () => ORBIT_TRAIL },
 }
 export default flow

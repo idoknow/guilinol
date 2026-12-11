@@ -105,6 +105,8 @@ export function partRig(
   }
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = `mld-pp-${o.name}`
+  // far-keep 烘远看代理时按当前姿态摆部件（几何在部件局部系）
+  mesh.userData.mldParts = mats
   mesh.castShadow = false
   mesh.receiveShadow = false
   mesh.matrixAutoUpdate = false
@@ -114,6 +116,8 @@ export function partRig(
     const g = new THREE.Group()
     g.name = `mld-pp-${o.name}-rig`
     g.userData.mldRide = true
+    // 显隐距离按设施中心（组 position）算：包围盒在部件局部系，量出来是园区原点
+    g.userData.mldRideCenter = [cx, cz]
     if (o.showM !== undefined) g.userData.mldRideShowM = o.showM
     g.position.set(cx, 0, cz)
     mesh.position.set(-cx, 0, -cz)

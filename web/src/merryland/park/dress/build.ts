@@ -8,7 +8,7 @@
  */
 import { GRID_CELL_M, ROUTE_MARGIN_M, listClusters } from '../core/registry.ts'
 import type { DressingItem } from '../core/types.ts'
-import { place, type ParkBuild, type Place, type SolidGroup } from '../kits/legacy.ts'
+import { placeOnSlope, type ParkBuild, type Place, type SolidGroup } from '../kits/legacy.ts'
 import {
   PROP_COLORS,
   THEME_FLAGS,
@@ -37,7 +37,7 @@ import {
   type ThemeBin,
   type ThemeLamp,
 } from '../kits/props.ts'
-import { DRESS_LANDS_R3, HITCH_LEN_M, RAILING_LEN_M, dressingObstacles, solveDressing } from './solve.ts'
+import { DRESS_LANDS_R3, HITCH_LEN_M, RAILING_LEN_M, dressRadius, dressingObstacles, solveDressing } from './solve.ts'
 
 const groupOf = (it: DressingItem): SolidGroup => (DRESS_LANDS_R3.includes(it.land) ? (it.land === 'china' ? 'china' : 'gate') : (it.land as SolidGroup))
 const BANNERS = [0x2f6fc0, 0xd8452f, 0xf2b23a] as const
@@ -115,6 +115,18 @@ export function drawDressR4(p0: Place, it: DressingItem, rnd: () => number, flag
   }
 }
 
+/**
+ * 街具落点：栏杆（局部 +z 沿栏）/ 长椅（座面沿局部 x）按占地顺坡剪切贴地，两头不悬空；
+ * 灯杆 / 旗杆 / 垃圾桶等单点件只按占地圆下探（不剪切，杆子不歪）。
+ */
+function dressPlace(b: ParkBuild, it: DressingItem): Place {
+  const g = groupOf(it)
+  if (it.kind === 'railing') return placeOnSlope(b, g, it.x, it.z, it.yaw, 0.1, (it.variant === 'hitch' ? HITCH_LEN_M : RAILING_LEN_M) / 2)
+  if (it.kind === 'bench') return placeOnSlope(b, g, it.x, it.z, it.yaw, 0.9, 0.3)
+  const r = Math.min(0.6, dressRadius(it) ?? 0.3)
+  return placeOnSlope(b, g, it.x, it.z, it.yaw, r, r, 0)
+}
+
 /** 求解 + 画路边带（种树之后调用：不扰动 b.rng / 树位，求解时避开树干与片区主题件碰撞）。 */
 export function buildDressing(b: ParkBuild): DressResult {
   // R4 件只落在簇可达圈内或已有散件组的格子里：随现有组合批，不单开网格组加 DC。
@@ -136,7 +148,7 @@ export function buildDressing(b: ParkBuild): DressResult {
   let lampI = 0
   let flag4 = 0
   for (const it of items) {
-    const p = place(b, groupOf(it), it.x, it.z, it.yaw)
+    const p = dressPlace(b, it)
     if (!DRESS_LANDS_R3.includes(it.land)) {
       drawDressR4(p, it, rnd4, it.kind === 'flag' ? flag4++ : 0, lite)
       continue

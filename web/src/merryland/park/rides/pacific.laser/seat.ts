@@ -14,6 +14,11 @@ export const LASER_FLEET = { desktop: 12, mobile: 10 } as const
  * 插件只在玩家本班乘坐段挂上，landed 前已开回泊位（与绕岛终点同一位姿），摘下时不跳。
  */
 export const laserHelm: { pose: ((i: number, out: THREE.Matrix4) => boolean) | null } = { pose: null }
+/** 只读桥：片区 rides.ts 注册座位时顺带交出同源船体 pose 与 fleet 时钟，供高精装甲舰队零偏差同步非对战期位姿。 */
+export const laserRigBridge: {
+  pose: ((t: number, i: number, out: THREE.Matrix4) => void) | null
+  fleet: { departedAt: number } | null
+} = { pose: null, fleet: null }
 export const berthAngle = (slot: number) => -Math.PI / 2 + (slot - 3.5) * 0.25
 
 /** 环池班次共用一条时钟，出站和靠岸时角速度均为零。 */
@@ -21,6 +26,8 @@ export function laserSeat(
   pose: (t: number, i: number, out: THREE.Matrix4) => void,
   fleet: { departedAt: number },
 ): SeatFn {
+  laserRigBridge.pose = pose
+  laserRigBridge.fleet = fleet
   const matrix = new THREE.Matrix4()
   return (t, eye, forward, ctx) => {
     const slot = ctx?.slot ?? 0

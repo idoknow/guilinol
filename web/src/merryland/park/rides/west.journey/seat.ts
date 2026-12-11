@@ -71,20 +71,90 @@ export const CART_EYES: readonly V3[] = [
 ]
 const CART_LOOK: V3 = [0, -0.08, 1]
 
-/** 矿车几何（片区头车骨与插件拖车共用）：木车斗 + 金边 + 两排红靠背（压低，不挡后排）+ 黄护杠。 */
+/** 矿车几何（片区头车骨与插件拖车共用）：维多利亚黄铜星辉探险矿车——铸铁底盘、胡桃木船型车斗、黄铜雕花栏杆、丝绒靠背与前探照大灯。 */
 export interface CartKit {
   block(c: number, w: number, h: number, d: number, x?: number, y?: number, z?: number, ry?: number): void
   box(c: number, w: number, h: number, d: number, x?: number, y?: number, z?: number, ry?: number, rx?: number, rz?: number): void
 }
-export function drawCart(k: CartKit, mobile: boolean): void {
-  k.block(0x7a4a24, 1.44, 0.86, 1.9, 0, 0, 0)
-  k.box(0xd8a830, 1.12, 0.1, 0.1, 0, 1.1, 0.86)
-  if (mobile) return
-  k.box(0xd8a830, 1.52, 0.12, 1.98, 0, 0.86, 0)
-  for (const z of [0.02, -0.8]) k.box(0x8a1e1e, 1.3, 0.36, 0.14, 0, 1.02, z)
-  k.box(0xffe08a, 0.34, 0.2, 0.06, 0, 0.6, 0.96)
-  // 车轮（两侧各两只，黑铁）
-  for (const x of [-0.74, 0.74]) for (const z of [-0.6, 0.6]) k.box(0x2b2d30, 0.08, 0.36, 0.36, x, 0.12, z)
+type RichCartKit = CartKit & {
+  cyl?(c: number, rb: number, rt: number, h: number, seg: number, x?: number, y?: number, z?: number, ry?: number, rx?: number, rz?: number, open?: boolean): void
+  ball?(c: number, r: number, x?: number, y?: number, z?: number, w?: number, h?: number, sy?: number, sx?: number, sz?: number): void
+}
+export function drawCart(k: RichCartKit, mobile: boolean): void {
+  const IRON = 0x161920
+  const WOOD_D = 0x2c160b
+  const WOOD_M = 0x452312
+  const BRASS = 0xb88424
+  const BRASS_HI = 0xe6ba4c
+  const VELVET = 0x6e151d
+  const LAMP = 0xfff0be
+  // 铸铁底盘 + 胡桃木空心围板（四壁围合，车舱内部深邃中空，绝不做成实心土黄方块！）
+  k.block(IRON, 1.38, 0.16, 1.9, 0, 0.06, 0)
+  k.block(WOOD_D, 1.38, 0.12, 1.88, 0, 0.22, 0)
+  // 左右深胡桃木车侧壁 + 前后挡板（凹嵌出真实车舱空间）
+  for (const sx of [-1, 1]) {
+    k.block(WOOD_D, 0.1, 0.56, 1.92, sx * 0.68, 0.32, 0)
+    k.block(WOOD_M, 0.12, 0.18, 1.94, sx * 0.69, 0.72, 0)
+  }
+  k.block(WOOD_D, 1.44, 0.58, 0.12, 0, 0.32, 0.92)
+  k.block(WOOD_D, 1.44, 0.58, 0.12, 0, 0.32, -0.92)
+  // 车头护杠（压低在 y=1.08，不挡前排与迷你仪表台）
+  k.box(BRASS, 1.18, 0.07, 0.07, 0, 1.08, 0.86)
+  // 车轮（若传进完整 Kit 用圆矿车轮，mock CartKit 自动回退方轮；Kit.cyl 沿局部 +y 伸，rz=π/2 时沿 −x 伸 h）
+  if (typeof k.cyl === 'function') {
+    const seg = mobile ? 6 : 10
+    for (const [x, xHub] of [[-0.7, -0.69], [0.78, 0.79]] as const) {
+      for (const z of [-0.62, 0.62]) {
+        k.cyl(IRON, 0.21, 0.21, 0.08, seg, x, 0.21, z, 0, 0, Math.PI / 2)
+        if (!mobile) k.cyl(BRASS, 0.09, 0.09, 0.1, 6, xHub, 0.21, z, 0, 0, Math.PI / 2)
+      }
+    }
+  } else {
+    for (const x of [-0.74, 0.74]) for (const z of [-0.6, 0.6]) k.box(IRON, 0.08, 0.36, 0.36, x, 0.18, z)
+  }
+  if (mobile) {
+    // 移动档保留四边黄铜围框与前大灯
+    for (const sx of [-1, 1]) k.box(BRASS, 0.1, 0.08, 1.98, sx * 0.7, 0.9, 0)
+    for (const sz of [-1, 1]) k.box(BRASS, 1.48, 0.08, 0.1, 0, 0.9, sz * 0.94)
+    k.box(LAMP, 0.3, 0.2, 0.06, 0, 0.62, 0.99)
+    return
+  }
+  // 鎏金黄铜四边围框（中空不堵车舱！）+ 暗铁四角铆钉护柱 + 车侧细金腰线
+  for (const sx of [-1, 1]) {
+    k.box(BRASS, 0.12, 0.09, 2.0, sx * 0.71, 0.9, 0)
+    k.box(BRASS_HI, 0.04, 0.04, 2.02, sx * 0.76, 0.56, 0)
+  }
+  for (const sz of [-1, 1]) {
+    k.box(BRASS, 1.54, 0.09, 0.12, 0, 0.9, sz * 0.95)
+    k.box(BRASS_HI, 1.56, 0.04, 0.04, 0, 0.56, sz * 0.99)
+  }
+  for (const x of [-0.72, 0.72]) {
+    for (const z of [-0.94, 0, 0.94]) k.block(IRON, 0.09, 0.76, 0.09, x, 0.2, z)
+    // 侧扶手纵杆
+    k.box(BRASS_HI, 0.05, 0.05, 1.88, x, 1.03, 0)
+    k.block(BRASS, 0.05, 0.16, 0.05, x, 0.9, 0.86)
+    k.block(BRASS, 0.05, 0.16, 0.05, x, 0.9, -0.86)
+  }
+  // 两排酒红丝绒绗缝靠背 + 鎏金压顶（保持高度 ≤ 1.18，绝不挡后排视角）
+  for (const z of [0.02, -0.8]) {
+    k.box(VELVET, 1.28, 0.34, 0.14, 0, 1.01, z)
+    k.box(BRASS, 1.32, 0.04, 0.16, 0, 1.18, z)
+  }
+  // 车头维多利亚铜罩探照大灯 + 防撞尖拱保险杠 + 两侧小提灯
+  k.box(IRON, 1.36, 0.1, 0.18, 0, 0.24, 1.02)
+  k.box(BRASS, 0.84, 0.08, 0.12, 0, 0.34, 1.06)
+  if (typeof k.cyl === 'function') {
+    k.cyl(BRASS, 0.18, 0.13, 0.16, 10, 0, 0.64, 0.96, 0, Math.PI / 2, 0)
+    k.cyl(LAMP, 0.15, 0.15, 0.04, 10, 0, 0.64, 1.04, 0, Math.PI / 2, 0)
+    // 两侧挂灯
+    for (const x of [-0.66, 0.66]) {
+      k.cyl(IRON, 0.06, 0.07, 0.18, 6, x, 0.96, 0.94)
+      k.cyl(LAMP, 0.05, 0.05, 0.1, 6, x, 0.99, 0.94)
+    }
+  } else {
+    k.box(BRASS, 0.4, 0.26, 0.12, 0, 0.64, 0.96)
+    k.box(LAMP, 0.32, 0.18, 0.06, 0, 0.64, 1.02)
+  }
 }
 
 /** 闭合折线按弧长取点（自带，不依赖片区 kit，单测可直接用）。 */

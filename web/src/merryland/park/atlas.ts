@@ -32,12 +32,14 @@ export const ATLAS_RECT = {
   // 正门 A 票口
   gate: [0, 0, 1024, 256],
   returnSign: [1024, 0, 1536, 256],
-  /** AAAAA 蓝云牌（3.2:1，512×160：左橙色笑脸太阳 + 宽字距粗金 AAAAA + 白 MERRYLAND）。 */
+  /** 5A 证书牌面（512×160 格，3D 贴 1.30 × 0.90 m 嵌深蓝云牌正中：桂叶金徽 + 暗红 AAAAA + 国家级旅游景区 + 英文）。 */
   aaaaa: [1536, 0, 2048, 160],
-  /** 中间吉祥物胸前红底白 P 圆徽。 */
+  /** 蓝河马粉色盾形围兜上的深藏青 P（透明底）。 */
   pBadge: [1536, 160, 1632, 256],
   china: [0, 256, 512, 384],
   fiveA: [512, 256, 1024, 384],
+  /** 吉祥物刻字景石嵌匾（4:1，深赭红底 + 粉边 + 白字刻痕）。 */
+  rockPlaque: [1536, 256, 2048, 384],
   /** 高空飞翔底座彩绘环带（蓝天白云绿丘，左右无缝）。 */
   skyBand: [1024, 256, 1536, 384],
   bank1849: [0, 384, 512, 512],
@@ -553,26 +555,6 @@ function drawGate(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string
   spacedText(ctx, en, tx, y + h * 0.8, 6, 'center')
 }
 
-/** 云朵外形路径（顶部 6 个大圆瓣 + 底部 5 个小圆瓣 + 圆角主体）。 */
-function cloudPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, grow: number): void {
-  ctx.beginPath()
-  roundRect(ctx, x + w * 0.04 - grow, y + h * 0.2 - grow, w * 0.92 + grow * 2, h * 0.66 + grow * 2, h * 0.3)
-  for (let i = 0; i < 6; i++) {
-    const cx = x + w * (0.11 + i * 0.156)
-    const rr = h * (i % 2 ? 0.2 : 0.17) + grow
-    const cy = y + h * 0.24
-    ctx.moveTo(cx + rr, cy)
-    ctx.arc(cx, cy, rr, 0, Math.PI * 2)
-  }
-  for (let i = 0; i < 5; i++) {
-    const cx = x + w * (0.18 + i * 0.16)
-    const rr = h * 0.13 + grow
-    const cy = y + h * 0.84
-    ctx.moveTo(cx + rr, cy)
-    ctx.arc(cx, cy, rr, 0, Math.PI * 2)
-  }
-}
-
 /** 矢量粗体「A」（平顶、三角字怀、粗横杠）——不依赖字体，远看不会糊成 X。 */
 function glyphA(ctx: CanvasRenderingContext2D, cx: number, top: number, bottom: number, gw: number): void {
   const h = bottom - top
@@ -593,142 +575,135 @@ function glyphA(ctx: CanvasRenderingContext2D, cx: number, top: number, bottom: 
   ctx.closePath()
 }
 
-/** 橙色笑脸太阳（光芒 + 圆脸 + 眼 + 腮红 + 张口笑）。 */
-function smilingSun(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
-  ctx.fillStyle = '#ffb21e'
-  ctx.strokeStyle = '#0b1f5c'
-  ctx.lineWidth = Math.max(2, r * 0.08)
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2
-    ctx.moveTo(cx + Math.cos(a - 0.16) * r * 0.9, cy + Math.sin(a - 0.16) * r * 0.9)
-    ctx.lineTo(cx + Math.cos(a) * r * 1.38, cy + Math.sin(a) * r * 1.38)
-    ctx.lineTo(cx + Math.cos(a + 0.16) * r * 0.9, cy + Math.sin(a + 0.16) * r * 0.9)
-    ctx.closePath()
-  }
-  ctx.stroke()
-  ctx.fill()
-  ctx.fillStyle = '#ff8a1a'
-  ctx.beginPath()
-  ctx.arc(cx, cy, r, 0, Math.PI * 2)
-  ctx.stroke()
-  ctx.fill()
-  ctx.fillStyle = '#ffd23a'
-  ctx.beginPath()
-  ctx.arc(cx - r * 0.25, cy - r * 0.3, r * 0.32, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#4a1c06'
-  for (const e of [-1, 1]) {
-    ctx.beginPath()
-    ctx.ellipse(cx + e * r * 0.34, cy - r * 0.18, r * 0.11, r * 0.16, 0, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  ctx.fillStyle = '#ff5a4a'
-  for (const e of [-1, 1]) {
-    ctx.beginPath()
-    ctx.arc(cx + e * r * 0.58, cy + r * 0.18, r * 0.13, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  ctx.fillStyle = '#7a1a10'
-  ctx.beginPath()
-  ctx.moveTo(cx - r * 0.42, cy + r * 0.12)
-  ctx.quadraticCurveTo(cx, cy + r * 0.86, cx + r * 0.42, cy + r * 0.12)
-  ctx.closePath()
-  ctx.fill()
-}
-
-/** AAAAA 蓝云牌（透明底，吉祥物托举）：白边宝蓝云 + 左橙色笑脸太阳 + 宽字距粗金 AAAAA（深蓝描边）+ 高对比白 MERRYLAND。 */
-/** lines = gate.aaaaa：第 1 行逐字画金色矢量 A（非 A 字符退回实心字），第 2 行白字描边。 */
+/**
+ * 5A 证书牌面（不透明，嵌在 3D 深蓝云牌正中，3D 里贴 1.30 × 0.90 m）：
+ * 米白底 + 双银线框 + 桂叶环金徽（五个小白 A）+ 暗红 AAAAA + 中文 + 英文小字。
+ * 格子 512×160 宽于牌面，按虚拟 231×160 排版再横向拉满格子，贴回 1.444:1 平面时字形还原。
+ * lines = gate.aaaaa：第 1 行逐字画矢量 A（非 A 字符退回实心字），第 2 行中文，第 3 行英文。
+ */
 function drawAaaaa(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[]): void {
-  const [grade, en] = lines
+  const [grade, cn, en] = lines
   const [x, y, x1, y1] = r
-  const w = x1 - x
   const h = y1 - y
-  ctx.fillStyle = '#ffffff'
-  cloudPath(ctx, x, y, w, h, 0)
+  const w = 231
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale((x1 - x) / w, 1)
+  ctx.fillStyle = '#f3efe4'
+  roundRect(ctx, 0, 0, w, h, 6)
   ctx.fill()
-  ctx.fillStyle = '#1f5cc8'
-  cloudPath(ctx, x, y, w, h, -6)
-  ctx.fill()
-  smilingSun(ctx, x + w * 0.135, y + h * 0.5, h * 0.25)
-  const gw = 58
-  const gap = 14
-  const x0 = x + w * 0.27 + gw / 2
-  const top = y + h * 0.15
-  const bottom = y + h * 0.64
+  ctx.strokeStyle = '#a7abb2'
+  ctx.lineWidth = 2
+  roundRect(ctx, 5, 5, w - 10, h - 10, 4)
+  ctx.stroke()
+  ctx.strokeStyle = '#cdd0d5'
+  ctx.lineWidth = 1
+  roundRect(ctx, 9, 9, w - 18, h - 18, 3)
+  ctx.stroke()
+  laurelSeal(ctx, w / 2, h * 0.22, h * 0.15)
+  // 第 1 行：暗红宽字距矢量 A
+  const gw = 25
+  const gap = 9
+  const top = h * 0.44
+  const bottom = h * 0.62
   const glyphs = [...grade]
+  const x0 = w / 2 - ((glyphs.length - 1) * (gw + gap)) / 2
+  ctx.fillStyle = '#b8232b'
   glyphs.forEach((g, i) => {
     const cx = x0 + i * (gw + gap)
-    const gold = ctx.createLinearGradient(0, top, 0, bottom)
-    gold.addColorStop(0, '#fff27a')
-    gold.addColorStop(0.45, '#ffd21a')
-    gold.addColorStop(1, '#f2a810')
     if (g !== 'A') {
-      solidText(ctx, g, cx, (top + bottom) / 2, gw, px => `900 ${px}px ${SANS}`, Math.round(bottom - top), '#ffd21a', '#0a1d58')
+      solidText(ctx, g, cx, (top + bottom) / 2, gw, px => `900 ${px}px ${SANS}`, Math.round(bottom - top), '#b8232b')
       return
     }
     glyphA(ctx, cx, top, bottom, gw)
-    ctx.lineJoin = 'round'
-    ctx.lineWidth = 9
-    ctx.strokeStyle = '#0a1d58'
-    ctx.stroke()
-    ctx.fillStyle = gold
+    ctx.fillStyle = '#b8232b'
     ctx.fill('evenodd')
   })
-  const mx = x0 + ((glyphs.length - 1) / 2) * (gw + gap)
-  ctx.textBaseline = 'middle'
-  ctx.font = `900 ${Math.round(h * 0.16)}px ${SANS}`
-  ctx.lineJoin = 'round'
-  ctx.lineWidth = 6
-  ctx.strokeStyle = '#0a1d58'
-  const chars = [...en]
-  const sp = 7
-  const widths = chars.map(ch => ctx.measureText(ch).width)
-  let cx = mx - (widths.reduce((a, b) => a + b, 0) + sp * (chars.length - 1)) / 2
-  ctx.textAlign = 'left'
-  chars.forEach((ch, i) => {
-    ctx.strokeText(ch, cx, y + h * 0.765)
-    ctx.fillStyle = '#ffffff'
-    ctx.fillText(ch, cx, y + h * 0.765)
-    cx += widths[i] + sp
-  })
+  if (cn) bText(ctx, cn, w / 2, h * 0.71, w - 34, px => `900 ${px}px ${DISP}`, Math.round(h * 0.13), '#7a1c20', 0.16)
+  if (en) bText(ctx, en, w / 2, h * 0.85, w - 34, px => `600 ${px}px ${CAPS}`, Math.round(h * 0.065), '#5d6168', 0.08)
+  ctx.restore()
 }
 
-/** 红底白 P 圆徽（透明底）。 */
-/** 吉祥物胸前圆徽：红底白圈 + 白字（原文「P」画矢量字形，其余退回实心字）。 */
+/** 桂叶环金徽：左右两束对称小椭圆叶 + 底部红蝴蝶结 + 金圆 + 五个小白三角 A（通用造型）。 */
+function laurelSeal(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number): void {
+  const leaf = (a: number, side: number, i: number) => {
+    const lx = cx + Math.cos(a) * R
+    const ly = cy + Math.sin(a) * R
+    for (const t of [-1, 1]) {
+      ctx.fillStyle = (i + (t > 0 ? 1 : 0)) % 2 ? '#2f7434' : '#3d8a3e'
+      ctx.beginPath()
+      ctx.ellipse(lx + Math.cos(a) * t * R * 0.13, ly + Math.sin(a) * t * R * 0.13, R * 0.2, R * 0.085, a + side * (Math.PI / 2) + t * 0.55 * side, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  const n = 7
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1)
+    leaf(Math.PI / 2 + 0.32 + f * (Math.PI - 0.95), 1, i)
+    leaf(Math.PI / 2 - 0.32 - f * (Math.PI - 0.95), -1, i)
+  }
+  // 底部红蝴蝶结（两只小三角耳 + 结）
+  const by = cy + R * 1.02
+  ctx.fillStyle = '#c8202a'
+  for (const e of [-1, 1]) {
+    ctx.beginPath()
+    ctx.moveTo(cx, by)
+    ctx.lineTo(cx + e * R * 0.36, by - R * 0.16)
+    ctx.lineTo(cx + e * R * 0.36, by + R * 0.16)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.beginPath()
+  ctx.arc(cx, by, R * 0.08, 0, Math.PI * 2)
+  ctx.fill()
+  // 金圆 + 五个小白 A
+  ctx.fillStyle = '#e0b23a'
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * 0.66, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#b8892a'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.fillStyle = '#ffffff'
+  const tw = R * 0.2
+  const th = R * 0.34
+  for (let i = 0; i < 5; i++) {
+    const tx = cx + (i - 2) * tw * 1.12
+    ctx.beginPath()
+    ctx.moveTo(tx, cy - th / 2)
+    ctx.lineTo(tx + tw / 2, cy + th / 2)
+    ctx.lineTo(tx - tw / 2, cy + th / 2)
+    ctx.closePath()
+    ctx.fill()
+  }
+}
+
+/** 蓝河马粉色盾形围兜上的深藏青粗 P（透明底；原文「P」画矢量字形，其余退回实心字）。 */
 function drawPBadge(ctx: CanvasRenderingContext2D, r: Rect, mark: string): void {
   const [x, y, x1] = r
   const s = x1 - x
-  const cx = x + s / 2
   const cy = y + s / 2
-  ctx.fillStyle = '#ffffff'
-  ctx.beginPath()
-  ctx.arc(cx, cy, s * 0.47, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#e0262a'
-  ctx.beginPath()
-  ctx.arc(cx, cy, s * 0.4, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#ffffff'
+  ctx.fillStyle = '#1f2d6e'
   if (mark !== 'P') {
-    solidText(ctx, mark, cx, cy, s * 0.6, px => `900 ${px}px ${SANS}`, Math.round(s * 0.5), '#ffffff')
+    solidText(ctx, mark, x + s / 2, cy, s * 0.8, px => `900 ${px}px ${SANS}`, Math.round(s * 0.72), '#1f2d6e')
     return
   }
-  // 矢量 P：竖杆 + 碗（evenodd 挖孔）
+  // 矢量 P：竖杆 + 碗（evenodd 挖孔）；字高 0.72 格，按字形宽居中
+  const u = (s * 0.72) / 0.52
+  const cx = x + s / 2 - u * 0.015
+  // 外轮廓一笔画完（杆 + 碗不叠两次，放大后不出接缝）
   ctx.beginPath()
-  ctx.rect(cx - s * 0.17, cy - s * 0.26, s * 0.12, s * 0.52)
-  ctx.fill()
-  ctx.beginPath()
-  ctx.moveTo(cx - s * 0.06, cy - s * 0.26)
-  ctx.lineTo(cx + s * 0.04, cy - s * 0.26)
-  ctx.arc(cx + s * 0.04, cy - s * 0.1, s * 0.16, -Math.PI / 2, Math.PI / 2)
-  ctx.lineTo(cx - s * 0.06, cy + s * 0.06)
+  ctx.moveTo(cx - u * 0.17, cy - u * 0.26)
+  ctx.lineTo(cx + u * 0.04, cy - u * 0.26)
+  ctx.arc(cx + u * 0.04, cy - u * 0.1, u * 0.16, -Math.PI / 2, Math.PI / 2)
+  ctx.lineTo(cx - u * 0.04, cy + u * 0.06)
+  ctx.lineTo(cx - u * 0.04, cy + u * 0.26)
+  ctx.lineTo(cx - u * 0.17, cy + u * 0.26)
   ctx.closePath()
-  ctx.moveTo(cx - s * 0.06, cy - s * 0.16)
-  ctx.lineTo(cx + s * 0.04, cy - s * 0.16)
-  ctx.arc(cx + s * 0.04, cy - s * 0.1, s * 0.06, -Math.PI / 2, Math.PI / 2)
-  ctx.lineTo(cx - s * 0.06, cy - s * 0.04)
+  ctx.moveTo(cx - u * 0.04, cy - u * 0.155)
+  ctx.lineTo(cx + u * 0.04, cy - u * 0.155)
+  ctx.arc(cx + u * 0.04, cy - u * 0.1, u * 0.055, -Math.PI / 2, Math.PI / 2)
+  ctx.lineTo(cx - u * 0.04, cy - u * 0.045)
   ctx.closePath()
   ctx.fill('evenodd')
 }
@@ -779,6 +754,90 @@ function drawSkyBand(ctx: CanvasRenderingContext2D, r: Rect): void {
 
 /** 5A级旅游景区红牌：金双框 + 粗黑体高对比奶白字（深红描边），远看锐利。 */
 /** 红底金框匾：原文开头的数字字母段（「5A」）金字，其余白字。 */
+/** 景石刻字：楷体优先（石刻），落到黑体。 */
+const KAI = '"Kaiti SC","STKaiti","KaiTi","BiauKai",' + DISP
+
+/** 刻字景石嵌匾：圆角深赭红底、浅粉外框 + 深色内刻线；首行大字白字带阴刻影，次行英文宽字距。 */
+function drawRockPlaque(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[]): void {
+  // 照 gatestone_01：石面嵌一块上沿缓拱的深赭红刻字匾，浅粉细框；「桂林」小、「笑滿天」大、「度假世界」中，下面一行英文
+  const [x, y, x1, y1] = r
+  const w = x1 - x
+  const h = y1 - y
+  const cx = x + w / 2
+  const cy = y + h / 2
+  const arch = (rx: number, ry: number) => {
+    const L = cx - rx
+    const R = cx + rx
+    const B = cy + ry
+    const Tc = cy - ry
+    const Te = cy - ry * 0.45
+    const rc = Math.min(16, ry * 0.4)
+    ctx.beginPath()
+    ctx.moveTo(L, B - rc)
+    ctx.lineTo(L, Te + rc)
+    ctx.quadraticCurveTo(L, Te, L + rc, Te - rc * 0.25)
+    ctx.quadraticCurveTo(cx, 2 * Tc - Te, R - rc, Te - rc * 0.25)
+    ctx.quadraticCurveTo(R, Te, R, Te + rc)
+    ctx.lineTo(R, B - rc)
+    ctx.quadraticCurveTo(R, B, R - rc, B)
+    ctx.quadraticCurveTo(cx, B + 3, L + rc, B)
+    ctx.quadraticCurveTo(L, B, L, B - rc)
+    ctx.closePath()
+  }
+  const RX = w * 0.43
+  const RY = h * 0.46
+  ctx.fillStyle = '#e8bcaa'
+  arch(RX, RY)
+  ctx.fill()
+  const g = ctx.createLinearGradient(0, y, 0, y1)
+  g.addColorStop(0, '#9a4234')
+  g.addColorStop(1, '#7e3328')
+  ctx.fillStyle = g
+  arch(RX - 4, RY - 4)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(52,14,10,0.45)'
+  ctx.lineWidth = 1.5
+  arch(RX - 8, RY - 8)
+  ctx.stroke()
+  // 主行分三段：桂林 0.7 / 笑滿天 1 / 度假世界 0.85，底对齐
+  const text = lines[0] ?? ''
+  const segs: readonly [string, number][] = [[text.slice(0, 2), 0.7], [text.slice(2, 5), 1], [text.slice(5), 0.85]]
+  const font = (n: number) => `700 ${n}px ${KAI}`
+  const widthAt = (n: number) => {
+    let sum = 0
+    for (const [t, f] of segs) {
+      ctx.font = font(n * f)
+      sum += ctx.measureText(t).width
+    }
+    return sum + n * 0.16
+  }
+  const maxW = RX * 2 * 0.86
+  let px = 60
+  while (px > 24 && widthAt(px) > maxW) px -= 2
+  const total = widthAt(px)
+  ctx.textBaseline = 'alphabetic'
+  ctx.textAlign = 'left'
+  const base = y + h * 0.62
+  const draw = (dx: number, dy: number) => {
+    let tx = cx - total / 2 + dx
+    for (const [t, f] of segs) {
+      ctx.font = font(px * f)
+      ctx.fillText(t, tx, base + dy)
+      tx += ctx.measureText(t).width + px * 0.08
+    }
+  }
+  ctx.fillStyle = 'rgba(40,10,8,0.75)'
+  draw(2, 2.5)
+  ctx.fillStyle = '#f8ecd9'
+  draw(0, 0)
+  if (lines[1]) {
+    ctx.fillStyle = '#f6ece4'
+    ctx.font = `600 17px ${CAPS}`
+    ctx.textBaseline = 'middle'
+    spacedText(ctx, lines[1], cx, y + h * 0.8, 3, 'center')
+  }
+}
+
 function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
   const [x, y, x1, y1] = r
   const w = x1 - x
@@ -967,11 +1026,12 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines, lit = false):
   // 灯光图只画带灯的牌：实拍原型件 / 纯图形不发光
   const dark = (r: Rect, f: () => void) => { if (!lit) clip(r, f) }
 
-  // 正门 A 票口（女儿墙、AAAAA 云牌、P 徽、5A 红匾、飞翔环带是实拍原型件，保持原样）
+  // 正门 A 票口（女儿墙、5A 证书牌面、围兜 P、5A 红匾、飞翔环带是实拍原型件，保持原样）
   clip(R.gate, () => drawGate(ctx, R.gate, T.gate, lit))
   dark(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa, T.aaaaa))
   dark(R.pBadge, () => drawPBadge(ctx, R.pBadge, T.pBadge[0]))
   dark(R.fiveA, () => drawFiveA(ctx, R.fiveA, T.fiveA[0]))
+  dark(R.rockPlaque, () => drawRockPlaque(ctx, R.rockPlaque, T.rockPlaque))
   dark(R.skyBand, () => drawSkyBand(ctx, R.skyBand))
   put('tickets', 'navy')
   clip(R.returnSign, () => drawReturn(ctx, R.returnSign, lit))

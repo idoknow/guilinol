@@ -12,7 +12,7 @@
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { groundHeight } from '../../terrain.ts'
-import { GOLD, glow, place, shade, sign, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { GOLD, glow, place, shade, sign, sinkUnder, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import {
   KART_CANOPY_NZ, KART_CANOPY_X, KART_FLOODS, KART_GANTRY_X, KART_GANTRY_Z, KART_HAIR_R, KART_HAIR_X, KART_HAIR_Z, KART_HALF_W,
   KART_LANE_N, KART_PIT_WALL_X, KART_PIT_WALL_Z, KART_PODIUM, KART_TOWER, KART_WAIT, canopyPosts, kartPitLanes, kartTrack,
@@ -334,7 +334,9 @@ function tower(b: ParkBuild, desktop: boolean): void {
   const p = place(b, 'europe', kt.x + T.x, kt.z + T.z, 0)
   const W = T.hw * 2
   const D = T.hd * 2
-  p.k.block(WALL, W - 0.4, 2.8, D - 0.4, 0, 0, 0)
+  // 塔身下探到占地最低地面（坡上低侧不悬空）
+  const sink = sinkUnder(p, W / 2 - 0.2, D / 2 - 0.2) + 0.04
+  p.k.block(WALL, W - 0.4, 2.8 + sink, D - 0.4, 0, -sink, 0)
   p.k.box(0x2a2a2a, 0.9, 2.0, 0.06, -0.6, 1.0, D / 2 - 0.18)
   p.neon.box(WINDOW_GLASS, 1.1, 0.7, 0.06, 0.8, 1.7, D / 2 - 0.18)
   p.k.block(RED, W + 0.1, 0.26, D + 0.1, 0, 2.8, 0)

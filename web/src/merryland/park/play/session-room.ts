@@ -75,7 +75,7 @@ export interface RoomOptions {
   readonly host?: string
   /** 要 n 个 NPC：宿主从人流里借游客，返回实际借到的（可少于 n）。taken = 已在座 id。 */
   readonly fill?: (n: number, taken: ReadonlySet<string>) => readonly NpcOffer[]
-  /** 开局种子来源；默认 Math.random。 */
+  /** 开局种子来源；默认 全局随机数。 */
   readonly rng?: () => number
 }
 
@@ -124,7 +124,7 @@ export function createSessionRoom(o: RoomOptions): SessionRoom {
   const rules = o.rules
   if (rules.min < 1 || rules.max < rules.min) throw new RangeError(`RoomRules: min ${rules.min} / max ${rules.max}`)
   const host = o.host ?? 'local'
-  const rng = o.rng ?? Math.random
+  const rng = o.rng ?? Math.random // rng:module
   let phase: RoomPhase = 'open'
   let timer = 0
   let seed = 0

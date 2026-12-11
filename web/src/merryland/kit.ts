@@ -1,5 +1,5 @@
 /**
- * 乐满地 3D 构建工具：顶点色合批（一个材质一次 draw call）、共享着色器（霓虹 / 光晕 / 光池 / 水面倒影）、
+ * 笑满天 3D 构建工具：顶点色合批（一个材质一次 draw call）、共享着色器（霓虹 / 光晕 / 光池 / 水面倒影）、
  * CanvasTexture 记账与整树释放。主城站台、大巴与园区共用。
  */
 import * as THREE from 'three'
@@ -551,7 +551,7 @@ export class GlowSet {
   private readonly col: number[] = []
   private readonly size: number[] = []
   private readonly phase: number[] = []
-  add(x: number, y: number, z: number, color: number, size: number, phase = Math.random()): void {
+  add(x: number, y: number, z: number, color: number, size: number, phase = Math.random()): void { // rng:visual
     tmpColor.set(color)
     this.pos.push(x, y, z)
     this.col.push(tmpColor.r, tmpColor.g, tmpColor.b)

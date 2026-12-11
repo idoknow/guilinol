@@ -131,6 +131,7 @@ function magicCastle(b: ParkBuild): void {
   // 黑钢桁架桥：两端搭进最高两块岩体（y 8.2），跨过峡口与瀑布顶；落在盒碰撞内，纯景观不可走
   steelTruss(k, [-5.2, 8.2, 0], [5.2, 8.2, 0], { h: 1.5, w: 1.8, panels: 5, chord: 0.22, web: 0.12, color: TONE.steel, deck: TONE.trussDeck }, mob)
   signBoard(p, 'magicCastle', 2.6, 0, s.r - 1.4, 1.3, 0, TIMBER)
+  castleDoors(p, mob, CASTLE, CASTLE_ROOF)
   // 夜：岩洞口冷光 + 瀑布彩灯（C3 夜：瀑布岩洞彩灯）
   glow(p, 0, 1.6, 2.6, 0x5ad0ff, 1.4)
   glow(p, -2.2, 6.0, 3.1, 0x8fd8ff, 1.1)
@@ -138,6 +139,48 @@ function magicCastle(b: ParkBuild): void {
   // 占地本身不做碰撞（站点圆含跌水池前场），只给岩壁 + 城堡实体补一块盒碰撞
   // 局部 x ±10.6、z −8.8…2.4：含岩体外沿与后排圆塔（z −8.4）
   b.extra.push(magicCastleBox())
+}
+
+/**
+ * 魔术城堡进出口（rides/west.castle/seat.ts 的 gate / exitDoor 同一组局部坐标）：
+ * 左翼门楼（局部 x −9.9…−6.7）正中红幕门进场，门楣跑马灯招牌；最左岩体正面木框拱门散场。
+ * p.k 竖向 ×ky（1.3），门洞按实高 ≈ 2.6 m 反算。
+ */
+function castleDoors(p: ReturnType<typeof place>, mob: boolean, wall: number, roof: number): void {
+  const k = p.k
+  const ky = p.ky ?? 1
+  const gx = -8.3
+  const STONE = 0xd9c9a8
+  const DARK = 0x140a10
+  const BRASS = 0xb5863d
+  // 门楼：墙身 + 深色勒脚 + 压顶 + 前沿垛口 + 左前角小塔
+  k.block(wall, 3.2, 3.4, 2.8, gx, 0, 0.4)
+  k.block(0x4a3f52, 3.34, 0.32, 2.94, gx, 0, 0.4)
+  k.block(roof, 3.4, 0.16, 3.0, gx, 3.4, 0.4)
+  for (let i = 0; i < 5; i++) k.block(wall, 0.42, 0.4, 0.34, gx - 1.45 + i * 0.725, 3.56, 1.72)
+  roundTower(k, wall, roof, 0.48, 4.3, 1.6, gx - 1.62, 0, 1.5, mob ? 6 : 10)
+  // 红幕门：深色门洞 + 半圆拱 + 两片微开的酒红幕 + 铜色束带 + 石门框
+  const doorH = 2.6 / ky
+  k.box(DARK, 1.5, doorH, 0.12, gx, doorH / 2, 1.84)
+  k.cyl(DARK, 0.75, 0.75, 0.12, mob ? 8 : 14, gx, doorH, 1.84, 0, Math.PI / 2)
+  for (const e of [-1, 1]) {
+    p.cloth.box(e < 0 ? 0x992638 : 0x7a1c2b, 0.72, doorH + 0.5, 0.06, gx + e * 0.39, (doorH + 0.5) / 2, 1.92)
+    k.box(BRASS, 0.1, 0.1, 0.1, gx + e * 0.66, doorH * 0.45, 1.97)
+    k.block(STONE, 0.24, doorH + 0.15, 0.26, gx + e * 0.88, 0, 1.86)
+  }
+  // 门楣招牌（字只抬位不拉伸）+ 上下两排跑马灯
+  sign(p, 'magicCastle', 2.3, gx, 3.0, 1.95)
+  const n = mob ? 6 : 10
+  for (const ly of [2.72, 3.28]) for (let i = 0; i < n; i++) p.chase.box(0xffd166, 0.12, 0.12 / ky, 0.12, gx - 1.25 + (2.5 * i) / (n - 1), ly, 1.96)
+  glow(p, gx, 2.0, 2.5, 0xffc46b, 1.3)
+  // 出口：最左岩体正面木框矿洞门（方洞 + 原木门框），门柱上挂暖色马灯
+  const ex = -5.4
+  const exH = 2.5 / ky
+  k.box(DARK, 1.3, exH, 0.3, ex, exH / 2, 1.98)
+  for (const e of [-1, 1]) k.block(TIMBER, 0.2, exH + 0.18 / ky, 0.22, ex + e * 0.76, 0, 2.1)
+  k.block(TIMBER, 1.9, 0.2 / ky, 0.26, ex, exH, 2.1)
+  k.box(0x2a1a12, 0.16, 0.24 / ky, 0.16, ex + 0.76, exH * 0.78, 2.3)
+  glow(p, ex + 0.76, exH * 0.78, 2.4, 0xffb35a, 0.9)
 }
 
 // ── 1849 木屋街 ─────────────────────────────────────────────────────────

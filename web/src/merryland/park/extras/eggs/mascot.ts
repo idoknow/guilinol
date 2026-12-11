@@ -1,17 +1,35 @@
 /**
- * 彩蛋 1 · 吉祥物偶遇（L1）：一只可互动的皮索在园路上随机巡游；走近停下挥手，F 击掌（撒彩纸），再 F 合影。
+ * 彩蛋 1 · 吉祥物偶遇（L1）：一只高精可互动的皮索在全园园路随机巡游；
+ * 走近停下挥手，F 击掌（撒彩纸 + 星星），再 F 同框拍大片（5 套招牌 Pose 轮播、空格切换、P 拍票根彩蛋章）。
  *
- * - 几何直接复用 life/mesh.ts 的 mascotGeometry()（只读引用），按肢码拆成 5 件，CPU 摆姿态进合批器。
- * - 合影走 player.enterPhoto（与合影点同一套镜头；退出由 PlaySession 的 F / Esc / 走动处理）。
+ * - 造型升级：使用 life/mascot-rig.ts 高精卡通人偶骨架，含日常彩蛋（转圈/蹦跳/遮脸/气球星星眼）与粒子特效。
+ * - 状态机继续复用 ./logic.ts（保持单测与 __mldEggs 探针 100% 兼容）。
  * - 声音（eggs/audio.ts）：击掌「啪」与彩纸迸出同帧；合影快门与切进合影镜头同帧。
  */
 import * as THREE from 'three'
-import { mascotGeometry } from '../../life/mesh.ts'
 import { floorAt, isWater, walkable } from '../../../collision.ts'
-import type { PathQuery } from '../../core/types.ts'
+import type { MldTier, PathQuery } from '../../core/types.ts'
 import type { PhotoFrame } from '../../play/photo.ts'
-import type { Batch, Piece } from './batch.ts'
-import { MASCOT_RULE, faceYaw, mascotBrain, mascotPose, mascotPrompt, pressMascot, rng, stepMascot, wrapAngle, type MascotBrain } from './logic.ts'
+import type { ToonSet } from '../../style/toon.ts'
+import {
+  MASCOT_PHOTO_POSES,
+  MASCOT_PHOTO_POSE_LABEL,
+  createMascotRig,
+  type MascotAnimState,
+  type MascotPhotoPose,
+} from '../../life/mascot-rig.ts'
+import { MASCOT_PHOTO_LINE, mascotBurstForPose } from '../../life/mascot.ts'
+import {
+  MASCOT_RULE,
+  faceYaw,
+  mascotBrain,
+  mascotPrompt,
+  pressMascot,
+  rng,
+  stepMascot,
+  wrapAngle,
+  type MascotBrain,
+} from './logic.ts'
 import type { EggSound } from './audio.ts'
 
 /** 真实玩家对象（park/player.ts ParkPlayer）上本插件用到的部分；宿主类型只给了 GamePlayer，运行期按需探测。 */
@@ -26,118 +44,70 @@ export interface EggPlayer {
   exitPhoto?(): void
 }
 
-const STRIDE_HZ = 0.62
-const CONFETTI = 14
-const CONFETTI_COLORS = [0xff5a5f, 0xffd35a, 0x58c4ff, 0x8be07a, 0xff9ad5, 0xffffff]
-
-interface Limb {
-  readonly piece: Piece
-  readonly pivot: THREE.Vector3
-  readonly code: number
-}
-
-function splitMascot(batch: Batch): { body: Piece; limbs: Limb[]; tris: number } {
-  const g = mascotGeometry()
-  const P = g.attributes.position
-  const N = g.attributes.normal
-  const C = g.attributes.color
-  const L = g.attributes.aLimb
-  const buckets = new Map<number, { p: number[]; n: number[]; c: number[]; pivot: THREE.Vector3 }>()
-  for (let i = 0; i < P.count; i++) {
-    const code = Math.floor((L.getW(i) + 0.5) / 10)
-    let b = buckets.get(code)
-    if (!b) {
-      b = { p: [], n: [], c: [], pivot: new THREE.Vector3(L.getX(i), L.getY(i), L.getZ(i)) }
-      buckets.set(code, b)
-    }
-    b.p.push(P.getX(i) - b.pivot.x, P.getY(i) - b.pivot.y, P.getZ(i) - b.pivot.z)
-    b.n.push(N.getX(i), N.getY(i), N.getZ(i))
-    b.c.push(C.getX(i), C.getY(i), C.getZ(i))
-  }
-  const tris = P.count / 3
-  g.dispose()
-  const make = (b: { p: number[]; n: number[]; c: number[] }) => {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3))
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3))
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(b.c, 3))
-    const piece = batch.add(geo)
-    geo.dispose()
-    return piece
-  }
-  let body: Piece | null = null
-  const limbs: Limb[] = []
-  for (const [code, b] of [...buckets.entries()].sort((a, c) => a[0] - c[0])) {
-    if (code === 0) body = make(b)
-    else limbs.push({ piece: make(b), pivot: b.pivot, code })
-  }
-  return { body: body!, limbs, tris }
-}
+const STRIDE_HZ = 0.64
+const AUTO_POSE_S = 4.5
+const PHOTOBOMB_M = 18
+const BALLOON_M = 5.2
+const PORTRAIT_OFFSET_M = 0.86
+const PORTRAIT_BOOM_M = 3.65
+const PORTRAIT_PITCH = 0.08
+const IDLE_EGGS: readonly MascotAnimState[] = ['idle', 'spin', 'hop', 'peek']
 
 export interface MascotEgg {
+  readonly root: THREE.Group
   readonly brain: MascotBrain
   readonly pos: { x: number; z: number; ry: number }
   readonly triangles: number
+  readonly photoPose: MascotPhotoPose
   hud(): { prompt: string; act: string } | null
   interact(): boolean
   /** 本插件发起的合影进行中（F 交给 PlaySession 退出）。 */
   readonly photo: boolean
-  step(dt: number, show: number): void
+  step(dt: number, show: number, night?: number): void
+  cyclePose(): string | null
+  snapPose(camX: number, camZ: number): { poseLabel: string; line: string } | null
   takeToast(): string | null
   /** 调试：瞬移到 (x, z) 附近的园路。 */
   warp(x: number, z: number): void
   reset(): void
+  dispose(): { geometries: number; materials: number }
 }
 
-export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: PathQuery | null; blocked: () => boolean; seed: number; home: { x: number; z: number }; sound?: EggSound }): MascotEgg {
-  const { body, limbs, tris } = splitMascot(batch)
-  const confetti: Piece[] = []
-  const cv: { x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number }[] = []
-  for (let i = 0; i < CONFETTI; i++) {
-    const geo = new THREE.PlaneGeometry(0.11, 0.07)
-    const c = new THREE.Color(CONFETTI_COLORS[i % CONFETTI_COLORS.length]!)
-    const col = new Float32Array(geo.attributes.position.count * 3)
-    for (let k = 0; k < col.length; k += 3) col.set([c.r, c.g, c.b], k)
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-    // 双面：再贴一张反面
-    const back = geo.clone().rotateY(Math.PI)
-    const both = new THREE.BufferGeometry()
-    const a = geo.toNonIndexed()
-    const b = back.toNonIndexed()
-    for (const k of ['position', 'normal', 'color'] as const) {
-      const arr = new Float32Array(a.attributes[k]!.array.length + b.attributes[k]!.array.length)
-      arr.set(a.attributes[k]!.array as Float32Array, 0)
-      arr.set(b.attributes[k]!.array as Float32Array, a.attributes[k]!.array.length)
-      both.setAttribute(k, new THREE.BufferAttribute(arr, 3))
-    }
-    const piece = batch.add(both)
-    piece.show = false
-    confetti.push(piece)
-    cv.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0 })
-    for (const g of [geo, back, a, b, both]) g.dispose()
-  }
-
+export function createMascotEgg(o: {
+  toon: ToonSet
+  tier: MldTier
+  player: EggPlayer
+  paths: PathQuery | null
+  blocked: () => boolean
+  hasBalloon?: () => boolean
+  seed: number
+  home: { x: number; z: number }
+  sound?: EggSound
+}): MascotEgg {
+  const rig = createMascotRig(o.toon, { tier: o.tier, name: 'mld-mascot-egg' })
   const r = rng(o.seed)
   const brain = mascotBrain()
   const pos = { x: o.home.x, z: o.home.z, ry: 0 }
   let route: readonly (readonly [number, number])[] = []
   let leg = 0
   let wait = 0
+  let waitEgg: MascotAnimState = 'idle'
+  let waitEggT = 0
+  let waitEggFx = false
+  let eggCounter = 0
   let stride = 0
+  let walkAmp = 0
   let walking = false
-  let confT = -1
+  let clock = 0
+  let photoPoseIdx = 0
+  let poseClock = 0
+  let balloonT = 0
+  let balloonCool = 0
   let toast: string | null = null
   let photoMine = false
   const P = o.player
 
-  const m = new THREE.Matrix4()
-  const mm = new THREE.Matrix4()
-  const rot = new THREE.Matrix4()
-  const rz = new THREE.Matrix4()
-  const q = new THREE.Quaternion()
-  const e = new THREE.Euler()
-  const one = new THREE.Vector3(1, 1, 1)
-  const v = new THREE.Vector3()
+  const currentPose = (): MascotPhotoPose => MASCOT_PHOTO_POSES[photoPoseIdx % MASCOT_PHOTO_POSES.length]!
 
   const snap = (x: number, z: number) => {
     const hit = o.paths?.nearest(x, z, 60)
@@ -156,7 +126,6 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
       let tx: number
       let tz: number
       if (r() < 0.55) {
-        // 偏向玩家附近：25–80 m 的环带里随机取一点，再吸到最近园路。
         const a = r() * Math.PI * 2
         const d = 25 + r() * 55
         const s = snap(P.x + Math.cos(a) * d, P.z + Math.sin(a) * d)
@@ -181,11 +150,21 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
     walking = false
     if (wait > 0) {
       wait -= dt
+      waitEggT += dt
+      if (!waitEggFx && waitEggT > 0.35) {
+        waitEggFx = true
+        if (waitEgg === 'spin') rig.burstFx('confetti')
+        else if (waitEgg === 'hop') rig.burstFx('stars')
+      }
       return
     }
     if (leg >= route.length) {
       pickRoute()
-      wait = route.length ? 0.6 + r() * 2.5 : 3
+      wait = route.length ? 1.8 + r() * 2.8 : 3.2
+      eggCounter++
+      waitEgg = IDLE_EGGS[eggCounter % IDLE_EGGS.length]!
+      waitEggT = 0
+      waitEggFx = false
       return
     }
     const [tx, tz] = route[leg]!
@@ -203,95 +182,43 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
     pos.z += (dz / d) * stepM
     turnTo(faceYaw(dx, dz), dt, 6)
     walking = true
-    stride += dt * STRIDE_HZ * Math.PI * 2
+    stride = (stride + dt * STRIDE_HZ * Math.PI * 2) % (Math.PI * 2)
   }
 
   function turnTo(target: number, dt: number, rate: number): void {
     pos.ry = wrapAngle(pos.ry + wrapAngle(target - pos.ry) * Math.min(1, dt * rate))
   }
 
-  /** 合影站位：玩家镜头右侧 1.2 m，面向镜头；那边是水 / 障碍就站左侧。 */
-  function photoSpot(yaw: number): { x: number; z: number } {
-    for (const side of [1, -1]) {
-      const x = P.x + Math.cos(yaw) * 1.2 * side
-      const z = P.z - Math.sin(yaw) * 1.2 * side
-      if (!isWater(x, z) && walkable(x, z, 0.3)) return { x, z }
+  /** 合影站位：玩家镜头右侧 0.92 m，微向内偏转 0.16 rad 亲密构图；那边是水 / 障碍就站左侧。 */
+  function photoSpot(yaw: number): { x: number; z: number; side: 1 | -1 } {
+    for (const side of [1, -1] as const) {
+      const x = P.x + Math.cos(yaw) * PORTRAIT_OFFSET_M * side
+      const z = P.z - Math.sin(yaw) * PORTRAIT_OFFSET_M * side
+      if (!isWater(x, z) && walkable(x, z, 0.32)) return { x, z, side }
     }
-    return { x: P.x + Math.cos(yaw) * 1.2, z: P.z - Math.sin(yaw) * 1.2 }
-  }
-
-  function burst(): void {
-    confT = 0
-    // 两手相碰处：皮索与玩家连线中点、1.9 m 高。
-    const hx = (pos.x + P.x) / 2
-    const hz = (pos.z + P.z) / 2
-    const y = floorAt(hx, hz) + 1.9
-    for (let i = 0; i < CONFETTI; i++) {
-      const a = r() * Math.PI * 2
-      const s = 1.2 + r() * 1.8
-      cv[i] = { x: hx, y, z: hz, vx: Math.cos(a) * s, vy: 2.2 + r() * 2.4, vz: Math.sin(a) * s, spin: (r() - 0.5) * 14 }
-      confetti[i]!.show = true
-    }
-  }
-
-  function pose(show: number): void {
-    const visible = show > 0
-    body.show = visible
-    for (const l of limbs) l.piece.show = visible
-    if (!visible) return
-    const ps = mascotPose(brain.mode, brain.t, walking, stride)
-    const y = floorAt(pos.x, pos.z) + ps.bob
-    q.setFromAxisAngle(v.set(0, 1, 0), pos.ry)
-    m.compose(v.set(pos.x, y, pos.z), q, one)
-    body.place(m)
-    for (const l of limbs) {
-      if (l.code === 1) rot.makeRotationX(ps.leg)
-      else if (l.code === 2) rot.makeRotationX(-ps.leg)
-      else if (l.code === 3) rot.multiplyMatrices(rz.makeRotationZ(ps.armRUp), mm.makeRotationX(ps.armR))
-      else rot.multiplyMatrices(rz.makeRotationZ(ps.armLUp), mm.makeRotationX(ps.armL))
-      mm.makeTranslation(l.pivot.x, l.pivot.y, l.pivot.z)
-      l.piece.place(mm.premultiply(m).multiply(rot))
-    }
-  }
-
-  function stepConfetti(dt: number): void {
-    if (confT < 0) return
-    confT += dt
-    const done = confT > 2.2
-    for (let i = 0; i < CONFETTI; i++) {
-      const c = cv[i]!
-      const p = confetti[i]!
-      if (done) {
-        p.show = false
-        continue
-      }
-      c.vy -= 6.5 * dt
-      // 空气阻力：纸片飘
-      const drag = Math.exp(-2.2 * dt)
-      c.vx *= drag
-      c.vz *= drag
-      c.vy = Math.max(c.vy * drag, -1.1)
-      c.x += c.vx * dt
-      c.y += c.vy * dt
-      c.z += c.vz * dt
-      const ground = floorAt(c.x, c.z) + 0.03
-      if (c.y < ground) c.y = ground
-      q.setFromEuler(e.set(confT * c.spin, confT * c.spin * 0.7 + i, 0.4 * i))
-      m.compose(v.set(c.x, c.y, c.z), q, one)
-      p.place(m)
-    }
-    if (done) confT = -1
+    return { x: P.x + Math.cos(yaw) * PORTRAIT_OFFSET_M, z: P.z - Math.sin(yaw) * PORTRAIT_OFFSET_M, side: 1 }
   }
 
   // 出生点：家附近的园路。
   const s0 = snap(o.home.x, o.home.z)
   pos.x = s0.x
   pos.z = s0.z
+  rig.update(0, pos.x, floorAt(pos.x, pos.z), pos.z, pos.ry, {
+    mode: 'idle',
+    modeT: 0,
+    clock: 0,
+    stride: 0,
+    walkAmp: 0,
+  })
 
   return {
+    root: rig.root,
     brain,
     pos,
-    triangles: tris,
+    triangles: rig.triangles,
+    get photoPose() {
+      return currentPose()
+    },
     get photo() {
       return photoMine && !!P.photoActive
     },
@@ -301,10 +228,10 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
     interact() {
       const got = pressMascot(brain)
       if (got === 'five') {
-        // 两手相碰：彩纸迸出 + 「啪」同帧
-        burst()
+        rig.burstFx('confetti')
+        rig.burstFx('stars')
         o.sound?.clap(Math.hypot(P.x - pos.x, P.z - pos.z))
-        toast = '和皮索击了个掌！再按 F 合个影'
+        toast = '和皮索击了个掌！再按 F 同框拍大片'
         return true
       }
       if (got === 'photo') {
@@ -316,27 +243,120 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
         const spot = photoSpot(yaw)
         pos.x = spot.x
         pos.z = spot.z
-        pos.ry = yaw
-        P.enterPhoto({ yaw, pitch: 0.12, boom: 4.6, center: yaw, heading: yaw, free: true })
-        // 切进合影镜头这一帧按快门
+        pos.ry = wrapAngle(yaw - spot.side * 0.16)
+        poseClock = 0
+        P.enterPhoto({ yaw, pitch: PORTRAIT_PITCH, boom: PORTRAIT_BOOM_M, center: yaw, heading: yaw, free: true })
         o.sound?.shutter()
+        rig.burstFx('stars')
+        toast = '皮索已就位 · 空格换姿势 · P 拍票根 · F/走动退出'
         photoMine = true
         return true
       }
       return false
     },
-    step(dt, show) {
+    cyclePose() {
+      photoPoseIdx = (photoPoseIdx + 1) % MASCOT_PHOTO_POSES.length
+      poseClock = 0
+      const p = currentPose()
+      rig.burstFx(mascotBurstForPose(p))
+      return `皮索换姿势 · ${MASCOT_PHOTO_POSE_LABEL[p]}`
+    },
+    snapPose(camX, camZ) {
+      const p = currentPose()
+      pos.ry = faceYaw(camX - pos.x, camZ - pos.z)
+      rig.burstFx(p === 'heart' ? 'hearts' : 'stars')
+      if (p !== 'heart') rig.burstFx('confetti')
+      for (let k = 0; k < 2; k++) {
+        rig.update(0.06, pos.x, floorAt(pos.x, pos.z), pos.z, pos.ry, {
+          mode: 'photo',
+          modeT: Math.max(brain.t, 0.35) + k * 0.06,
+          clock: clock + k * 0.06,
+          stride,
+          walkAmp: 0,
+          photoPose: p,
+          lookYaw: 0,
+          lookPitch: 0.04,
+        })
+      }
+      return { poseLabel: MASCOT_PHOTO_POSE_LABEL[p], line: MASCOT_PHOTO_LINE[p] }
+    },
+    step(dt, show, night = 0) {
+      const d = Math.min(Math.max(dt, 0), 0.1)
+      clock += d
+      balloonCool = Math.max(0, balloonCool - d)
+      if (balloonT > 0) balloonT = Math.max(0, balloonT - d)
+      rig.setNight(night)
+
       const dist = Math.hypot(P.x - pos.x, P.z - pos.z)
       const photo = photoMine && !!P.photoActive
       if (photoMine && !P.photoActive) photoMine = false
-      stepMascot(brain, { dt, dist, blocked: o.blocked() && !photo, photo })
-      if (brain.mode === 'roam') walk(dt)
-      else {
+      const photobomb = !photo && !!P.photoActive && dist <= PHOTOBOMB_M
+      stepMascot(brain, { dt: d, dist, blocked: o.blocked() && !photo, photo })
+
+      if (photo || photobomb) {
         walking = false
-        if (brain.mode !== 'photo') turnTo(faceYaw(P.x - pos.x, P.z - pos.z), dt, 5)
+        poseClock += d
+        if (poseClock >= AUTO_POSE_S) {
+          poseClock = 0
+          photoPoseIdx = (photoPoseIdx + 1) % MASCOT_PHOTO_POSES.length
+          rig.burstFx(mascotBurstForPose(currentPose()))
+        }
+        if (photobomb) {
+          const camX = P.camera ? P.camera.position.x : P.x
+          const camZ = P.camera ? P.camera.position.z : P.z
+          turnTo(faceYaw(camX - pos.x, camZ - pos.z), d, 6)
+        }
+      } else if (brain.mode === 'roam') {
+        if (o.hasBalloon?.() && !o.blocked() && dist <= BALLOON_M && balloonCool <= 0) {
+          balloonT = 3.4
+          balloonCool = 26
+          rig.burstFx('stars')
+          toast = '皮索星星眼盯着你的气球！走近按 F 击掌合影'
+        }
+        if (balloonT > 0) {
+          walking = false
+          turnTo(faceYaw(P.x - pos.x, P.z - pos.z), d, 5)
+        } else {
+          walk(d)
+        }
+      } else {
+        walking = false
+        if (brain.mode !== 'photo') turnTo(faceYaw(P.x - pos.x, P.z - pos.z), d, 5)
       }
-      stepConfetti(dt)
-      pose(show)
+
+      const visible = show > 0
+      rig.root.visible = visible
+      if (!visible) return
+
+      walkAmp += ((walking ? 1 : 0) - walkAmp) * Math.min(1, d * 6)
+      let animMode: MascotAnimState = 'idle'
+      let animT = brain.t
+      if (photo || photobomb) {
+        animMode = 'photo'
+        animT = poseClock
+      } else if (balloonT > 0 && (brain.mode === 'roam' || brain.mode === 'greet')) {
+        animMode = 'balloon'
+        animT = 3.4 - balloonT
+      } else if (brain.mode === 'roam') {
+        animMode = walking ? 'walk' : waitEgg
+        animT = walking ? clock : waitEggT
+      } else {
+        animMode = brain.mode
+      }
+
+      const lookYaw = dist < 14 && dist > 0.35 ? wrapAngle(faceYaw(P.x - pos.x, P.z - pos.z) - pos.ry) : 0
+      const lookPitch = animMode === 'balloon' ? 0.34 : animMode === 'photo' ? 0.04 : 0.03
+      rig.update(d, pos.x, floorAt(pos.x, pos.z), pos.z, pos.ry, {
+        mode: animMode,
+        modeT: animT,
+        clock,
+        stride,
+        walkAmp,
+        photoPose: currentPose(),
+        lookYaw,
+        lookPitch,
+        viewM: P.camera ? Math.hypot(P.camera.position.x - pos.x, P.camera.position.z - pos.z) : dist,
+      })
     },
     takeToast() {
       const s = toast
@@ -357,14 +377,16 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
       brain.mode = 'roam'
       brain.t = 0
       brain.cool = 0
-      confT = -1
-      for (const c of confetti) c.show = false
+      balloonT = 0
+      balloonCool = 0
       route = []
       leg = 0
       const s = snap(o.home.x, o.home.z)
       pos.x = s.x
       pos.z = s.z
     },
+    dispose() {
+      return rig.dispose()
+    },
   }
 }
-

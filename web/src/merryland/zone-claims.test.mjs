@@ -1,4 +1,4 @@
-// 乐满地 HUD 片区认领区单测（node --experimental-strip-types --test web/src/merryland/zone-claims.test.mjs）
+// 笑满天 HUD 片区认领区单测（node --experimental-strip-types --test web/src/merryland/zone-claims.test.mjs）
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -163,12 +163,12 @@ test('a. 疯狂秋千（china.swing）牌坊、排队首末点与场地圆心均
   }
 })
 
-test('g. 认领区外扩 3 m：PLAN 圈的牌坊点 (145.9, 107.6) 判 china；离所有凸包 > 3 m 的点照旧走 planZoneAt', async () => {
+test('g. 认领区外扩 3 m：旋转木马迷宫外草边 (157, 101) 判 china；离所有凸包 > 3 m 的点照旧走 planZoneAt', async () => {
   const { obs, claims, samplePts } = await loadFixture()
   bindZoneClaims(obs)
-  // 旋转木马排队口外约 1.2 m 的草边（rides/china.swing/PLAN.md 遗留 3 里老板圈的点），Voronoi 落在南太平洋格子
-  assert.equal(planZoneAt(145.9, 107.6), 'pacific', '前提：规划口径判南太平洋')
-  assert.equal(zoneAt(145.9, 107.6), 'china', '牌坊一带')
+  // 旋转木马排队迷宫外约 1.2 m 的草边，Voronoi 落在南太平洋格子（原 PLAN 圈的 (145.9, 107.6) 在 2b5b 缩迷宫后成了空草地，归规划口径）
+  assert.equal(planZoneAt(157, 101), 'pacific', '前提：规划口径判南太平洋')
+  assert.equal(zoneAt(157, 101), 'china', '迷宫一带')
   const segd = (x, z, a, b) => {
     const dx = b[0] - a[0]
     const dz = b[1] - a[1]

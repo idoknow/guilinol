@@ -11,7 +11,7 @@ import { MLD_SITES, wallBox, type MldCircleObstacle, type MldObstacle, type MldS
 import { insideObstacle, isWater, reliefWallAt, type MldOneWay } from '../../collision.ts'
 import type { AttractionSpec, StationBox } from '../core/types.ts'
 import { gameClaims } from '../play/games/sites.ts'
-import type { RiderGeo } from '../play/ride-flow.ts'
+import { GATE_HEAD_BACK_M, type RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
 import { reliefHeight, reliefMark } from '../relief.ts'
 import { firstAtEdge, planExitPath, platformRoute } from './exit-path.ts'
@@ -1081,7 +1081,9 @@ export function riderGeoOf(e: Enclosure, maze: MazePlan): RiderGeo {
     const tm = (a0 + a1) / 2
     queueZones.push({ x: p0[0] + dx * tm, z: p0[1] + dz * tm, yaw: Math.atan2(dx, dz), hw: 0.45, hd: (a1 - a0) / 2 })
   }
-  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath, exitGate: g ? [g.x, g.z] : end, queueZones }
+  // 站台跟前按 F 判隔栏 / 找绕行点用：站台围栏 + 引道侧栏 + 闸杆 + 自家迷宫栏与牌坊柱
+  const walls: FenceSeg[] = [...e.fence, ...e.corridor, ...e.gates.map(g => ({ a: g.a, b: g.b })), ...maze.rails, ...maze.gates, ...archWalls(maze)]
+  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath, exitGate: g ? [g.x, g.z] : end, queueZones, walls, headBackM: GATE_HEAD_BACK_M }
 }
 
 /** 把迷宫队列换成围合后的排队折线（队首 = 闸）。 */

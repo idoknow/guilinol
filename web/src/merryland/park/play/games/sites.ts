@@ -200,13 +200,12 @@ export const FREEZE_SITE: FreezeSite = {
   joinR: 3,
 }
 
-/** 丢沙包：欢乐中国城西湖岸草坪，场心 c、长轴 u（顺湖岸）。场子 + 两头扔的人 + 场边出局区 ±7.4 × ±4.8 m 全是平地，不压园路 / 设施（dodge / sites 单测校验）；树是运行时种的，单测查不到，验收脚本用 sceneryNear 查场内无树。 */
+/** 躲避球：欢乐中国城西湖岸草坪，圈心 c、场地系 a 轴 u（顺湖岸）。黄圈 5.5 m + 扔球位 + 场边出局圈半径 8.2 m 全是平地，不压园路 / 设施（dodge / sites 单测校验）；树是运行时种的，单测查不到，验收脚本用 sceneryNear 查圈内无树。 */
 export const DODGE_SITE: DodgeSite = {
   id: 'game.dodge',
-  name: '丢沙包',
-  c: [44, 144],
+  name: '躲避球',
+  c: [44, 141],
   u: [0.9659, 0.2588],
-  joinR: 1.8,
 }
 
 /** 斗陀螺：曼陀罗湖岸草坪，圈心 c。白灰圈 + 人走的一圈半径 4.4 m 全是平地，不压园路 / 设施（top / sites 单测校验）；树是运行时种的，验收脚本用 sceneryNear 查圈内无树。 */
@@ -395,15 +394,7 @@ export function gameClaims(): MldObstacle[] {
       rot: Math.atan2(fz.u[0], fz.u[1]),
       label: 'claim-freeze',
     },
-    {
-      kind: 'box',
-      x: dz.c[0],
-      z: dz.c[1],
-      hw: 4.4,
-      hd: 7.0,
-      rot: Math.atan2(dz.u[0], dz.u[1]),
-      label: 'claim-dodge',
-    },
+    { kind: 'circle', x: dz.c[0], z: dz.c[1], r: 8.2, label: 'claim-dodge' },
     { kind: 'circle', x: tp.c[0], z: tp.c[1], r: 4.4, label: 'claim-top' },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },

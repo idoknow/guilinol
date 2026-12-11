@@ -422,7 +422,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})
   const {xxg,szj,aptHall,hospital,leaveIndoorIfMoved}=indoor
-  // IDOK-644：乐满地旅游专线。DEV / verify：`?merryland=1|park` 直达园区、`?merryland=bus` 彩排；线上仅走站台。
+  // IDOK-644：笑满天旅游专线。DEV / verify：`?merryland=1|park` 直达园区、`?merryland=bus` 彩排；线上仅走站台。
   const merrylandParam = params.get('merryland')
   const merrylandDebug = import.meta.env.DEV || params.has('verify')
   const merrylandAutostart =

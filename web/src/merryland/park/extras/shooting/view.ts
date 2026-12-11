@@ -473,9 +473,9 @@ export function createShootView(toon: ToonSet, tier: MldTier): ShootView {
       pool.next = (pool.next + 1) % pool.list.length
       c.pos.set(p[0], p[1], p[2] - 0.03)
       const sp = kind === 'dust' ? 0.5 : 1
-      c.v.set((Math.random() - 0.5) * 2.4 * sp, (1 + Math.random() * 1.6) * sp, -(0.3 + Math.random() * 1.2) * sp)
-      c.spin.set((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30)
-      c.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
+      c.v.set((Math.random() - 0.5) * 2.4 * sp, (1 + Math.random() * 1.6) * sp, -(0.3 + Math.random() * 1.2) * sp) // rng:visual
+      c.spin.set((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30) // rng:visual
+      c.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6) // rng:visual
       // 落点：酒瓶架 / 矮墙台面，否则地台
       c.floor = p[2] > 2.4 && p[2] < 3.0 ? 1.0 : p[2] > 5.3 ? 1.0 : 0.07
       c.life = kind === 'dust' ? 0.45 : 0.7

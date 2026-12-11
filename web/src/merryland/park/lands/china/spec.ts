@@ -16,6 +16,7 @@ import type { XZ } from '../../survey.ts'
 import { P, Pline } from '../../plan.ts'
 import { fillRoadBeats } from '../beats.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
+import { coasterLowDist } from '../pacific/coaster-course.ts'
 import { queueAt, queueRailObstacles, queueSnake, unitOf, type QueueGroup } from '../queues.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
@@ -89,15 +90,15 @@ export const chinaQueueLine = (id: ChinaQueueId): XZ[] => queueSnake(CHINA_QUEUE
 
 // ── 乘坐件时钟（纯函数，画面 / 第一视角座位 / 尖叫同拍） ─────────────────────────────────────
 // IDOK-644 rides-v2 第四章物理复核值：木马 3.2 rpm、秋千峰值 8.1 rpm + 伞冠 12° 进动、极限旋转摆周期 10.6 s / 车盘 10.5 rpm 换向。
-// 实机一轮 210–240 s；玩家单次乘坐 ≤ 40 s，上下客段压短，转速 / 摆角 / 缓动照实。
+// 实机一轮 210–240 s；玩家单次乘坐 ≤ 40 s（秋千除外：四幕 92 s），上下客段压短，转速 / 摆角 / 缓动照实。
 
 export const CAROUSEL_CYCLE_S = 90
-export const SWING_CYCLE_S = 52
+export const SWING_CYCLE_S = 104
 export const SPIN_CYCLE_S = 90
 /** 旋转木马：转速 / 马匹起伏幅（m）/ 曲柄每转起伏次数（0.35 Hz ÷ 3.2 rpm）。 */
 export const CAROUSEL_RIG = { rpm: 3.2, bobA: 0.175, bobPerRev: 6.5625 } as const
-/** 疯狂秋千：静止吊点高 / 升降行程 / 外圈 · 内圈吊点半径 / 吊链长 / 外圈 · 内圈座数 / 伞冠倾角 / 进动转速。 */
-export const SWING_RIG = { hubY: 6.25, lift: 2.4, outerR: 5.6, innerR: 4.3, chainL: 4.9, outer: 32, inner: 16, tilt: 0.21, precessRpm: 3.5 } as const
+/** 疯狂秋千：静止吊点高 / 升降行程 / 外圈 · 内圈吊点半径 / 吊链长 / 外圈 · 内圈座数 / 伞冠倾角（浪摆）/ 高潮倾角 / 进动转速。 */
+export const SWING_RIG = { hubY: 6.25, lift: 2.4, outerR: 5.6, innerR: 4.3, chainL: 4.9, outer: 32, inner: 16, tilt: 0.21, tiltX: 0.26, precessRpm: 3.5 } as const
 /** 极限旋转：U 轨圆弧半径 / 半张角 / 轨底管心高 / 车盘中心离轨（向轨心）/ 车盘半径 / 座位圈半径 / 座数 / 最大摆角。 */
 export const SPIN_RIG = { R: 19.5, arc: 1.12, bottomY: 1.0, hOff: 1.35, discR: 3.7, seatR: 3.15, seats: 24, maxPhi: 1.012 } as const
 
@@ -144,16 +145,33 @@ export function carouselState(t: number): CarouselState {
 
 const SWING_W1 = 6.5 * RPM
 const SWING_WP = 8.1 * RPM
-/** 52 s（乘坐 40 s = 升冠起到降冠落）：10 s 上客 → 4 s 升冠 → 6 s 0→6.5 rpm → 4 s 6.5→8.1 rpm（伞冠起倾）→ 12 s 满速 12° 进动 → 8 s 减速 → 停转后阻尼回摆（44–50 s，与降冠叠，落冠时已衰到 < 0.001 rad）→ 46–50 s 降冠 → 2 s（停稳窗 [50, 52) ∪ [0, 10] = 12 s）。 */
-const SWING_SEGS: readonly OmegaSeg[] = [[14, 0, 0, 0], [6, 0, SWING_W1, 0], [4, SWING_W1, SWING_WP, 0], [12, SWING_WP, SWING_WP, 0], [8, SWING_WP, 0, 0], [8, 0, 0, 0]]
+/** 倒转巡航 / 高潮峰值角速度。 */
+const SWING_WR = 7.5 * RPM
+const SWING_WX = 9.2 * RPM
+/**
+ * 104 s 四幕（乘坐 92 s = 升冠起到降冠落；停稳窗 [102, 104) ∪ [0, 10] = 12 s）：
+ * 10 s 上客 → 10–14 升冠 → 起势 14–32（0→6.5 rpm 6 s · 巡航 8 s · →8.1 rpm 4 s 起倾）
+ * → 浪摆 32–50（8.1 rpm · 12° 进动）→ 倒转 50–74（5 s 余弦刹停 · 2 s 悬停回摆 · 5 s 反转到 −7.5 rpm · 6 s 巡航 · 5 s 刹停 · 1 s）
+ * → 高潮 74–88（5 s 冲到 9.2 rpm · 15° 进动）→ 收势 88–96 减速 → 停转后阻尼回摆（96–102，与 98–102 降冠叠）。
+ * 正转约 6.8 圈 + 倒转约 1.4 圈。幕表（玩法 / HUD 用）见 rides/china.swing/gameplay.ts SWING_PLAY_ACTS，改这里同步那边。
+ */
+const SWING_SEGS: readonly OmegaSeg[] = [
+  [14, 0, 0, 0], [6, 0, SWING_W1, 0], [8, SWING_W1, SWING_W1, 0], [4, SWING_W1, SWING_WP, 0], [18, SWING_WP, SWING_WP, 0],
+  [5, SWING_WP, 0, 1], [2, 0, 0, 0], [5, 0, -SWING_WR, 1], [6, -SWING_WR, -SWING_WR, 0], [5, -SWING_WR, 0, 1], [1, 0, 0, 0],
+  [5, 0, SWING_WX, 1], [9, SWING_WX, SWING_WX, 0], [8, SWING_WX, 0, 0], [8, 0, 0, 0],
+]
 const SWING_PER = cycleSum(SWING_SEGS)
+/** 停转时刻（段内秒）：各接一段 e^(−0.8s)·sin(4s) 阻尼回摆。 */
+const SWING_STOPS: readonly number[] = [55, 73, 96]
 
 export interface SwingState {
   /** 伞盖转角（rad，已取模）。 */
   readonly angle: number
-  /** 归一化转速 0–1（1 = 8.1 rpm）。 */
+  /** 归一化转速 ≥ 0（1 = 8.1 rpm；高潮 ≈ 1.14）。方向看 dir。 */
   readonly speed: number
-  /** 吊链外张角（rad，离心平衡 tan f = ω²(R + L sin f)/g，停后 e^(−0.8t)cos(4t) 回摆）。 */
+  /** 转向：+1 正转（俯视逆时针），−1 倒转。 */
+  readonly dir: 1 | -1
+  /** 吊链外张角（rad，离心平衡 tan f = ω²(R + L sin f)/g，每次停后 e^(−0.8t)sin(4t) 回摆）。 */
   readonly flare: number
   /** 升降 0–1（× SWING_RIG.lift）。 */
   readonly lift: number
@@ -171,10 +189,11 @@ export function swingState(t: number): SwingState {
   const { outerR, chainL } = SWING_RIG
   let flare = 0
   for (let i = 0; i < 4; i++) flare = Math.atan((w * w * (outerR + chainL * Math.sin(flare))) / 9.81)
-  if (tau > 44 && tau < 50) flare += 0.12 * Math.exp(-0.8 * (tau - 44)) * Math.sin(4 * (tau - 44))
-  const lift = tau < 14 ? easeSine((tau - 10) / 4) : tau < 46 ? 1 : easeSine((50 - tau) / 4)
-  const tilt = SWING_RIG.tilt * (tau < 24 ? easeSine((tau - 20) / 4) : easeSine((40 - tau) / 4))
-  return { angle: mod(n * SWING_PER + a, TAU), speed: w / SWING_WP, flare, lift, tilt, tiltDir: mod(-SWING_RIG.precessRpm * RPM * tau, TAU) }
+  for (const s0 of SWING_STOPS) if (tau > s0 && tau < s0 + 6) flare += 0.12 * Math.exp(-0.8 * (tau - s0)) * Math.sin(4 * (tau - s0))
+  const lift = tau < 14 ? easeSine((tau - 10) / 4) : tau < 98 ? 1 : easeSine((102 - tau) / 4)
+  const tilt =
+    tau < 62 ? SWING_RIG.tilt * (tau < 40 ? easeSine((tau - 28) / 4) : easeSine((52 - tau) / 4)) : SWING_RIG.tiltX * (tau < 84 ? easeSine((tau - 76) / 4) : easeSine((92 - tau) / 4))
+  return { angle: mod(n * SWING_PER + a, TAU), speed: Math.abs(w) / SWING_WP, dir: w < 0 ? -1 : 1, flare, lift, tilt, tiltDir: mod(-SWING_RIG.precessRpm * RPM * tau, TAU) }
 }
 
 const SPIN_W = 10.5 * RPM
@@ -447,8 +466,10 @@ export const CHINA_LAYOUT = {
     { kind: 'lion', at: P(128.4, 179.5), yaw: -HALF },
     { kind: 'gate-lantern', at: P(126.2, 171.0), yaw: -HALF },
     { kind: 'gate-lantern', at: P(126.2, 181.0), yaw: -HALF },
-    { kind: 'long-bed', at: P(124.0, 166.0), yaw: HALF },
-    { kind: 'long-bed', at: P(124.0, 186.0), yaw: HALF },
+    // 长花池整段落平地（原 166 / 186 压在城门前坡道台两侧斜坡上，一头悬空一头埋）：
+    // 北池在坡脚与水岸之间 2 m 宽的平台上沿岸横放，南池外移 2.5 让开坡道
+    { kind: 'long-bed', at: P(121.6, 164.8), yaw: 0 },
+    { kind: 'long-bed', at: P(124.0, 188.5), yaw: HALF },
   ] as readonly ChinaProp[],
 } as const
 
@@ -504,7 +525,9 @@ export function folkTreeSpots(): { readonly x: number; readonly z: number; reado
     Math.hypot(x - sw.x, z - sw.z) >= 12.5 &&
     !queues.some(q => Math.hypot(x - q.x, z - q.z) < q.r) &&
     !parasols.some(([px, pz]) => Math.hypot(x - px, z - pz) < 4) &&
-    !inShotCorridor(x, z)
+    !inShotCorridor(x, z) &&
+    // 破浪过山车出站低段贴着 #150 南侧走：树冠压轨就不种（列车 / 车头第一视角会穿树）
+    coasterLowDist(x, z, 9) >= 4
   const keep = [...ring.filter(ok), ...lane.filter(p => Math.hypot(p[0] - s.x, p[1] - s.z) > s.r + 3 && ok(p))]
   return keep.map(([x, z], n) => ({ x, z, s: 1.0 + ((n * 7) % 5) * 0.05, rot: n * 1.37 }))
 }

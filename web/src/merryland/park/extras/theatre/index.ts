@@ -47,6 +47,8 @@ const verify = (() => {
 function mount(ctx: ModCtx): ModInstance {
   const pl = ctx.player
   const view = createTheatreView(ctx.toon, ctx.tier)
+  // 12-09 主体不消失：建好就摆一帧（动态批次 flush），从没走近过也有完整本体给 core/far-keep 烘远景代理
+  view.step(0, null)
   const group = view.group
   const obstacles: MldObstacle[] = [...view.obstacles]
   ctx.extra.push(...obstacles)
@@ -452,6 +454,8 @@ function mount(ctx: ModCtx): ModInstance {
       },
       hide(v = true) {
         forceHide = v
+        // 量 DC 差值：整组连 far-keep 远看代理一起不画
+        group.userData.mldHideAll = v
       },
       /** 运行时碰撞表里压到台上站位 / 观众站位 / 后台门口 / 灯架的别家障碍。 */
       clash() {

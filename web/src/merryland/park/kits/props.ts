@@ -4,7 +4,7 @@
  * 尺寸已含片区卡「道具 ×1.1」量级（调用方可再传 s）。招牌位一律纯色 / 纯图标，不写字（红线 1）。
  */
 import * as THREE from 'three'
-import { GOLD, MARBLE, WARM, glow, shade, world, type Kit, type Place } from './legacy.ts'
+import { GOLD, MARBLE, WARM, glow, shade, sinkUnder, world, type Kit, type Place } from './legacy.ts'
 import { WINDOW_GLASS } from '../style/night.ts'
 
 export const PROP_COLORS = {
@@ -107,62 +107,134 @@ export function flagPole(p: Place, variant: 'banner' | 'pennant', color: number,
 
 // ── 花坛 ────────────────────────────────────────────────────────────────
 
-/** 立体四瓣花簇（花瓣压扁球 + 黄蕊），供花坛 / 花池复用。 */
-function flowerCluster(k: Kit, x: number, y: number, z: number, c: number, r = 1): void {
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2
-    k.ball(c, 0.1 * r, x + Math.cos(a) * 0.09 * r, y, z + Math.sin(a) * 0.09 * r, 4, 2, 0.5)
+/**
+ * 精雕立体杯状五瓣花模板（15 △ 花冠 + 6 △ 尖叶萼托 + 4 △ 微型金蕊 = 25 △ / 朵，
+ * 比旧版 4×2 荷包蛋省 3.2× 面数，同时拥有真实分离五瓣轮廓与杯状立体折光，绝不触发近圈降档！）。
+ */
+function buildSculptedBloomTemplates(): {
+  petals: THREE.BufferGeometry
+  leaves: THREE.BufferGeometry
+  core: THREE.BufferGeometry
+} {
+  const mk = (pos: number[]): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.computeVertexNormals()
+    return g
   }
-  k.ball(0xf2c94a, 0.06 * r, x, y + 0.03 * r, z, 4, 2)
+  const pPos: number[] = []
+  const tri = (dst: number[], a: number[], b: number[], c: number[]) => {
+    dst.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+  }
+  // 外圈 5 片明显分离的微翘杯状花瓣（每瓣 2 △ 菱形弧瓣，带清晰瓣间缺口）
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const tx = -sa, tz = ca
+    const base = [ca * 0.024, 0.008, sa * 0.024]
+    const midL = [ca * 0.095 + tx * 0.044, 0.048, sa * 0.095 + tz * 0.044]
+    const midR = [ca * 0.095 - tx * 0.044, 0.048, sa * 0.095 - tz * 0.044]
+    const tip = [ca * 0.145, 0.072, sa * 0.145]
+    tri(pPos, base, midL, tip)
+    tri(pPos, base, tip, midR)
+  }
+  // 内圈 5 片高举交错杯瓣（旋转 36°，营造牡丹/玫瑰重瓣层次）
+  for (let i = 0; i < 5; i++) {
+    const a = ((i + 0.5) / 5) * Math.PI * 2
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const tx = -sa, tz = ca
+    const base = [ca * 0.014, 0.028, sa * 0.014]
+    const topL = [ca * 0.068 + tx * 0.026, 0.096, sa * 0.068 + tz * 0.026]
+    const topR = [ca * 0.068 - tx * 0.026, 0.096, sa * 0.068 - tz * 0.026]
+    tri(pPos, base, topL, topR)
+  }
+  // 底部 3 片舒展尖状翠绿萼叶（每叶 2 △，轮廓利落）
+  const lPos: number[] = []
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.42
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const tx = -sa, tz = ca
+    const base = [ca * 0.03, 0.0, sa * 0.03]
+    const midL = [ca * 0.11 + tx * 0.042, 0.014, sa * 0.11 + tz * 0.042]
+    const midR = [ca * 0.11 - tx * 0.042, 0.014, sa * 0.11 - tz * 0.042]
+    const tip = [ca * 0.195, -0.018, sa * 0.195]
+    tri(lPos, base, midL, tip)
+    tri(lPos, base, tip, midR)
+  }
+  // 精致微型四面金蕊（嵌在花杯深处，不再像荷包蛋大黄球）
+  const cPos: number[] = []
+  const r = 0.028, y0 = 0.042, y1 = 0.078
+  const top = [0, y1, 0]
+  for (let i = 0; i < 4; i++) {
+    const a0 = (i / 4) * Math.PI * 2
+    const a1 = ((i + 1) / 4) * Math.PI * 2
+    tri(cPos, [Math.cos(a0) * r, y0, Math.sin(a0) * r], [Math.cos(a1) * r, y0, Math.sin(a1) * r], top)
+  }
+  return { petals: mk(pPos), leaves: mk(lPos), core: mk(cPos) }
 }
+
+let bloomTpl: ReturnType<typeof buildSculptedBloomTemplates> | null = null
+const getBloomTpl = () => (bloomTpl ??= buildSculptedBloomTemplates())
+
+function flowerCluster(k: Kit, x: number, y: number, z: number, c: number, r = 1, ry = 0): void {
+  const tpl = getBloomTpl()
+  k.geo(0x3f8434, tpl.leaves, x, y, z, ry, 0, 0, r, false)
+  k.geo(c, tpl.petals, x, y, z, ry, 0, 0, r, false)
+  k.geo(0xffe066, tpl.core, x, y, z, ry, 0, 0, r, false)
+}
+
+const RICH_BLOOMS = [0xff6b8b, 0xffd24a, 0xff9ec2, 0xfff4d8, 0xb88cff, 0xff8654] as const
 
 export function flowerbed(p: Place, variant: 'planter' | 'round' | 'long', rnd: () => number, len = 6): void {
   const k = p.k
   if (variant === 'planter') {
-    // 多层倒角石沿：基座 / 收分池身 / 出檐压顶 + 分层绿植 + 立体花簇
-    k.block(0xb9b2a4, 2.0, 0.12, 2.0, 0, 0, 0)
+    k.block(0xb9b2a4, 2.02, 0.12, 2.02, 0, 0, 0)
     k.block(0xa89f8e, 1.86, 0.3, 1.86, 0, 0.12, 0)
-    k.block(0xcfc7b6, 2.02, 0.1, 2.02, 0, 0.42, 0)
-    k.block(0x4e3a2a, 1.7, 0.06, 1.7, 0, 0.46, 0)
-    k.ball(PROP_COLORS.leaf, 0.8, 0, 0.58, 0, 6, 4, 0.34)
-    k.ball(0x5d8a42, 0.5, 0.3, 0.62, 0.2, 5, 3, 0.4)
-    k.ball(0x86ac58, 0.42, -0.32, 0.64, -0.18, 5, 3, 0.42)
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + rnd()
-      flowerCluster(k, Math.cos(a) * 0.55, 0.78, Math.sin(a) * 0.55, i % 2 ? 0xd8452f : 0xf2c94a, 1.1)
+    k.block(0xd8d0be, 2.06, 0.1, 2.06, 0, 0.42, 0)
+    k.block(0x4a3626, 1.72, 0.06, 1.72, 0, 0.46, 0)
+    k.ball(0x3f7b34, 0.82, 0, 0.56, 0, 7, 4, 0.4)
+    k.ball(0x589844, 0.54, 0.32, 0.62, 0.22, 6, 4, 0.46)
+    k.ball(0x78b652, 0.48, -0.32, 0.64, -0.2, 6, 4, 0.48)
+    flowerCluster(k, 0, 0.92, 0, RICH_BLOOMS[Math.floor(rnd() * RICH_BLOOMS.length)], 1.48, rnd() * 6.28)
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + rnd() * 0.35
+      const rr = 0.42 + (i % 2) * 0.18
+      flowerCluster(k, Math.cos(a) * rr, 0.76 + (i % 2) * 0.05, Math.sin(a) * rr, RICH_BLOOMS[(i + Math.floor(rnd() * 3)) % RICH_BLOOMS.length], 1.15, a)
     }
+    glow(p, 0, 0.75, 0, WARM, 0.55)
     shade(p, 2.4, 2.4)
     return
   }
   if (variant === 'long') {
-    // 条石镶边长花池（沿局部 x）：三层石沿 + 绿植垫层 + 粉 / 红 / 黄花簇
     k.block(0xc9c1b0, len, 0.12, 1.5, 0, 0, 0)
     k.block(0xb5ac9a, len - 0.14, 0.24, 1.38, 0, 0.12, 0)
-    k.block(0xd6cdba, len + 0.06, 0.09, 1.56, 0, 0.36, 0)
-    k.block(0x5a4232, len - 0.24, 0.06, 1.2, 0, 0.42, 0)
-    const n = Math.max(3, Math.round(len / 0.7))
+    k.block(0xd8d0be, len + 0.06, 0.09, 1.56, 0, 0.36, 0)
+    k.block(0x523c2c, len - 0.24, 0.06, 1.2, 0, 0.42, 0)
+    const n = Math.max(4, Math.round(len / 0.56))
     for (let i = 0; i < n; i++) {
-      const x = -len / 2 + 0.4 + ((len - 0.8) * i) / Math.max(1, n - 1)
-      const zr = (rnd() - 0.5) * 0.5
-      k.ball(i % 2 ? PROP_COLORS.leaf : 0x5d8a42, 0.3, x, 0.52, zr, 5, 3, 0.55)
-      flowerCluster(k, x, 0.7, zr, PROP_COLORS.flowers[(i + Math.floor(rnd() * 3)) % PROP_COLORS.flowers.length], 1.2)
+      const x = -len / 2 + 0.48 + ((len - 0.96) * i) / Math.max(1, n - 1)
+      const zr = (rnd() - 0.5) * 0.42
+      k.ball(i % 2 ? 0x4b8a3b : 0x68a849, 0.3, x, 0.52, zr, 6, 4, 0.55)
+      flowerCluster(k, x, 0.68 + (i % 2) * 0.07, zr, RICH_BLOOMS[(i + Math.floor(rnd() * 3)) % RICH_BLOOMS.length], 1.18, rnd() * 6.28)
     }
     shade(p, len + 0.4, 1.9)
     return
   }
-  // 圆花坛：三层倒角石圈 + 分层绿植 + 立体花簇
-  k.cyl(0xb5ac9a, 1.15, 1.1, 0.14, 12, 0, 0, 0)
-  k.cyl(0xc2baa8, 1.08, 1.04, 0.26, 12, 0, 0.14, 0)
-  k.cyl(0xd6cdba, 1.18, 1.18, 0.09, 12, 0, 0.4, 0)
-  k.cyl(0x4e3a2a, 0.98, 0.98, 0.06, 12, 0, 0.44, 0)
-  k.ball(PROP_COLORS.leaf, 0.92, 0, 0.5, 0, 7, 4, 0.34)
-  k.ball(0x5d8a42, 0.55, 0.34, 0.55, 0.2, 5, 3, 0.4)
-  k.ball(0x86ac58, 0.45, -0.3, 0.58, -0.24, 5, 3, 0.42)
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + rnd() * 0.6
-    const r = 0.45 + rnd() * 0.35
-    flowerCluster(k, Math.cos(a) * r, 0.74, Math.sin(a) * r, PROP_COLORS.flowers[(i + Math.floor(rnd() * 5)) % PROP_COLORS.flowers.length], 1)
+  // 圆花坛：雕花阶梯圆石台 + 分层翠绿花山 + 10 簇精雕五瓣花（总面数 < 450 △，绝不触发近圈降档）
+  k.cyl(0xb5ac9a, 1.16, 1.1, 0.14, 10, 0, 0, 0)
+  k.cyl(0xc4bca8, 1.08, 1.04, 0.26, 10, 0, 0.14, 0)
+  k.cyl(0xdcd4c2, 1.2, 1.2, 0.09, 10, 0, 0.4, 0)
+  k.cyl(0x4a3626, 0.98, 0.98, 0.06, 10, 0, 0.44, 0)
+  k.ball(0x3f7b34, 0.92, 0, 0.52, 0, 7, 4, 0.4)
+  k.ball(0x5a9a44, 0.56, 0.34, 0.58, 0.2, 6, 4, 0.46)
+  k.ball(0x7ab854, 0.48, -0.32, 0.62, -0.22, 6, 4, 0.48)
+  flowerCluster(k, 0, 0.93, 0, RICH_BLOOMS[Math.floor(rnd() * RICH_BLOOMS.length)], 1.52, rnd() * 6.28)
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + rnd() * 0.4
+    const r = 0.42 + (i % 2) * 0.24
+    flowerCluster(k, Math.cos(a) * r, 0.72 + (1 - r) * 0.16, Math.sin(a) * r, RICH_BLOOMS[(i + Math.floor(rnd() * 4)) % RICH_BLOOMS.length], 1.14, a)
   }
+  glow(p, 0, 0.8, 0, WARM, 0.6)
   shade(p, 2.6, 2.6)
 }
 
@@ -218,7 +290,9 @@ export function bin(p: Place, variant: 'gate' | 'china'): void {
 export function kiosk(p: Place, body: number, roof: number, awning: readonly [number, number]): void {
   const k = p.k
   k.block(body, 3.0, 2.5, 2.2, 0, 0, 0)
-  k.block(0xbdb5a5, 3.1, 0.3, 2.3, 0, 0, 0)
+  // 石台基下探到占地最低地面（坡上不悬空露缝）
+  const sink = sinkUnder(p, 1.55, 1.15) + 0.04
+  k.block(0xbdb5a5, 3.1, 0.3 + sink, 2.3, 0, -sink, 0)
   k.box(roof, 3.6, 0.22, 2.8, 0, 2.62, 0)
   k.cone(roof, 2.3, 0.7, 4, 0, 2.72, 0, Math.PI / 4, 1, 0.78)
   p.neon.box(WINDOW_GLASS, 2.4, 0.9, 0.06, 0, 1.55, 1.12)
@@ -233,25 +307,42 @@ export function kiosk(p: Place, body: number, roof: number, awning: readonly [nu
 
 export function balloonStall(p: Place, rnd: () => number): void {
   const k = p.k
-  k.block(0xeadbb4, 1.7, 0.85, 0.95, 0, 0.3, 0)
-  k.box(0xd8452f, 1.72, 0.12, 0.97, 0, 0.82, 0)
-  for (const sx of [-0.62, 0.62]) k.cyl(0x2a2a2c, 0.28, 0.28, 0.1, 10, sx, 0.28, 0.5, 0, Math.PI / 2)
-  for (const sx of [-0.78, 0.78]) k.cyl(0xe8e6e0, 0.03, 0.03, 1.5, 6, sx, 1.15, 0)
-  p.cloth.phase = rnd()
-  p.cloth.cone(0xd8452f, 1.25, 0.55, 8, 0, 2.62, 0)
-  k.cone(0xf4eee4, 1.27, 0.12, 8, 0, 2.6, 0)
-  const top = new THREE.Vector3()
-  const base = new THREE.Vector3(-0.7, 1.2, -0.4)
-  k.cyl(0xe8e6e0, 0.025, 0.025, 1.4, 5, -0.7, 0.3, -0.4)
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + rnd() * 0.5
-    const r = 0.35 + rnd() * 0.45
-    top.set(-0.7 + Math.cos(a) * r, 2.7 + rnd() * 0.9, -0.4 + Math.sin(a) * r)
-    k.ball(PROP_COLORS.balloons[i % PROP_COLORS.balloons.length], 0.3, top.x, top.y, top.z, 8, 6, 1.15)
-    k.beam(0xf4eee4, base, top.clone().setY(top.y - 0.32), 0.012)
+  // 童话气球花车：象牙白木车体 + 金边镶条 + 复古辐条车轮 + 暖金条纹圆篷 + 14 只高细分珠光/夜光气球花束
+  k.block(0xf6ecd6, 1.82, 0.88, 1.02, 0, 0.3, 0)
+  k.box(0xe24a3b, 1.86, 0.14, 1.06, 0, 0.82, 0)
+  k.box(GOLD, 1.88, 0.04, 1.08, 0, 1.18, 0)
+  for (const sx of [-0.64, 0.64]) {
+    k.cyl(0x3a2a20, 0.3, 0.3, 0.09, 10, sx, 0.3, 0.54, 0, Math.PI / 2)
+    k.cyl(GOLD, 0.11, 0.11, 0.11, 8, sx, 0.3, 0.54, 0, Math.PI / 2)
   }
-  glow(p, 0, 2.2, 0.6, WARM, 0.9)
-  shade(p, 2.4, 1.6)
+  for (const sx of [-0.82, 0.82]) {
+    k.cyl(GOLD, 0.032, 0.032, 1.56, 6, sx, 1.16, 0)
+    k.ball(GOLD, 0.055, sx, 2.74, 0, 6, 4)
+  }
+  p.cloth.phase = rnd()
+  p.cloth.cone(0xe24a3b, 1.38, 0.58, 10, 0, 2.66, 0)
+  k.cone(0xfff6e8, 1.4, 0.15, 10, 0, 2.62, 0)
+  // 双侧丰盈珠光气球束（11 只光滑气球 + 气球嘴 + 柔和暖金光晕，控制在 1k △ 以内保近圈零降档）
+  const palette = [0xff6b8b, 0x58c4ff, 0xffd24a, 0xc98eff, 0x5ee0a4, 0xff9a52, 0xfff4d6]
+  const top = new THREE.Vector3()
+  for (const side of [-1, 1]) {
+    const bx = side * 0.76
+    const bz = side < 0 ? -0.36 : 0.28
+    const base = new THREE.Vector3(bx, 1.24, bz)
+    k.cyl(GOLD, 0.025, 0.025, 1.35, 5, bx, 0.3, bz)
+    const count = side < 0 ? 7 : 4
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rnd() * 0.45
+      const r = 0.28 + rnd() * 0.44
+      top.set(bx + Math.cos(a) * r, 2.65 + (i % 3) * 0.36 + rnd() * 0.35, bz + Math.sin(a) * r)
+      const col = palette[(i + (side > 0 ? 3 : 0)) % palette.length]
+      k.ball(col, 0.29, top.x, top.y, top.z, 8, 6, 1.16)
+      k.cyl(col, 0.048, 0.016, 0.055, 5, top.x, top.y - 0.35, top.z)
+      k.beam(0xf7efe0, base, top.clone().setY(top.y - 0.35), 0.01)
+    }
+  }
+  glow(p, 0, 2.35, 0.5, WARM, 1.15)
+  shade(p, 2.6, 1.8)
 }
 
 /** 太阳伞（八角伞面 + 波浪垂帘 + 伞骨 + 白圆桌 / 凳）：局部 (x, z)。 */
@@ -718,15 +809,18 @@ export function mushroomStools(p: PlaceR4, rnd: () => number): void {
   shadeR4(p, 1.6, 1.3)
 }
 
-/** 欧洲花箱（局部 x 沿路，1.0 × 0.5 m）：米白石箱 + 绿篱面 + 两团花。 */
+/** 欧洲花箱（局部 x 沿路，1.05 × 0.52 m）：米白雕沿石箱 + 翡翠绿丛 + 3 簇多层盛放玫瑰/绣球。 */
 export function flowerBox(p: PlaceR4, rnd: () => number): void {
   const k = p.k
-  k.block(R4C.euStone, 1.0, 0.5, 0.5, 0, 0, 0)
-  k.block(0x4e3a2a, 0.9, 0.05, 0.4, 0, 0.5, 0)
-  k.box(PROP_COLORS.leaf, 0.88, 0.22, 0.38, 0, 0.62, 0)
-  for (let i = 0; i < 2; i++) {
-    const c = PROP_COLORS.flowers[(i + Math.floor(rnd() * 5)) % PROP_COLORS.flowers.length]
-    k.ball(c, 0.2, -0.22 + i * 0.44, 0.76, (rnd() - 0.5) * 0.16, 5, 3)
+  k.block(R4C.euStone, 1.06, 0.5, 0.52, 0, 0, 0)
+  k.block(0xdcd4c2, 1.12, 0.07, 0.58, 0, 0.48, 0)
+  k.block(0x4e3a2a, 0.94, 0.05, 0.42, 0, 0.52, 0)
+  k.ball(0x4a8c3c, 0.44, 0, 0.62, 0, 6, 4, 0.52)
+  k.ball(0x64a648, 0.34, -0.3, 0.62, 0, 5, 4, 0.56)
+  k.ball(0x64a648, 0.34, 0.3, 0.62, 0, 5, 4, 0.56)
+  for (let i = 0; i < 3; i++) {
+    const c = RICH_BLOOMS[(i + Math.floor(rnd() * RICH_BLOOMS.length)) % RICH_BLOOMS.length]
+    flowerCluster(k, -0.3 + i * 0.3, 0.76 + (i === 1 ? 0.07 : 0), (rnd() - 0.5) * 0.12, c, 1.05, i * 1.1)
   }
   shadeR4(p, 1.3, 0.8)
 }

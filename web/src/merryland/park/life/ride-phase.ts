@@ -10,6 +10,9 @@ import { PLAN_PROFILE } from '../plan/anchors.ts'
 import type { SoundSourceSpec } from '../core/types.ts'
 // 与 china/spec.ts 构成 ESM 环（spec.ts import rideHeightK）：只在函数体内用对方，不在模块顶层调用或读其 const。
 import { CAROUSEL_CYCLE_S, SWING_CYCLE_S, carouselState, swingState } from '../lands/china/spec.ts'
+import { flyMoving } from '../rides/dream.flying/timing.ts'
+import { screamMoving } from '../rides/dream.scream/timing.ts'
+import { htlDropCrossed, htlLiftAt, htlMoving } from '../rides/west.htl/timing.ts'
 
 /** R1b-6a：screamSwing（梦幻世界「惊声尖叫」大摆锤）并入运转层骨（同 1 DC、同一时钟），不再是静置摆臂。 */
 export type BigRideId = 'flyingTower' | 'bungee' | 'pirateShip' | 'hongtianlei' | 'coaster' | 'extremeSpin' | 'screamSwing' | 'waterWorld' | 'magicalJourney' | 'carousel' | 'swing'
@@ -36,17 +39,26 @@ function agm(a: number, b: number): number {
 
 /**
  * 海盗船（IDOK-644 第四章修正：等效摆长 11.5 m → 小角周期 6.81 s，满幅 70° 时按椭圆积分 T0 / AGM(1, cos θ0/2) ≈ 7.5 s）：
- * 45 s 一轮。2 s 锁杠 → 6 s 起摆到 35° → 6 s 加到 70° → 16 s 满幅 → 9 s 收摆 → 6 s 停稳上下客。
+ * 45 s 一轮。2 s 锁杠 → 5 s 起摆到 38° → 4 s 加到 70° → 22 s 满幅 → 6 s 收摆 → 6 s 停稳上下客（12-10 海盗船重做：满幅 16 → 22 s，停站边界 2 / 39 不变）。
  * 摆相位按 10 ms 表积分（周期随摆幅变，跨轮连续）；amp = 满幅（rad），period = 小角周期。
  */
 export const PIRATE_CYCLE = { cycle: 45, period: 6.81, amp: (70 * Math.PI) / 180 } as const
 function pirateEnv(c: number): number {
   if (c < 2) return 0
-  if (c < 8) return 0.5 * smooth((c - 2) / 6)
-  if (c < 14) return 0.5 + 0.5 * smooth((c - 8) / 6)
-  if (c < 30) return 1
-  if (c < 39) return 1 - smooth((c - 30) / 9)
+  if (c < 7) return 0.55 * smooth((c - 2) / 5)
+  if (c < 11) return 0.55 + 0.45 * smooth((c - 7) / 4)
+  if (c < 33) return 1
+  if (c < 39) return 1 - smooth((c - 33) / 6)
   return 0
+}
+/**
+ * 「运转中」判定窗沿用 12-10 改包络前的阈值时刻（旧包络 0.5·S((c−2)/6) 与 1 − S((c−30)/9) 过 0.05 的同一组 c），
+ * 排队放行 / 氛围 / 黄金样本口径不随满幅加长而漂（窗内外新包络摆幅 < 9°）。
+ */
+function pirateMoving(c: number): boolean {
+  if (c < 8) return 0.5 * smooth((c - 2) / 6) > 0.05
+  if (c < 30) return true
+  return c < 39 && 1 - smooth((c - 30) / 9) > 0.05
 }
 const PIRATE_DT = 0.01
 const PIRATE_N = Math.round(PIRATE_CYCLE.cycle / PIRATE_DT)
@@ -66,66 +78,8 @@ export function pirateAngle(t: number): number {
   return PIRATE_CYCLE.amp * pirateEnv(c) * Math.sin(piratePhase(c))
 }
 
-/**
- * 高空飞翔（Star Flyer 塔式飞椅，报告第四章：挂点 r0 5.9 m、链 6.8 m、峰值 9 rpm ≈ 42° 外甩）：48 s 一轮。
- * 8 s 上客（底、静止）→ 6 s 起转到 6.5 rpm 并离地 → 10 s 升到塔顶、加到 9 rpm → 10 s 顶段波浪升降（95 / 62 / 100 / 83 %）
- * → 8 s 边降边减到 4.5 rpm → 2 s 停转 → 4 s 下客。转速分段线性（角度解析积分、跨轮连续），升降分段 smooth。
- */
-const FLY_CYCLE = 48
-/** 与轰天雷 / 海盗船 / 蹦极 / 过山车错开（sample-r1b5：任意时刻 ≥ 2 座大设施在转）。 */
-const FLY_OFF = 12
-const FLY_RPM: readonly (readonly [number, number])[] = [[0, 0], [8, 0], [14, 6.5], [22, 9], [36, 9], [40, 4.5], [42, 0], [48, 0]]
-const FLY_LIFT: readonly (readonly [number, number])[] = [[0, 0], [8, 0], [14, 0.06], [24, 0.95], [27, 0.62], [30.5, 1], [34, 0.83], [42, 0], [48, 0]]
-const RPM2W = TAU / 60
-const FLY_ACC: number[] = [0]
-for (let i = 1; i < FLY_RPM.length; i++) FLY_ACC.push(FLY_ACC[i - 1] + ((FLY_RPM[i - 1][1] + FLY_RPM[i][1]) / 2) * RPM2W * (FLY_RPM[i][0] - FLY_RPM[i - 1][0]))
-const FLY_TURN = FLY_ACC[FLY_ACC.length - 1]
-function flyRpm(c: number): number {
-  for (let i = 1; i < FLY_RPM.length; i++) {
-    const [c1, r1] = FLY_RPM[i]
-    if (c < c1) {
-      const [c0, r0] = FLY_RPM[i - 1]
-      return r0 + ((r1 - r0) * (c - c0)) / (c1 - c0)
-    }
-  }
-  return 0
-}
-function flyPhi(c: number): number {
-  for (let i = 1; i < FLY_RPM.length; i++) {
-    const [c1, r1] = FLY_RPM[i]
-    if (c < c1) {
-      const [c0, r0] = FLY_RPM[i - 1]
-      const u = c - c0
-      return FLY_ACC[i - 1] + (r0 * u + ((r1 - r0) * u * u) / (2 * (c1 - c0))) * RPM2W
-    }
-  }
-  return FLY_TURN
-}
-export function flyingAngle(t: number): number {
-  const s = t - FLY_OFF
-  const n = Math.floor(s / FLY_CYCLE)
-  return mod(FLY_TURN * n + flyPhi(s - n * FLY_CYCLE), TAU)
-}
-/** 吊臂座架沿塔身上升比例（0 = 站台，1 = 塔顶运行位）。 */
-export function flyingLift(t: number): number {
-  const c = mod(t - FLY_OFF, FLY_CYCLE)
-  for (let i = 1; i < FLY_LIFT.length; i++) {
-    const [c1, h1] = FLY_LIFT[i]
-    if (c < c1) {
-      const [c0, h0] = FLY_LIFT[i - 1]
-      return h0 + (h1 - h0) * smooth((c - c0) / (c1 - c0))
-    }
-  }
-  return 0
-}
-/** 飞椅外甩角（rad）：圆锥摆稳态 g·tanθ = ω²(r0 + L·sinθ)，r0 5.9 / L 6.8，再扣 4 % 高空风阻（9 rpm → ≈ 42°）。 */
-export function flyingTilt(t: number): number {
-  const w = flyRpm(mod(t - FLY_OFF, FLY_CYCLE)) * RPM2W
-  if (w < 1e-4) return 0
-  let th = 0.3
-  for (let i = 0; i < 8; i++) th = Math.atan((w * w * (5.9 + 6.8 * Math.sin(th))) / 9.8)
-  return th * 0.96
-}
+/** 高空飞翔：曲线在 rides/dream.flying/timing.ts（96 s 一轮，共用文件只留转接）。 */
+export { flyingAngle, flyingLift, flyingTilt } from '../rides/dream.flying/timing.ts'
 
 /**
  * 蹦极（IDOK-644 第四章修正）：30 s 一轮，真实米（不乘塔高 k）。3 s 台口站立 → 自由落体 18 m（1.92 s）→ 绳拉伸阻尼回弹
@@ -169,96 +123,30 @@ export function bungeeDepth(t: number, boat = 52): number {
 }
 
 /**
- * 轰天雷（Power Tower 式弹射塔，报告第四章修正）：30 s 一轮。弹射：0.72 s 匀加速到 35 % 行程
- * + 1.78 s easeOutQuad 重力减速冲顶 → 0.6 s 顶端失重悬停 → 坠落：1.38 s 自由落体（easeInQuad）到 61 % + 0.77 s 气垫缓冲
- * （easeOutQuad）刹停在 39.6 % → 5 段衰减回弹（8 s）→ 1.25 s 停稳 → 5 s 缓降回站 → 10.5 s 下客 / 上客 / 增压。返回 0（站台）… 1（塔顶）。
+ * 轰天雷（V4，曲线在 rides/west.htl/timing.ts）：44 s 一轮。11 s 慢升到 36 m → 塔顶随机悬停 2.6–5.2 s → 1.1 g 推落 →
+ * 气垫刹车 → 气炮把座架弹回半空 + 两次小弹 → 缓降回站；运转 ≈ 30 s，站台上下客 ≥ 14 s。返回 0（站台）… 1（塔顶）。
  */
-const HTL_CYCLE = 30
-/** 弹射起点（上客 / 增压段放在周期尾 HTL_END … 30 s，与其他大设施窗口错开）。 */
-const HTL_SHOT = 0
-const HTL_DROP = HTL_SHOT + 0.72 + 1.78 + 0.6
-const HTL_BRAKE = 0.396
-const HTL_BOUNCE: readonly (readonly [number, number])[] = [[2, 0.22], [1.8, 0.14], [1.6, 0.085], [1.4, 0.05], [1.2, 0.025]]
-const HTL_END = HTL_DROP + 1.38 + 0.77 + 8 + 1.25 + 5
 export function htlLift(t: number): number {
-  const c = mod(t, HTL_CYCLE)
-  if (c < HTL_SHOT) return 0
-  let u = c - HTL_SHOT
-  if (u < 0.72) return 0.35 * (u / 0.72) ** 2
-  u -= 0.72
-  if (u < 1.78) return 0.35 + 0.65 * (1 - (1 - u / 1.78) ** 2)
-  if (c < HTL_DROP) return 1
-  u = c - HTL_DROP
-  if (u < 1.38) return 1 - 0.3875 * (u / 1.38) ** 2
-  u -= 1.38
-  if (u < 0.77) return 0.6125 - (0.6125 - HTL_BRAKE) * (1 - (1 - u / 0.77) ** 2)
-  u -= 0.77
-  for (const [d, h] of HTL_BOUNCE) {
-    if (u < d) return HTL_BRAKE + h * Math.sin((Math.PI * u) / d)
-    u -= d
-  }
-  if (u < 1.25) return HTL_BRAKE
-  u -= 1.25
-  if (u < 5) return HTL_BRAKE * (1 - smooth(u / 5))
-  return 0
+  return htlLiftAt(t)
 }
 
 /**
- * 破浪过山车（IDOK-644 第四章修正）：48 s 一轮。8 s 停站上下客 → 出站 + 链条提升（≈ 3.5 m/s）→ 23 s 过坡顶
- * → 能量守恒惯性滑行（首降 / 驼峰 / 回头弯）→ 44 s 进站刹车 → 48 s 停稳。几何与速度表在 lands/pacific（轨道弧长），这里只给时刻。
+ * 破浪过山车（12-10 加圈提速）：71 s 一轮，跑 3 圈。14 s 停站上下客（第 8 s 起停止上座，留 ≥ 6 s 走上车坐好）
+ * → 出站 + 链条提升 4.6 m/s → 29.75 s 首次越顶 → 首降破浪 / 零重力翻滚 / 湖心破浪入垂直回环 → 穿站弹射上坡（第 2、3 圈）
+ * → 68 s 末圈进站刹车 → 71 s 停稳。几何与速度表在 lands/pacific/coaster-timing.ts（展开里程积分，归一到本周期），这里只给时刻；
+ * 各圈事件时刻见 rides/pacific.coaster/timeline.ts（单测与几何互锁）。
  */
-export const COASTER_CYCLE = 48
-export const COASTER_DWELL = 8
-export const COASTER_CREST_AT = 23
-export const COASTER_BRAKE_AT = 44
-/** 尖叫：越过坡顶首降、驼峰失重。 */
-const COASTER_SCREAM_AT = [23.4, 30.5] as const
+export const COASTER_CYCLE = 71
+export const COASTER_DWELL = 14
+/** 停站最后几秒不再上座（rideMoving 提前报「在转」，流程 canSeat 关闸）。 */
+export const COASTER_BOARD_CLOSE = 6
+export const COASTER_CREST_AT = 29.75
+export const COASTER_BRAKE_AT = 68
+/** 尖叫：每圈首降、回环顶（timeline.ts 同值）。 */
+const COASTER_SCREAM_AT = [30.4, 35.95, 45.4, 50.5, 59.8, 64.8] as const
 
-/**
- * 惊声尖叫（Giant Frisbee 大摆锤，报告第四章：臂 14.5 m 小角周期 7.64 s，±110° 按椭圆积分 T0 / AGM(1, cos θ0/2) ≈ 9.9 s、
- * 计配重复摆惯量 ≈ 10.1 s；座环 5 → 11 rpm）：60 s 一轮。6 s 上客 → 3 s 降地板 → 20 s 逐摆加幅（周期随摆幅 7.6 → 9.2 s）
- * → 14 s 满幅 ±110° → 10 s 收摆 → 3 s 升地板 → 4 s 下客。摆相位 / 盘转角按 10 ms 表积分（周期随摆幅变，跨轮连续）。
- * 尖叫 = 满幅段每个正向顶点。period = 小角周期，amp = 满幅（rad）。
- */
-export const SCREAM_SWING_CYCLE = { cycle: 60, period: 7.64, amp: (110 * Math.PI) / 180 } as const
-const SCREAM_GO = 9
-function screamEnv(c: number): number {
-  if (c < SCREAM_GO) return 0
-  if (c < 29) return smooth((c - SCREAM_GO) / 20)
-  if (c < 43) return 1
-  return 1 - smooth((c - 43) / 10)
-}
-function screamRpm(c: number): number {
-  if (c < SCREAM_GO) return 0
-  if (c < 29) return 5 * smooth((c - SCREAM_GO) / 3) + 6 * smooth((c - SCREAM_GO) / 20)
-  if (c < 43) return 11
-  return 11 * (1 - smooth((c - 43) / 10))
-}
-const SCREAM_DT = 0.01
-const SCREAM_N = Math.round(SCREAM_SWING_CYCLE.cycle / SCREAM_DT)
-const SCREAM_PH = new Float64Array(SCREAM_N + 1)
-const SCREAM_SP = new Float64Array(SCREAM_N + 1)
-for (let i = 1; i <= SCREAM_N; i++) {
-  const c = (i - 0.5) * SCREAM_DT
-  const a = SCREAM_SWING_CYCLE.amp * screamEnv(c)
-  const T = (SCREAM_SWING_CYCLE.period / agm(1, Math.cos(a / 2))) * (1 + (0.02 * a) / SCREAM_SWING_CYCLE.amp)
-  SCREAM_PH[i] = SCREAM_PH[i - 1] + (c >= SCREAM_GO ? (TAU / T) * SCREAM_DT : 0)
-  SCREAM_SP[i] = SCREAM_SP[i - 1] + screamRpm(c) * RPM2W * SCREAM_DT
-}
-function screamTab(tab: Float64Array, c: number): number {
-  const f = Math.min(SCREAM_N, Math.max(0, c / SCREAM_DT))
-  const i = Math.min(SCREAM_N - 1, Math.floor(f))
-  return tab[i] + (tab[i + 1] - tab[i]) * (f - i)
-}
-export function screamSwingAngle(t: number): number {
-  const c = mod(t, SCREAM_SWING_CYCLE.cycle)
-  return SCREAM_SWING_CYCLE.amp * screamEnv(c) * Math.sin(screamTab(SCREAM_PH, c))
-}
-/** 座环自转角（摆动期 5 → 11 rpm，停摆时保持，跨轮连续）。 */
-export function screamSwingSpin(t: number): number {
-  const n = Math.floor(t / SCREAM_SWING_CYCLE.cycle)
-  return mod(SCREAM_SP[SCREAM_N] * n + screamTab(SCREAM_SP, mod(t, SCREAM_SWING_CYCLE.cycle)), TAU)
-}
+/** 惊声尖叫：曲线在 rides/dream.scream/timing.ts（12-10 起 114 s 一轮、摆动约 78 s、停站 36 s，共用文件只留转接）。 */
+export { SCREAM_SWING_CYCLE, screamSwingAngle, screamSwingCrossed, screamSwingSpin } from '../rides/dream.scream/timing.ts'
 /**
  * 梦幻水世界倾倒水桶（翻斗）：30 s 一轮。0–24 s 蓄水（桶口随水重慢慢前倾到 8°）→ 1.2 s 加速翻到 115° 倒空 →
  * 停 1 s → 3 s easeOutBack 回正（过冲 ≈ 6° 再回 0）。返回绕桶轴转角（rad，正 = 朝桶口方向倾）。
@@ -317,17 +205,6 @@ export function journeyCart(t: number): number {
   return Math.min(1, JOURNEY_U[i] + (JOURNEY_U[i + 1] - JOURNEY_U[i]) * (f - i))
 }
 
-/** (t0, t1] 内惊声尖叫满幅正向顶点（与 bigRideCues 的海盗船同口径）。 */
-export function screamSwingCrossed(t0: number, t1: number): boolean {
-  if (!(t1 > t0) || t1 - t0 > 1) return false
-  const p0 = mod(t0, SCREAM_SWING_CYCLE.cycle)
-  const p1 = mod(t1, SCREAM_SWING_CYCLE.cycle)
-  if (!(p1 > p0)) return false
-  const f0 = screamTab(SCREAM_PH, p0)
-  const f1 = screamTab(SCREAM_PH, p1)
-  return Math.cos(f0) > 0 && Math.cos(f1) <= 0 && Math.sin(f1) > 0 && screamEnv(p1) >= 0.8
-}
-
 /** 中国城旋转木马 / 疯狂秋千周期（live binding，不在顶层求值）；停稳窗 / 乘坐时长跟 spec.ts 分段表走。 */
 export { CAROUSEL_CYCLE_S as CAROUSEL_CYCLE, SWING_CYCLE_S as SWING_CYCLE }
 
@@ -335,25 +212,21 @@ export { CAROUSEL_CYCLE_S as CAROUSEL_CYCLE, SWING_CYCLE_S as SWING_CYCLE }
 export function rideMoving(id: BigRideId, t: number): boolean {
   switch (id) {
     case 'pirateShip':
-      return pirateEnv(mod(t, PIRATE_CYCLE.cycle)) > 0.05
-    case 'flyingTower': {
-      const c = mod(t - FLY_OFF, FLY_CYCLE)
-      return c >= 8 && c < 44
-    }
+      return pirateMoving(mod(t, PIRATE_CYCLE.cycle))
+    case 'flyingTower':
+      return flyMoving(t)
     case 'bungee': {
       const c = mod(t, BUNGEE_CYCLE)
       return c >= BUNGEE_JUMP && c < 28
     }
-    case 'hongtianlei': {
-      const c = mod(t, HTL_CYCLE)
-      return c >= HTL_SHOT && c < HTL_END
-    }
+    case 'hongtianlei':
+      return htlMoving(t)
     case 'coaster':
-      return mod(t, COASTER_CYCLE) >= COASTER_DWELL
+      return mod(t, COASTER_CYCLE) >= COASTER_DWELL - COASTER_BOARD_CLOSE
     case 'extremeSpin':
       return true
     case 'screamSwing':
-      return screamEnv(mod(t, SCREAM_SWING_CYCLE.cycle)) > 0.05
+      return screamMoving(t)
     case 'waterWorld': {
       const c = mod(t, WATER_BUCKET.cycle)
       return c >= WATER_BUCKET.fill && c < WATER_BUCKET.fill + WATER_BUCKET.tip + WATER_BUCKET.hold + WATER_BUCKET.back
@@ -395,7 +268,7 @@ export function bigRideCues(t0: number, t1: number, out: string[] = []): string[
     if (Math.cos(f0) > 0 && Math.cos(f1) <= 0 && Math.sin(f1) > 0 && pirateEnv(p1) >= 0.8) out.push(BIG_RIDE_SCREAM.pirateShip)
   }
   if (crossed(t0, t1, BUNGEE_CYCLE, BUNGEE_SCREAM_AT)) out.push(BIG_RIDE_SCREAM.bungee)
-  if (crossed(t0, t1, HTL_CYCLE, HTL_DROP + 0.05)) out.push(BIG_RIDE_SCREAM.hongtianlei)
+  if (!Number.isNaN(htlDropCrossed(t0, t1, 0.05))) out.push(BIG_RIDE_SCREAM.hongtianlei)
   for (const at of COASTER_SCREAM_AT) if (crossed(t0, t1, COASTER_CYCLE, at)) out.push(BIG_RIDE_SCREAM.coaster)
   return out
 }

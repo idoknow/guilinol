@@ -63,7 +63,7 @@ test('上座走位：从上座点站姿出发走台面外环到本椅，逐帧�
   const fr = newSwingFrame()
   const eye = new THREE.Vector3()
   // 停稳放下段（周期 0–10 s）开座
-  const t0 = 80 * 2 + 1
+  const t0 = SWING_CYCLE_S * 2 + 1
   for (const slot of [0, 1, 9, 33]) {
     const prev = new THREE.Vector3()
     let first = true

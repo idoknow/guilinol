@@ -1,8 +1,9 @@
 /**
  * IDOK-644 阶段 1 模块一：共用单材质合并几何 + 26 核骨折叠 + ④ 多样模板池（方案 A / B 共用）。
  *
- * - PARK_TEMPLATE_SPECS：桌面 12 套（男女各 6，覆盖主城 12 类穿搭 × 4 年龄档 × 12 发型，女装 outdoor / knit 裙装）；
- *   移动取前 8 套（男女各 4，覆盖 4 年龄档与短袖 / 卫衣 / 牛仔 / 裙装 / 运动主流版型）。
+ * - PARK_TEMPLATE_SPECS：桌面 16 套（男女各 8，覆盖主城 12 类穿搭 × 4 年龄档 × 12 发型）；移动取 PARK_MOBILE_INDEX 10 套
+ *   （男女各 5，4 年龄档齐）。每套按季节（short / long / outer，同主城 streetSeason）换主城衣橱单品：
+ *   夏天短袖 + 短裤 / 五分裤 / 半裙、帽、斜挎包；春秋卫衣衬衫；冬天夹克冲锋衣——同一批人四季轮廓不同。
  * - 模板用 previewCharacter 在 scale(1,1,1) 下建（身高 / 体型在实例 / 槽位矩阵里施加），同性别模板共享同一套骨骼动画。
  * - mergeGlolCharacter：去描边 / 笑脸 / 背包（可选留），66 骨过滤 40 手指骨 → 26 核骨，手指权重按 _l/_r 折叠进 hand_l/r，
  *   前 4 骨降序归一化；蒙皮顶点 × bindMatrix、刚性挂件 × (invBind · invBoneRest · meshWorld) 精确落 bind-world 空间；
@@ -16,6 +17,7 @@
  */
 import * as THREE from 'three'
 import type { Avatar } from '../../../../../lib/avatar'
+import type { MldTier } from '../core/types.ts'
 import { TINT_FIXED, TINT_SHIRT, TINT_PANTS, TINT_SKIN, TINT_HAIR, LIMB_NONE, LIMB_LEG_R, LIMB_LEG_L, LIMB_ARM_R, LIMB_ARM_L } from './guest-codes.ts'
 import { limbOfBone } from './glol-bake.ts'
 
@@ -27,6 +29,16 @@ export type ParkLook = 'basic' | 'sport' | 'outdoor' | 'chinese' | 'office' | 'c
 export type ParkAge = 'student' | 'young' | 'middle' | 'elder'
 export const PARK_AGE_INDEX: Readonly<Record<ParkAge, number>> = { student: 0, young: 1, middle: 2, elder: 3 }
 
+/** 季节（同主城 traffic/street-wardrobe streetSeason）：5–9 月短袖、12–2 月外套、其余长袖。 */
+export type ParkSeason = 'short' | 'long' | 'outer'
+/** 主城衣橱单品 id（缺省槽位 = 该 look 的入门套 starterOutfit）。 */
+export interface ParkWear {
+  readonly top?: string
+  readonly bottom?: string
+  readonly hat?: string
+  readonly bag?: string
+}
+
 export interface ParkTemplateSpec {
   readonly body: 'm' | 'f'
   readonly age: ParkAge
@@ -34,28 +46,105 @@ export interface ParkTemplateSpec {
   readonly hair: string
   readonly skin: number
   readonly hairColor: number
+  /** 按季节换的单品；缺省季节 = 入门套。 */
+  readonly wear?: Partial<Record<ParkSeason, ParkWear>>
 }
 
+/** 下装轮廓：0 长裤 / 1 短裤（含五分） / 2 半裙（女装 FEMALE_SKIRT 三款）；配饰位 1 帽 / 2 包。 */
+const SHORTS_IDS = new Set(['bottom_daily_denim_shorts', 'bottom_daily_cargo_five'])
+const SKIRT_IDS = new Set(['bottom_starter_outdoor', 'bottom_starter_knit', 'bottom_daily_plaid_campus'])
+export interface ParkFit {
+  readonly kind: number
+  readonly acc: number
+  readonly wear: ParkWear
+}
+/** 模板本季实际穿搭与轮廓（纯函数，Node 可测）。 */
+export function parkFitOf(spec: ParkTemplateSpec, season: ParkSeason): ParkFit {
+  const wear = spec.wear?.[season] ?? {}
+  const bottom = wear.bottom ?? (spec.look === 'basic' ? 'bottom_default_pants' : `bottom_starter_${spec.look}`)
+  const kind = spec.body === 'f' && SKIRT_IDS.has(bottom) ? 2 : SHORTS_IDS.has(bottom) ? 1 : 0
+  const acc = (wear.hat && wear.hat !== 'hat_none' ? 1 : 0) | (wear.bag && wear.bag !== 'bag_none' ? 2 : 0)
+  return { kind, acc, wear }
+}
+
+const CAP = 'hat_guilin_cap'
+const SLING = 'bag_lijiang_sling'
+const TOTE = 'bag_linen_tote'
+const SATCHEL = 'bag_guochao_satchel'
 /**
- * 前 8 = 移动档（男女各 4、4 年龄档齐全：牛仔 / 卫衣 / 办公 / 中式 + 短袖 / 运动 / 针织裙 / 户外裙）；
- * 桌面补 9–12（校服 / 冲锋衣 / 运动短袖 / 格子衬衫），凑齐 12 类穿搭与全部 12 发型。
- * 发型均落在主城 AGE_PROFILES 对应年龄档的可选列表里。学生模板默认不去背包（mergeGlolCharacter keepBackpack=false 省 826△）。
+ * 0–7 + 12–13 = 移动档（男女各 5、4 年龄档齐全）；桌面再加 8–11、14–15。发型均落在主城 AGE_PROFILES 对应年龄档的可选列表里。
+ * 季节衣橱只换版型（短袖 / 短裤 / 半裙 / 外套 / 帽 / 包），颜色由 life/looks.ts 搭配库逐人给。
+ * 学生模板默认不去背包（mergeGlolCharacter keepBackpack=false 省 826△）；斜挎包 / 托特包是衣橱单品，照留。
  */
 export const PARK_TEMPLATE_SPECS: readonly ParkTemplateSpec[] = [
-  { body: 'm', age: 'young', look: 'denim', hair: 'm_perm', skin: 2, hairColor: 0 },
-  { body: 'm', age: 'student', look: 'hoodie', hair: 'm_fade', skin: 1, hairColor: 1 },
-  { body: 'm', age: 'middle', look: 'office', hair: 'm_part', skin: 2, hairColor: 0 },
-  { body: 'm', age: 'elder', look: 'chinese', hair: 'm_buzz', skin: 3, hairColor: 2 },
-  { body: 'f', age: 'young', look: 'basic', hair: 'f_long', skin: 1, hairColor: 1 },
-  { body: 'f', age: 'student', look: 'track', hair: 'f_pony', skin: 2, hairColor: 0 },
-  { body: 'f', age: 'middle', look: 'knit', hair: 'f_lob', skin: 2, hairColor: 2 },
-  { body: 'f', age: 'elder', look: 'outdoor', hair: 'f_bun', skin: 3, hairColor: 1 },
-  { body: 'm', age: 'student', look: 'campus', hair: 'm_crop', skin: 0, hairColor: 0 },
-  { body: 'm', age: 'young', look: 'shell', hair: 'm_mullet', skin: 3, hairColor: 3 },
-  { body: 'f', age: 'young', look: 'sport', hair: 'f_bangs', skin: 0, hairColor: 2 },
-  { body: 'f', age: 'young', look: 'plaid', hair: 'f_wolf', skin: 4, hairColor: 1 },
+  { body: 'm', age: 'young', look: 'denim', hair: 'm_perm', skin: 2, hairColor: 0, wear: {
+    short: { top: 'top_daily_droptee', bottom: 'bottom_daily_denim_shorts', hat: CAP },
+    long: { top: 'top_guilin_hoodie', bottom: 'bottom_daily_raw_straight' },
+    outer: { bottom: 'bottom_daily_raw_straight' } } },
+  { body: 'm', age: 'student', look: 'hoodie', hair: 'm_fade', skin: 1, hairColor: 1, wear: {
+    short: { top: 'top_starter_sport', bottom: 'bottom_starter_sport' },
+    long: { bottom: 'bottom_starter_track' },
+    outer: { top: 'top_daily_varsity', bottom: 'bottom_starter_track' } } },
+  { body: 'm', age: 'middle', look: 'office', hair: 'm_part', skin: 2, hairColor: 0, wear: {
+    short: { top: 'top_daily_knitpolo', bottom: 'bottom_daily_cargo_five' },
+    long: { top: 'top_daily_halfzip', bottom: 'bottom_daily_drape_crop' },
+    outer: { top: 'top_daily_utility', bottom: 'bottom_default_pants', bag: SLING } } },
+  { body: 'm', age: 'elder', look: 'chinese', hair: 'm_buzz', skin: 3, hairColor: 2, wear: {
+    short: { top: 'top_linen_shirt' },
+    outer: { top: 'top_guochao_pankou', bottom: 'bottom_default_pants', hat: CAP } } },
+  { body: 'f', age: 'young', look: 'basic', hair: 'f_long', skin: 1, hairColor: 1, wear: {
+    short: { top: 'top_daily_droptee', bottom: 'bottom_daily_plaid_campus', bag: TOTE },
+    long: { top: 'top_daily_layered', bottom: 'bottom_daily_plaid_campus' },
+    outer: { top: 'top_starter_knit', bottom: 'bottom_daily_cream_straight', bag: TOTE } } },
+  { body: 'f', age: 'student', look: 'track', hair: 'f_pony', skin: 2, hairColor: 0, wear: {
+    short: { top: 'top_starter_sport', bottom: 'bottom_starter_sport' },
+    long: { top: 'top_starter_campus', bottom: 'bottom_starter_campus' } } },
+  { body: 'f', age: 'middle', look: 'knit', hair: 'f_lob', skin: 2, hairColor: 2, wear: {
+    short: { top: 'top_daily_knitpolo', bottom: 'bottom_daily_linen_wide' },
+    outer: { top: 'top_daily_halfzip', bottom: 'bottom_daily_cord_wide', bag: SATCHEL } } },
+  { body: 'f', age: 'elder', look: 'outdoor', hair: 'f_bun', skin: 3, hairColor: 1, wear: {
+    short: { bottom: 'bottom_daily_linen_wide' },
+    long: { top: 'top_daily_neochinese', bottom: 'bottom_starter_chinese' },
+    outer: { top: 'top_lijiang_shell', bottom: 'bottom_starter_chinese', hat: CAP } } },
+  { body: 'm', age: 'student', look: 'campus', hair: 'm_crop', skin: 0, hairColor: 0, wear: {
+    short: { top: 'top_daily_droptee', bottom: 'bottom_daily_cargo_five' } } },
+  { body: 'm', age: 'young', look: 'shell', hair: 'm_mullet', skin: 3, hairColor: 3, wear: {
+    short: { top: 'top_starter_outdoor', bottom: 'bottom_daily_denim_shorts', hat: CAP, bag: SLING },
+    long: { top: 'top_daily_halfzip', bottom: 'bottom_guilin_cargo' },
+    outer: { bottom: 'bottom_guilin_cargo', bag: SLING } } },
+  { body: 'f', age: 'young', look: 'sport', hair: 'f_bangs', skin: 0, hairColor: 2, wear: {
+    short: { bottom: 'bottom_daily_denim_shorts', hat: CAP },
+    long: { top: 'top_guilin_hoodie', bottom: 'bottom_starter_track' },
+    outer: { top: 'top_daily_varsity', bottom: 'bottom_daily_raw_straight' } } },
+  { body: 'f', age: 'young', look: 'plaid', hair: 'f_wolf', skin: 4, hairColor: 1, wear: {
+    short: { top: 'top_linen_shirt', bottom: 'bottom_starter_outdoor', bag: SATCHEL },
+    long: { bottom: 'bottom_daily_drape_crop' },
+    outer: { bottom: 'bottom_daily_raw_straight', bag: TOTE } } },
+  // 12–15：带娃爸妈 / 背包学生 / 遛弯老人（帽、包、五分裤、半裙轮廓补齐）
+  { body: 'm', age: 'middle', look: 'outdoor', hair: 'm_crop', skin: 3, hairColor: 0, wear: {
+    short: { top: 'top_linen_shirt', bottom: 'bottom_daily_cargo_five', hat: CAP, bag: SLING },
+    long: { top: 'top_daily_utility', bottom: 'bottom_guilin_cargo', hat: CAP, bag: SLING },
+    outer: { top: 'top_lijiang_shell', bottom: 'bottom_lijiang_tech', hat: CAP, bag: SLING } } },
+  { body: 'f', age: 'student', look: 'hoodie', hair: 'f_bun', skin: 1, hairColor: 0, wear: {
+    short: { top: 'top_daily_droptee', bottom: 'bottom_starter_knit', hat: CAP },
+    long: { bottom: 'bottom_starter_knit' },
+    outer: { bottom: 'bottom_daily_cream_straight' } } },
+  { body: 'f', age: 'middle', look: 'chinese', hair: 'f_long', skin: 2, hairColor: 1, wear: {
+    short: { top: 'top_linen_shirt', bottom: 'bottom_daily_drape_crop', bag: SATCHEL },
+    long: { top: 'top_daily_neochinese', bottom: 'bottom_daily_linen_wide', bag: SATCHEL },
+    outer: { top: 'top_guochao_pankou', bottom: 'bottom_guochao_drape', bag: SATCHEL } } },
+  { body: 'm', age: 'elder', look: 'office', hair: 'm_part', skin: 4, hairColor: 2, wear: {
+    short: { top: 'top_daily_knitpolo', hat: CAP },
+    long: { top: 'top_daily_neochinese', bottom: 'bottom_default_pants', hat: CAP },
+    outer: { top: 'top_daily_utility', hat: CAP } } },
 ]
-export const PARK_MOBILE_COUNT = 8
+/** 移动档模板下标（10 套；近圈上限 8 人，最坏 draw call 不变）。 */
+export const PARK_MOBILE_INDEX: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7, 12, 13]
+export const PARK_MOBILE_COUNT = PARK_MOBILE_INDEX.length
+/** 档位 → 模板下标表（桌面全量 / 移动 PARK_MOBILE_INDEX）。 */
+export function parkTemplateIndex(tier: MldTier): readonly number[] {
+  return tier === 'desktop' ? PARK_TEMPLATE_SPECS.map((_, i) => i) : PARK_MOBILE_INDEX
+}
 
 export interface GlolMergeMeta {
   readonly body: 'm' | 'f'
@@ -450,23 +539,29 @@ export interface ParkTemplate {
   readonly merged: MergedGlol
   /** 原模型朝向（+1 面朝 +Z / −1 面朝 −Z）：动画烘焙与 B 克隆根按它转 π。 */
   readonly facing: 1 | -1
+  /** 本季轮廓（下装 kind / 帽包 acc）：matchProtoTemplate 按游客愿望挑同轮廓模板。 */
+  readonly fit: ParkFit
 }
 
-/** 建前 count 套模板（桌面 12 / 移动 8）：previewCharacter 未缩放建型 → 26 核骨合并几何。浏览器专用（动态 import 主城模块）。 */
-export async function buildParkTemplates(count: number, keepBackpack = false): Promise<ParkTemplate[]> {
+/** 按下标表建模板（桌面 16 / 移动 10），穿本季衣橱：previewCharacter 未缩放建型 → 26 核骨合并几何。浏览器专用（动态 import 主城模块）。 */
+export async function buildParkTemplates(index: readonly number[], season: ParkSeason, keepBackpack = false): Promise<ParkTemplate[]> {
   const [charMod, bakeMod] = await Promise.all([import('../../../walk/character.ts'), import('./glol-bake.ts')])
   const out: ParkTemplate[] = []
-  for (const spec of PARK_TEMPLATE_SPECS.slice(0, count)) {
+  for (const i of index) {
+    const spec = PARK_TEMPLATE_SPECS[i]
+    if (!spec) continue
+    const fit = parkFitOf(spec, season)
     const av = {
       v: 1, body: spec.body, skin: spec.skin, face: 0, brows: 0, eyes: 0,
       hair: spec.hair, hairColor: spec.hairColor, look: spec.look, createdAt: 1,
       age: spec.age, height: 1, girth: 1,
     } as unknown as Avatar
-    const model = await charMod.previewCharacter(av)
+    // resolveAvatarOutfit 逐槽合并：缺省槽位落回入门套
+    const model = await charMod.previewCharacter(av, fit.wear as Parameters<typeof charMod.previewCharacter>[1])
     model.scene.updateMatrixWorld(true)
     const facing = bakeMod.glolFacing(model.scene)
     const merged = mergeGlolCharacter(model.scene, keepBackpack, { body: spec.body, age: spec.age, skin: spec.skin, hairColor: spec.hairColor })
-    out.push({ spec, scene: model.scene, clips: model.animations, merged, facing })
+    out.push({ spec, scene: model.scene, clips: model.animations, merged, facing, fit })
   }
   return out
 }

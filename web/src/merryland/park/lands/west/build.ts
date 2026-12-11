@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 import { deckById, type MldLineDeck } from '../../../contract.ts'
 import type { LegacyLandAdapter } from '../../core/types.ts'
-import { DARK, GOLD, RUST, SIGN_BATTEN, SIGN_WOOD, WOOD_D, bm, faceWater, glow, isWater, place, shade, sign, world, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { DARK, GOLD, RUST, SIGN_BATTEN, SIGN_WOOD, WOOD_D, bm, faceWater, glow, isWater, place, shade, sign, sinkUnder, world, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { bench, flagPole, kiosk, queueLanes } from '../../kits/props.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
 import { westLandmarks } from './landmarks.ts'
@@ -52,6 +52,11 @@ function westGate(b: ParkBuild): void {
     else for (const e of [-1, 1]) kt.box(i % 4 === 0 ? LOG : LOG_D, 3.6, 0.32, 0.32, 0, y, e * 1.5)
   }
   for (const sx of [-1.5, 1.5]) for (const sz of [-1.5, 1.5]) kt.cyl(LOG_D, 0.2, 0.18, 8.9, 6, sx, 0, sz)
+  // 毛石墩：门楼 Place 高取门心坡道，塔 / 东立柱落在两侧低草地（约低 1.1 m）→ 石墩接地，塔身与迎客面禁攀牌中远圈也有支撑
+  const towerSink = sinkUnder(p, 1.95, 1.95, tx, 0, 0.5)
+  if (towerSink > 0.05) kt.block(0x9a8a76, 3.9, towerSink + 0.2, 3.9, 0, -towerSink - 0.2, 0)
+  const postSink = sinkUnder(p, 0.45, 0.45, G.postOff, 0, 0.3)
+  if (postSink > 0.05) k.block(0x9a8a76, 0.9, postSink + 0.2, 0.9, G.postOff, -postSink - 0.2, 0)
   // 瞭望台 + 栏杆 + 金字塔顶
   kt.block(WOOD_D, 4.0, 0.25, 4.0, 0, 6.3, 0)
   for (const e of [-1, 1]) {

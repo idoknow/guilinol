@@ -17,6 +17,62 @@ export function blueSlide(mobile: boolean): Point[] {
   return points
 }
 
+/** 明黄滑道折线：与 lands/dream/rides.ts 的 GOLD_PTS 完全同源（槽面几何用同一档弦线）。 */
+export function goldSlide(mobile: boolean): Point[] {
+  const r = 7.6
+  const a0 = Math.PI * 5 / 4
+  const a1 = Math.PI / 4
+  const y0 = 6.2
+  const y1 = 0.6
+  const CZ = -2
+  const n = mobile ? 9 : 14
+  const points: Point[] = Array.from({ length: n + 1 }, (_, i) => {
+    const u = i / n
+    const a = a0 + (a1 - a0) * u
+    return [Math.sin(a) * r, y0 + (y1 - y0) * u, CZ + Math.cos(a) * r]
+  })
+  points.push([3.6, 0.45, 5.1])
+  return points
+}
+
+export interface WaterSurfHelm {
+  /** 仅在玩家主动激活冲浪玩法时为 true；单测/NPC 默认 false，保证基准断言 100% 不变。 */
+  active: boolean
+  /** 玩家在宝蓝滑道内的横向压弯偏移（米，∈ [-0.46, 0.46]）。 */
+  lat: number
+  /** 当前视觉侧倾角（弧度）。 */
+  roll: number
+  /** 涡流喷射强度 0..1。 */
+  boost: number
+  /** 最近一帧玩家本体的实时读取反馈（供坐骑网格、粒子、音频同步使用）。 */
+  readonly live: {
+    inRide: boolean
+    onSlide: boolean
+    routeT: number
+    slideU: number
+    worldPos: THREE.Vector3
+    worldFwd: THREE.Vector3
+    worldRight: THREE.Vector3
+  }
+}
+
+/** 滑道动态冲浪桥（参考 pacific.surf 的 surfHelm）：active 为假时座位输出与 V1 逐位一致。 */
+export const waterSurfHelm: WaterSurfHelm = {
+  active: false,
+  lat: 0,
+  roll: 0,
+  boost: 0,
+  live: {
+    inRide: false,
+    onSlide: false,
+    routeT: 0,
+    slideU: 0,
+    worldPos: new THREE.Vector3(),
+    worldFwd: new THREE.Vector3(0, 0, -1),
+    worldRight: new THREE.Vector3(1, 0, 0),
+  },
+}
+
 /** V2-RIDEPAX NPC 坐姿段（游览秒）：入槽前半步坐下，落水起身（leg 33）站起。 */
 export const NPC_SIT_FROM = 23
 export const NPC_SIT_TO = 33
@@ -62,6 +118,7 @@ export function waterSeat(site: THREE.Matrix4, mobile: boolean): SeatFn {
     return out.lerpVectors(points[i - 1], points[i], (t - times[i - 1]) / (times[i] - times[i - 1]))
   }
   const behind = new THREE.Vector3()
+  const right = new THREE.Vector3()
   const legacy = new WeakMap<THREE.Vector3, { start: number; last: number }>()
   return (clock, eye, fwd, ctx) => {
     let elapsed: number
@@ -89,10 +146,37 @@ export function waterSeat(site: THREE.Matrix4, mobile: boolean): SeatFn {
       if (t > NPC_SIT_FROM && t < NPC_SIT_TO) ctx.pose = 'sit'
       else eye.y = Math.max(eye.y, NPC_STAND_EYE)
     }
-    eye.applyMatrix4(site)
     at(t + 0.4, fwd).sub(at(t - 0.4, behind))
     fwd.y *= 0.45
-    fwd.transformDirection(site)
+    if (ctx && !ctx.npc) {
+      const onSlide = t >= 23.5 && t <= 31.5
+      const slideU = onSlide ? (t - 23.5) / 8 : t < 23.5 ? 0 : 1
+      right.set(fwd.z, 0, -fwd.x)
+      if (right.lengthSq() < 1e-12) right.set(1, 0, 0)
+      else right.normalize()
+      if (waterSurfHelm.active && onSlide) {
+        const env = Math.min(1, (t - 23.5) / 0.45, (31.5 - t) / 0.45)
+        const lat = waterSurfHelm.lat * env
+        eye.addScaledVector(right, lat)
+        // U 型槽：压上左右槽壁时真实抬升；涡流冲刺微伏。
+        eye.y += 0.16 * (lat * lat) / (0.46 * 0.46)
+        eye.y -= 0.05 * waterSurfHelm.boost * env
+      }
+      eye.applyMatrix4(site)
+      fwd.transformDirection(site)
+      right.transformDirection(site)
+      const live = waterSurfHelm.live
+      live.inRide = ctx.stage === 'ride'
+      live.onSlide = onSlide
+      live.routeT = t
+      live.slideU = slideU
+      live.worldPos.copy(eye)
+      live.worldFwd.copy(fwd)
+      live.worldRight.copy(right)
+    } else {
+      eye.applyMatrix4(site)
+      fwd.transformDirection(site)
+    }
     return true
   }
 }

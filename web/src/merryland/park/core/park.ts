@@ -1,5 +1,5 @@
 /**
- * 兴安乐满地园区 ParkScene（R2b · L2 运行时）：独立 Scene + Camera，上车懒加载、返程整体释放（index.ts 只是薄壳）。
+ * 兴安笑满天园区 ParkScene（R2b · L2 运行时）：独立 Scene + Camera，上车懒加载、返程整体释放（index.ts 只是薄壳）。
  *
  * 构建：base 常驻（地形 / 驳岸 / 远盘 / 群峰 / 铺装 / 招牌 / 灯具 / 水面 / 桥梁 / 树 / 返程站与大巴）+ 旧片区构建（lands/<区>/legacy.ts）
  * 照常往桶里画 → solid / cloth 桶部件按簇路由（core/piece.ts），每簇近 / 中 / 远三档交给 core/streamer.ts：
@@ -32,12 +32,14 @@ import { riderSeats } from '../life/seated.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
-import { createEntryYieldState, createYieldState, mirrorLevelAt, splitAt, peakAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
+import { createEntryYieldState, createYieldState, mirrorLevelAt, splitAt, peakAt, shadowNearAt, stepYield, type MirrorLevel, type PassCost } from './pass-yield.ts'
+import { createDprSync, createFrameAdapt, createFxCut } from './adapt.ts'
 import { contentShare } from './content-share.ts'
 import { createHudZone } from '../hud-zone.ts'
 import { nightGlows } from '../style/night.ts'
 import { groundHeight } from '../terrain.ts'
 import { buildLandscape, plantTrees } from '../landscape.ts'
+import { createGrassField } from '../flora/grass-field.ts'
 import { createWater } from '../water.ts'
 import { buildBridges } from '../bridges.ts'
 import { ParkPlayer, type ParkPose } from '../player.ts'
@@ -51,10 +53,12 @@ import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
 import { buildPerimeter } from '../dress/perimeter.ts'
 import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
-import { mazeSpecPool, pathEdgeDist, planQueueMazes, setMazeYield, withMazeQueues } from '../dress/queue-maze.ts'
+import { mazeFloorY, mazeSpecPool, pathEdgeDist, planQueueMazes, setMazeYield, withMazeQueues } from '../dress/queue-maze.ts'
+import { createExitTurnstiles, type ExitTurnstileSpec, type TurnstileActor } from '../dress/exit-turnstiles.ts'
 import { enclosureOneWays, planEnclosures, riderGeoOf, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
 import { createFlowSession, type FlowProject, type FlowSession } from '../flow-session.ts'
+import { createPeerHub } from '../play/peers.ts'
 import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
 import type { CrowdFlow } from '../life/sim.ts'
 import { createPlaySession, type PlaySession } from '../play/session.ts'
@@ -69,11 +73,14 @@ import { createAmbience } from '../audio/ambience.ts'
 import { existingCityAudio, resumeCityAudio } from '../../../city-audio.ts'
 import type { AmbienceListener, BgmSpec, LandId, LandSpec, SoundSourceSpec } from './types.ts'
 import { distToRing, insideRing, type XZ } from '../survey.ts'
-import { CASTER_LAYER, buildBridgeMeshes, buildFarBatch, cullSplitMesh, groupRings, pieceProducer, pinCasterLayers, routeParts, type BucketPart, type PartGroup } from './piece.ts'
+import { CASTER_LAYER, adoptDecoCarriers, buildBridgeMeshes, buildDecoGate, buildFarBatch, cullSplitMesh, diagFloating, groupRings, pieceProducer, pinCasterLayers, routeParts, type BucketPart, type PartGroup } from './piece.ts'
 import { createResourceLedger, type LedgerAudit } from './ledger.ts'
-import { createStreamer } from './streamer.ts'
-import type { BudgetCell, LodRing, MldTier, StreamOwner, StreamView } from './types.ts'
-import { MLD_RING_RADII } from './types.ts'
+import { createStreamer, defaultDecideRing } from './streamer.ts'
+import { createFarKeep } from './far-keep.ts'
+import { auditDisplay } from './display-audit.ts'
+import { revealInView } from '../../photo/reveal.ts'
+import { MLD_RING_RADII, type BudgetCell, type LodRing, type MldTier, type StreamOwner, type StreamView } from './types.ts'
+import { registerArches } from '../ride-entrances.ts'
 
 export interface ParkFrameStats {
   calls: number
@@ -121,7 +128,7 @@ export interface ParkScene {
   /** 到返程大巴车门的水平距离（米）。 */
   returnDistance(): number
   pose(): ParkPose
-  /** 瞬移：同步收敛落点三圈后返回。 */
+  /** 瞬移：落点三圈瞬时重判、近圈先补，余下分帧追赶（core/tp-catchup.ts；?verify 同步收敛后返回）。 */
   teleport(x: number, z: number, yaw?: number): ParkPose
   /**
    * 固定验收机位 1–28（contract.MLD_SHOTS_PROBE_28；1–5 = Phase A，6–9 = R3 正门 / 中国城，10–16 = R1b-5 入园 30 秒样板 t0…t30，17–22 = R1b-6a 三区，23–28 = R1b-6b 三区）：
@@ -130,6 +137,29 @@ export interface ParkScene {
   shot(n: MldShotNo): boolean
   /** 氛围滤镜与场地奇观控制器（golden / bluehour / vintage / off）。 */
   readonly mood: FestivalMoodController
+  /**
+   * 暂停帧时自适应画质（core/adapt.ts，给拍票根超高画质出片用）：像素比立即还给宿主、特效 / 倒影 / 阴影全满、人群名额冻结在当前值，
+   * 之后不再自动降 / 升档，直到 resumeAdaptive()。可嵌套（计数）；桌面 / 手机两档都生效。
+   */
+  pauseAdaptive(): void
+  /** 恢复帧时自适应：以当时渲染器像素比为宿主基准重新开始（出片期间临时拉高的像素比请先自行还原）。 */
+  resumeAdaptive(): void
+  /**
+   * 拍票根出片态（photo/shoot.ts，12-09）：pauseAdaptive() 之内、相机已设好取景 viewOffset 时调用，返回退出函数。
+   * 期间 render()：倒影移动档也画（满权重、mirrorPx 尺寸、不收层不错帧）、不计让位；取景视锥内被远看代理替身的
+   * 设施根亮回本体；桌面档阴影图按全量半径现画、投影代理不截峰值。
+   */
+  beginPhoto(opts: { readonly mirrorPx: readonly [number, number] }): () => void
+  /** 巡游皮索近身 F 互动提示（击掌 / 同框合影）。 */
+  mascotHud(): { prompt: string; act: string } | null
+  /** 触发巡游皮索 F 互动。 */
+  mascotInteract(): boolean
+  /** 取出巡游皮索待弹提示。 */
+  takeMascotToast(): string | null
+  /** 合影模式按空格切换附近皮索招牌 Pose。 */
+  cyclePhotoPose(): string | null
+  /** 拍票根前调用：若附近/画面中有皮索，定格招手/比心并爆发粒子，返回票根彩蛋信息。 */
+  prepareTicketSnap(): { poseLabel: string; line: string } | null
   /** 生命层统计（模拟总数 / 近圈 / 中圈）。 */
   crowdStats(): { simulated: number; near: number; mid: number }
   /** IDOK-644：本帧画出的全部活跃 NPC 位置只读快照（npc-diag 找密集排队 / 贴脸帧用）。 */
@@ -187,18 +217,18 @@ const SHADOW_MARGIN = 8
 const FAR_LINGER_S = 0.4
 /** 光池 / 光晕白天（night < 该值）整体隐藏：光晕白天只有 4% 亮度，省 2 DC。 */
 const NIGHT_FX_MIN = 0.02
-/** 乘坐设施动态件（userData.mldRide）离玩家超过该距离不画。 */
-const RIDE_SHOW_M = 180
-/**
- * 让位第 5 级（core/pass-yield.ts splitAt）：设施细节件只画该距离以内的（IDOK-644 fix3）。
- * 这些组都是骨架之外的细节（海盗船座椅与乘客、碰碰船、卡丁车、旋转椅等），120 m 外每个只占几个像素；
- * 骨架、站房与轨道照常画。湖岸北岸朝湖时海盗船细节件约 160 m、8.9k △。
+/*
+ * 12-09 主体不消失 + 性能补偿：乘坐设施动态件（userData.mldRide：木马转子、秋千吊椅、海盗船、列车、小船等）
+ * 超过 RIDE_SHOW_M（组可用 userData.mldRideShowM 再收近）收起本体、停画动画，由 core/far-keep 在原位画静态主体代理
+ * （并进全园代理合批 1 DC），任何距离都不消失；让位档不再收它们。
  */
-const RIDE_PEAK_SHOW_M = 120
-/** 落客区返程大巴：玩家离车 > 此距离就不画（远处常被山 / 建筑挡住，整车 ~12 DC，车轮 InstancedMesh 不做视锥裁剪）。 */
+const RIDE_SHOW_M = { desktop: 180, mobile: 100 } as const
+/** far-keep 近处保本体：代理离玩家不到此距离（米）的根画本体（插件按关键点判远近，大件外沿会更近）。 */
+const FAR_KEEP_NEAR_M = { desktop: 55, mobile: 32 } as const
+/** 远景主体代理入夜自发光：暖色 × 顶点色 × k（全夜）。 */
+const FAR_KEEP_NIGHT = { r: 1, g: 0.8, b: 0.56, k: 0.55 } as const
+/** 落客区返程大巴：玩家离车 > 此距离就停画整车（~12 DC），改由 far-keep 画 1 DC 静态代理（车不在跑时才会离玩家这么远）。 */
 const BUS_SHOW_M = 110
-/** R3b：移动档主画面树实例的距离上限（米；桌面不截）。R1b-5b：300 → 190（移动档雾更早吃掉远树）。 */
-const TREE_MAX_M_MOBILE = 150
 /** R1b-5b：移动档曲面细分档（圆柱 / 圆锥 ≥ 8 段、球 ≥ 7 经线按比例减段；kit.setKitDetail）。R1b-6a：0.6 → 0.5；R1b-6 收尾：0.5 → 0.45（南太平洋设备补全后移动档全镜头回到 160k 内）。 */
 const MOBILE_CURVE_DETAIL = 0.45
 /** R1b-5b：远圈总表按视锥（左右 + 近裁面，忽略俯仰 → 倒影与高耸设施不漏）压缩；簇球半径外扩（米）。 */
@@ -215,7 +245,6 @@ const FRAME_TARGET: Readonly<Record<MldTier, { calls: number; tris: number }>> =
   desktop: { calls: 70, tris: 200_000 },
   mobile: { calls: 50, tris: 135_000 },
 }
-const TREE_MAX_M_PRESSED: Readonly<Record<MldTier, number>> = { desktop: 150, mobile: 100 }
 /** 片区 BGM 交叉淡变：跨片区边界 ±该距离内线性过渡（中国城城门正处 gate / china 边界）。 */
 const BGM_FADE_M = 10
 /** 入园前人群预跑（秒）：先让人流落到排队栏 / 广场上。 */
@@ -392,11 +421,16 @@ export function createPark(): ParkScene {
     clusters.map(c => ({ key: c.key, x: c.spec.center[0], z: c.spec.center[1], r: c.spec.radius, fringe: c.spec.fringe })),
     ROUTE_MARGIN_M,
     GRID_CELL_M,
+    groundHeight,
   )
   const groupByKey = new Map(groups.map(g => [g.key, g]))
+  // 全园常驻装饰（灯面 / 霓虹 / 招牌字面）部件表：Bucket.build 会清空 parts，先留一份（补托件 + 装饰闸用）
+  const decoParts = { neon: [...internal.buckets.neon.parts], chase: [...internal.buckets.chase.parts], sign: [...internal.buckets.sign.parts] }
+  // 12-09 不缺件：大号招牌 / 灯牌的托件补进中 / 远子集（远处有牌有柱，字不悬空）
+  const decoAdopt = adoptDecoCarriers(groups, [...decoParts.neon, ...decoParts.chase, ...decoParts.sign], groundHeight)
 
   // 跨水桥梁：base 常驻，120 m 分块（主画面 + 阴影 pass 逐块剔除）+ 大件镜面代理。
-  const bridges = buildBridgeMeshes(internal.buckets.solid.bridges.parts, toon)
+  const bridges = buildBridgeMeshes(internal.buckets.solid.bridges.parts, toon, 120, 6000, groundHeight)
   for (const m of bridges.cells) root.add(m)
   // 远看版（V2-E 预算，piece.ts BridgeMeshes.lod）：块离相机远过近圈就换只含中圈件的几何，近圈内换回；滞回同三圈
   const bridgeLodM = MLD_RING_RADII[tier].near
@@ -417,6 +451,7 @@ export function createPark(): ParkScene {
       c.mesh.geometry = far ? c.lean : c.full
     }
   }
+  const bridgeLeanOf = new Map(bridgeLod.map(c => [c.mesh, c]))
   if (bridges.mirror) {
     bridges.mirror.receiveShadow = true
     root.add(bridges.mirror)
@@ -425,6 +460,16 @@ export function createPark(): ParkScene {
   for (const g of nightGlows(landSpecs().flatMap(l => l.lights), groundHeight, { tier }).glows) b.glows.add(g.x, g.y, g.z, g.color, g.size, g.phase)
   // 其余桶（铺装 / 夜灯 / 霓虹 / 招牌 / 接地阴影 / 光池 / 光晕）照旧 1 桶 1 DC。
   finalize(internal, { routed: true })
+  // 12-09 不悬空：灯面 / 霓虹 / 招牌字面（全园常驻 3 网格）跟着托件走——托件所在簇只画中 / 远子集、托件不在里面时不画
+  const decoGate = buildDecoGate(
+    ([['mld-neon', decoParts.neon], ['mld-chase', decoParts.chase], ['mld-signs', decoParts.sign]] as const).flatMap(([name, parts]) => {
+      const mesh = root.getObjectByName(name) as THREE.Mesh | undefined
+      return mesh?.isMesh ? [{ name, mesh, parts }] : []
+    }),
+    groups,
+    bridges.carriers,
+    groundHeight,
+  )
 
   // R1b-5：6 座 L1 大设施的动件（摆船 / 飞翔臂 / 蹦极绳人 / 轰天雷座舱 / 过山车列车）合 1 网格常驻 base（1 DC，远景天际线也在动）。
   const rideLayer = finishRideLayer(b, toon)
@@ -441,9 +486,45 @@ export function createPark(): ParkScene {
 
   // 角色也用 Kit 模板拼装：必须在 releaseTemplates() 之前构建。路由部件引用的模板几何只是 CPU 数据（dispose 不清属性）。
   const player = new ParkPlayer(camera, b.extra)
-  player.oneWays = [...enclosures.values()].flatMap(enclosureOneWays)
+  const oneWays = [...enclosures.values()].flatMap(enclosureOneWays)
+  // 为全园全部出站口三辊闸（mazePlans.exitGate）补齐单向体积碰撞闸门：只出不进、逆行顶杆触发卡滞回弹。
+  for (const [id, plan] of mazePlans) {
+    const X = plan.exitGate
+    if (!X) continue
+    const c = Math.cos(X.yaw)
+    const s = -Math.sin(X.yaw)
+    const mx = X.x
+    const mz = X.z
+    const dup = oneWays.some(g => Math.hypot((g.a[0] + g.b[0]) * 0.5 - mx, (g.a[1] + g.b[1]) * 0.5 - mz) < 0.6)
+    if (!dup) {
+      oneWays.push({
+        a: [mx - c * 0.78, mz - s * 0.78],
+        b: [mx + c * 0.78, mz + s * 0.78],
+        fx: Math.sin(X.yaw),
+        fz: Math.cos(X.yaw),
+        label: `flow:${id}`,
+      })
+    }
+  }
+  player.oneWays = oneWays
   scene.add(player.avatar)
   releaseTemplates()
+
+  // 全园出站口三辊闸动态旋转转子（1 Draw Call 管全部出口：玩家/NPC 顺向出站转动 120° 放人，逆行撞杆 6° 卡滞回弹）。
+  const exitTurnstileSpecs: ExitTurnstileSpec[] = []
+  for (const [id, plan] of mazePlans) {
+    if (!plan.exitGate) continue
+    const X = plan.exitGate
+    exitTurnstileSpecs.push({ id, x: X.x, y: mazeFloorY(X.x, X.z), z: X.z, yaw: X.yaw })
+  }
+  const exitTurnstiles = createExitTurnstiles(toon, exitTurnstileSpecs)
+  const turnstileActors: TurnstileActor[] = []
+  if (exitTurnstiles.count > 0) {
+    root.add(exitTurnstiles.mesh)
+  }
+  player.onOneWayBlock = gate => {
+    exitTurnstiles.bumpBlocked(gate.label.replace(/^flow:/, ''))
+  }
 
   // ── 生命层（R3：只在已迁移片区卡的区内）：人群 + 吉祥物挂 root，下方账本整树入账；blob 贴图进 b.textures ──
   const specs = queuedSpecs
@@ -459,7 +540,7 @@ export function createPark(): ParkScene {
     if (!e || !m || !cfg) continue
     const geo = riderGeoOf(e, m)
     flowProjects.push({ spec: a, geo, cfg })
-    crowdFlows.set(a.id, { geo, big: a.site ? FLOW_BIG[a.site] : undefined, rideS: rideDuration(a.cycleS) })
+    crowdFlows.set(a.id, { geo, big: a.site ? FLOW_BIG[a.site] : undefined, rideS: cfg.rideS ?? rideDuration(a.cycleS) })
   }
   const crowd = createCrowd({
     flows: crowdFlows,
@@ -482,6 +563,9 @@ export function createPark(): ParkScene {
     camera,
   })
   crowd.warm(CROWD_WARM_S, arrival)
+  // NPC 柔和推离 + 联机真人只挡不推（play/peers.ts；没接联机 = 空表）；NPC 命中顺带记挤开信号给 flow-session
+  const peers = createPeerHub()
+  player.solidPeople = (x, z, r, out) => peers.solid(x, z, r, out, crowd.pushOutPeople(x, z, r, out))
 
   // ── 声景：片区卡声源 + BGM；共享 city-audio 上下文（不 new / 不 close），首个手势后 resume ──
   const bgm: Partial<Record<LandId, BgmSpec>> = {}
@@ -510,27 +594,19 @@ export function createPark(): ParkScene {
   gestureHost?.addEventListener('pointerdown', unlockAudio, { passive: true })
   gestureHost?.addEventListener('keydown', unlockAudio)
 
-  // 乘坐设施动态件（旋转木马转子 / 秋千吊椅 / 极限旋转臂）：远了不画
+  // 乘坐设施动态件（旋转木马转子 / 秋千吊椅 / 极限旋转臂）：超距收起 → far-keep 静态代理（见 RIDE_SHOW_M）
   const rides = root.children.filter(o => o.userData.mldRide === true)
+  // 距离按组包围盒中心算（部分组原点在园区原点，子件才在设施处）
+  root.updateMatrixWorld(true)
+  const rideCenter = rides.map(o => {
+    const at = o.userData.mldRideCenter as [number, number] | undefined
+    if (at) return new THREE.Vector3(at[0], 0, at[1])
+    const box = new THREE.Box3().setFromObject(o)
+    return box.isEmpty() ? o.position.clone() : root.worldToLocal(box.getCenter(new THREE.Vector3()))
+  })
+  const rideShowM = rides.map(o => Math.min((o.userData.mldRideShowM as number | undefined) ?? Infinity, RIDE_SHOW_M[tier]))
   let rideClock = 0
-  /** 各设施细节组的绘制量（建好后不变；实例网格按当时 count），第 5 级回升估算要加回被距离收起的那些。 */
-  const rideCost = new Map<THREE.Object3D, PassCost>()
-  const rideCostOf = (o: THREE.Object3D): PassCost => {
-    let c = rideCost.get(o)
-    if (c) return c
-    c = { calls: 0, tris: 0 }
-    o.traverse(m => {
-      const g = (m as THREE.Mesh).geometry
-      if (!(g instanceof THREE.BufferGeometry) || m instanceof THREE.Points || !(m as THREE.Mesh).isMesh) return
-      const n = (g.index ? g.index.count : g.attributes.position?.count ?? 0) / 3
-      c!.calls++
-      c!.tris += m instanceof THREE.InstancedMesh ? n * m.count : n
-    })
-    c.tris = Math.round(c.tris)
-    rideCost.set(o, c)
-    return c
-  }
-  /** 第 5 级本轮被距离收起的设施细节件（回到 4 级会重新画）。 */
+  /** 第 5 级被距离收起的设施细节件：12-09 起不再收主体，恒 0（pass-yield 回升估算接口保留）。 */
   const rideHeld: PassCost = { calls: 0, tris: 0 }
   // atmos 验收快照（R1b-5）用的临时对象 + 片区卡陈设锚点
   const atmosFrustum = new THREE.Frustum()
@@ -556,8 +632,11 @@ export function createPark(): ParkScene {
   }
   const treeCaster = desktop ? createTreeCaster(treeMeshes, casterMat, CASTER_LAYER) : null
   if (treeCaster) root.add(treeCaster.mesh)
-  // R3b：主画面树实例按视锥压缩（阴影代理读自己的快照）；移动档再截 TREE_MAX_M_MOBILE 外的树（雾里本就看不清）
-  const treeCull = createTreeCull(allTrees, desktop ? 0 : TREE_MAX_M_MOBILE)
+  // R3b：主画面树实例按视锥压缩（阴影代理读自己的快照）。12-09 主体不消失：不再按距离截树（全园树 ≈ 3.3 万 △，视锥内才画）
+  const treeCull = createTreeCull(allTrees, 0)
+  // IDOK-644 GPU 环形 3D 动态拨草花海（1 DC，直读地面铺装 SDF 100% 避开砖面广场/园路/水域，脚下实时拨草）
+  const grassField = createGrassField(tier, b.extra, scene, land.groundTex, land.groundXf)
+  root.add(grassField.mesh)
   const busCast: THREE.Mesh[] = []
   bus.group.updateMatrixWorld(true)
   bus.group.traverse(o => {
@@ -616,6 +695,9 @@ export function createPark(): ParkScene {
   })
 
   // ── 流式 ──
+  /** 验收用（__mldPerf.holdRing）：簇心在 (x, z) 半径 r 内的簇最高只给到 ring（模拟近件没画出来 / 远处子集），null = 不限。 */
+  let ringHold: { x: number; z: number; r: number; ring: LodRing } | null = null
+  const RING_RANK: Record<string, number> = { near: 0, mid: 1, far: 2, none: 3 }
   const streamer = createStreamer({
     tier,
     root: streamRoot,
@@ -623,6 +705,13 @@ export function createPark(): ParkScene {
     // <= 0：settle() 同步连续跑完（入园 / 瞬移 / 验收机位当帧收敛）。
     settleSliceMs: 0,
     estimateCost: (unit, ring) => costOf(groupByKey.get(unit.key), ring),
+    decideRing: (target, view, radii, state, dt) => {
+      const d = defaultDecideRing(target, view, radii, state, dt)
+      const h = ringHold
+      if (!h || RING_RANK[d.want] >= RING_RANK[h.ring] || Math.hypot(target.center[0] - h.x, target.center[1] - h.z) > h.r) return d
+      const want = (['mid', 'far'] as const).find(r => RING_RANK[r] >= RING_RANK[h.ring] && target.rings.includes(r)) ?? d.want
+      return { ...d, want, prefetchNear: false }
+    },
   })
   const pieceMats = { toon, caster: casterMat }
   /** 外缘子块分段网格（ClusterSpec.fringe，现只有 europe/kart 近 / 中 toon）：prepare 里主相机每帧判一次两段。 */
@@ -716,18 +805,14 @@ export function createPark(): ParkScene {
   let shadowDirty = true
   // R1b-7 附加 pass 让位（core/pass-yield.ts）：只在桌面档跑（移动档本就不画倒影、不投影）。
   const yieldState = createYieldState()
+  // 帧时自适应画质（core/adapt.ts）；自动化环境（navigator.webdriver）不按帧时降，免得无头后台节流误伤验收计数
+  const adapt = createFrameAdapt({ tier, enabled: typeof navigator !== 'undefined' && !navigator.webdriver && typeof performance !== 'undefined' })
   let shadowReach = SHADOW_REACH
-  let rideSplit = false
   /**
    * 按当前让位档同步各杠杆（下一帧生效）：第 1 级起阴影收近；第 4 级收人群峰值、玩家描边壳、阴影代理峰值截；
-   * 第 5 级设施细节件收近（step 里按 rideClock 一轮生效）。
+   * 第 5 级只错帧画倒影 / 阴影（12-09 起不再收设施主体）。
    */
   const applyYield = () => {
-    // 第 5 级进出：设施细节件的距离门限下一步就换（不等 0.25 s 一轮）
-    if (rideSplit !== splitAt(yieldState.stage)) {
-      rideSplit = splitAt(yieldState.stage)
-      rideClock = 0
-    }
     const peak = peakAt(yieldState.stage)
     crowd.setPeak(peak)
     if (outlinePeak !== peak) {
@@ -739,7 +824,7 @@ export function createPark(): ParkScene {
       fixCasters()
       shadowDirty = true
     }
-    const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
+    const reach = shadowNearAt(yieldState.stage) || adapt.rung.shadowNear ? SHADOW_REACH_NEAR : SHADOW_REACH
     if (reach !== shadowReach) {
       shadowReach = reach
       shadowDirty = true
@@ -749,9 +834,9 @@ export function createPark(): ParkScene {
     Object.assign(yieldState, createYieldState())
     applyYield()
   }
-  /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。传送 / 机位是画面断点，让位档从全量重新判定。 */
-  const settleNow = () => {
-    void streamer.settle(viewOf())
+  /** 收敛：机位 / ?verify 同步（settleSliceMs = 0，Promise 返回前已做完）；land = 传送落地走 tp-catchup 分帧追赶。画面断点，让位档全量重判。 */
+  const settleNow = (land = false) => {
+    if (!(land && streamer.tp.land(viewOf()))) void streamer.settle(viewOf())
     fixCasters()
     refreshFar(true)
     resetYield()
@@ -774,7 +859,8 @@ export function createPark(): ParkScene {
     bus,
     player,
     camera,
-    night: () => Math.min(1, Math.max(0, env.night)),
+    // 天气隔离时全局 env.night 在园内恒 0：园区自己的夜（festivalMood.nightOverride）优先
+    night: () => festivalMood.nightOverride ?? Math.min(1, Math.max(0, env.night)),
     onMove: () => {
       shadowDirty = true
       busCaster?.position.set(bus.group.position.x - busRest.x, 0, bus.group.position.z - busRest.z)
@@ -794,10 +880,10 @@ export function createPark(): ParkScene {
     camera,
     rides: rideLayer,
     seats,
-    arches: new Map([...mazes.plans.values()].map(m => [m.id, [m.arch.x, m.arch.z] as const])),
+    arches: registerArches(mazes.plans, specs.flatMap(l => l.attractions)),
     blocked: () => transit.active,
   })
-  const flow = createFlowSession({ projects: flowProjects, sim: crowd.sim, player, camera, rides: rideLayer, seats, blocked: () => transit.active })
+  const flow = createFlowSession({ projects: flowProjects, sim: crowd.sim, player, camera, rides: rideLayer, seats, blocked: () => transit.active, peers })
   // V2-A 真人乘客：NPC 坐进与玩家同一套座位
   crowd.setSeats(riderSeats(new Map(flowProjects.map(p => [p.spec.id, p.cfg.seat])), seats))
   crowd.setSceneRiders(takeSceneRiders(b))
@@ -823,13 +909,26 @@ export function createPark(): ParkScene {
   // IDOK-644 R5 集印 + 合影：接驳 / 排队 / 乘坐中不盖章、不进合影（集印记录存 localStorage `mld.stamps.v1`）。
   const play = createPlaySession({ specs, player, blocked: () => transit.active || ride.busy })
   // IDOK-644 V1 小游戏：房间 + 借游客 + 场景件（play/games/）；接驳 / 排队 / 乘坐 / 合影中不入座。
-  const games = createGameHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive })
+  const games = createGameHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, camera, blocked: () => transit.active || ride.busy || player.photoActive })
   root.add(games.group)
   ledger.trackObject('base:games', games.group, { geometries: true, materials: true, label: 'games' })
   // IDOK-644 V1 项目插件：各项目会话只加自己目录，宿主自动收集。
-  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy, ride: () => flow.state() }, modList)
+  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy, ride: () => flow.state(), flow }, modList)
   root.add(mods.group)
   ledger.trackObject('base:mods', mods.group, { geometries: true, materials: true, label: 'mods' })
+  // 12-09 主体不消失（统一远看策略，core/far-keep.ts）：设施插件 / 节庆簇 / 返程大巴超距被各自逻辑整组藏起时
+  // （冻结动画、停 update、特效照藏），原位画 1 DC 静态主体代理，任何距离、任何让位档都不会整座消失。
+  // 12-09 性能补偿：全园静止代理合成 1 DC、体素聚类减面；进园 warm 预烘，走动中零现场烘焙；
+  // 专用材质入夜自发光暖色（顶点色 × FAR_KEEP_NIGHT），夜里远处设施不再是黑块。
+  const farKeepMat = toon.make({ key: 'far-keep', night: true, ink: true, footAO: true, soffit: true, side: THREE.DoubleSide, clear: true })
+  farKeepMat.emissive.setRGB(FAR_KEEP_NIGHT.r, FAR_KEEP_NIGHT.g, FAR_KEEP_NIGHT.b)
+  farKeepMat.emissiveIntensity = 0
+  const farKeep = createFarKeep(farKeepMat, root, { cellM: desktop ? 0.3 : 0.45, budgetMs: desktop ? 3 : 1.5, keepM: FAR_KEEP_NEAR_M[tier] })
+  root.add(farKeep.group)
+  farKeep.watchChildren(mods.group)
+  farKeep.watchChildren(festive.group)
+  farKeep.watch(bus.group)
+  for (const o of rides) farKeep.watch(o)
   // 人群先摆一帧（实例可见 → warm() 的 compileAsync 能编到 crowd 变体，进园首帧不卡）。
   crowd.step(0, viewOf(), Math.min(1, Math.max(0, env.night)))
   // 流式件全部挂好后补登记晚建的共享材质变体（slot 按几何属性取变体）。
@@ -1021,6 +1120,7 @@ export function createPark(): ParkScene {
     treeCull?.update(camera, root)
     cullSplit()
     updateBridgeLod()
+    decoGate.update(key => streamer.residency(key), mesh => bridgeLeanOf.get(mesh)?.far ?? false)
     // 远圈视锥压缩用当帧相机（step 里那次读的是上一帧矩阵）；集合不变时 show() 只比签名
     refreshFar(false)
   }
@@ -1029,39 +1129,35 @@ export function createPark(): ParkScene {
   // 深度项只防近裁面（≤ 1.2 m）；挡在相机与玩家之间的由 mldClearCut 的玩家视锥抖动渐隐（12-04 老板反馈⑤）
   const _clearFwd = new THREE.Vector3()
   const clearOn = () => {
-    const p = player.pose()
+    const p = mods.clearAt() ?? player.pose()
     const clearM = Math.min(CAM_NEAR_CLEAR_M, player.cameraDistance() - 0.6)
     camera.getWorldDirection(_clearFwd)
     CAM_CLEAR.uMldClearP.value.set(p.x + root.position.x, p.y, p.z + root.position.z, clearM > 0.3 ? 1 : 0)
     CAM_CLEAR.uMldClearF.value.set(_clearFwd.x, _clearFwd.y, _clearFwd.z, Math.max(0.3, clearM))
+    farKeep.keepShown(true)
   }
   const clearOff = () => {
     CAM_CLEAR.uMldClearP.value.w = 0
+    farKeep.keepShown(false)
   }
 
-  // ── 帧压力护栏（FRAME_TARGET）：超额快抬、回落慢放；作用于人群名额与远树距离，下一帧生效 ──
+  // ── 帧压力护栏（FRAME_TARGET）：超额快抬、回落慢放；作用于人群名额（12-09 起不再收远树：主体不消失），下一帧生效 ──
   const target = FRAME_TARGET[tier]
   let pressure = 0
   let appliedPressure = -1
-  let treeMaxNow = desktop ? 0 : TREE_MAX_M_MOBILE
+  const treeMaxNow = 0
   const diag = { mainCalls: 0, mainTris: 0, mirrorCalls: 0, mirrorTris: 0, shadowCalls: 0, shadowTris: 0 }
   /** 本帧倒影是否按第 5 级错帧沿用上一帧（没重画）。 */
   let mirrorHeld = false
-  // 帧时长护栏：真机持续慢帧（≈ <40 fps）也按超额处理，弱机先减人减远树（DPR 由主循环另调）。
-  // 自动化环境（navigator.webdriver）不启用，免得无头后台节流误伤验收计数。
-  const frameGuard = typeof navigator !== 'undefined' && !navigator.webdriver && typeof performance !== 'undefined'
-  let lastFrameAt = 0
-  let frameMs = 16.7
+  /** 拍票根出片态（beginPhoto）：倒影尺寸；null = 平时。 */
+  let photo: { readonly mirrorPx: readonly [number, number] } | null = null
+  // 帧时自适应（core/adapt.ts，12-10）：桌面 / 手机都按帧时逐级让像素比、倒影、特效、阴影；拍票根 / 机位满血。
+  const dpr = createDprSync()
+  const fxCut = createFxCut(root, o => o === farKeep.group)
   const stepPressure = (calls: number, tris: number) => {
-    let slow = 0
-    if (frameGuard) {
-      const now = performance.now()
-      const ms = lastFrameAt > 0 ? now - lastFrameAt : 16.7
-      lastFrameAt = now
-      // 切页 / 卡死回来的超长帧不计入
-      if (ms < 250) frameMs += (ms - frameMs) * 0.05
-      slow = frameMs > 25 ? frameMs / 25 : frameMs < 19 ? 0 : 1
-    }
+    // 出片期间不动人群名额（photo/hold.ts 另按满档）
+    if (adapt.held) return
+    const slow = adapt.sample(performance.now(), pressure)
     const over = Math.max(tris / (target.tris * 0.96), calls / (target.calls - 2), slow > 1 ? slow : 0)
     // 抬升按超额比例渐进（单帧尖峰不再一步砍人）；回落带宽滞回，避免人数在阈值附近来回跳。
     if (over > 1) pressure = Math.min(1, pressure + Math.min(0.05, 0.006 + (over - 1) * 0.2))
@@ -1069,14 +1165,8 @@ export function createPark(): ParkScene {
     if (Math.abs(pressure - appliedPressure) < 0.02 && pressure > 0) return
     if (pressure === appliedPressure) return
     appliedPressure = pressure
-    // 人群最多收到一半（crowd 内部再限速）；远树先让。
+    // 人群最多收到一半（crowd 内部再限速）。
     crowd.setDrawScale(1 - 0.5 * pressure)
-    const far = desktop ? 0 : TREE_MAX_M_MOBILE
-    const pressed = TREE_MAX_M_PRESSED[tier]
-    // 桌面不截（0）→ 压力起来后从 400 m 线性收到 150 m
-    const from = far > 0 ? far : 400
-    treeMaxNow = pressure <= 0 ? far : from + (pressed - from) * pressure
-    treeCull?.setMaxDist(treeMaxNow)
   }
 
   // ── 附加 pass 让位（R1b-7，core/pass-yield.ts）：按 MLD_BUDGET 硬红线逐级收阴影、收倒影，下一帧生效 ──
@@ -1181,6 +1271,8 @@ export function createPark(): ParkScene {
     mountNpcDiag(createNpcDiag({ scene, renderer, crowdStats: () => crowd.stats(), frameStats: frameStatsNow, crowdPositions: () => crowd.debugPositions() }))
   }
 
+  /** 量测用自由相机（DEV / ?verify 的 __mldPerf.freeCam；null = 跟拍）。 */
+  let perfCam: { x: number; y: number; z: number; lx: number; ly: number; lz: number } | null = null
   const parkObj: ParkScene = {
     mood: festivalMood,
     scene,
@@ -1224,12 +1316,57 @@ export function createPark(): ParkScene {
         camera.updateMatrixWorld()
         lastX = player.x
         lastZ = player.z
-        settleNow()
+        settleNow(true)
       }
       return p
     },
     crowdStats: () => crowd.stats(),
     crowdPositions: () => crowd.debugPositions(),
+    pauseAdaptive() {
+      // 园区改过的像素比还给宿主（宿主之后没再改时）；恢复后以当时像素比为新基准、帧计时重新起算
+      adapt.pause()
+      dpr.restore()
+    },
+    resumeAdaptive: () => adapt.resume(performance.now()),
+    beginPhoto(opts) {
+      if (disposed || photo) return () => {}
+      photo = { mirrorPx: opts.mirrorPx }
+      camera.updateMatrixWorld()
+      const unreveal = revealInView([...rides, bus.group, ...mods.group.children, ...festive.group.children], camera)
+      farKeep.step(camera, player)
+      const reach = shadowReach
+      const peak = casterPeak
+      shadowReach = SHADOW_REACH
+      if (peak) {
+        casterPeak = false
+        fixCasters()
+      }
+      shadowDirty = true
+      return () => {
+        if (!photo) return
+        photo = null
+        unreveal()
+        shadowReach = reach
+        if (peak) {
+          casterPeak = true
+          fixCasters()
+        }
+        shadowDirty = true
+        water.trimMirror?.(desktop)
+        if (!disposed) farKeep.step(camera, player)
+      }
+    },
+    mascotHud: () => crowd.mascotHud(player.x, player.z, transit.active || ride.busy || player.photoActive || games.busy || mods.busy),
+    mascotInteract: () => crowd.mascotInteract(player),
+    takeMascotToast: () => crowd.takeMascotToast(),
+    cyclePhotoPose: () => crowd.cycleMascotPose(player.x, player.z),
+    prepareTicketSnap() {
+      const camX = camera.position.x - root.position.x
+      const camZ = camera.position.z - root.position.z
+      const fwdX = -Math.sin(player.yaw)
+      const fwdZ = -Math.cos(player.yaw)
+      return crowd.snapNearbyMascot(player.x, player.z, camX, camZ, fwdX, fwdZ)
+    },
     atmosStats() {
       if (disposed) return { ridesMovingInView: [], soundCues: [], propKinds: [], peopleInView: 0 }
       camera.updateMatrixWorld()
@@ -1251,7 +1388,7 @@ export function createPark(): ParkScene {
       if (crowd.stats().near > 0) heard.add('crowd')
       for (const s of soundList) {
         if (Math.hypot(s.at[0] - player.x, s.at[1] - player.z) > s.radiusM) continue
-        if (s.nightOnly && env.night < 0.5) continue
+        if (s.nightOnly && (festivalMood.nightOverride ?? env.night) < 0.5) continue
         if (s.attraction) {
           const ft = lastFired.get(s.id)
           if (ft === undefined || t - ft > 12 || t < ft) continue
@@ -1289,6 +1426,11 @@ export function createPark(): ParkScene {
     step(dt) {
       if (disposed) return
       player.update(dt)
+      if (perfCam) {
+        camera.position.set(perfCam.x + root.position.x, perfCam.y, perfCam.z + root.position.z)
+        camera.lookAt(perfCam.lx + root.position.x, perfCam.ly, perfCam.lz + root.position.z)
+        camera.updateMatrixWorld()
+      }
       transit.step(dt)
       clock += dt
       zoneClock -= dt
@@ -1301,31 +1443,22 @@ export function createPark(): ParkScene {
       lastX = player.x
       lastZ = player.z
       streamer.update(viewOf(), dt)
-      streamer.pump(streamer.defaultBudgetMs)
+      streamer.tp.pumped(streamer.pump(streamer.tp.budget(streamer.defaultBudgetMs)))
       fixCasters()
       refreshFar(false)
       const night = festivalMood.nightOverride ?? Math.min(1, Math.max(0, env.night))
       syncNight(night)
+      farKeepMat.emissiveIntensity = night * FAR_KEEP_NIGHT.k
       water.update(night)
       const t = atmo.uTime.value as number
       festivalMood.step(t)
       rideClock -= dt
       if (rideClock <= 0) {
         rideClock = 0.25
-        // R1b-6：组可在 userData.mldRideShowM 里给更近的隐藏距离（移动档远处小船 / 列车）
-        // IDOK-644 fix3：让位第 5 级时细节件只画 RIDE_PEAK_SHOW_M 以内的，被收起的记进 rideHeld 供回升估算
-        const peakFar = splitAt(yieldState.stage)
-        rideHeld.calls = 0
-        rideHeld.tris = 0
-        for (const o of rides) {
-          const d = Math.hypot(o.position.x - player.x, o.position.z - player.z)
-          const show = d <= ((o.userData.mldRideShowM as number | undefined) ?? RIDE_SHOW_M)
-          o.visible = show && (!peakFar || d <= RIDE_PEAK_SHOW_M)
-          if (show && !o.visible) {
-            const c = rideCostOf(o)
-            rideHeld.calls += c.calls
-            rideHeld.tris += c.tris
-          }
+        // 设施动态件超距收起（far-keep 原位画静态代理，主体不消失；让位档不再收它们，rideHeld 恒 0）；大巴同理
+        for (let i = 0; i < rides.length; i++) {
+          const c = rideCenter[i]!
+          rides[i]!.visible = Math.hypot(c.x - player.x, c.z - player.z) <= rideShowM[i]!
         }
         bus.group.visible = Math.hypot(bus.group.position.x - player.x, bus.group.position.z - player.z) <= BUS_SHOW_M
       }
@@ -1335,16 +1468,29 @@ export function createPark(): ParkScene {
       ride.update(dt, t)
       play.step(dt)
       games.step(dt)
-      mods.step(dt, t, night)
+      if (streamer.tp.allow('mods')) mods.step(dt, t, night)
       festive.step(player.x, player.z)
       perimeter.step(player.x, player.z)
-      crowd.step(dt, viewOf(), night)
+      crowd.setMascotState(player.photoActive, transit.active || ride.busy || games.busy || mods.busy)
+      if (streamer.tp.allow('crowd')) crowd.step(dt, viewOf(), night)
+      if (streamer.tp.allow('grass')) grassField.update(t, night, player.x, player.z, 9999, 9999)
+      if (exitTurnstiles.count > 0) {
+        crowd.nearbyWalkers(turnstileActors, 36, player.x, player.z)
+        exitTurnstiles.step(dt, player.x, player.z, turnstileActors)
+      }
       // 人群骨骼 / 烘焙实例本帧已摆定：插件在这之后覆写 NPC 姿态（寻宝挖铲），不实现 postCrowd 的插件零影响
       mods.postCrowd?.(dt, t, night)
+      farKeep.step(camera, player)
       stepAudio(dt, t, night)
     },
     render(renderer) {
       if (disposed) return { calls: 0, triangles: 0 }
+      const rung = adapt.rung
+      if (adapt.takeChanged()) {
+        applyYield()
+        shadowDirty = true
+      }
+      if (!adapt.held) dpr.sync(renderer, rung.dpr)
       prepare(renderer)
       const gs = glowScale(renderer, camera)
       if (Math.abs(gs - lastGlow) > 0.01) {
@@ -1352,6 +1498,10 @@ export function createPark(): ParkScene {
         for (const m of glowMats) m.uniforms.uScale.value = gs
         bus.setGlowScale(gs)
       }
+      // 自适应末级关阴影：本帧把强度临时归零（不改 castShadow，不重编材质），绘完还原
+      const si = sun.shadow.intensity
+      const shadowCut = desktop && rung.shadowOff && si > 0
+      if (shadowCut) sun.shadow.intensity = 0
       const update = placeSun()
       const prev = borrowShadows(renderer, false)
       const info = renderer.info
@@ -1372,14 +1522,17 @@ export function createPark(): ParkScene {
         // R1b-5b：移动档不画水面倒影（省整条倒影 pass 的 DC；水面退回天色反射 + 岸距渐变）
         // R1b-7：让位时倒影按档收层（2 级去角色与地标代理，3 级只剩天际线层）
         // IDOK-644 fix3 让位第 5 级错帧：阴影刷新帧不重画倒影，倒影贴图沿用上一帧（上一帧真画过才沿用）
-        mirrorHeld = update && splitAt(yieldState.stage) && diag.mirrorCalls > 0
-        const mirrorCalls = mirrorHeld ? 0 : water.renderMirror(renderer, scene, camera, desktop, mirrorLevelAt(yieldState.stage))
+        mirrorHeld = !photo && update && splitAt(yieldState.stage) && diag.mirrorCalls > 0
+        // 拍票根出片态：移动档也画倒影，满权重、全层、按出片块尺寸
+        const mirrorCalls = mirrorHeld ? 0 : water.renderMirror(renderer, scene, camera, desktop || !!photo, photo ? 0 : (Math.max(mirrorLevelAt(yieldState.stage), rung.mirrorMin) as MirrorLevel), photo?.mirrorPx)
         // autoReset 时倒影的 render() 先清零统计：读到的就是倒影本身；宿主自管时减去阴影 pass 累计
         const mirrorTris = mirrorCalls > 0 ? (info.autoReset ? info.render.triangles : info.render.triangles - shadowEnd) : 0
         const preCalls = info.autoReset ? 0 : info.render.calls
         const preTris = info.autoReset ? 0 : info.render.triangles
         clearOn()
+        if (!rung.fx) fxCut.hide(performance.now())
         renderer.render(scene, camera)
+        fxCut.show()
         // autoReset 时每次 render() 先清零统计：阴影 pass / 倒影的计数另外加回来。
         const calls = info.autoReset ? info.render.calls + mirrorCalls + extraCalls : info.render.calls
         const triangles = info.autoReset ? info.render.triangles + extraTris + mirrorTris : info.render.triangles
@@ -1391,9 +1544,11 @@ export function createPark(): ParkScene {
         diag.shadowTris = update ? extraTris : diag.shadowTris
         // 本函数开头已 info.reset()：宿主自管 info（autoReset = false，主城即如此）时读数也是本帧值，照样喂护栏。
         stepPressure(calls, triangles)
-        if (desktop) stepPassYield(update)
+        if (desktop && !photo) stepPassYield(update)
         return { calls, triangles }
       } finally {
+        fxCut.show()
+        if (shadowCut) sun.shadow.intensity = si
         clearOff()
         restoreShadows(renderer, prev)
       }
@@ -1404,6 +1559,9 @@ export function createPark(): ParkScene {
       if (disposed) return
       fixCasters()
       refreshFar(true)
+      // 远景主体代理全部预烘（分片让出主线程，票根幕盖着）；结束时合批网格整体可见，下面 compileAsync 一并编到
+      await farKeep.prebake()
+      if (disposed) return
       trackToon()
       prepare(renderer)
       shadowDirty = true
@@ -1444,6 +1602,10 @@ export function createPark(): ParkScene {
       play.reset()
       games.dispose()
       mods.dispose()
+      farKeep.dispose()
+      // 出园：像素比还给宿主（只在园区改过、宿主之后没再改时）
+      dpr.restore()
+      delete (globalThis as Record<string, unknown>).__mldPerf
       wheelHost?.removeEventListener('wheel', onWheel)
       gestureHost?.removeEventListener('pointerdown', unlockAudio)
       gestureHost?.removeEventListener('keydown', unlockAudio)
@@ -1453,6 +1615,12 @@ export function createPark(): ParkScene {
       const audit: LedgerAudit = ledger.auditScene(scene)
       // 声景只断开节点（共享上下文不 close）；人群先摘网格 + 自释放，再由账本对账。
       ambience.dispose()
+      if (exitTurnstiles.count > 0) {
+        exitTurnstiles.mesh.removeFromParent()
+        exitTurnstiles.dispose()
+      }
+      grassField.mesh.removeFromParent()
+      grassField.dispose()
       crowd.dispose()
       beepDue = []
       lastQueue.clear()
@@ -1493,6 +1661,59 @@ export function createPark(): ParkScene {
     leakReport: () => lastLeak,
   }
   teleportFn = (x, z, yaw) => parkObj.teleport(x, z, yaw)
+  // 12-09 性能补偿量测（DEV / ?verify）：任意落位 + 长吊臂远眺机位，远看代理统计。
+  if (import.meta.env?.DEV || (typeof location !== 'undefined' && /[?&]verify\b/.test(location.search))) {
+    ;(globalThis as Record<string, unknown>).__mldPerf = {
+      shotAt(x: number, z: number, yaw: number, pitch: number, boom: number) {
+        if (disposed) return false
+        adapt.setShowcase(true)
+        player.release()
+        player.place(x, z, yaw, pitch)
+        player.setShot(boom, pitch)
+        currentZone = hudZone(player.x, player.z, ride.busy ? ride.state() : null)
+        lastX = player.x
+        lastZ = player.z
+        settleNow()
+        return true
+      },
+      /** 自由相机（园区局部坐标；y 为世界高）；传 null 回到跟拍。 */
+      freeCam(pose: { x: number; y: number; z: number; lx: number; ly: number; lz: number } | null) {
+        perfCam = pose
+        adapt.setShowcase(!!pose)
+      },
+      farKeep: () => farKeep.stats(),
+      farKeepDetail: () => farKeep.detail(),
+      adapt: () => ({ ...adapt.stats(), rung: adapt.rung, pressure: Math.round(pressure * 100) / 100, ...dpr.stats(), fx: fxCut.count() }),
+      /** 钉住自适应某级 60 s（cut = 直接到末级；level < 0 解除）。 */
+      forceAdapt: (level: number, cut = false) => adapt.force(cut ? 99 : level, performance.now()),
+      /** 展示满血（宣传片机位）：shotAt / freeCam 自动开，freeCam(null) 或 showcase(false) 关。 */
+      showcase: (on: boolean) => adapt.setShowcase(on),
+      /** 换体素格重烘（≤ 0 = 不减面）。 */
+      farKeepRebake: (cellM?: number) => farKeep.rebake(cellM),
+      /** 关掉远景代理（量「修复前」口径）。 */
+      farKeepOff: (off: boolean) => {
+        farKeep.group.visible = !off
+      },
+      stream: () => streamer.stats(),
+      floating: (legacy = false) => diagFloating(groups, groundHeight, legacy),
+      deco: () => ({ ...decoGate.stats(), adopt: decoAdopt, farTris: farBatch.totalTris, list: decoGate.hiddenList() }),
+      decoAt: (x: number, z: number, r = 6) => decoGate.probe(x, z, r),
+      /** 簇件探针：(x, z) 半径 r 内的簇件包围盒 / 颜色 / 是否在中远子集（查托件、支撑链用）。 */
+      partsNear: (x: number, z: number, r = 4, minY = 0) => groups.flatMap(g => g.parts.filter(p => p.y1 >= minY && (Math.hypot(p.cx - x, p.cz - z) <= r || (r < 0 && p.x0 <= x && p.x1 >= x && p.z0 <= z && p.z1 >= z))).map(p => ({
+        g: g.key, mid: g.mid.includes(p), far: g.far.includes(p), gy: Math.round(groundHeight(p.cx, p.cz) * 100) / 100, col: `#${p.part.color.getHexString()}`, verts: p.verts,
+        box: [p.x0, p.y0, p.z0, p.x1, p.y1, p.z1].map(v => Math.round(v * 100) / 100),
+      }))),
+      holdRing: (x: number, z: number, r: number, ring: LodRing | null) => {
+        ringHold = ring ? { x, z, r, ring } : null
+        settleNow()
+      },
+      clusters: () => groups.map(g => [g.key, Math.round(g.cx), Math.round(g.cz), Math.round(g.radius), g.parts.length, g.mid.length, g.far.length]),
+      /** 显示体检（core/display-audit.ts）：玩家 r 米内该画没画 / 画成代理 / 抖点残留；全园扫描逐点调用。 */
+      audit: (r = 45) => auditDisplay({ root, x: player.x, z: player.z, r, nearR: MLD_RING_RADII[tier].near, stream: streamer.inspect(), proxyNear: farKeep.shownNear, skip: o => o === farKeep.group || o === farBatch.mesh || farKeep.isKept(o), watched: o => farKeep.isWatched(o) }),
+      /** 只挪玩家、不同步收敛（模拟连续走动：流式 / 淡入 / 各系统显隐照常逐帧推进）。 */
+      nudge: (x: number, z: number, yaw: number) => (player.place(x, z, yaw), [player.x, player.z]),
+    }
+  }
   return parkObj
 }
 

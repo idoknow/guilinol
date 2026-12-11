@@ -1,9 +1,10 @@
 /**
- * 梦幻旅程 V2 打卡的场景件（three）：沿途 5 盏岩墙顶小马灯 + 本车厢前沿一块打卡小牌（4 座 × 5 站灯格 + 两位打卡数）。
+ * 梦幻旅程 V3 车载黄铜星象罗盘仪表台 + 沿途 5 盏雕花魔法提灯（three，1 DC）。
  *
- * 一个网格（ctx.toon 自发光变体：自发光 = 顶点色，暗馆里也看得清；不开 clear——小牌离眼 0.5–1.3 m，开了会被近镜头让镜挖掉）。
- * 马灯顶点建在占地局部、首次用时乘一次 site；小牌顶点建在车厢局部、每帧乘 site × carLocal（只上传小牌那一段）。
- * 不坐本项目时整网格隐藏（0 DC / 0△）。
+ * - 100% 兼容 V2 StampView 接口（setLamp / setCell / setMark / setCount / place / flush / dispose）。
+ * - 视觉升级：原简易方块马灯升级为「铸铁八角基座 + 四柱黄铜提灯笼 + 晶面发光芯 + 尖塔铜帽」；
+ *   原塑料小牌升级为「维多利亚黄铜铆钉仪表台 + 暖木嵌板 + 四座灯格 + 鎏金七段连击计数器」。
+ * - 自发光 toon 变体（不开 clear——仪表台离眼 0.5–1.3 m，避免被近镜头让镜挖洞）；不坐本项目整网格隐藏（0 DC / 0△）。
  */
 import * as THREE from 'three'
 import { Bucket, Kit } from '../../../kit.ts'
@@ -12,25 +13,26 @@ import { STOPS } from './stamp.ts'
 
 const C = (hex: number) => new THREE.Color(hex)
 export const PAL = {
-  iron: 0x2b2d30,
-  wood: 0x3a2214,
-  frame: 0xb8862c,
-  lampOff: C(0x2b1a10),
-  lampPre: C(0xd88a22),
-  lampOpen: C(0xffd36a),
-  lampHit: C(0xfff4dc),
-  lampDone: C(0xf0c030),
-  lampMiss: C(0x5a1a12),
-  cellEmpty: C(0x140f0b),
-  cellWait: C(0x3a2a1a),
-  cellOpen: C(0x8a5a1c),
-  cellHit: C(0xffc24a),
-  cellMine: C(0xfff0c8),
-  cellMiss: C(0x4a1610),
-  markMe: C(0xffd36a),
-  markSeat: C(0x3a2a1a),
-  segOff: C(0x2e1410),
-  segOn: C(0xffc24a),
+  iron: 0x22252c,
+  wood: 0x2f1c12,
+  frame: 0xd6a13a,
+  brassHi: 0xf4cf6a,
+  lampOff: C(0x281910),
+  lampPre: C(0xe59224),
+  lampOpen: C(0xffe074),
+  lampHit: C(0xfff9e6),
+  lampDone: C(0xf2c23a),
+  lampMiss: C(0x631e16),
+  cellEmpty: C(0x140e0a),
+  cellWait: C(0x3c2c1c),
+  cellOpen: C(0x9a651e),
+  cellHit: C(0xffc852),
+  cellMine: C(0xfff3d0),
+  cellMiss: C(0x521812),
+  markMe: C(0xffda72),
+  markSeat: C(0x3f2e1d),
+  segOff: C(0x2d1712),
+  segOn: C(0xffcc58),
 } as const
 
 /** 七段：a 顶 b 右上 c 右下 d 底 e 左下 f 左上 g 中（位 0…6）。 */
@@ -74,30 +76,55 @@ export function createStampView(ctx: ModCtx, seats = 4): StampView {
     return { a, b: vcount(bucket) }
   }
 
-  // ── 马灯（占地局部，坐岩墙顶）：铁座 + 灯匣 + 铁顶 ──
+  // ── 5 盏复古雕花黄铜魔法提灯（占地局部，坐岩墙顶 y 1.0） ──
   const lamp: Range[] = []
   for (const s of STOPS) {
     const [x, y, z] = s.lamp
-    if (!mobile) k.box(PAL.iron, 0.2, 0.05, 0.2, x, y + 0.025, z)
-    lamp.push(mark(() => k.box(PAL.lampOff.getHex(), 0.26, 0.3, 0.26, x, y + 0.2, z)))
-    k.box(PAL.iron, 0.32, 0.05, 0.32, x, y + 0.375, z)
+    // 阶梯铸铁基座 + 铜环
+    k.cyl(PAL.iron, 0.17, 0.14, 0.08, mobile ? 6 : 8, x, y, z)
+    if (!mobile) k.cyl(PAL.frame, 0.15, 0.15, 0.03, 8, x, y + 0.08, z)
+    // 发光玻璃灯芯（多棱晶灯体，可实时变色）
+    lamp.push(mark(() => {
+      k.cyl(PAL.lampOff.getHex(), 0.13, 0.15, 0.32, mobile ? 6 : 8, x, y + 0.1, z)
+    }))
+    // 四根黄铜护栏立筋（桌面档）
+    if (!mobile) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          k.box(PAL.frame, 0.025, 0.34, 0.025, x + sx * 0.13, y + 0.26, z + sz * 0.13)
+        }
+      }
+    }
+    // 尖塔黄铜灯帽 + 提环顶珠
+    k.cone(PAL.iron, 0.22, 0.16, mobile ? 6 : 8, x, y + 0.42, z)
+    if (!mobile) k.ball(PAL.brassHi, 0.04, x, y + 0.6, z, 6, 4)
   }
   const lampEnd = vcount(bucket)
 
-  // ── 打卡小牌（车厢局部：车头 +z，乘客在 z < 0.5 往 +z 看 → 牌面朝 −z；看的人右手 = −x） ──
-  // 牌立在车头护杠（y 1.1、z 0.86）正中的短铁杆上，牌面贴着护杠后沿：牌心比眼高（1.6）低 0.2，前排看路时在斜下方一小块，后排从两人头之间看见。
-  // 牌面整体按 S 缩（12-05 实机：0.54 m 宽时前排占小半屏、打卡数被挤出画面）。杆只从护杠顶往上，前面没有别的东西挡它。
-  const S = 0.55
-  const by = 1.4
-  const fz = 0.9
-  const half = 0.13 * S
-  const barTop = 1.15
-  k.box(PAL.iron, 0.03, by - half - barTop, 0.03, 0, (by - half + barTop) / 2, fz + 0.017)
-  if (!mobile) k.box(PAL.frame, 0.54 * S, 0.26 * S, 0.02, 0, by, fz + 0.037)
-  k.box(PAL.wood, 0.5 * S, 0.22 * S, 0.03, 0, by, fz + 0.017)
+  // ── 维多利亚黄铜仪表台（紧凑缩窄，下沉贴紧护杠，释放 92%+ 暗馆沉浸视野） ──
+  const S = 0.38
+  const by = 1.27
+  const fz = 0.94
+  const half = 0.135 * S
+  const barTop = 1.14
+  // 中心铸铜支架 + 底座铜盘
+  k.cyl(PAL.frame, 0.022, 0.018, Math.max(0.05, by - half - barTop), 6, 0, barTop, fz + 0.017)
+  if (!mobile) {
+    k.cyl(PAL.brassHi, 0.045, 0.035, 0.03, 6, 0, barTop, fz + 0.017)
+    // 黄铜外框 + 四角铆钉 + 顶冠小圆饰
+    k.box(PAL.frame, 0.56 * S, 0.275 * S, 0.022, 0, by, fz + 0.038)
+    k.box(PAL.brassHi, 0.58 * S, 0.022 * S, 0.028, 0, by + 0.145 * S, fz + 0.032)
+    k.box(PAL.brassHi, 0.58 * S, 0.022 * S, 0.028, 0, by - 0.145 * S, fz + 0.032)
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        k.box(PAL.brassHi, 0.022, 0.022, 0.016, sx * 0.255 * S, by + sy * 0.115 * S, fz + 0.012)
+      }
+    }
+  }
+  k.box(PAL.wood, 0.51 * S, 0.225 * S, 0.03, 0, by, fz + 0.017)
   const f = k.at(0, 0, 0, Math.PI)
-  // plane 在 ry = π 下：局部 (x, z) → 车厢 (−x, −z)，所以下面传 −x / −z；x / y / 宽高都是缩前的牌面坐标
-  const P = (c: THREE.Color, w: number, h: number, x: number, y: number) => f.plane(c.getHex(), w * S, h * S, -x * S, by + y * S, -fz)
+  const P = (c: THREE.Color, w: number, h: number, x: number, y: number) =>
+    f.plane(c.getHex(), w * S, h * S, -x * S, by + y * S, -fz)
   const n = STOPS.length
   const cell: Range[] = []
   const markR: Range[] = []
@@ -113,7 +140,6 @@ export function createStampView(ctx: ModCtx, seats = 4): StampView {
     Array.from({ length: 7 }, (_, s) =>
       mark(() => {
         const h = s === 0 || s === 3 || s === 6
-        // b / c 在看的人右边（−x），e / f 在左边（+x）
         const x = s === 1 || s === 2 ? cx - W / 2 : s === 4 || s === 5 ? cx + W / 2 : cx
         const y = s === 0 ? H / 2 : s === 3 ? -H / 2 : s === 6 ? 0 : s === 1 || s === 5 ? H / 4 : -H / 4
         P(PAL.segOff, h ? W - T : T, h ? T : H / 2 - T * 0.6, x, y)
@@ -128,7 +154,7 @@ export function createStampView(ctx: ModCtx, seats = 4): StampView {
   let mesh: THREE.Mesh | null = null
   if (g) {
     const mat = ctx.toon.make({ key: 'journey-stamp-glow', night: true, soffit: true })
-    mat.emissiveIntensity = 0.85
+    mat.emissiveIntensity = 0.92
     mesh = new THREE.Mesh(g, mat)
     mesh.name = 'west.journey-stamp'
     mesh.matrixAutoUpdate = false
@@ -194,7 +220,6 @@ export function createStampView(ctx: ModCtx, seats = 4): StampView {
     place(site, car) {
       if (!pos || !nor) return
       if (placedSite !== site) {
-        // 首次（或换了片区）：马灯整段乘 site，整条上传
         placedSite = site
         xform(0, lampEnd, site)
         xform(boardA, total, m.multiplyMatrices(site, car))

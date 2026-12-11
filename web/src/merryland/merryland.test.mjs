@@ -1,4 +1,4 @@
-// IDOK-644 乐满地：纯逻辑单测（node --experimental-strip-types --test web/src/merryland/merryland.test.mjs）
+// IDOK-644 笑满天：纯逻辑单测（node --experimental-strip-types --test web/src/merryland/merryland.test.mjs）
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DAY_MS, EPOCH_MS, GAME_HOUR_MS, hourAt } from '../../../lib/world-time.ts'
@@ -28,41 +28,72 @@ const H = GAME_HOUR_MS
 const dayStart = EPOCH_MS + 30 * DAY_MS
 const at = hour => dayStart + hour * H
 
-test('departure is pinned at 16:00 world time and the phases run in order', () => {
-  assert.equal(departHour, 16)
+test('departure is pinned at 10:00 world time and the phases run in order', () => {
+  assert.equal(departHour, 10)
   const order = []
-  for (let h = 13; h < 17; h += 1 / 120) {
+  for (let h = 7; h < 11; h += 1 / 120) {
     const p = scheduleAt(at(h)).phase
     if (order.at(-1) !== p) order.push(p)
   }
   assert.deepEqual(order, ['idle', 'arriving', 'boarding', 'lastCall', 'closing', 'departing', 'idle'])
-  const d = scheduleAt(at(15.9))
-  assert.equal(d.departAtMs, at(16))
-  assert.ok(Math.abs(hourAt(d.departAtMs) - 16) < 1e-9)
-  assert.equal(scheduleAt(at(16)).phase, 'closing')
-  assert.equal(scheduleAt(at(16 - 1e-6)).phase, 'lastCall')
+  const d = scheduleAt(at(9.9))
+  assert.equal(d.departAtMs, at(10))
+  assert.ok(Math.abs(hourAt(d.departAtMs) - 10) < 1e-9)
+  assert.equal(scheduleAt(at(10)).phase, 'closing')
+  assert.equal(scheduleAt(at(10 - 1e-6)).phase, 'lastCall')
+})
+
+test('real-world Beijing time gate: must be >= 10:00 BJ before matching game 10:00 departure', () => {
+  const bj = (h, m = 0) => Date.UTC(2026, 11, 8, h, m, 0) - 8 * 3_600_000
+  // 北京时间 09:59：即便游戏时钟在 09:30（候客窗），也不发车不放行
+  const before = scheduleAt(at(9.5), 0, bj(9, 59))
+  assert.equal(before.parkClosed, true)
+  assert.equal(before.bjBeforeOpen, true)
+  assert.equal(before.boardable, false)
+  assert.equal(before.busPresent, false)
+  assert.equal(before.pillWindow, false)
+  assert.equal(statusLine(before).title, '未到开园时间')
+  // 北京时间 10:00：立刻放行并匹配游戏上午 10:00 班次（09:30 正在候客上车）
+  const open = scheduleAt(at(9.5), 0, bj(10, 0))
+  assert.equal(open.parkClosed, false)
+  assert.equal(open.phase, 'boarding')
+  assert.equal(open.boardable, true)
+  assert.equal(open.busPresent, true)
+  assert.equal(statusLine(open).title, '候客上车')
+  // 北京时间 10:00 + 游戏 12:00：已开园，等待下一班游戏上午 10:00
+  const waitGame = scheduleAt(at(12), 0, bj(10, 0))
+  assert.equal(waitGame.parkClosed, false)
+  assert.equal(waitGame.phase, 'idle')
+  assert.equal(waitGame.boardable, false)
+  // 北京时间 22:30：闭园后即便游戏 09:30 也不发班
+  const closed = scheduleAt(at(9.5), 0, bj(22, 30))
+  assert.equal(closed.parkClosed, true)
+  assert.equal(closed.bjBeforeOpen, false)
+  assert.equal(closed.boardable, false)
+  assert.equal(closed.busPresent, false)
+  assert.equal(statusLine(closed).title, '今日已闭园')
 })
 
 test('boarding window and bus presence follow the timetable', () => {
-  assert.equal(scheduleAt(at(14)).boardable, false)
-  assert.equal(scheduleAt(at(14)).busPresent, false)
-  assert.equal(scheduleAt(at(14.6)).phase, 'arriving')
-  assert.equal(scheduleAt(at(15)).boardable, true)
-  assert.equal(scheduleAt(at(15.9)).boardable, true)
-  assert.equal(scheduleAt(at(16.02)).boardable, false)
-  assert.equal(scheduleAt(at(16.2)).phase, 'departing')
-  assert.equal(scheduleAt(at(18)).phase, 'idle')
-  // 停运：下一班是次日 16:00
-  const idle = scheduleAt(at(18))
-  assert.equal(idle.departAtMs, at(16) + DAY_MS)
+  assert.equal(scheduleAt(at(8)).boardable, false)
+  assert.equal(scheduleAt(at(8)).busPresent, false)
+  assert.equal(scheduleAt(at(8.6)).phase, 'arriving')
+  assert.equal(scheduleAt(at(9)).boardable, true)
+  assert.equal(scheduleAt(at(9.9)).boardable, true)
+  assert.equal(scheduleAt(at(10.02)).boardable, false)
+  assert.equal(scheduleAt(at(10.2)).phase, 'departing')
+  assert.equal(scheduleAt(at(12)).phase, 'idle')
+  // 停运：下一班是游戏次日 10:00
+  const idle = scheduleAt(at(12))
+  assert.equal(idle.departAtMs, at(10) + DAY_MS)
   assert.equal(idle.msToDepart, 22 * H)
   assert.ok(idle.msToArrive > 0 && idle.msToArrive < idle.msToDepart)
-  assert.equal(scheduleAt(at(12)).pillWindow, false)
-  assert.equal(scheduleAt(at(13.5)).pillWindow, true)
+  assert.equal(scheduleAt(at(6)).pillWindow, false)
+  assert.equal(scheduleAt(at(7.5)).pillWindow, true)
 })
 
 test('rehearsal offset only shifts the timetable', () => {
-  const now = at(9.25)
+  const now = at(3.25)
   for (const lead of [80, 30, 5, 600]) {
     const off = rehearsalOffsetMs(now, lead)
     const s = scheduleAt(now, off)
@@ -72,21 +103,22 @@ test('rehearsal offset only shifts the timetable', () => {
   assert.equal(def.phase, 'arriving')
   assert.equal(Math.round(def.msToDepart / 1000), MLD_SCHEDULE.rehearsalLeadS)
   // 世界时间（天色）不受影响：offset 不改 hourAt(now)
-  assert.ok(Math.abs(hourAt(now) - 9.25) < 1e-9)
+  assert.ok(Math.abs(hourAt(now) - 3.25) < 1e-9)
 })
 
 test('bus pose docks, opens the door and leaves', () => {
   const pose = h => busPoseAt(scheduleAt(at(h)), MLD_STOP.approach, MLD_STOP.leave, MLD_STOP.fadeSpan)
-  assert.equal(pose(12).visible, false)
-  const enter = pose(14.5 + 1e-4)
+  assert.equal(pose(6).visible, false)
+  const enter = pose(8.5 + 1e-4)
   assert.ok(enter.visible && enter.s < -MLD_STOP.approach + 1 && enter.alpha < 0.2)
-  assert.ok(pose(14.7).s > enter.s)
-  assert.equal(pose(15.2).s, 0)
-  assert.ok(pose(15.2).door > 0.99)
-  assert.ok(pose(16.06).door < 0.2)
-  assert.ok(pose(16.3).s > 0)
+  assert.ok(pose(8.7).s > enter.s)
+  assert.equal(pose(9.2).s, 0)
+  assert.ok(pose(9.2).door > 0.99)
+  assert.ok(pose(10.06).door < 0.2)
+  assert.ok(pose(10.3).s > 0)
   assert.equal(formatCountdown(61_400), '01:02')
-  assert.equal(statusLine(scheduleAt(at(15.5))).title, '候客上车')
+  assert.equal(formatCountdown(3_900_000), '1小时05分')
+  assert.equal(statusLine(scheduleAt(at(9.5))).title, '候客上车')
 })
 
 test('stop frame round-trips and the landing faces the bus lane', () => {
@@ -334,3 +366,38 @@ import './park/core/render-gate.test.mjs'
 import './park/life/follow-r1b6c.test.mjs'
 // J10 园区游客 = 主城路人烘焙（减面 / 外观 → 模板）
 import './park/life/glol-people.test.mjs'
+import './park/life/looks.test.mjs'
+// 触屏：一个摇杆走 / 跑 + 键位布局读存
+import './touch/touch.test.mjs'
+// 攻略：页签 / 券价目 / 设施标位 / 日夜表
+import './guide/guide.test.mjs'
+// 时段天空加码（早晨蓝天白云 / 正午大太阳 / 黄昏贴地红日）+ 灵湖烟花大秀排程与天穹补丁
+import './park/style/sky-fireworks.test.mjs'
+// 不悬空 / 不缺件：常驻装饰托件补进中 / 远子集
+import './park/core/piece.test.mjs'
+import './park/core/display-audit.test.mjs'
+import './park/core/streamer-fade.test.mjs'
+import './park/core/tp-catchup.test.mjs'
+import './park/core/adapt.test.mjs'
+// 彩蛋防薅：摇花树 / 绣球按玩家递减 + 冷却 + 每日上限
+import './park/extras/eggs/osmanthus/claims.test.mjs'
+import './park/extras/eggs/balloon-catalog.test.mjs'
+import './park/extras/eggs/balloon-wish.test.mjs'
+import './park/extras/eggs/balloon-look.test.mjs'
+import './park/extras/eggs/wear-catalog.test.mjs'
+import './photo/photo.test.mjs'
+import './park/extras/eggs/osmanthus/spec.test.mjs'
+import './park/audio/bgm-loop.test.mjs'
+import './park/audio/ctx-life.test.mjs'
+import './park/audio/park-out.test.mjs'
+// 园区地图：比例 / 玩法印 / 入口墨点落现场牌坊
+import './park/minimap.test.mjs'
+// 自由排队：走进排队区自动入队 / 走出自动离队、F 只在上座点近处和离座时生效、身后 NPC 不压上来、离队补位
+import './park/play/station-join.test.mjs'
+import './park/life/free-queue.test.mjs'
+import './park/life/exit-file.test.mjs'
+// 排队不穿人：外来游客不进排队车道，入队只从牌坊进（园路接入点 = 牌坊外点）
+import './park/life/no-cut-queue.test.mjs'
+// 按键仲裁：同键只给一家、面板吞键、Esc 一次一层、底栏按状态切；步行手感与主城同档
+import './keys.test.mjs'
+import './park/extras/talk/talk.test.mjs'

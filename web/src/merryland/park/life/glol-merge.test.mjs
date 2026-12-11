@@ -25,7 +25,7 @@ export async function load(url, ctx, next) {
 globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => null }) }
 
 const {
-  FINGER_BONE, PARK_TEMPLATE_SPECS, PARK_MOBILE_COUNT, PARK_AGE_INDEX, mergeGlolCharacter,
+  FINGER_BONE, PARK_TEMPLATE_SPECS, PARK_MOBILE_COUNT, PARK_MOBILE_INDEX, PARK_AGE_INDEX, mergeGlolCharacter, parkFitOf, parkTemplateIndex,
 } = await import('./glol-merge.ts')
 const { TINT_SKIN } = await import('./guest-codes.ts')
 const { CAM_CLEAR_NPC_GLSL, CAM_CLEAR_GLSL, withCamClear } = await import('../../kit.ts')
@@ -244,20 +244,21 @@ test('drawRange / 索引保留：只合并 active 三角；去描边 / 笑脸 / 
   m2.geometry.dispose()
 })
 
-test('PARK_TEMPLATE_SPECS：12 套 = 男女各 6 × 12 类穿搭 × 4 年龄档 × 12 发型；移动前 8 男女各 4、年龄齐全', () => {
-  assert.equal(PARK_TEMPLATE_SPECS.length, 12)
-  assert.equal(PARK_MOBILE_COUNT, 8)
+test('PARK_TEMPLATE_SPECS：16 套 = 男女各 8 × 12 类穿搭 × 4 年龄档 × 12 发型；移动 10 套男女各 5、年龄齐全', () => {
+  assert.equal(PARK_TEMPLATE_SPECS.length, 16)
+  assert.equal(PARK_MOBILE_COUNT, 10)
+  assert.deepEqual(parkTemplateIndex('desktop'), PARK_TEMPLATE_SPECS.map((_, i) => i))
+  assert.deepEqual(parkTemplateIndex('mobile'), PARK_MOBILE_INDEX)
   const LOOKS = ['basic', 'sport', 'outdoor', 'chinese', 'office', 'campus', 'hoodie', 'shell', 'denim', 'plaid', 'knit', 'track']
   assert.deepEqual([...new Set(PARK_TEMPLATE_SPECS.map(s => s.look))].sort(), [...LOOKS].sort(), '12 类穿搭全覆盖')
   assert.deepEqual([...new Set(PARK_TEMPLATE_SPECS.map(s => s.age))].sort(), ['elder', 'middle', 'student', 'young'])
-  assert.equal(new Set(PARK_TEMPLATE_SPECS.map(s => s.hair)).size, 12, '12 发型不重复')
-  assert.equal(PARK_TEMPLATE_SPECS.filter(s => s.body === 'm').length, 6)
-  assert.equal(PARK_TEMPLATE_SPECS.filter(s => s.body === 'f').length, 6)
-  assert.ok(PARK_TEMPLATE_SPECS.some(s => s.body === 'f' && s.look === 'outdoor'))
-  assert.ok(PARK_TEMPLATE_SPECS.some(s => s.body === 'f' && s.look === 'knit'))
-  const mobile = PARK_TEMPLATE_SPECS.slice(0, PARK_MOBILE_COUNT)
-  assert.equal(mobile.filter(s => s.body === 'm').length, 4)
-  assert.equal(mobile.filter(s => s.body === 'f').length, 4)
+  assert.equal(new Set(PARK_TEMPLATE_SPECS.map(s => s.hair)).size, 12, '12 发型全覆盖')
+  assert.equal(PARK_TEMPLATE_SPECS.filter(s => s.body === 'm').length, 8)
+  assert.equal(PARK_TEMPLATE_SPECS.filter(s => s.body === 'f').length, 8)
+  const mobile = PARK_MOBILE_INDEX.map(i => PARK_TEMPLATE_SPECS[i])
+  assert.equal(new Set(PARK_MOBILE_INDEX).size, PARK_MOBILE_INDEX.length)
+  assert.equal(mobile.filter(s => s.body === 'm').length, 5)
+  assert.equal(mobile.filter(s => s.body === 'f').length, 5)
   assert.deepEqual([...new Set(mobile.map(s => s.age))].sort(), ['elder', 'middle', 'student', 'young'])
   assert.deepEqual(PARK_AGE_INDEX, { student: 0, young: 1, middle: 2, elder: 3 })
   for (const s of PARK_TEMPLATE_SPECS) {
@@ -265,6 +266,28 @@ test('PARK_TEMPLATE_SPECS：12 套 = 男女各 6 × 12 类穿搭 × 4 年龄档 
     assert.ok(s.hairColor >= 0 && s.hairColor <= 6)
     assert.ok(s.hair.startsWith(s.body + '_'), '发型须匹配体型')
   }
+})
+
+test('季节衣橱：夏天有短裤 / 半裙 / 帽 / 包轮廓，冬天无短裤；老人不穿短裤半裙；移动档两季都有裙和帽包', () => {
+  const kinds = season => PARK_TEMPLATE_SPECS.map(s => parkFitOf(s, season))
+  const short = kinds('short')
+  const outer = kinds('outer')
+  assert.ok(short.filter(f => f.kind === 1).length >= 4, '夏天至少 4 套短裤 / 五分裤')
+  assert.ok(short.filter(f => f.kind === 2).length >= 3, '夏天至少 3 套半裙')
+  assert.ok(short.filter(f => f.acc & 1).length >= 4, '夏天至少 4 套戴帽')
+  assert.equal(outer.filter(f => f.kind === 1).length, 0, '冬天不穿短裤')
+  for (const season of ['short', 'long', 'outer']) {
+    PARK_TEMPLATE_SPECS.forEach((s, i) => {
+      const f = parkFitOf(s, season)
+      if (s.age === 'elder') assert.equal(f.kind, 0, `老人模板 ${i} ${season} 应穿长裤`)
+      if (s.body === 'm') assert.notEqual(f.kind, 2, '男装无半裙')
+      for (const [slot, id] of Object.entries(f.wear)) assert.ok(id.startsWith(`${slot}_`), `模板 ${i} ${season} ${slot}=${id} 槽位前缀`)
+    })
+    const mob = PARK_MOBILE_INDEX.map(i => parkFitOf(PARK_TEMPLATE_SPECS[i], season))
+    assert.ok(mob.some(f => f.acc & 1) && mob.some(f => f.acc & 2), `移动档 ${season} 帽包都有`)
+  }
+  assert.ok(PARK_MOBILE_INDEX.some(i => parkFitOf(PARK_TEMPLATE_SPECS[i], 'short').kind === 2), '移动档夏天有半裙')
+  assert.ok(PARK_MOBILE_INDEX.some(i => parkFitOf(PARK_TEMPLATE_SPECS[i], 'short').kind === 1), '移动档夏天有短裤')
 })
 
 test('CAM_CLEAR_NPC_GLSL：无相机→玩家遮挡视锥，只留 0.20–0.55 m 近裁让镜；withCamClear npc 缓存键独立', () => {

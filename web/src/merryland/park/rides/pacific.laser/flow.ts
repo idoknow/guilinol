@@ -10,6 +10,14 @@ export function dockPoint(x: number, z: number): [number, number] {
   const p = localToWorld(laserDock.x, laserDock.z, laserDock.rot, x, z)
   return [p.x, p.z]
 }
+/** 世界坐标是否在候船木台（含排队折返段）内，margin = 外扩米数。 */
+export function onLaserDeck(wx: number, wz: number, margin = 0): boolean {
+  const c = Math.cos(laserDock.rot)
+  const s = Math.sin(laserDock.rot)
+  const dx = wx - laserDock.x
+  const dz = wz - laserDock.z
+  return Math.abs(dx * c - dz * s) <= laserDock.hw + margin && Math.abs(dx * s + dz * c) <= laserDock.hd + margin
+}
 const [x, z] = dockPoint(0, 2 - deck.hd)
 const flow = {
   stationBox: { x, z, hw: deck.hw, hd: 2, rot: deck.rot },

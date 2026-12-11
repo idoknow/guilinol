@@ -188,6 +188,7 @@ export function mazeTarget(a: AttractionSpec): number {
   return Math.max(a.capacity * QUEUE_ROUNDS[a.kind] * MAZE_SLOT_M, 21)
 }
 
+const MAZE_LOOSE = new Set(['china.shenma', 'mantuoluo.yuelao', 'dream.flying', 'west.htl', 'europe.kart']) // 其余按需定道数：铺到够满额 + 3 m 即止（2b5b 太大）；月老 / 神马缩了排不上，飞翔缩了没处立篷，轰天雷出口闸压台阶，漂移压渔网
 /** 调研三档：小 6 道 × 12.6 m / 中 9 道 × 14.4 m / 大 14 道 × 15 m（直段；矩形深 = 直段 + 3.4 m）。 */
 export function mazeTier(a: AttractionSpec): { readonly lanes: number; readonly depth: number } {
   if (a.capacity <= 20) return { lanes: 6, depth: 12.6 + 3.4 }
@@ -797,6 +798,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
   // 秋千遮阳棚搭在 ≥ 4 m 的直隔栏上，折返口还需 TURN 的净深。
   const minDepth = a.id === 'china.swing' ? 4 + TURN : D_MIN
   const tier = mazeTier(a)
+  const snug = !MAZE_LOOSE.has(a.id)
   const target = mazeTarget(a)
   const tierLen = serpentineLength(tier.lanes, tier.depth)
   const capR = Math.ceil((tier.depth - 0.15) / SU) + 1
@@ -930,6 +932,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
                 : 1000 - lenUb
               push(lb, (ai << 22) | ((s > 0 ? 1 : 0) << 21) | ((i0 + 64) << 14) | ((J0 + 64) << 7) | (N << 1) | mouth, D)
             }
+            if (snug && body >= target + 3) break
           }
         }
       }
@@ -1368,15 +1371,12 @@ function buildPlan(
     let u0 = j % 2 ? 0 : TURN
     let u1 = j % 2 ? D - TURN : D
     const cut = j > m && m < N - 1
-    if (cut) {
-      if (ue === D && u1 > D - TURN) {
-        u1 = D - TURN
-        gates.push({ a: W(f, D - 0.12, j * P), b: W(f, D - 0.12, j * P + 1.1), kind: 'cap' })
-      }
-      if (ue === 0 && u0 < TURN) {
-        u0 = TURN
-        gates.push({ a: W(f, 0.12, j * P), b: W(f, 0.12, j * P + 1.1), kind: 'cap' })
-      }
+    if (cut && (ue === D ? u1 > D - TURN : u0 < TURN)) {
+      // 截断活门铰在端盖上、贴端盖收着；端口进口在最后一道：那扇朝里收，不整片横挡进口（2b5b 穿模）。
+      const ug = ue === D ? D - 0.12 : 0.12
+      gates.push({ a: W(f, ug, j * P), b: W(f, ug, j * P + (mouth === 0 && j === N - 1 ? -1.1 : 1.1)), kind: 'cap' })
+      if (ue === D) u1 = D - TURN
+      else u0 = TURN
     }
     seg(u0, j * P, u1, j * P, 'divider')
   }
@@ -1543,8 +1543,9 @@ export function mazeObstacles(plan: MazePlan): MldObstacle[] {
     const X = plan.exitGate
     const c = Math.cos(X.yaw)
     const s = -Math.sin(X.yaw)
-    // 机箱在出口点左侧 0.75 m（出口点本身留空：乘完放人在这里）。
-    out.push({ kind: 'box', x: X.x - c * 0.75, z: X.z - s * 0.75, hw: 0.16, hd: 0.62, rot: X.yaw, label })
+    // 机箱在出口点左侧 0.75 m，对侧 +0.78 m 设不锈钢限位护柱，合围成完整单人单向出站通道。
+    out.push({ kind: 'box', x: X.x - c * 0.75, z: X.z - s * 0.75, hw: 0.19, hd: 0.65, rot: X.yaw, label })
+    out.push({ kind: 'circle', x: X.x + c * 0.78, z: X.z + s * 0.78, r: 0.13, label })
   }
   return out
 }

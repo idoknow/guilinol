@@ -386,6 +386,7 @@ uniform vec4 uMldGS[ ${MLD_GROUND_STYLES.length * 4} ];
 #define MLD_LAWN_NIGHT_DIM ${f(MLD_LAWN.nightDim)}
 #define MLD_LAWN_NIGHT_DESAT ${f(MLD_LAWN.nightDesat)}
 uniform float uMldNight;
+uniform float uMldGroundTime;
 #define MLD_CURB ${glslColor(MLD_GROUND_EDGE.curb)}
 #define MLD_CURB_W ${f(MLD_GROUND_EDGE.curbWidthM)}
 #define MLD_EDGE_INK ${glslColor(MLD_SHADE.ink)}
@@ -658,10 +659,18 @@ a = mix( a, vec3( nightL ), green * uMldNight * MLD_LAWN_NIGHT_DESAT );
 a *= 1.0 - uMldNight * MLD_LAWN_NIGHT_DIM * green;
 float grain = mldNoise( wp * 1.9 ) * 0.6 + mldNoise( wp * 5.3 + 2.0 ) * 0.4;
 a *= 1.0 + ( grain - 0.5 ) * 0.16 * green * ( 1.0 - smoothstep( 0.05, 0.25, fwm ) );
-// M2：细密草丝微噪（竖向拉丝，近处才显）+ 大尺度柔和明暗斑块，草坪不再是纯色塑料块
+// M2：细密草丝微噪（竖向拉丝，近处才显）+ 吉卜力随风斑驳日光波纹与野花微点（彻底去纯色马赛克感）
 float blade = mldNoise( vec2( wp.x * 9.0, wp.y * 2.1 ) ) * 0.6 + mldNoise( vec2( wp.x * 21.0 + 4.0, wp.y * 5.0 ) ) * 0.4;
 a *= 1.0 + ( blade - 0.5 ) * 0.13 * green * ( 1.0 - smoothstep( 0.02, 0.09, fwm ) );
 a *= 1.0 + ( mldNoise( wp * 0.23 + 8.0 ) - 0.5 ) * 0.10 * green * farK;
+float dapplePhase = uMldGroundTime * 0.42;
+float dapple = mldNoise( wp * 0.34 + vec2( dapplePhase * 0.32, dapplePhase * 0.18 ) ) * 0.62
+             + mldNoise( wp * 0.88 - vec2( dapplePhase * 0.24, -dapplePhase * 0.28 ) ) * 0.38;
+float sunFleck = smoothstep( 0.56, 0.82, dapple ) * green * ( 1.0 - uMldNight * 0.88 ) * farK;
+a = mix( a, a * vec3( 1.15, 1.13, 0.92 ), sunFleck * 0.55 );
+float meadowBloom = step( 0.945, mldH2( floor( wp * 3.8 ) + 13.7 ) ) * green * ( 1.0 - smoothstep( 0.03, 0.16, fwm ) ) * ( 1.0 - uMldNight * 0.65 );
+vec3 bloomCol = mldH2( floor( wp * 3.8 ) + 29.1 ) > 0.5 ? vec3( 1.0, 0.93, 0.62 ) : vec3( 1.0, 0.86, 0.92 );
+a = mix( a, bloomCol, meadowBloom * 0.52 );
 // 铺装：样式按最近纹素 + 0.6 m 级抖动取（片区交界成马赛克过渡）
 ivec2 gsz = textureSize( uMldGround, 0 );
 vec2 tc = clamp( guv, vec2( 0.0 ), vec2( 1.0 ) ) * vec2( gsz ) + ( mldH22( floor( wp * 1.7 ) ) - 0.5 ) * 0.9;
@@ -688,8 +697,12 @@ diffuseColor.rgb = mix( a, MLD_EDGE_INK, ink * MLD_EDGE_INK_MIX );
 export interface GroundSurface {
   readonly material: THREE.MeshLambertMaterial
   readonly texture: THREE.DataTexture
+  /** 地面区号图世界→UV 映射（x0, z0, 1/width, 1/depth），供 3D 草海精准避开全部砖面广场与园路。 */
+  readonly groundXf: THREE.Vector4
   /** 0 = 白天 … 1 = 夜（park.syncNight 每次换夜度时写）。 */
   readonly night: { value: number }
+  /** 地面斑驳阳光轻晃时钟（s）。 */
+  readonly time: { value: number }
 }
 
 /** 栅格化 zone-id 图并建地面材质（地形网格与远景地盘共用）。 */
@@ -705,16 +718,19 @@ export function createGround(set: ToonSet): GroundSurface {
   texture.wrapT = THREE.ClampToEdgeWrapping
   texture.needsUpdate = true
   const night = { value: 0 }
+  const time = { value: 0 }
+  const groundXf = new THREE.Vector4(GROUND_MAP.x0, GROUND_MAP.z0, 1 / GROUND_MAP.width, 1 / GROUND_MAP.depth)
   const material = set.make({
     key: 'ground',
     fragmentPars: buildGroundPars(),
     albedo: GROUND_ALBEDO,
     uniforms: {
       uMldGround: { value: texture },
-      uMldGroundXf: { value: new THREE.Vector4(GROUND_MAP.x0, GROUND_MAP.z0, 1 / GROUND_MAP.width, 1 / GROUND_MAP.depth) },
+      uMldGroundXf: { value: groundXf },
       uMldGS: { value: styleVectors() },
       uMldNight: night,
+      uMldGroundTime: time,
     },
   })
-  return { material, texture, night }
+  return { material, texture, groundXf, night, time }
 }

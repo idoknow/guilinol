@@ -18,10 +18,13 @@ import { LIMB_ARM_L, LIMB_ARM_R, LIMB_LEG_L, LIMB_LEG_R, LIMB_NONE, TINT_FIXED, 
 
 export { LIMB_ARM_L, LIMB_ARM_R, LIMB_LEG_L, LIMB_LEG_R, LIMB_NONE, TINT_FIXED, TINT_HAIR, TINT_HAT, TINT_PANTS, TINT_SHIRT, TINT_SKIN }
 
-/** 肤色档（sRGB）：与桂林 OL 捏脸 skinTones 同一套（lib/avatar.ts），着色器常量。 */
-export const SKIN_TONES: readonly number[] = [0xf3d7bf, 0xe9c3a1, 0xdcb08a, 0xc99772, 0xa97b58]
-/** 发色档（sRGB）：0–3 = 桂林 OL hairColors，4–6 = 主城老人花白发（traffic/crowd.ts AGE_PROFILES.elder）。 */
-export const HAIR_TONES: readonly number[] = [0x1b1a1a, 0x2e2219, 0x4a3022, 0x5a4b44, 0x8d8a84, 0xb3afa7, 0xd3d0c8]
+/**
+ * 肤色档（sRGB）：0–4 与桂林 OL 捏脸 skinTones 同一套（lib/avatar.ts）；5 瓷白 / 6 深小麦 / 7 黝黑为园区游客追加
+ * （下标不挪，主城 0–4 照旧；深浅顺序 5 < 0 < … < 4 < 6 < 7，权重见 life/looks.ts）。着色器常量，≤ TONE_STRIDE 档。
+ */
+export const SKIN_TONES: readonly number[] = [0xf3d7bf, 0xe9c3a1, 0xdcb08a, 0xc99772, 0xa97b58, 0xf7dfd2, 0x8c6345, 0x5e3f2c]
+/** 发色档（sRGB）：0–3 = 桂林 OL hairColors，4–6 = 主城老人花白发（traffic/crowd.ts AGE_PROFILES.elder），7 = 外国游客深金棕。 */
+export const HAIR_TONES: readonly number[] = [0x1b1a1a, 0x2e2219, 0x4a3022, 0x5a4b44, 0x8d8a84, 0xb3afa7, 0xd3d0c8, 0x8a6a45]
 /** aShirt.w = 肤色档 + TONE_STRIDE × 发色档。 */
 export const TONE_STRIDE = 8
 /** 帽色档（sRGB）：草帽白 / 明黄 / 正红 / 宝蓝 / 草编。 */

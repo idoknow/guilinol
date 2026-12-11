@@ -89,3 +89,27 @@ test('玩法标记：位置取自各玩法选址常量，小地图只画框内�
   assert.equal(log.filter(e => e.op === 'arc').length, PLAY_MARKS.length)
   map.dispose()
 })
+
+test('入口墨点：有牌坊的项目落现场牌坊，路网旧入口节点让位；没牌坊的店铺 / 场馆门照旧', async () => {
+  const { entranceDots } = await import('./minimap.ts')
+  const { buildPathGraph } = await import('./core/paths.ts')
+  const { hasMaze } = await import('./dress/queue-maze.ts')
+  const nodes = buildPathGraph().nodes
+  const ents = nodes.filter(n => n.kind === 'entrance')
+  assert.equal(entranceDots(nodes).length, ents.length, '缺省全落路网入口节点')
+  // 排迷宫的项目都要有选址键：core/park.ts 按它把牌坊交给小地图、顶替同键旧墨点
+  for (const l of ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']) {
+    const mod = await import(`./lands/${l}/spec.ts`)
+    const spec = Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions))
+    for (const a of spec.attractions.filter(hasMaze)) assert.ok(a.site, `${a.id} 缺 site，墨点落不到牌坊`)
+  }
+  const old = ents.filter(n => n.ref === 'coasterStation')
+  assert.ok(old.length > 0)
+  const arch = [174.19, 71.98]
+  const pier = [-59.47, -179.21]
+  const dots = entranceDots(nodes, new Map([['coasterStation', arch], ['cruisePier', pier]]))
+  assert.ok(dots.some(([x, z]) => x === arch[0] && z === arch[1]), '过山车墨点落牌坊')
+  assert.ok(dots.some(([x, z]) => x === pier[0] && z === pier[1]), '没有路网入口节点的项目也补墨点')
+  assert.ok(!old.some(n => dots.some(([x, z]) => x === n.x && z === n.z)), '过山车旧入口节点墨点还在')
+  assert.equal(dots.length, ents.length - old.length + 2)
+})

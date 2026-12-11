@@ -50,7 +50,7 @@ export const PLAY_MARKS: readonly PlayMark[] = [
   mark(PHOTO_SITE.id, '影', [PHOTO_SITE.c[0] + PHOTO_SITE.n[0] * (PHOTO_SITE.camD + 2), PHOTO_SITE.c[1] + PHOTO_SITE.n[1] * (PHOTO_SITE.camD + 2)]),
   // 印落跑道中段
   mark(FREEZE_SITE.id, '木', [FREEZE_SITE.c[0] + FREEZE_SITE.u[0] * 9, FREEZE_SITE.c[1] + FREEZE_SITE.u[1] * 9]),
-  mark(DODGE_SITE.id, '包', DODGE_SITE.c),
+  mark(DODGE_SITE.id, '球', DODGE_SITE.c),
   mark(TOP_SITE.id, '陀', TOP_SITE.c),
   mark('extra.shooting', '靶', SHOOT_SITE.counter),
   mark('extra.bumper', '碰', BUMP_SITE.c),

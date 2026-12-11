@@ -4,7 +4,7 @@
  * - 红油纸伞：迷宫最外两条长栏外侧 0.5 m 立杆，伞面罩住走道（不占走道、不压园路 / 水面）；
  * - 不倒翁石座：牌坊外侧一边（彩蛋）；照片取件推车：出口闸外园路边（V2 钩子）。
  */
-import { MLD_SITES, type MldObstacle } from '../../../contract.ts'
+import {MLD_SITES, type MldObstacle} from '../../../contract.ts'
 
 export type XZ = readonly [number, number]
 
@@ -47,7 +47,7 @@ export function mazeRails(extra: readonly MldObstacle[]): Rail[] {
   for (const o of extra) {
     if (o.label !== QUEUE_LABEL || o.kind !== 'box') continue
     if (Math.abs(o.hd - 0.06) > 1e-3 || o.hw < 2) continue
-    out.push({ c: [o.x, o.z], d: axisOf(o.rot ?? 0), hw: o.hw })
+    out.push({c: [o.x, o.z], d: axisOf(o.rot ?? 0), hw: o.hw})
   }
   return out
 }
@@ -60,8 +60,13 @@ export interface Arch {
 }
 
 export function deriveArch(extra: readonly MldObstacle[]): Arch | null {
-  const ps = extra.filter((o): o is Extract<MldObstacle, { kind: 'box' }> =>
-    o.label === QUEUE_LABEL && o.kind === 'box' && Math.abs(o.hw - PILLAR_HALF) < 1e-3 && Math.abs(o.hd - PILLAR_HALF) < 1e-3)
+  const ps = extra.filter(
+    (o): o is Extract<MldObstacle, {kind: 'box'}> =>
+      o.label === QUEUE_LABEL &&
+      o.kind === 'box' &&
+      Math.abs(o.hw - PILLAR_HALF) < 1e-3 &&
+      Math.abs(o.hd - PILLAR_HALF) < 1e-3,
+  )
   if (ps.length < 2) return null
   const [a, b] = ps
   const L = Math.hypot(b.x - a.x, b.z - a.z) || 1
@@ -75,7 +80,7 @@ export function deriveArch(extra: readonly MldObstacle[]): Arch | null {
     const cz = rails.reduce((s, r) => s + r.c[1], 0) / rails.length
     if (dot([cx - x, cz - z], out) > 0) out = [-out[0], -out[1]]
   }
-  return { x, z, lat, out }
+  return {x, z, lat, out}
 }
 
 /** 框架出口闸（两根 r 0.12 闸柱中点）。 */
@@ -123,7 +128,7 @@ export function pickParasols(extra: readonly MldObstacle[], c: PlaceCtx, max: nu
         if (c.edgeDist(x, z) < 0.2 || c.water(x, z) || c.blocked(x, z, 0.22)) continue
         if (out.some(p => Math.hypot(p.x - x, p.z - z) < 3.5)) continue
         // 伞面朝迷宫一侧偏 0.9 m（罩住走道）
-        out.push({ x, z, ry: Math.atan2(-v[0] * side, -v[1] * side) })
+        out.push({x, z, ry: Math.atan2(-v[0] * side, -v[1] * side)})
         break
       }
     }
@@ -137,11 +142,18 @@ export const TUMBLER_ARCH_M = 5.8
 /** 不倒翁石座：牌坊外两侧 5.8–7.5 m 找一处（离路缘 ≥ 0.15、不压栏）；找不到环扫兜底。 */
 export function pickTumbler(c: PlaceCtx, arch: Arch): Spot | null {
   for (const side of [1, -1]) {
-    for (const [lat, fwd] of [[5.9, 0.6], [6.4, 0.3], [6.4, 1.2], [7.0, 0.6], [5.9, -0.5], [7.4, 1.4]] as const) {
+    for (const [lat, fwd] of [
+      [5.9, 0.6],
+      [6.4, 0.3],
+      [6.4, 1.2],
+      [7.0, 0.6],
+      [5.9, -0.5],
+      [7.4, 1.4],
+    ] as const) {
       const x = arch.x + arch.lat[0] * side * lat + arch.out[0] * fwd
       const z = arch.z + arch.lat[1] * side * lat + arch.out[1] * fwd
       if (c.edgeDist(x, z) < 0.15 || c.blocked(x, z, 0.65) || c.water(x, z)) continue
-      return { x, z, ry: faceTo(x, z, x + arch.out[0], z + arch.out[1]) }
+      return {x, z, ry: faceTo(x, z, x + arch.out[0], z + arch.out[1])}
     }
   }
   for (let r = TUMBLER_ARCH_M; r <= 9; r += 0.6) {
@@ -150,28 +162,45 @@ export function pickTumbler(c: PlaceCtx, arch: Arch): Spot | null {
       const x = arch.x + Math.sin(th) * r
       const z = arch.z + Math.cos(th) * r
       if (c.edgeDist(x, z) < 0.15 || c.blocked(x, z, 0.65) || c.water(x, z)) continue
-      return { x, z, ry: faceTo(x, z, arch.x + arch.out[0] * 3, arch.z + arch.out[1] * 3) }
+      return {x, z, ry: faceTo(x, z, arch.x + arch.out[0] * 3, arch.z + arch.out[1] * 3)}
     }
   }
   return null
 }
 
-/** 照片取件推车：出口闸外 10 m 内、路边（离路缘 0.8–3.5 m）、不在设施占地，面朝出口闸。 */
+/** 照片取件推车：出口闸外 10 m 内、路边开阔处（离路缘 1.25–3.8 m，障碍净空 1.55 m），面朝出口闸，绝不夹在闸机与石墙间。 */
 export function pickCart(c: PlaceCtx, gate: XZ, avoid: readonly XZ[] = []): Spot | null {
   let best: Spot | null = null
   let bd = Infinity
-  for (let r = 2.2; r <= 10; r += 0.4) {
+  for (let r = 3.0; r <= 10.5; r += 0.4) {
     for (let k = 0; k < 32; k++) {
       const a = (k / 32) * Math.PI * 2
       const x = gate[0] + Math.sin(a) * r
       const z = gate[1] + Math.cos(a) * r
       const ed = c.edgeDist(x, z)
-      if (ed < 0.8 || ed > 3.5 || c.blocked(x, z, 1.2) || c.water(x, z)) continue
+      if (ed < 1.25 || ed > 3.8 || c.blocked(x, z, 1.55) || c.water(x, z)) continue
+      if (avoid.some(p => Math.hypot(p[0] - x, p[1] - z) < 2.8)) continue
+      const d = r + Math.abs(ed - 1.9)
+      if (d < bd) {
+        bd = d
+        best = {x, z, ry: faceTo(x, z, gate[0], gate[1])}
+      }
+    }
+  }
+  if (best) return best
+  // 兜底放宽一点但仍远离闸机柱
+  for (let r = 2.4; r <= 10.5; r += 0.4) {
+    for (let k = 0; k < 32; k++) {
+      const a = (k / 32) * Math.PI * 2
+      const x = gate[0] + Math.sin(a) * r
+      const z = gate[1] + Math.cos(a) * r
+      const ed = c.edgeDist(x, z)
+      if (ed < 0.85 || ed > 3.6 || c.blocked(x, z, 1.25) || c.water(x, z)) continue
       if (avoid.some(p => Math.hypot(p[0] - x, p[1] - z) < 2.5)) continue
       const d = r + Math.abs(ed - 1.5)
       if (d < bd) {
         bd = d
-        best = { x, z, ry: faceTo(x, z, gate[0], gate[1]) }
+        best = {x, z, ry: faceTo(x, z, gate[0], gate[1])}
       }
     }
   }
@@ -191,12 +220,15 @@ export const PUSH_CHAIN_S = 6
 export const DIZZY_S = 3.2
 
 /** 拨动后 s 秒的附加倾角（阻尼振荡）。 */
-export const pushTilt = (s: number): number => (!(s >= 0 && s < 8) ? 0 : PUSH_A * Math.exp(-PUSH_DAMP * s) * Math.sin(PUSH_W * s + Math.PI / 2) * (s < 0.12 ? s / 0.12 : 1))
+export const pushTilt = (s: number): number =>
+  !(s >= 0 && s < 8)
+    ? 0
+    : PUSH_A * Math.exp(-PUSH_DAMP * s) * Math.sin(PUSH_W * s + Math.PI / 2) * (s < 0.12 ? s / 0.12 : 1)
 
 /** 转晕 s 秒的附加自转（ease-out 两圈）与晃动倾角。 */
-export function dizzy(s: number): { spin: number; wob: number } {
-  if (s < 0 || s > DIZZY_S) return { spin: s > DIZZY_S ? Math.PI * 4 : 0, wob: 0 }
+export function dizzy(s: number): {spin: number; wob: number} {
+  if (s < 0 || s > DIZZY_S) return {spin: s > DIZZY_S ? Math.PI * 4 : 0, wob: 0}
   const u = s / DIZZY_S
   const e = 1 - (1 - u) * (1 - u) * (1 - u)
-  return { spin: e * Math.PI * 4, wob: 0.3 * (1 - u) * Math.sin(s * 9) }
+  return {spin: e * Math.PI * 4, wob: 0.3 * (1 - u) * Math.sin(s * 9)}
 }

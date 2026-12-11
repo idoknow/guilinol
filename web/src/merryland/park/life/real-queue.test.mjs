@@ -5,7 +5,7 @@ import test from 'node:test'
 import { MLD_PARK } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from '../dress/queue-signs.ts'
-import { MAZE_PITCH_M, MAZE_TURN_M, pathEdgeDist, planQueueMazes } from '../dress/queue-maze.ts'
+import { MAZE_PITCH_M, MAZE_SLOT_M, MAZE_TURN_M, pathEdgeDist, planQueueMazes } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf } from '../dress/enclosure.ts'
 import { ARCH_OUT_M, FLOW_WALK_MPS, createRider, makeTrack, projectOn, rideDuration, trackAt } from '../play/ride-flow.ts'
 import { createCrowdSim, FLOW_PLAYER_CYCLE_MAX_S } from './sim.ts'
@@ -61,6 +61,9 @@ function playerRider(geo, rideS) {
   }
   return { rider: createRider(geo, { rideS }), env }
 }
+
+/** 满队人数 = 排队线物理上限（每人 0.7 m），随迷宫按需定道数变：梦幻旅程 3 道 59.7 m → 85 人（原 5 道 67.8 m → 96 人）。 */
+const fullQueue = geo => Math.floor(makeTrack([...geo.queue].reverse()).len / MAZE_SLOT_M + 1e-6)
 
 /** 暖场：先在入园口走 30 s，再把镜头对准项目牌坊补队，直到队长够 want 人（超时 fail）。 */
 function warmTo(sim, focus, want, id, maxS = 600) {
@@ -236,18 +239,19 @@ test('② 真队伍：不同步速 NPC + 玩家连续前移/放行，逐帧弧�
   assert.ok(boarded, '360 s 内玩家没轮到上车')
 })
 
-test('② 满队溢出：96 人满队 + 玩家牌坊外入队，牌坊口不叠人（玩家停在队尾人身后 ≥ 0.40 m）', async () => {
+test('② 满队溢出：物理满队 + 玩家牌坊外入队，牌坊口不叠人（玩家停在队尾人身后 ≥ 0.40 m）', async () => {
   // cycleS 放大：无玩家时不发车，队单调补满到物理上限；入队后首发被收进 ≥12 s，10 s 窗口恒满队
   const { geo, paths, dests, rideS } = await ride('west.journey', 12, 30, 10000)
   const sim = makeSim('desktop', paths, dests)
   const focus = [geo.arch.x, geo.arch.z]
-  warmTo(sim, focus, 96, 'west.journey')
+  const full = fullQueue(geo)
+  warmTo(sim, focus, full, 'west.journey')
 
   const tr = makeTrack([...geo.queue].reverse())
   const maxArc = tr.len + ARCH_OUT_M + 1e-6
-  settledMembers(sim, focus, 'west.journey', maxArc, 96)
+  settledMembers(sim, focus, 'west.journey', maxArc, full)
   const slot = sim.joinQueue('west.journey')
-  assert.ok(slot >= 96)
+  assert.ok(slot >= full)
   const { rider, env } = playerRider(geo, rideS)
   rider.join({ x: geo.arch.x, y: 1.6, z: geo.arch.z, yaw: 0 }, slot)
 
@@ -259,7 +263,7 @@ test('② 满队溢出：96 人满队 + 玩家牌坊外入队，牌坊口不叠�
     rider.setCap(q.capLeft ?? -Infinity)
     rider.step(DT, env)
     sim.step(DT, focus, 0, FACE)
-    if (sim.queueLength('west.journey') < 96) break // 发车放走一批，满队窗口结束
+    if (sim.queueLength('west.journey') < full) break // 发车放走一批，满队窗口结束
 
     const members = queueMembers(sim, 'west.journey', maxArc)
     if (rider.stage === 'queue') {
@@ -717,10 +721,11 @@ test('② 反证：满队溢出时牌坊外入队首帧调用 playerQueue(qArc) 
   const { geo, paths, dests, rideS } = await ride('west.journey', 12, 30, 10000)
   const sim = makeSim('desktop', paths, dests)
   const focus = [geo.arch.x, geo.arch.z]
-  warmTo(sim, focus, 96, 'west.journey')
+  const full = fullQueue(geo)
+  warmTo(sim, focus, full, 'west.journey')
   const tr = makeTrack([...geo.queue].reverse())
   const maxArc = tr.len + ARCH_OUT_M + 1e-6
-  settledMembers(sim, focus, 'west.journey', maxArc, 96)
+  settledMembers(sim, focus, 'west.journey', maxArc, full)
 
   const slot = sim.joinQueue('west.journey')
   const { rider } = playerRider(geo, rideS)

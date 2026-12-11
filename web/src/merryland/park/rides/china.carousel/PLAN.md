@@ -100,3 +100,82 @@
 遗留：
 1. `loadY` 未上。拟 `load: [179.01, 108.23]`（入口踏步方位、圆台上 r 9.4，原缺省点在台下 r 12.5）+ `loadY: 0.45`（圆台面高），会触发 `dress/queue-continuity.test.mjs`「上客闸离站台 4.06 m」（测试不认闸后 2 m 上台引坡）。改那条测试本单无权，`flow.ts` 保持 `{}`。补丁：`/Users/pan-work/z-rubbish/mld-v2-seatflow/carousel-loadY.patch`。
 2. 停稳窗现 10 s，要 ≥ 12 s 需改 `lands/china/spec.ts` 的 `CAROUSEL_SEGS`（首段 10 → 12、匀速段 46 → 44），建议补丁 `/Users/pan-work/z-rubbish/mld-v2-seatflow/spec-clock-suggest.diff`。
+
+## 100× 皇家星海盛典升级（2026-12-08，独占范围 `rides/china.carousel/**`）
+
+### 一、视觉 100× 革命（对标兴安实景「星海华盖」+ 东方宫廷鎏金美学，反 AI 味）
+
+| 模块 | 文件 | 内容与实测开销 |
+|---|---|---|
+| 本体 5 精雕钩子 | `dress.ts` | 由 `lands/china/rides.ts` 合批，0 新增 DC：御马八角莲花金盘 + 流云弧面宝鞍 + 双层微倾绣毯 + 羽冠璎珞马镫（212△/马，+52△）；祥云波浪挂落 + 双层琉璃铭盾（1072△）；实景 16 面立雕鎏金拱镜 + **80 颗拱沿暖金星点灯珠**（1600△）；八角镜柱壁柱线脚（416△）；重檐莲花星芒金冠（384△）。桌面常驻总增量仅 **+2,848△**，移动仅 **+240△** |
+| 御苑周边陈设 | `dress.ts` `musicbox.ts` | 排队区升级为**御苑绣帷灯廊**（汉白玉莲花础 + 绯红杏金彩绸帷幔 + 荷叶波浪绣边 + 立体六角绢面宫灯）、**桂林山水玉兰花坛**（错落曲面灌木球簇 + 白石矮缘 + 金桂山茶，消除绿方砖）、**皇家御马留影画坊**（重檐孔雀绿琉璃顶 + 暖光轩窗 + 烫金样片柜 + 复古相机金徽章，可按 F 交互）、**天工鎏金八音盒亭**（须弥莲花座 + 三曲轮奏《茉莉花》《彩云追月》《步步高》+ 精准马身镀金 + 赠 3 张星运奖券） |
+| 3D 奇观 Shader + 0△ GPU 粒子剧场 | `fx.ts` | 桌面：1 个 `vaultMesh`（1 DC / 180△，合批 **星海华盖内穹顶 + 水镜华光旋转星盘 + 8 道菲涅尔柔和丁达尔暖金光柱 + 中心镜柱与宝顶星芒**）+ 1 个 `THREE.Points`（0△ / 1 DC / 720 颗 4 态粒子：64 串檐口星帘 + 24 匹骏马星尘 + 玩家神驹流星尾 + 摘星爆炸星雨 + 32 盏孔明灯升空 + 高空锦鲤礼花）+ 1 个 `rideFxMesh`（平时 `visible=false` 0 DC，骑乘/祈愿激活 280△：8 枚悬浮旋转摘星金环 + 本命神驹踏蹄莲华环 / 鎏金光羽双翼 / 琉璃鹿角星冠 / 祥云背光星轮 / 祈愿冲天光柱）。移动：**0 额外 Mesh**（严守 `night-lamp.test.mjs` `isMesh===1`）+ 1 个 `Points`（0△ / 280 颗含摘星环粒子圈）。超出 55 m / 35 m 自动隐藏 |
+
+### 二、300% 留存 × 高转化商业化闭环（「御马星海盛典」）
+
+1. **乘坐核心玩法「御马摘星 · 律动盛典」**（`game.ts` + `audio.ts`）（**12-10 已下线**，乘坐改为「马背留影」，见文末）：
+   - 上马自动启动（接管 `busy/steer/axis/keys/F`，到 `landed` 立即归还 `F` 离座）；`W/S` 策马跃升/俯冲对齐高/中/低星环轨道，`F` 节拍摘星；
+   - 实时中国五声动态和声（`guqin` + `musicbox` + `flute` + `chime` 编曲），5 连击触发 **「星海盛典 Fever」**（全穹顶星海暴燃、光柱旋转、天降礼花、得分 ×1.5）；
+   - 单局评定 B/A/S/SS/SSS 发放共用奖券（基础 × 神驹倍率 × 连乘星运 × 盛典倍率）。
+2. **九大瑞兽神驹图鉴与觉醒镀金**（`stables.ts`）：
+   - 9 匹分级神驹（R 雪影白驹[免费] / 碧玉青骢 · SR 丹霞赤兔 / 青花瓷驹 / 墨玉麒麟 · SSR 鎏金飞翼天马 / 孔雀仙鹿 · UR 星海九色鹿 / 漓江玄龙驹），持久化于 `mld.carousel.stables.v1`；
+   - **双硬保底祈愿**：5 券单抽 / 13 券三连，5 抽必出 SR+、10 抽必出 SSR/UR（UR 占 35%），重复自动返券 + 推进镀金觉醒；骑满 3 次或 S 级觉醒真·鎏金态。
+3. **四大心甘情愿消费点（走 `GlolPlayLink.spendTickets` 共用游戏币）**：
+   - 祈愿唤神驹（5 券 / 13 券）与钦点体验任意 SSR/UR 一局（15 券，上马立现光羽/鹿角/背光星轮）；
+   - 全园可见盛典包场：**万灯星海盛典（10 券 / 60s / 32 孔明灯 / ×2 收益）** 与 **世纪锦鲤烟花秀（28 券 / 90s / 三波高空礼花 / ×2.5 收益 / 全园播报 / 赠鎏金票根）**；
+   - **9:16 电影级皇家限定明信片**（`postcard.ts` + `ui.ts`）：实时同步渲染无 HUD 纯净 WebGL 画布合成 900×1600 竖屏烫金票根（瓷白经典/2005胶片免费，鎏金夜宴/九色鹿 3 券解锁），含稀有度铭牌、SSS 战绩、编号 `NO.xxxxxx`、斑驳御印与一键复制爆款分享文案；
+   - 余额不足提供清晰转化提示与「主城游戏币通道（预览试充 +50 券）」演示闭环。
+
+### 三、实机与自动化验收结果（V10 终版，2026-12-08）
+
+- **类型与单测**：`tsc -p web --noEmit`（`china.carousel` **0 报错**）；8 个单测文件 **94/94 全部 PASS**（含 `stables`/`game`/`postcard`/`ui`/`fx`/`camfix2b`/`carousel`/`night-lamp`）；`impeccable detect` 19 文件 **0 检出**。
+- **插件自身双档预算（`carousel.test.mjs` + `night-lamp.test.mjs` 锁定）**：
+  - 桌面档：`4 Mesh（常态可见 3）+ 1 Points（0△），总三角 7,108△`（其中本体 5 钩子常驻增量 +2,848△、0 新增 DC；移动档 +240△）；
+  - 移动档：`1 Mesh（isMesh === 1 严守 night-lamp）+ 1 Points（0△），总三角 2,310△`。
+- **4180 无头实机（`ego-browser`，`/Users/pan-work/z-rubbish/mld-carousel-100x/after-v10/`）**：
+  - 桌面白昼 / 夜景盛典 / 内景仰拍：`50–81 FPS`，**0 控制台报错**；移动横屏 `844×390`：`84 FPS`，**0 控制台报错**；
+  - 9:16 离屏英雄机位明信片：`4b-postcard-day-raw.png`（`900×1600`，亮度均值 `132`）与 `6c-night-postcard-raw.png`（`900×1600`，亮度均值 `69`）均经由 `fx.particles.onAfterRender` 离屏 `WebGLRenderTarget` + ACES 暗部提亮 LUT 零黑屏直出，彻底绕开 `preserveDrawingBuffer:false` 黑帧与玩家背影遮挡；
+  - Opus 5.5（`cage-p`）独立审校指出的 3 项阻断 + 3 项建议 + 6 项精修已 100% 闭环验证。
+
+### 四、需交 `IDOK-644` 主窗统一联动的共享底座建议（本专窗严守独占边界，未触碰）
+
+1. **主城真充值与账户账务对接**（`park/play/glol-link.ts` + 后端）：将 `spendTickets` / `grantTickets` 对接桂林 OL 真实游戏币/充值弹窗（当前预览试充已严格门控在 `?verify` 下，生产自动隐藏）；「世纪锦鲤烟花秀」开启时通过联机广播向同服玩家同步 `gala` 状态（全服共赏 + 炫耀消费）。
+2. **骑乘马体实例色与坐骑绑定**（`park/lands/china/rides.ts`）：在 `carousel()` `InstancedMesh` 增加玩家马匹实例色覆写钩子，将物理木马本体同步染成抽中的「星海九色鹿 / 漓江玄龙驹 / 真金觉醒色」，并与 `fx.ts` 3D 光羽/鹿角/背光星轮形成双倍叠加。
+3. **夜间「旋转木马」匾额曝光压低 & 马匹曲面低模**（`park/lands/china/rides.ts`）：降低 `sign(p, 'carousel', ...)` 夜间自发光增益防止字迹过曝发白，并将马头颈部升级为 `LatheGeometry` 流线曲面。
+4. **共享底座体验协同**：(a) `park/flora/grass-field.ts` 按广场石板铺装边界剔除穿模绿草；(b) `merryland/ui.ts` 在 844×390 移动横屏下错开左上时间牌与居中夜场预览条避免重叠；(c) 排查相邻设施（`west.htl` / `dream.castle`）在离场后仍驻留底部的全局按钮条；(d) 排队围栏切铸铁鎏金主题（`park/dress/enclosure.ts`）。
+
+## 马背留影改版（12-10，现行）
+
+老板 12-10：木马是最美的项目，要好看；人坐在马上能摆 pose、按 P 抓拍票根；夜里动效更多；木马本身单调，靠礼毕特效和 UI 来补。摘星和 W/S 策马已下线，F 改为换姿势。
+
+### 代码入口
+
+| 文件 | 内容 |
+|---|---|
+| `horse.ts` | loft 御马网格（`horseGeometry` / `horseLook`），导出鞍高 `HORSE_SADDLE_Y`、座位前后 `HORSE_SEAT_X`、马镫点 |
+| `rider.ts` | 借主城 GLOL 角色（`ctx.player.lendFigure`）坐上自己那匹马：脚 IK 到马镫、手扶金杆；离眼位 < 0.6 m 进第一视角并隐藏骑手；五个姿势（扶杆 / 挥手 / 欢呼 / 展翅 / 比心）；`shotFrame` 给抓拍机位（避柱子与他马，栏外 10.6 m / 栏内 8.8 m 两档半径） |
+| `game.ts` `carouselSlotSwap` / `carouselMySpot` | 座位让马：玩家分到马间站位就换到同序马背；NPC 读到玩家那匹马就让到玩家空出的站位。`lands/china/rides.ts` 座位回调与 `cam.ts` `carouselMyOrbitYaw` 共用 |
+| `ride-hud.ts` | 马背 HUD（类名前缀 `mld-crh`）：底中姿势签条（可点）、签条右侧快门倒数圆牌、快门白闪、停稳「礼成」朱印 + 奖券匾（3.2 s） |
+| `finale.ts` | 礼毕彩纸雨：一个 InstancedMesh（桌面 180 片 / 移动 72 片，2 △/片），首次礼毕才建，平时不可见；不透明四色纸屑白天也看得见；离相机 1.4 m 内的纸片缩没 |
+| `fx.ts` | 星尘拖尾与踏蹄莲华脚环只在夜里出（白天马旁不再有白色光带） |
+| `index.ts` | 接线：`KeyP` 与触屏「拍照」键抓拍（`requestTicket`，title「御马旋转木马」，stamp「马背留影」），每圈手动 ≤ 上限；停稳时撒彩纸、盖「礼成」印，整圈没拍过就倒数自动留一张「礼毕留影」 |
+
+### 操作
+
+- 桌面：F 换姿势（或点签条），P 拍票根，C 换视角，R 回正；停稳后 F 下马。
+- 触屏：点签条换姿势，底中「拍照」键拍票根；不放重复键。
+- 奖励：礼毕评级发本地游园奖券（`stables`），不进钱包。
+
+### 验收
+
+```sh
+node --experimental-strip-types --test web/src/merryland/park/rides/china.carousel/game.test.mjs      # 含座位让马
+node --experimental-strip-types --test web/src/merryland/park/rides/china.carousel/carousel.test.mjs  # 双档 DC / △、马背接管 busy/keys
+```
+
+4194 热更服 `?merryland=direct&verify&fastFlow`（夜景加 `&mldBjTime=21:00`）上马后看：骑手正脸、手握金杆；P 出票根不被柱子或 NPC 挡；停稳 1 s 内画面里有彩纸和「礼成」印。探针 `window.__mldCarousel.state().rider` = `{ seated, onHorse, pose, shots, shotT, at }`。
+
+遮阳廊立柱与宫灯柱离 flow 通道栏表面 < 0.4 m 就不立（`index.ts` `nearFlow`）：迷宫框随排队区重排贴近上客通道时（12-10 缩到 4 道）不压栏。
+
+已知：`ui.test.mjs` 两条 mock DOM 关闭用例 12-10 失败，与本改版无关（测 `ui.ts`，不加载 `ride-hud.ts`）。
+

@@ -20,6 +20,7 @@ export const ATLAS_SIGN_BIND = {
   aaaaa: { sign: 'gate.aaaaa' },
   pBadge: { sign: 'gate.pBadge' },
   fiveA: { sign: 'gate.fiveA' },
+  rockPlaque: { sign: 'gate.rockPlaque' },
   tickets: { sign: 'gate.tickets' },
   // 欢乐中国城
   china: { sign: 'china.gate' },

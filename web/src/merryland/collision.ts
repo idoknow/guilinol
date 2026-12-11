@@ -10,6 +10,7 @@
 import {
   MLD_DECKS,
   MLD_OBSTACLES,
+  axisPoint,
   MLD_PAD_EXTRA,
   MLD_PARK,
   MLD_PLAYER,
@@ -48,10 +49,10 @@ export interface DeckHit {
   readonly y: number
 }
 
-/** 点在线形桥面轴上的投影（首段可向前外推 s < 0，末段可向后外推 s > L）。 */
-export function projectAxis(deck: MldLineDeck, x: number, z: number): { s: number; lat: number } {
+/** 点在线形桥面轴上的投影（首段可向前外推 s < 0，末段可向后外推 s > L）；sl = 带号横距（左法向 (-dz, dx) 为正，同 bridges.ts frame）。 */
+export function projectAxis(deck: MldLineDeck, x: number, z: number): { s: number; lat: number; sl: number } {
   const a = deck.axis
-  let best = { s: 0, lat: Infinity }
+  let best = { s: 0, lat: Infinity, sl: 0 }
   let acc = 0
   for (let i = 1; i < a.length; i++) {
     const ax = a[i - 1][0]
@@ -64,8 +65,10 @@ export function projectAxis(deck: MldLineDeck, x: number, z: number): { s: numbe
     const lo = i === 1 ? -Infinity : 0
     const hi = i === a.length - 1 ? Infinity : 1
     t = Math.min(hi, Math.max(lo, t))
-    const lat = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
-    if (lat < best.lat) best = { s: acc + t * len, lat }
+    const ox = x - (ax + dx * t)
+    const oz = z - (az + dz * t)
+    const lat = Math.hypot(ox, oz)
+    if (lat < best.lat) best = { s: acc + t * len, lat, sl: (dx * oz - dz * ox) / len }
     acc += len
   }
   return best
@@ -84,12 +87,88 @@ function deckEnds(deck: MldLineDeck): readonly [number, number] {
   return e
 }
 
-/** 线形桥面里程 s 处的桥面高（两端引桥 / 石阶线性升到桥面）。bridges.ts 建模用同一函数。 */
+/** 下沉引桥陆上段面高比陆端地面高出（米）：压过驳岸压顶（顶 +0.04）。 */
+const SUNK_LAND_LIFT = 0.06
+const landRun = new Map<string, number>()
+
+/**
+ * 下沉引桥（桥面低于陆端地面：浮桥跳板）陆上段长：s = 0 沿轴到岸线（第一处水面），封顶 rampStart − 1.2。
+ * 陆上段贴地平铺、下坡只在水面上：原从陆端起就下坡，陆上 3 m 跳板埋进草地和驳岸，人走上去脚陷地下 0.3 m。
+ */
+function landRunOf(deck: MldLineDeck): number {
+  let r = landRun.get(deck.id)
+  if (r === undefined) {
+    r = 0
+    for (let s = 0; s < deck.rampStart; s += 0.1) {
+      const p = axisPoint(deck, s)
+      if (isWaterAt(p.x, p.z)) break
+      r = s
+    }
+    r = Math.max(0, Math.min(r, deck.rampStart - 1.2))
+    landRun.set(deck.id, r)
+  }
+  return r
+}
+
+/** 下沉引桥陆上段长（桥面折点，bridges 分段用）；非下沉引桥为 0。 */
+export function deckLandRun(deck: MldLineDeck): number {
+  return deck.rampStart > 0 && deck.deckY < deckEnds(deck)[0] ? landRunOf(deck) : 0
+}
+
+/** 线形桥面里程 s 处的桥面高（两端引桥 / 石阶线性升到桥面；下沉引桥陆上段贴地、入水再下坡）。bridges.ts 建模用同一函数。 */
 export function deckFloor(deck: MldLineDeck, s: number): number {
   const [g0, g1] = deckEnds(deck)
-  if (deck.rampStart > 0 && s < deck.rampStart) return g0 + (deck.deckY - g0) * Math.max(0, s / deck.rampStart)
+  if (deck.rampStart > 0 && s < deck.rampStart) {
+    if (deck.deckY < g0) {
+      const l = landRunOf(deck)
+      const top = g0 + SUNK_LAND_LIFT
+      return s <= l ? top : top + (deck.deckY - top) * ((s - l) / (deck.rampStart - l))
+    }
+    return g0 + (deck.deckY - g0) * Math.max(0, s / deck.rampStart)
+  }
   if (deck.rampEnd > 0 && s > deck.length - deck.rampEnd) return g1 + (deck.deckY - g1) * Math.max(0, (deck.length - s) / deck.rampEnd)
   return deck.deckY
+}
+
+const endTilt = new Map<string, readonly [number, number, number, number]>()
+
+/**
+ * 两端地面横坡（每米，[起端左, 起端右, 末端左, 末端右]，左 = 左法向一侧）：桥头落在斜坡上时端头地面左右不等高
+ * （翡翠湾桥南端压在中国城西门 1 : 12 坡尾，outerHalf 两侧差 0.41 m），平的引坡端头会一边埋进铺装、一边悬空。
+ */
+function deckTilts(deck: MldLineDeck): readonly [number, number, number, number] {
+  let e = endTilt.get(deck.id)
+  if (!e) {
+    const o = deck.outerHalf
+    const ax = deck.axis
+    const side = (p: readonly [number, number], q: readonly [number, number], sign: number): [number, number] => {
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+      const nx = (-(q[1] - p[1]) / len) * sign
+      const nz = ((q[0] - p[0]) / len) * sign
+      const gc = groundHeight(p[0], p[1])
+      const lim = (v: number) => Math.max(-0.25, Math.min(0.25, v))
+      return [lim((groundHeight(p[0] + nx * o, p[1] + nz * o) - gc) / o), lim((gc - groundHeight(p[0] - nx * o, p[1] - nz * o)) / o)]
+    }
+    const n = ax.length - 1
+    // 末端切向取倒数第二点 → 末点，与里程方向一致（左法向同号）
+    const [l1, r1] = side(ax[n], ax[n - 1], -1)
+    e = [...side(ax[0], ax[1], 1), l1, r1]
+    endTilt.set(deck.id, e)
+  }
+  return e
+}
+
+/**
+ * 线形桥面 (s, 带号横距 lat) 处的面高：deckFloor + 引坡段横向随地面（端头左右贴两侧地面，到坡顶线性收平，平跨不变）。
+ * 脚底（deckAt）与 bridges.ts 桥面板 / 栏杆同源。
+ */
+export function deckSurface(deck: MldLineDeck, s: number, lat: number): number {
+  const y = deckFloor(deck, s)
+  if (!lat) return y
+  const [l0, r0, l1, r1] = deckTilts(deck)
+  if (deck.rampStart > 0 && s < deck.rampStart) return y + (lat > 0 ? l0 : r0) * lat * (1 - Math.max(0, s / deck.rampStart))
+  if (deck.rampEnd > 0 && s > deck.length - deck.rampEnd) return y + (lat > 0 ? l1 : r1) * lat * (1 - Math.max(0, (deck.length - s) / deck.rampEnd))
+  return y
 }
 
 /** 当前点所在桥面（可走宽度内，s ∈ [0, L]）；多块重叠取最高。 */
@@ -99,7 +178,7 @@ export function deckAt(x: number, z: number): DeckHit | null {
     if (d.kind === 'line') {
       const p = projectAxis(d, x, z)
       if (p.lat > d.halfWidth || p.s < 0 || p.s > d.length) continue
-      const y = deckFloor(d, p.s)
+      const y = deckSurface(d, p.s, p.sl)
       if (!hit || y > hit.y) hit = { deck: d, s: p.s, lat: p.lat, y }
     } else {
       const c = Math.cos(d.rot)
@@ -756,6 +835,21 @@ function landOk(x: number, z: number): boolean {
 }
 
 /**
+ * 实桥栏带：可走宽外到外沿 + r（沿轴 s ∈ [0, L] 两端再外扩）立着栏杆望柱和桥面板边（翡翠湾望柱从桥头 s = 0 立到桥尾），地上的人不能贴着引坡走进去
+ * （只挡 resolveStep 走入、已在带里可走出；不进 walkable，迷宫 / 围合规划的净空查询不变）
+ * （P 单 3ecd：翡翠湾桥北桥头，人站地面 0、横距 2.22，引坡面 0.6 m，半身穿栏）。
+ */
+function bridgeFlank(x: number, z: number, r: number): boolean {
+  for (const d of MLD_DECKS) {
+    if (d.kind !== 'line' || !d.bridge) continue
+    const p = projectAxis(d, x, z)
+    // 两端各外扩 r + 0.2：桥头望柱须弥座宽 0.36 m 立在 s = 0 / L，人身不贴进柱身
+    if (p.s > -r - 0.2 && p.s < d.length + r + 0.2 && p.lat > d.halfWidth && p.lat < d.outerHalf + r) return true
+  }
+  return false
+}
+
+/**
  * 可以站：
  * - 桥面（可走宽度内）：只要不在障碍里；
  * - 桥头小广场：在园区陆地、不在水里、不在障碍里；
@@ -795,29 +889,38 @@ export interface MldOneWay {
   readonly label: string
 }
 
-/** from → to 是否反向穿过某道单向闸（落在闸线上也算穿过）。 */
-export function oneWayBlocks(from: MldXZ, to: MldXZ, gates: readonly MldOneWay[]): boolean {
+/** from → to 是否反向穿过某道单向闸（落在闸线上也算穿过）；给 margin > 0 时提前在闸杆外侧 margin 米处拦截（体积碰撞防穿杆）。 */
+export function oneWayBlocks(from: MldXZ, to: MldXZ, gates: readonly MldOneWay[], margin = 0): boolean {
+  return oneWayHit(from, to, gates, margin) !== null
+}
+
+/** 命中反向阻挡的单向闸（用于体积截停、沿闸滑行与三辊闸卡滞抖动反馈）。 */
+export function oneWayHit(from: MldXZ, to: MldXZ, gates: readonly MldOneWay[], margin = 0): MldOneWay | null {
   for (const g of gates) {
     const d0 = (from.x - g.a[0]) * g.fx + (from.z - g.a[1]) * g.fz
     const d1 = (to.x - g.a[0]) * g.fx + (to.z - g.a[1]) * g.fz
-    if (!(d0 >= 0 && d1 < 0)) continue
-    // 穿越点在闸杆范围内？
-    const t = d0 / (d0 - d1)
+    // 允许出站（d1 >= d0）；仅当从外侧（d0 >= margin - 0.08，且位于外半空间 d0 >= -0.02）向内越过 margin 平面时拦截
+    if (!(d1 < d0 - 1e-6 && d0 >= margin - 0.08 && d1 < margin)) continue
+    // 穿越点（或贴杆投影点）在闸杆范围内（两端按 margin 外扩，防斜角擦边钻入）？
+    const denom = d0 - d1
+    const t = denom > 1e-9 ? Math.max(0, Math.min(1, (d0 - margin) / denom)) : 0
     const px = from.x + (to.x - from.x) * t
     const pz = from.z + (to.z - from.z) * t
     const ux = g.b[0] - g.a[0]
     const uz = g.b[1] - g.a[1]
     const L2 = ux * ux + uz * uz
-    const k = L2 > 1e-12 ? ((px - g.a[0]) * ux + (pz - g.a[1]) * uz) / L2 : -1
-    if (k >= 0 && k <= 1) return true
+    if (L2 <= 1e-12) continue
+    const L = Math.sqrt(L2)
+    const proj = ((px - g.a[0]) * ux + (pz - g.a[1]) * uz) / L
+    if (proj >= -margin * 0.6 && proj <= L + margin * 0.6) return g
   }
-  return false
+  return null
 }
 
 /**
  * 一步移动：先把目标点推出障碍（贴墙滑行），落点若仍不可站（下水 / 出界 / 翻栏杆 / 爬崖），
  * 依次退回只走 x、只走 z，最后原地不动。保证返回值总是可站的（起点可站的前提下）。
- * 长于 MOVE_SUBSTEP_M 的移动拆成小步逐步推（防穿薄栏）；给了单向闸则反向穿越处停住。
+ * 长于 MOVE_SUBSTEP_M 的移动拆成小步逐步推（防穿薄栏）；给了单向闸则按玩家半径在闸杆外侧实心截停并允许沿闸滑行。
  */
 export function resolveMove(
   from: MldXZ,
@@ -825,14 +928,35 @@ export function resolveMove(
   r: number = MLD_PLAYER.radius,
   extra: MldExtraObstacles = [],
   oneWay: readonly MldOneWay[] = [],
+  onOneWayBlock?: (gate: MldOneWay) => void,
 ): MldXZ {
   const dx = to.x - from.x
   const dz = to.z - from.z
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MOVE_SUBSTEP_M))
+  const gateMargin = Math.min(r * 0.9, 0.32)
   let cur: MldXZ = { x: from.x, z: from.z }
   for (let k = 0; k < n; k++) {
-    const next = resolveStep(cur, { x: cur.x + dx / n, z: cur.z + dz / n }, r, extra)
-    if (oneWay.length && oneWayBlocks(cur, next, oneWay)) break
+    const stepTo = { x: cur.x + dx / n, z: cur.z + dz / n }
+    const next = resolveStep(cur, stepTo, r, extra)
+    if (oneWay.length) {
+      const hit = oneWayHit(cur, next, oneWay, gateMargin)
+      if (hit) {
+        onOneWayBlock?.(hit)
+        // 沿闸杆切向滑行：去掉反向穿入分量，保留平行闸杆的移动分量，手感自然且严防穿入
+        const sx = stepTo.x - cur.x
+        const sz = stepTo.z - cur.z
+        const inward = sx * hit.fx + sz * hit.fz
+        if (inward < 0) {
+          const slideTo = { x: cur.x + sx - hit.fx * inward, z: cur.z + sz - hit.fz * inward }
+          const slid = resolveStep(cur, slideTo, r, extra)
+          if (!oneWayHit(cur, slid, oneWay, gateMargin)) {
+            cur = slid
+            continue
+          }
+        }
+        break
+      }
+    }
     cur = next
   }
   return cur
@@ -847,6 +971,7 @@ function resolveStep(from: MldXZ, to: MldXZ, r: number, extra: MldExtraObstacles
     if (step > Math.hypot(x - from.x, z - from.z) + r * 2 + 0.05) return null
     if (!walkable(p.x, p.z, r, extra)) return null
     if (!railOk(from, p)) return null
+    if (!deckAt(p.x, p.z) && bridgeFlank(p.x, p.z, r * 0.92) && !bridgeFlank(from.x, from.z, r * 0.92)) return null
     if (Math.abs(floorAt(p.x, p.z) - y0) > STEP_UP + step * MAX_SLOPE) return null
     return p
   }

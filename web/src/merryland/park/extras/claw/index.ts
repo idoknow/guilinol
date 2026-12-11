@@ -19,6 +19,7 @@ import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
 import { CLAW, CLAW_SPENT_KEY, DOLL_NAME, botTarget, createClaw, createCoinSlot, rng, type ClawEvent, type ClawGame, type DollKind } from './rules.ts'
 import { CLAW_SHOW_M, CLAW_SITE, MACHINE_X, machineYaw, standSpot, toWorld } from './site.ts'
 import { createClawView } from './view.ts'
+import { parkSfxOut } from '../../audio/park-out.ts'
 
 const KEY = 'claw'
 const ME = 'me'
@@ -64,7 +65,7 @@ function createAudio() {
     g.gain.setValueAtTime(0, t)
     g.gain.linearRampToValueAtTime(vol, t + 0.01)
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur)
-    o.connect(g).connect(ac.destination)
+    o.connect(g).connect(parkSfxOut(ac))
     o.start(t)
     o.stop(t + dur + 0.02)
   }
@@ -100,8 +101,10 @@ function mount(ctx: ModCtx): ModInstance {
   const cam = pl.camera
   const mobile = ctx.tier === 'mobile'
   const per = mobile ? 3 : 6
-  const games: ClawGame[] = MACHINE_X.map((_, i) => createClaw({ seed: 0x6c61 + i * 977 + Math.floor(Math.random() * 1e6), dolls: per }))
+  const games: ClawGame[] = MACHINE_X.map((_, i) => createClaw({ seed: 0x6c61 + i * 977 + Math.floor(Math.random() * 1e6), dolls: per })) // rng:module
   const view = createClawView(ctx.toon, ctx.tier, games)
+  // 12-09 主体不消失：建好就摆一帧（动态批次 flush），从没走近过也有完整机身给 core/far-keep 烘远景代理
+  view.step(0, games, [])
   const group = view.group
   const obstacles = [...view.obstacles]
   ctx.extra.push(...obstacles)
@@ -112,7 +115,7 @@ function mount(ctx: ModCtx): ModInstance {
   const borrower = createBorrower(ctx.agents, ctx.paths)
   const panel = createGamePanel()
   const audio = createAudio()
-  const r = rng(Math.floor(Math.random() * 1e9))
+  const r = rng(Math.floor(Math.random() * 1e9)) // rng:module
   const front = toWorld(S, 0, S.standZ + 1.5)
 
   const owners: (string | null)[] = MACHINE_X.map(() => null)
@@ -534,6 +537,8 @@ function mount(ctx: ModCtx): ModInstance {
       },
       hide(v = true) {
         forceHide = v
+        // 量 DC 差值：整组连 far-keep 远看代理一起不画
+        group.userData.mldHideAll = v
       },
       /** 运行时碰撞表里压到机器排 / 站人区的别家障碍。 */
       clash() {

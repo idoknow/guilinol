@@ -8,7 +8,7 @@ import { FLOW_BIG, bigAdmitDue, loadWindow, windowStartAt } from '../play/ride-f
 const TAU = Math.PI * 2
 /** 中国城分段边界（周期内秒）：木马 CAROUSEL_SEGS，秋千 SWING_SEGS + lift 起落点。 */
 const CAROUSEL_BOUNDS = [0, 12, 30, 74]
-const SWING_BOUNDS = [0, 10, 14, 20, 24, 36, 40, 44, 46, 50]
+const SWING_BOUNDS = [0, 10, 14, 20, 28, 32, 50, 55, 57, 62, 68, 73, 74, 79, 88, 96, 98, 102]
 
 /** 角度差取模到 (−π, π]。 */
 function wrapPi(a) {
@@ -86,12 +86,12 @@ test('停稳窗长度：扫 0.01 s，木马 ≥ 12 s，秋千 ≥ 12 s 且跨周
   const carousel = scan('carousel', CAROUSEL_CYCLE_S)
   assert.ok(carousel.seconds >= 12, `carousel 停稳窗 ${carousel.seconds.toFixed(2)} s < 12 s`)
 
-  // [50, 52) ∪ [0, 10] = 12 s，跨周期边界算连续一段；乘坐（运转）= 52 − 12 = 40 s
+  // [102, 104) ∪ [0, 10] = 12 s，跨周期边界算连续一段；乘坐（运转）= 104 − 12 = 92 s（中途刹停悬停 lift 仍 1，算运转）
   const swing = scan('swing', SWING_CYCLE_S)
   assert.ok(swing.seconds >= 12, `swing 停稳窗 ${swing.seconds.toFixed(2)} s < 12 s`)
   assert.equal(swing.segments, 1, `swing 停稳窗应为连续一段，实测 ${swing.segments} 段`)
-  // 乘坐（升冠起到降冠落）= 周期 − 停稳窗 = 40 s（V1-RIDE-FLOW 要求单次乘坐 ≤ 40 s；原 80 s 周期为 68 s）
-  assert.ok(Math.abs(SWING_CYCLE_S - swing.seconds - 40) <= 0.02, `swing 乘坐 ${(SWING_CYCLE_S - swing.seconds).toFixed(2)} s ≠ 40 s`)
+  // 乘坐（升冠起到降冠落）= 周期 − 停稳窗 = 92 s（12-10 老板：秋千在座 ≥ 90 s，四幕；其余设施仍 ≤ 40 s）
+  assert.ok(Math.abs(SWING_CYCLE_S - swing.seconds - 92) <= 0.02, `swing 乘坐 ${(SWING_CYCLE_S - swing.seconds).toFixed(2)} s ≠ 92 s`)
   assert.equal(CAROUSEL_CYCLE_S, 90, '木马周期仍 90 s')
 })
 

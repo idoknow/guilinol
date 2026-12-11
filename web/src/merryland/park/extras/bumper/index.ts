@@ -86,6 +86,8 @@ function mount(ctx: ModCtx): ModInstance {
   const pl = ctx.player as unknown as ParkPlayer
   const cam = pl.camera
   const view = createBumpView(ctx.toon, ctx.tier)
+  // 12-09 主体不消失：建好就摆一帧（动态批次 flush），从没走近过也有完整本体给 core/far-keep 烘远景代理
+  view.step(0, null, new Set(), [0, 0])
   const group = view.group
   const gate = gateObstacles()
   // 围墙 / 售票亭 / 匾柱 / 两道闸常驻碰撞：本机进出走 puppet、游客走借位路线，都不吃碰撞。
@@ -803,6 +805,8 @@ function mount(ctx: ModCtx): ModInstance {
       },
       hide(v = true) {
         forceHide = v
+        // 量 DC 差值：整组连 far-keep 远看代理一起不画
+        group.userData.mldHideAll = v
       },
       /** 运行时碰撞表（静态 + 别家 extra）里压到场地占地的障碍标签。 */
       clash() {

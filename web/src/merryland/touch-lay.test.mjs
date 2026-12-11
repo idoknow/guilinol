@@ -5,6 +5,7 @@ import test from 'node:test'
 import { TOUCH_AUX_GAP, TOUCH_VARS, touchLayVars } from './ui.ts'
 
 const uiCss = readFileSync(new URL('./merryland-ui.css', import.meta.url), 'utf8')
+const kitCss = readFileSync(new URL('./touch/style.ts', import.meta.url), 'utf8')
 const scrollSrc = readFileSync(new URL('./park/extras/treasure/scroll.ts', import.meta.url), 'utf8')
 const wgSrc = readFileSync(new URL('./park/extras/watergun/input.ts', import.meta.url), 'utf8')
 
@@ -18,19 +19,31 @@ function host(W, H, safe = { l: 0, r: 0, b: 0 }, st = {}) {
   const stick = compact
     ? { x: 18 + l, y: 16 + b, w: 108, h: 108 }
     : { x: 22 + l, y: 30 + b, w: 124, h: 124 }
-  const run = { x: W - r - 22 - 58, y: (compact ? 16 : 30) + b, w: 58, h: 58 }
-  const act = { x: W - r - 96 - 72, y: (compact ? 30 : 46) + b, w: 72, h: 72 }
-  const cam = { x: W - r - 184 - 126, y: 46 + b, w: 126, h: 72 }
+  // 走 / 跑合进摇杆（touch/gait.ts），触屏不再有跑键；互动键挪到右下拇指位，左上一段弧放快捷键（touch/arc.ts，乘坐中藏起）。
+  const act = { x: W - r - (compact ? 26 : 28) - 72, y: (compact ? 32 : 50) + b, w: 72, h: 72 }
+  // 弧形快捷键包围盒：键 54px、半径 max(36 + 10 + 27, 54 × 1.45)，圆心 = 互动键中心，165° / 120° / 75° 三格
+  const ab = 54
+  const ar = Math.max(36 + 10 + ab / 2, ab * 1.45)
+  const acr = (compact ? 26 : 28) + 36
+  const acb = (compact ? 32 : 50) + 36
+  const aw = ar * 1.2247 + ab
+  const arc = { x: W - r - (acr - ar * 0.2588 - ab / 2) - aw, y: acb + ar * 0.2588 - ab / 2 + b, w: aw, h: ar * 0.7071 + ab }
+  // 视角匾：横屏贴在互动键左侧（右下拇指区，不压舞台中央），竖屏叠到弧形快捷键上方
+  const cam = compact
+    ? { x: W - r - 106 - 126, y: 31 + b, w: 126, h: 72 }
+    : H >= W
+      ? { x: W - r - 28 - 126, y: 202 + b, w: 126, h: 72 }
+      : { x: W - r - 108 - 126, y: 49 + b, w: 126, h: 72 }
   const stickOn = !(st.flow === '1' || st.photo)
-  const runOn = !(st.flow === '1' || st.flow === 'steer' || st.photo)
+  const arcOn = !st.flow
   const camOn = !!st.cam
-  const keys = [act, ...(runOn ? [run] : []), ...(camOn ? [cam] : [])]
+  const keys = [act, ...(arcOn ? [arc] : []), ...(camOn ? [cam] : [])]
   const shown = [...(stickOn ? [stick] : []), ...keys]
   return {
     input: { w: W, h: H, stick, stickOn, keys },
     shown,
     stick,
-    slots: { stick, act, run, cam },
+    slots: { stick, act, arc, cam },
   }
 }
 
@@ -96,46 +109,42 @@ test('防漂移：宿主 merryland-ui.css 触屏控件尺寸边距与夹具一�
       'position: absolute;',
       'left: calc(22px + env(safe-area-inset-left));',
       'bottom: calc(30px + env(safe-area-inset-bottom));',
-      'width: 124px;',
-      'height: 124px;',
+      'width: calc(124px * var(--mld-tk-stick-s, 1));',
+      'height: calc(124px * var(--mld-tk-stick-s, 1));',
+      'margin: 0 0 var(--mld-tk-stick-v, 0px) var(--mld-tk-stick-h, 0px);',
     ],
     '默认摇杆'
   )
-  assertHas(
-    block(uiCss, '.mld-ui[data-touch="1"] .mld-touch--run'),
-    [
-      'right: calc(22px + env(safe-area-inset-right));',
-      'bottom: calc(30px + env(safe-area-inset-bottom));',
-      'width: 58px;',
-      'height: 58px;',
-    ],
-    '默认跑键'
-  )
+  assertHas(block(uiCss, '.mld-ui[data-touch="1"] .mld-touch--run'), ['display: none;'], '触屏无跑键')
   assertHas(
     block(uiCss, '.mld-ui[data-touch="1"] .mld-touch--act'),
     [
-      'right: calc(96px + env(safe-area-inset-right));',
-      'bottom: calc(46px + env(safe-area-inset-bottom));',
-      'width: 72px;',
-      'height: 72px;',
+      'right: calc(28px + env(safe-area-inset-right));',
+      'bottom: calc(50px + env(safe-area-inset-bottom));',
+      'width: calc(72px * var(--mld-tk-act-s, 1));',
+      'height: calc(72px * var(--mld-tk-act-s, 1));',
+      'margin: 0 var(--mld-tk-act-h, 0px) var(--mld-tk-act-v, 0px) 0;',
     ],
     '默认互动键'
   )
   assertHas(
     block(uiCss, '.mld-ui[data-touch="1"] .mld-ridecam:not([hidden])'),
     [
-      'right: calc(184px + env(safe-area-inset-right));',
-      'bottom: calc(46px + env(safe-area-inset-bottom));',
+      'right: calc(108px + env(safe-area-inset-right));',
+      'bottom: calc(49px + env(safe-area-inset-bottom));',
       'gap: 2px;',
       'padding: 6px;',
     ],
     '视角匾'
   )
-  assertHas(block(uiCss, '.mld-ridecam__key'), ['width: 56px;', 'height: 60px;'], '视角匾按键')
+  assertHas(
+    block(uiCss, '.mld-ridecam__key'),
+    ['width: calc(56px * var(--mld-tk-cam-s, 1));', 'height: calc(60px * var(--mld-tk-cam-s, 1));'],
+    '视角匾按键'
+  )
 
   const afterBase = Math.max(
     uiCss.indexOf('.mld-ui[data-touch="1"] .mld-stick {'),
-    uiCss.indexOf('.mld-ui[data-touch="1"] .mld-touch--run {'),
     uiCss.indexOf('.mld-ui[data-touch="1"] .mld-touch--act {')
   )
   const mediaAt = uiCss.indexOf('@media (max-height: 480px)', afterBase)
@@ -145,20 +154,49 @@ test('防漂移：宿主 merryland-ui.css 触屏控件尺寸边距与夹具一�
     [
       'left: calc(18px + env(safe-area-inset-left));',
       'bottom: calc(16px + env(safe-area-inset-bottom));',
-      'width: 108px;',
-      'height: 108px;',
+      'width: calc(108px * var(--mld-tk-stick-s, 1));',
+      'height: calc(108px * var(--mld-tk-stick-s, 1));',
     ],
     '矮屏摇杆'
   )
   assertHas(
-    block(uiCss, '.mld-ui[data-touch="1"] .mld-touch--run', mediaAt),
-    ['bottom: calc(16px + env(safe-area-inset-bottom));'],
-    '矮屏跑键'
-  )
-  assertHas(
     block(uiCss, '.mld-ui[data-touch="1"] .mld-touch--act', mediaAt),
-    ['bottom: calc(30px + env(safe-area-inset-bottom));'],
+    ['right: calc(26px + env(safe-area-inset-right));', 'bottom: calc(32px + env(safe-area-inset-bottom));'],
     '矮屏互动键'
+  )
+  const camSel = '.mld-ui[data-touch="1"] .mld-park[data-tk-editing="1"] .mld-ridecam,\n  .mld-ui[data-touch="1"] .mld-ridecam:not([hidden])'
+  assertHas(
+    block(uiCss, camSel, mediaAt),
+    ['right: calc(106px + env(safe-area-inset-right));', 'bottom: calc(31px + env(safe-area-inset-bottom));'],
+    '矮屏视角匾'
+  )
+  const portraitAt = uiCss.indexOf('@media (orientation: portrait)', afterBase)
+  assert.notEqual(portraitAt, -1, 'merryland-ui.css 缺少竖屏视角匾 @media (orientation: portrait)')
+  assert.ok(portraitAt < mediaAt, '竖屏视角匾应排在矮屏规则之前（矮屏优先）')
+  assertHas(
+    block(uiCss, camSel, portraitAt),
+    ['right: calc(28px + env(safe-area-inset-right));', 'bottom: calc(202px + env(safe-area-inset-bottom));'],
+    '竖屏视角匾'
+  )
+})
+
+test('防漂移：弧形快捷键 touch/style.ts 几何与夹具一致', () => {
+  assertHas(
+    kitCss,
+    [
+      '--tk-b: max(48px, calc(54px * var(--mld-tk-arc-s, 1)));',
+      '--tk-r: max(calc(36px * var(--mld-tk-act-s, 1) + 10px + var(--tk-b) / 2), calc(var(--tk-b) * 1.45));',
+      '--tk-cr: calc(28px + 36px * var(--mld-tk-act-s, 1));',
+      '--tk-cb: calc(50px + 36px * var(--mld-tk-act-s, 1));',
+      '--tk-cr: calc(26px + 36px * var(--mld-tk-act-s, 1));',
+      '--tk-cb: calc(32px + 36px * var(--mld-tk-act-s, 1));',
+      'right: calc(var(--tk-cr) - var(--tk-r) * 0.2588 - var(--tk-b) / 2 + env(safe-area-inset-right));',
+      'bottom: calc(var(--tk-cb) + var(--tk-r) * 0.2588 - var(--tk-b) / 2 + env(safe-area-inset-bottom));',
+      'width: calc(var(--tk-r) * 1.2247 + var(--tk-b));',
+      'height: calc(var(--tk-r) * 0.7071 + var(--tk-b));',
+      '.mld-ui[data-touch="1"] .mld-park[data-flow] .mld-tk-arc,',
+    ],
+    '弧形快捷键'
   )
 })
 
@@ -198,42 +236,42 @@ test('触屏占位：常量、键序与非触屏或零尺寸边界', () => {
 })
 
 test('触屏占位：竖屏 375×812 走路', () => {
-  assert.deepEqual(touchLayVars(host(375, 812).input), expectVars(154, 146, 168, 22, 30, 124, 22, 168))
+  assert.deepEqual(touchLayVars(host(375, 812).input), expectVars(189, 146, 167, 22, 30, 124, 22, 168))
 })
 
 test('触屏占位：横屏 812×375 走路（矮屏）', () => {
-  assert.deepEqual(touchLayVars(host(812, 375).input), expectVars(124, 126, 168, 18, 16, 108, 140, 16))
+  assert.deepEqual(touchLayVars(host(812, 375).input), expectVars(171, 126, 165, 18, 16, 108, 140, 16))
 })
 
 test('触屏占位：平板 768×1024 走路', () => {
-  assert.deepEqual(touchLayVars(host(768, 1024).input), expectVars(154, 146, 168, 22, 30, 124, 22, 168))
+  assert.deepEqual(touchLayVars(host(768, 1024).input), expectVars(189, 146, 167, 22, 30, 124, 22, 168))
 })
 
 test('触屏占位：竖屏 375×812 乘坐 flow=1 摇杆藏起', () => {
   assert.deepEqual(
     touchLayVars(host(375, 812, undefined, { flow: '1' }).input),
-    expectVars(118, 0, 168, 22, 30, 124, 22, 168)
+    expectVars(122, 0, 100, 22, 30, 124, 22, 168)
   )
 })
 
 test('触屏占位：竖屏 375×812 flow=1 加视角匾', () => {
   assert.deepEqual(
     touchLayVars(host(375, 812, undefined, { flow: '1', cam: true }).input),
-    expectVars(118, 0, 310, 22, 30, 124, 22, 168)
+    expectVars(274, 0, 154, 22, 30, 124, 22, 168)
   )
 })
 
 test('触屏占位：竖屏 375×812 安全区 b=34 走路', () => {
   assert.deepEqual(
     touchLayVars(host(375, 812, { l: 0, r: 0, b: 34 }).input),
-    expectVars(188, 146, 168, 22, 64, 124, 22, 202)
+    expectVars(223, 146, 167, 22, 64, 124, 22, 202)
   )
 })
 
 test('触屏占位：横屏 812×375 安全区 l=r=47 b=21 走路', () => {
   assert.deepEqual(
     touchLayVars(host(812, 375, { l: 47, r: 47, b: 21 }).input),
-    expectVars(145, 173, 215, 65, 37, 108, 187, 37)
+    expectVars(192, 173, 212, 65, 37, 108, 187, 37)
   )
 })
 
@@ -268,10 +306,10 @@ test('不遮挡：寻宝线索单在全尺寸、安全区与状态下不压宿�
   }
 })
 
-test('不遮挡：横屏 812×375 走路时寻宝线索单与原 bottom 138px 同位', () => {
+test('不遮挡：横屏 812×375 走路时寻宝线索单让过弧形快捷键（bottom 185px）', () => {
   const vars = touchLayVars(host(812, 375).input)
   assert.ok(vars)
-  assert.equal(parseFloat(vars['--mld-touch-bottom']) + scrollGap(), 138)
+  assert.equal(parseFloat(vars['--mld-touch-bottom']) + scrollGap(), 185)
 })
 
 test('不遮挡：水枪转头扇不压任何触屏槽位、不出界且贴摇杆', () => {

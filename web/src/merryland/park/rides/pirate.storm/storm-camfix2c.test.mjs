@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
+import {register} from 'node:module'
 import test from 'node:test'
 
-register('data:text/javascript,' + encodeURIComponent(`
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(`
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 export async function resolve(spec, ctx, next) {
@@ -17,20 +19,19 @@ export async function resolve(spec, ctx, next) {
 export async function load(url, ctx, next) {
   if (url.startsWith('file:') && url.endsWith('.json')) return { format: 'module', source: 'export default ' + readFileSync(fileURLToPath(url), 'utf8'), shortCircuit: true }
   return next(url, ctx)
-}`))
+}`),
+)
 
 import * as THREE from 'three'
 
-const c = await import('../../../contract.ts')
-const { groundHeight } = await import('../../terrain.ts')
-const lr = await import('../../lands/pirate/rides.ts')
-const { stormSeat } = await import('./seat.ts')
-const { default: flow } = await import('./flow.ts')
-const { createRideCamera } = await import('../../ride-camera.ts')
+// 12-10 重做后：座位换成 seat.ts stormSeat()（单排朝外浪卷座舱），时刻换到新 60 s 周期第 3 班 tau 2–5（停着、刚落锁，slot 14 座舱朝外正对园外）。
+const {stormSeat} = await import('./seat.ts')
+const {default: flow} = await import('./flow.ts')
+const {createRideCamera} = await import('../../ride-camera.ts')
 
 const DT = 1 / 60
-const s = c.MLD_SITES.stormWaves
-const g = { x: s.x, y: groundHeight(s.x, s.z), z: s.z }
+const T0 = 182 // 第 3 班 tau 2（压杠落锁前）
+const TB = T0 + 3 // 被挡判定时刻
 const tmpLook = new THREE.Vector3()
 
 function wrap(a) {
@@ -45,14 +46,14 @@ function lookYaw(camera) {
 }
 
 function makeSeat() {
-  return stormSeat(lr.stormPose(g), g, lr.stormSpin)
+  return stormSeat()
 }
 
-function blockYawAt188() {
+function blockYawAtTB() {
   const seat = makeSeat()
   const eye = new THREE.Vector3()
   const fwd = new THREE.Vector3()
-  seat(188.0, eye, fwd, { stage: 'ride', rideT: 6.0, slot: 14 })
+  seat(TB, eye, fwd, {stage: 'ride', rideT: 6.0, slot: 14})
   return Math.atan2(-fwd.x, -fwd.z)
 }
 
@@ -77,23 +78,23 @@ function openArm(q, out) {
 
 function makeRig(opts, rideArm) {
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 400)
-  const player = { yaw: 0, pitch: 0, cameraFloor: () => -Infinity, rideArm }
+  const player = {yaw: 0, pitch: 0, cameraFloor: () => -Infinity, rideArm}
   const cam = createRideCamera(camera, player)
   cam.enter(opts)
-  return { camera, player, cam }
+  return {camera, player, cam}
 }
 
-test('V2-CAMFIX 2C 惊涛骇浪 t=188.0 slot 14 第一视角：前方被挡时偏到开阔处', () => {
-  const blockYaw = blockYawAt188()
+test('V2-CAMFIX 2C 惊涛骇浪 slot 14 第一视角：前方被挡时偏到开阔处', () => {
+  const blockYaw = blockYawAtTB()
   const seat = makeSeat()
-  const z = makeRig({ ...flow.camera }, makeBlockedArm(blockYaw))
-  const b = makeRig({ ...flow.camera, zones: undefined }, makeBlockedArm(blockYaw))
+  const z = makeRig({...flow.camera}, makeBlockedArm(blockYaw))
+  const b = makeRig({...flow.camera, zones: undefined}, makeBlockedArm(blockYaw))
   const eye = new THREE.Vector3()
   const fwd = new THREE.Vector3()
 
   for (let i = 0; i <= Math.round(3.0 / DT); i++) {
     const elapsed = i * DT
-    seat(185.0 + elapsed, eye, fwd, { stage: 'ride', rideT: 3.0 + elapsed, slot: 14 })
+    seat(T0 + elapsed, eye, fwd, {stage: 'ride', rideT: 3.0 + elapsed, slot: 14})
     z.cam.frame(DT, eye, fwd)
     b.cam.frame(DT, eye, fwd)
   }
@@ -101,20 +102,23 @@ test('V2-CAMFIX 2C 惊涛骇浪 t=188.0 slot 14 第一视角：前方被挡时�
   const yawZ = lookYaw(z.camera)
   const yaw0 = lookYaw(b.camera)
   const diff = Math.abs(wrap(yawZ - yaw0))
-  assert.ok(diff >= 0.3, `t=188.0 slot 14 前方 3 m 被挡时 zones 版未偏到开阔处：水平方位差 ${diff.toFixed(4)} rad < 0.3（yawZ=${yawZ.toFixed(4)} yaw0=${yaw0.toFixed(4)} blockYaw=${blockYaw.toFixed(4)}）`)
+  assert.ok(
+    diff >= 0.3,
+    `slot 14 前方 3 m 被挡时 zones 版未偏到开阔处：水平方位差 ${diff.toFixed(4)} rad < 0.3（yawZ=${yawZ.toFixed(4)} yaw0=${yaw0.toFixed(4)} blockYaw=${blockYaw.toFixed(4)}）`,
+  )
 })
 
 test('V2-CAMFIX 2C 惊涛骇浪环绕不受 zones 影响', () => {
-  const blockYaw = blockYawAt188()
+  const blockYaw = blockYawAtTB()
   const seat = makeSeat()
-  const z = makeRig({ ...flow.camera }, makeBlockedArm(blockYaw))
-  const b = makeRig({ ...flow.camera, zones: undefined }, makeBlockedArm(blockYaw))
+  const z = makeRig({...flow.camera}, makeBlockedArm(blockYaw))
+  const b = makeRig({...flow.camera, zones: undefined}, makeBlockedArm(blockYaw))
   const eye = new THREE.Vector3()
   const fwd = new THREE.Vector3()
 
   for (let i = 0; i <= Math.round(3.0 / DT); i++) {
     const elapsed = i * DT
-    seat(185.0 + elapsed, eye, fwd, { stage: 'ride', rideT: 3.0 + elapsed, slot: 14 })
+    seat(T0 + elapsed, eye, fwd, {stage: 'ride', rideT: 3.0 + elapsed, slot: 14})
     z.cam.frame(DT, eye, fwd)
     b.cam.frame(DT, eye, fwd)
   }
@@ -124,7 +128,7 @@ test('V2-CAMFIX 2C 惊涛骇浪环绕不受 zones 影响', () => {
 
   for (let i = 1; i <= Math.round(2.0 / DT); i++) {
     const elapsed = i * DT
-    seat(188.0 + elapsed, eye, fwd, { stage: 'ride', rideT: 6.0 + elapsed, slot: 14 })
+    seat(TB + elapsed, eye, fwd, {stage: 'ride', rideT: 6.0 + elapsed, slot: 14})
     z.cam.frame(DT, eye, fwd)
     b.cam.frame(DT, eye, fwd)
   }
@@ -136,22 +140,22 @@ test('V2-CAMFIX 2C 惊涛骇浪环绕不受 zones 影响', () => {
 })
 
 test('V2-CAMFIX 2C 惊涛骇浪恢复开阔缓回不跳：逐帧视线方位变化 ≤ 0.05 rad', () => {
-  const blockYaw = blockYawAt188()
+  const blockYaw = blockYawAtTB()
   const seat = makeSeat()
-  const z = makeRig({ ...flow.camera }, makeBlockedArm(blockYaw))
-  const b = makeRig({ ...flow.camera, zones: undefined }, makeBlockedArm(blockYaw))
+  const z = makeRig({...flow.camera}, makeBlockedArm(blockYaw))
+  const b = makeRig({...flow.camera, zones: undefined}, makeBlockedArm(blockYaw))
   const eye = new THREE.Vector3()
   const fwd = new THREE.Vector3()
 
   for (let i = 0; i <= Math.round(3.0 / DT); i++) {
     const elapsed = i * DT
-    seat(185.0 + elapsed, eye, fwd, { stage: 'ride', rideT: 3.0 + elapsed, slot: 14 })
+    seat(T0 + elapsed, eye, fwd, {stage: 'ride', rideT: 3.0 + elapsed, slot: 14})
     z.cam.frame(DT, eye, fwd)
     b.cam.frame(DT, eye, fwd)
   }
 
   const beforeOff = Math.abs(wrap(lookYaw(z.camera) - lookYaw(b.camera)))
-  assert.ok(beforeOff >= 0.3, `t=188.0 初始视线偏转不足（前置条件未满足）：${beforeOff.toFixed(4)} rad < 0.3`)
+  assert.ok(beforeOff >= 0.3, `初始视线偏转不足（前置条件未满足）：${beforeOff.toFixed(4)} rad < 0.3`)
 
   z.player.rideArm = openArm
   let prevYaw = lookYaw(z.camera)
@@ -165,7 +169,10 @@ test('V2-CAMFIX 2C 惊涛骇浪恢复开阔缓回不跳：逐帧视线方位变�
   }
 
   const afterOff = Math.abs(wrap(lookYaw(z.camera) - lookYaw(b.camera)))
-  assert.ok(afterOff < beforeOff, `恢复全开阔 60 帧后视线未缓回：偏转仍为 ${afterOff.toFixed(4)} rad ≥ 原偏转 ${beforeOff.toFixed(4)} rad`)
+  assert.ok(
+    afterOff < beforeOff,
+    `恢复全开阔 60 帧后视线未缓回：偏转仍为 ${afterOff.toFixed(4)} rad ≥ 原偏转 ${beforeOff.toFixed(4)} rad`,
+  )
 })
 
 test('V2-CAMFIX 2C 惊涛骇浪出区 viewOff 缓回不跳与 rideArm 调用次数', () => {
@@ -182,8 +189,8 @@ test('V2-CAMFIX 2C 惊涛骇浪出区 viewOff 缓回不跳与 rideArm 调用次�
     return blockedArm(q, out, walk)
   }
 
-  const z = makeRig({ ...flow.camera }, countedArm)
-  const b = makeRig({ ...flow.camera, zones: undefined }, makeBlockedArm(blockYaw))
+  const z = makeRig({...flow.camera}, countedArm)
+  const b = makeRig({...flow.camera, zones: undefined}, makeBlockedArm(blockYaw))
 
   let inZoneTotalCalls = 0
   for (let i = 0; i <= Math.round(3.0 / DT); i++) {
@@ -222,7 +229,7 @@ test('V2-CAMFIX 2C 惊涛骇浪出区 viewOff 缓回不跳与 rideArm 调用次�
   const afterOff = Math.abs(wrap(lookYaw(z.camera) - lookYaw(b.camera)))
   assert.ok(
     afterOff < beforeOff / 2,
-    `出区 120 帧后视线偏转未缓回到一半以下：现 ${afterOff.toFixed(4)} rad ≥ 原一半 ${(beforeOff / 2).toFixed(4)} rad`
+    `出区 120 帧后视线偏转未缓回到一半以下：现 ${afterOff.toFixed(4)} rad ≥ 原一半 ${(beforeOff / 2).toFixed(4)} rad`,
   )
 
   armCalls = 0

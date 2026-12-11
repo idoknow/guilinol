@@ -71,7 +71,7 @@ test('压缩站台与门洞同源，整团经过首层、两架楼梯和平座',
   }
 })
 
-test('实际围合旁的窗屏、出口印案、朱印复位与双档网格预算', async t => {
+test('实际围合旁的窗屏、出口印案、朱印复位与升级双档网格预算', async t => {
   const { default: mod } = await import('./index.ts')
   assert.equal(mod.flow.seat, tourSeat)
   const lands = await Promise.all('gate china west dream pirate pacific europe mantuoluo'.split(' ').map(async land =>
@@ -93,37 +93,34 @@ test('实际围合旁的窗屏、出口印案、朱印复位与双档网格预�
   extra.push(...[...mazes.values()].flatMap(mazeObstacles), ...enclosureObstacles(enclosure))
   const n = extra.length
   const mat = new THREE.MeshBasicMaterial()
+  const toonStub = { slot: () => mat, make: () => mat }
   for (const tier of ['desktop', 'mobile']) {
-    const player = { x: 0, z: 0 }
-    const inst = mod.mount({ paths, extra, tier, player, blocked: () => false, toon: { slot: () => mat } })
+    const player = { x: site.x, z: site.z }
+    const inst = mod.mount({ paths, extra, tier, player, agents: [], blocked: () => false, toon: toonStub })
     assert.equal(extra.length, n + 2, '排队口与出口各有一件陈设')
     const hook = inst.group.userData.exitHook
     assert.equal(hook.kind, 'photo')
     Object.assign(player, { x: hook.x + Math.sin(hook.yaw), z: hook.z + Math.cos(hook.yaw) })
     assert.ok(inst.hud())
-    assert.equal(inst.group.children.length, 1)
-    const geo = inst.group.children[0].geometry
-    const { Bucket, Kit } = await import('../../../kit.ts')
-    const { buildEnclosures } = await import('../../dress/queue-dress.ts')
-    const bucket = new Bucket(), k = new Kit(bucket)
-    buildEnclosures({ solid: { mantuoluo: k }, neon: k, sign: k, cloth: k, chase: k, clear: [], extra: [] },
-      new Map([[mod.id, enclosure]]), mazes, tier)
-    const rails = bucket.build()
-    const fenceTri = rails.attributes.position.count / 3
-    const dressTri = geo.attributes.position.count / 3
-    t.diagnostic(tier + ' 围栏 ' + fenceTri + ' △，窗屏与印案 ' + dressTri + ' △')
-    assert.ok(dressTri + fenceTri <= (tier === 'desktop' ? 3000 : 1500))
-    rails.dispose()
+    const archMesh = inst.group.getObjectByName('fuman-arch')
+    assert.ok(archMesh && archMesh.geometry, '应存在合批精装网格 fuman-arch')
+    const budget = inst.group.userData.budget
+    assert.ok(budget, '应导出 budget 账本')
+    t.diagnostic(`${tier} 福满云天精装 ${budget.dc} DC，${budget.triangles} △`)
+    assert.ok(budget.dc <= (tier === 'desktop' ? 7 : 5), `${tier} DC 超限: ${budget.dc}`)
+    assert.ok(budget.triangles <= (tier === 'desktop' ? 9000 : 4000), `${tier} 三角超限: ${budget.triangles}`)
+
+    const geo = archMesh.geometry
     const colors = geo.attributes.color.array.slice()
     assert.ok(inst.interact())
-    assert.notDeepEqual(geo.attributes.color.array, colors)
-    inst.step(6, 6, 0)
-    assert.deepEqual(geo.attributes.color.array, colors)
-    player.x += 100
-    inst.step(0.1, 6.1, 0)
-    assert.equal(inst.group.visible, false)
+    assert.notDeepEqual(geo.attributes.color.array, colors, '按 F 盖印后纸面檐影应显色')
+    inst.step(6.2, 6.2, 0)
+    assert.deepEqual(geo.attributes.color.array, colors, '6 秒后朱印褪回纸色')
+    player.x += 120
+    inst.step(0.1, 6.3, 0)
+    assert.equal(inst.group.visible, false, '远离后整组应隐藏省 DC')
     inst.dispose()
-    assert.equal(extra.length, n)
+    assert.equal(extra.length, n, 'dispose 必须完整撤回碰撞占位')
   }
   mat.dispose()
 })

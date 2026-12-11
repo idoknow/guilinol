@@ -1,5 +1,5 @@
 /**
- * 乐满地声景 WebAudio 合成器（L2）。
+ * 笑满天声景 WebAudio 合成器（L2）。
  * 纯程序合成 8 种乐器音色与 15 种园区音效；所有节点用完即 disconnect，绝不新建/关闭 AudioContext。
  */
 import type { SoundKind } from '../core/types.ts'

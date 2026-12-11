@@ -8,8 +8,9 @@ import { MLD_SITES, type MldObstacle } from '../../../contract.ts'
 import { isWater } from '../../../collision.ts'
 import { BED_Y, groundHeight } from '../../terrain.ts'
 import { pathClearance } from '../placing.ts'
-import { COASTER_PTS } from './coaster-course.ts'
-import { makeTrack, trackAt, type Track } from './track.ts'
+import { COASTER_LOOP_K, COASTER_PTS } from './coaster-course.ts'
+import { coasterShape, inLoop, rollAt } from './coaster-frame.ts'
+import { makeTrack, mod, trackAt, type Track } from './track.ts'
 
 /** 两档轨道（桌面每段 14 采样、移动 10）。 */
 export function coasterTrack(desk: boolean): Track {
@@ -53,12 +54,31 @@ export function coasterPierSpots(tr: Track, desk: boolean): PierSpot[] {
   const P = new THREE.Vector3()
   const Q = new THREE.Vector3()
   const gap = pierGap(desk)
-  for (let s0 = 0; s0 < tr.len; s0 += gap) {
+  const sh = coasterShape(tr)
+  /** 墩身会穿过下方别段轨道（回环顶 / 8 字交叉），或在翻滚段轨道侧翻：不立。 */
+  const blocked = (s: number): boolean => {
+    if (Math.abs(rollAt(sh, tr, s)) > 0.25) return true
+    for (let i = 0; i < tr.n; i++) {
+      if (tr.py[i] > P.y - 1.2) continue
+      const ds = Math.abs(mod(tr.s[i] - s + tr.len / 2, tr.len) - tr.len / 2)
+      if (ds > 10 && Math.hypot(tr.px[i] - P.x, tr.pz[i] - P.z) < 1.6) return true
+    }
+    return false
+  }
+  // 墩距网格 + 回环两侧（θ = π/2、3π/2）各加一根落湖床的主柱
+  const lk = COASTER_LOOP_K
+  const extra = [tr.knots[lk[0] + (lk[1] - lk[0]) / 4], tr.knots[lk[0] + ((lk[1] - lk[0]) * 3) / 4]]
+  const grid: number[] = []
+  for (let s0 = 0; s0 < tr.len; s0 += gap) grid.push(s0)
+  for (const s0 of [...grid, ...extra]) {
     let s: number | null = null
-    for (const d of [0, 1, -1, 2, -2, 3, -3]) {
+    const main = extra.includes(s0)
+    for (const d of main ? [0] : [0, 1, -1, 2, -2, 3, -3]) {
       trackAt(tr, s0 + d, P)
       if (P.y < 1.0 || inStation(P.x, P.z)) break
-      if (pathClearance(P.x, P.z) > 0.6) {
+      // 回环里只立环底和两侧主柱（网格墩贴着竖直段立会和环身重叠）
+      if (!main && inLoop(sh, tr, s0 + d) && P.y > 3.2) continue
+      if (pathClearance(P.x, P.z) > 0.6 && !blocked(s0 + d)) {
         s = s0 + d
         break
       }

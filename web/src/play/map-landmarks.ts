@@ -31,18 +31,18 @@ export const LANDMARK_KIND_LABEL: Record<LandmarkKind, string> = {
 }
 
 export const mapLandmarks: MapLandmark[] = [
-  // ── 中区（老城核心）：十景之外补充的洲渚、碑林、医院、警署、剧院与乐满地专线站台 ──
+  // ── 中区（老城核心）：十景之外补充的洲渚、碑林、医院、警署、剧院与笑满天专线站台 ──
   {
     // 与 web/src/merryland/contract.ts MLD_STOP.world 同一点（中心广场北沿铺装环内）。
     id: 'merryland-express',
-    name: '乐满地旅游专线站台',
-    short: '乐满地专线',
+    name: '笑满天旅游专线站台',
+    short: '笑满天专线',
     glyph: '乐',
     kind: 'hub',
     region: '中区',
     tier: 2,
-    sub: '中心广场北沿 · 每日 16:00 发车往兴安乐满地',
-    keywords: '乐满地旅游专线大巴兴安主题乐园游乐园站台中心广场',
+    sub: '中心广场北沿 · 每日 16:00 发车往兴安笑满天',
+    keywords: '笑满天旅游专线大巴兴安主题乐园游乐园站台中心广场',
     x: -828.2,
     z: 175.0,
   },

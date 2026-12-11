@@ -1,6 +1,6 @@
 // @frame survey
 /**
- * 乐满地园路图（L0 纯逻辑，零 THREE / DOM）：
+ * 笑满天园路图（L0 纯逻辑，零 THREE / DOM）：
  * - 来源：PLAN.internalRoads（裁掉园外段）+ MLD_DECKS（5 座跨水桥 / 4 条浮桥 / 海盗栈道）+ 手工连接件；
  * - 处理：端点 2.5 m 吸附、陆地平面交点打断、按来源定 kind 与宽度、按 collision.planZoneAt 定片区；
  * - 查询：最近边、A* 寻路（可避开指定 kind）、按弧长取点与切向；图与默认查询模块内 memo。

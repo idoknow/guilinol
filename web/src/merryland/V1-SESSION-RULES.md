@@ -25,7 +25,7 @@
 ```sh
 T=/Users/pan-work/z-rubbish/mld-tools
 $T/mld.sh build <你的工作树> <短名>   # tsc+vite，约 20 s，自动排队；打印 http://127.0.0.1:4250/<短名>/?merryland=park&verify
-$T/mld.sh test  <你的工作树>          # 乐满地全部单测汇总（plan.test 求解耗时已改断言迭代步数，确定性；真耗时守门用 MLD_PERF=1）
+$T/mld.sh test  <你的工作树>          # 笑满天全部单测汇总（plan.test 求解耗时已改断言迭代步数，确定性；真耗时守门用 MLD_PERF=1）
 $T/mld.sh shot  <脚本.mjs>            # ego-browser 截图，自动排队；模板 $T/shot-template.mjs（用 teleportInPark 传送到你的项目）
 ```
 

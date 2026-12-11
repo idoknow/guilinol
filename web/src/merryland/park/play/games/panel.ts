@@ -4,12 +4,15 @@
  * - 匾挂左上区名牌下：印（绣 / 圈）+ 名 + 一句状态（等人秒数 / 倒数大字 / 第几抛 / 剩几个圈 / 名次奖券），下面是座次或得分。
  * - 签只在套圈出手时出现，横在 F 提示条正上方：三段签柱色（近 1 / 中 2 / 远 3 分），朱砂刻度来回走。
  * - 舞龙换成「鼓点签」：同一位置，鼓点从右往左滑进朱砂印圈，落进圈那一下按 F；重拍金点；底沿一线金是全队气势，龙抬头时签框描金。
- * - 猜灯谜换成「谜签」：同一位置，上面谜面、下面谜目 + 三盏灯的答案（灯号印 + 字）；站到哪盏灯下那项描边，挂了朱砂底，揭晓对的描金、错的变淡。
- * - 样式只用乐满地「珐琅灯牌」令牌（--mld-*，挂在 .mld-ui 上），自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css。
+ * - 猜灯谜不走这里：谜面和引导在屏幕上沿的灯楼气泡（riddle/bubble.ts）。
+ * - 合影打卡换成「快门签」（photo/cue.ts）：同一位置，3·2·1 倒数轨 + 金格「笑」+ 三格胶片，快门后盖成绩章。
+ * - 匾上可带一句玩法说明（tip）：状态下面一行小字，开局前 / 第一张时讲清怎么玩。
+ * - 样式只用笑满天「珐琅灯牌」令牌（--mld-*，挂在 .mld-ui 上），自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css。
  * - 文本只在内容变化时重写；签的刻度每帧只改 transform。
  */
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 import { RINGTOSS } from './ringtoss/rules.ts'
+import { SHUTTER_CSS, createShutterCue, type ShutterView } from './photo/cue.ts'
 
 export interface PanelRow {
   readonly id: string
@@ -31,21 +34,10 @@ export interface PanelView {
   readonly meter: number | null
   /** 舞龙鼓点签；缺省 / null = 不显示。 */
   readonly drum?: DrumView | null
-  /** 猜灯谜谜签；缺省 / null = 不显示。 */
-  readonly riddle?: RiddleCard | null
-}
-
-export interface RiddleCard {
-  readonly q: string
-  readonly kind: string
-  /** 三盏灯的答案（下标 = 灯号）。 */
-  readonly opts: readonly string[]
-  /** 本机挂在哪盏；没挂 −1。 */
-  readonly pick: number
-  /** 本机站在哪盏灯下；不在 −1。 */
-  readonly near: number
-  /** 谜底灯号；未揭晓 −1。 */
-  readonly answer: number
+  /** 合影快门签；缺省 / null = 不显示。 */
+  readonly shutter?: ShutterView | null
+  /** 玩法一句话；缺省 / null = 不显示。 */
+  readonly tip?: string | null
 }
 
 export interface DrumView {
@@ -114,6 +106,15 @@ const CSS = `
 .mld-game__status[data-count] {
   font: 700 26px / 1 var(--mld-num);
   color: var(--mld-bulb);
+}
+.mld-game__tip {
+  margin: 5px 2px 0 3px;
+  font-size: var(--mld-fs-sm);
+  line-height: 1.35;
+  color: var(--mld-mustard);
+}
+.mld-game__tip:empty {
+  display: none;
 }
 .mld-game__rows {
   display: grid;
@@ -253,84 +254,7 @@ const CSS = `
   transform-origin: left;
   will-change: transform;
 }
-.mld-game-riddle {
-  position: absolute;
-  left: 50%;
-  bottom: calc(138px + env(safe-area-inset-bottom));
-  width: 280px;
-  padding: 10px 12px 11px;
-  border-radius: var(--mld-r);
-  background: var(--mld-rivets), var(--mld-navy);
-  box-shadow: var(--mld-rule), var(--mld-drop);
-  color: var(--mld-cream);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-.mld-game-riddle__q {
-  margin: 0;
-  font: 700 15px / 1.4 var(--mld-disp);
-  letter-spacing: 0.06em;
-  text-wrap: balance;
-}
-.mld-game-riddle__foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-.mld-game-riddle__kind {
-  margin-right: auto;
-  font-size: var(--mld-fs-sm);
-  color: var(--mld-mustard);
-  white-space: nowrap;
-}
-.mld-game-riddle__opt {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 7px 0 3px;
-  border: 1.5px solid var(--mld-line-strong);
-  border-radius: 6px;
-  font-size: var(--mld-fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.mld-game-riddle__opt i {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font: 700 11px / 1 var(--mld-num);
-  font-style: normal;
-  color: ${CREAM};
-  background: var(--mld-red);
-}
-.mld-game-riddle__opt[data-near="1"] {
-  border-color: var(--mld-bulb);
-}
-.mld-game-riddle__opt[data-pick="1"] {
-  border-color: var(--mld-red);
-  background: var(--mld-red);
-  color: ${CREAM};
-}
-.mld-game-riddle__opt[data-pick="1"] i {
-  color: var(--mld-red);
-  background: ${CREAM};
-}
-.mld-game-riddle__opt[data-right="1"] {
-  border-color: ${GOLD};
-  background: ${GOLD};
-  color: var(--mld-navy);
-}
-.mld-game-riddle__opt[data-wrong="1"] {
-  opacity: 0.42;
-}
 @media (max-width: 700px) {
-  .mld-game-riddle {
-    bottom: calc(24px + var(--mld-h) + 10px + env(safe-area-inset-bottom));
-  }
   .mld-game-drum {
     bottom: calc(24px + var(--mld-h) + 10px + env(safe-area-inset-bottom));
   }
@@ -353,7 +277,7 @@ const CSS = `
     animation: none;
   }
 }
-`
+${SHUTTER_CSS(GOLD, CREAM)}`
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -382,8 +306,10 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
   const title = el('b', 'mld-game__title')
   const status = el('span', 'mld-game__status')
   head.append(seal, title, status)
+  const tip = el('p', 'mld-game__tip')
   const rows = el('ol', 'mld-game__rows')
-  box.append(head, rows)
+  box.append(head, tip, rows)
+  const shutter = createShutterCue()
 
   const meter = el('div', 'mld-game-meter')
   meter.setAttribute('aria-hidden', 'true')
@@ -444,42 +370,6 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
     }
   }
 
-  const card = el('div', 'mld-game-riddle')
-  card.setAttribute('role', 'status')
-  const cardQ = el('p', 'mld-game-riddle__q')
-  const cardFoot = el('div', 'mld-game-riddle__foot')
-  const cardKind = el('span', 'mld-game-riddle__kind')
-  const cardOpts = ['一', '二', '三'].map(n => {
-    const o = el('span', 'mld-game-riddle__opt')
-    o.append(el('i', '', n), el('b', ''))
-    return o
-  })
-  cardFoot.append(cardKind, ...cardOpts)
-  card.append(cardQ, cardFoot)
-  let cardKey = ''
-  const setCard = (root: HTMLElement, r: RiddleCard | null | undefined) => {
-    if (!r) {
-      card.remove()
-      cardKey = ''
-      return
-    }
-    if (card.parentElement !== root) root.append(card)
-    const key = `${r.q}|${r.kind}|${r.opts.join(',')}|${r.pick}|${r.near}|${r.answer}`
-    if (key === cardKey) return
-    cardKey = key
-    cardQ.textContent = r.q
-    cardKind.textContent = r.kind
-    cardOpts.forEach((o, i) => {
-      ;(o.lastChild as HTMLElement).textContent = r.opts[i] ?? ''
-      const flag = (k: string, on: boolean) => (on ? (o.dataset[k] = '1') : delete o.dataset[k])
-      flag('near', r.answer < 0 && r.pick < 0 && r.near === i)
-      flag('pick', r.answer < 0 && r.pick === i)
-      flag('right', r.answer === i)
-      flag('wrong', r.answer >= 0 && r.answer !== i)
-    })
-    card.setAttribute('aria-label', r.answer >= 0 ? `谜底 ${r.opts[r.answer]}` : `${r.q}（${r.kind}）`)
-  }
-
   let last = ''
   let lastP = -1
 
@@ -488,6 +378,7 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
     box.setAttribute('aria-label', v.title)
     seal.textContent = v.seal
     title.textContent = v.title
+    tip.textContent = v.tip ?? ''
     if (v.count !== null) {
       status.dataset.count = '1'
       status.textContent = String(v.count)
@@ -518,13 +409,13 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
         box.remove()
         meter.remove()
         setDrum(document.body, null)
-        setCard(document.body, null)
+        shutter.set(null, null)
         last = ''
         lastP = -1
         return
       }
       if (box.parentElement !== root) root.append(box)
-      const key = `${v.key}|${v.seal}|${v.title}|${v.status}|${v.count}|${v.rows.map(r => `${r.id}:${r.name}:${r.score}:${r.rank}:${r.me ? 1 : 0}`).join(',')}`
+      const key = `${v.key}|${v.seal}|${v.title}|${v.status}|${v.count}|${v.tip ?? ''}|${v.rows.map(r => `${r.id}:${r.name}:${r.score}:${r.rank}:${r.me ? 1 : 0}`).join(',')}`
       if (key !== last) {
         last = key
         render(v)
@@ -541,13 +432,13 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
         }
       }
       setDrum(root, v.drum)
-      setCard(root, v.riddle)
+      shutter.set(root, v.shutter)
     },
     dispose() {
       box.remove()
       meter.remove()
       drum.remove()
-      card.remove()
+      shutter.dispose()
       if (ownStyle) style?.remove()
     },
   }

@@ -63,21 +63,32 @@ export function createCheerView(ctx: ModCtx): CheerView {
     return { a, b: vcount(bucket) }
   }
 
-  // ── 银幕下沿预告灯：黑框条上一排小灯匣（舞台顶 1.5 与银幕下沿 1.8 之间） ──
-  const span = 9.6
+  // ── 银幕下沿黄铜珐琅共振灯轨：前移至舞台亮面前端 (zbi + 0.56)，彻底避开巨幕描金画框遮挡！ ──
+  const span = 9.8
   const step = span / (L - 1)
-  const ly = STAGE_TOP + 0.17
-  const lz = HALL.zbi + 0.16
-  k.box(RAIL, span + 0.9, 0.06, 0.12, 0, STAGE_TOP + 0.03, lz)
+  const ly = STAGE_TOP + 0.18
+  const lz = HALL.zbi + 0.56
+  k.box(RAIL, span + 1.1, 0.08, 0.14, 0, STAGE_TOP + 0.04, lz)
+  k.box(FRAME, span + 1.16, 0.03, 0.16, 0, STAGE_TOP + 0.09, lz)
+  for (const sx of [-1, 1] as const) {
+    k.box(FRAME, 0.14, 0.26, 0.16, sx * (span * 0.5 + 0.56), ly, lz)
+  }
   const lamp: Range[] = []
-  for (let i = 0; i < L; i++) lamp.push(mark(() => k.box(LAMP_OFF.getHex(), mobile ? 0.8 : 0.66, 0.22, 0.1, -span / 2 + i * step, ly, lz)))
+  for (let i = 0; i < L; i++) {
+    const lx = -span / 2 + i * step
+    k.box(FRAME, mobile ? 0.86 : 0.72, 0.26, 0.06, lx, ly, lz - 0.03)
+    lamp.push(mark(() => k.box(LAMP_OFF.getHex(), mobile ? 0.76 : 0.62, 0.2, 0.1, lx, ly, lz + 0.02)))
+  }
 
-  // ── 台口评分匾：金框 + 深红底 + 三位七段灯格（百位只有「1」）+ 百分号 ──
+  // ── 台口评分匾：描金双框 + 珐琅深红底 + 四角黄铜钉 + 三位七段灯格 + 百分号 ──
   const zf = STAGE_FACE_Z
   const py = HALL.Y0 + 0.3
-  k.box(FRAME, 1.66, 0.56, 0.03, 0, py, zf + 0.015)
-  k.box(BOARD, 1.54, 0.46, 0.03, 0, py, zf + 0.04)
-  const sz = zf + 0.058
+  k.box(FRAME, 1.84, 0.6, 0.04, 0, py, zf + 0.018)
+  k.box(BOARD, 1.68, 0.48, 0.04, 0, py, zf + 0.042)
+  if (!mobile) {
+    for (const sx of [-0.78, 0.78]) for (const sy of [-0.2, 0.2]) k.box(0xf2ca6b, 0.055, 0.055, 0.05, sx, py + sy, zf + 0.048)
+  }
+  const sz = zf + 0.072
   const W = 0.2
   const H = 0.34
   const T = 0.045
@@ -101,7 +112,7 @@ export function createCheerView(ctx: ModCtx): CheerView {
   let mesh: THREE.Mesh | null = null
   if (g) {
     const mat = ctx.toon.make({ key: 'shenma-cheer-glow', night: true, soffit: true, clear: true })
-    mat.emissiveIntensity = 0.85
+    mat.emissiveIntensity = 1.15
     mesh = new THREE.Mesh(g, mat)
     mesh.name = 'china.shenma-cheer'
     mesh.matrixAutoUpdate = false

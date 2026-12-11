@@ -6,6 +6,7 @@ import { htlLift } from '../../life/ride-phase.ts'
 import { checkUnseat, flowWorld, samplePath } from '../../play/unseat-check.mjs'
 import flow from './flow.ts'
 import { HTL_DECK, HTL_UNSEAT_EXIT, htlSeat, htlUnseatPath } from './seat.ts'
+import { HTL_CYCLE, HTL_END } from './timing.ts'
 
 const REST = new THREE.Matrix4().makeRotationY(1.8063).setPosition(208.3, 0, -27.9)
 const INV_REST = REST.clone().invert()
@@ -13,10 +14,10 @@ const LIFT_STOP = (_t, m) => m.makeTranslation(0, 0, 0)
 const SLOTS = Array.from({ length: 16 }, (_, i) => i)
 const DECKS = [{ kind: 'circle', x: 208.3, z: -27.9, r: 4.8 }]
 
-// 轰天雷真实升降周期为 30 s（life/ride-phase.ts 的 HTL_CYCLE 未导出，下文用 htlLift 周期断言锁住）
-const HTL_CYCLE_S = 30
-// 停稳段取周期尾 c = 25（HTL_END = 19.5，25..30 s 间 htlLift 恒为 0）
-const HTL_STOP_C = 25
+// 轰天雷真实升降周期 44 s（V4，rides/west.htl/timing.ts HTL_CYCLE；下文用 htlLift 周期断言锁住）
+const HTL_CYCLE_S = 44
+// 停稳段取周期尾 c = 36（HTL_END ≈ 29.9，29.9..44 s 间 htlLift 恒为 0）
+const HTL_STOP_C = 36
 // LIFT_H 取正常数 40 只为让 t 真正进入 htlLift(t) 相位计算，而非用常值桩忽略 t
 const LIFT_H = 40
 const LIFT_REAL = (t, m) => m.makeTranslation(0, htlLift(t) * LIFT_H, 0)
@@ -64,6 +65,14 @@ const fmtSeg = (a, b) => `[${fmtPt(a)}->${fmtPt(b)}]`
 test('未绑定前返回 null，且 flow.loadY 与 HTL_DECK 互锁', () => {
   assert.equal(htlUnseatPath(0), null)
   assert.equal(flow.loadY, HTL_DECK)
+})
+
+test('停稳自动离座早于下一趟升塔：autoUnseatS ≥ 3 s 看票根，且离下一趟起升还留 ≥ 5 s 起身走开', () => {
+  const stop = HTL_CYCLE - HTL_END
+  assert.equal(typeof flow.autoUnseatS, 'number')
+  assert.ok(flow.autoUnseatS >= 3, `autoUnseatS ${flow.autoUnseatS}`)
+  assert.ok(flow.autoUnseatS + 5 <= stop, `autoUnseatS ${flow.autoUnseatS} + 5 > 停站窗 ${stop.toFixed(2)}`)
+  assert.equal(htlLift(HTL_END + flow.autoUnseatS), 0, '自动离座时塔在底')
 })
 
 test('两档 16 座离座走线：checkUnseat、不穿站台栏、高度与确定性', { timeout: 180000 }, async () => {
@@ -269,14 +278,15 @@ test('越界座位号：非有限返回 null，有限越界按取整回绕与对
   }
 })
 
-test('多个停稳时刻全座确定：真时钟 30 s 周期跨周期同相位一致、全点有限且有界', () => {
+test('多个停稳时刻全座确定：真时钟 44 s 周期跨周期同相位一致、全点有限且有界', () => {
   const v = new THREE.Vector3()
   const f = new THREE.Vector3()
-  // 锁住 ride-phase.ts 未导出的 HTL_CYCLE = 30（选用二进制精确时刻避免取模浮点舍入）
-  assert.equal(htlLift(2.75), 1, '悬停段 htlLift 应为 1')
+  // 锁住 HTL_CYCLE = 44（选用二进制精确时刻避免取模浮点舍入）。悬停时长每轮不同，只取每轮都一样的段：
+  // 慢升 0–11 s、保底悬停 11–13.6 s、停站 29.9–44 s（缓降段由每轮悬停累加推出，浮点尾数逐轮不同，不取）
+  assert.equal(htlLift(12), 1, '悬停段 htlLift 应为 1')
   assert.equal(htlLift(HTL_STOP_C), 0, '停稳段 htlLift 应为 0')
-  for (const c of [0.5, 1.5, 2.75, 4, 6, 16, HTL_STOP_C]) {
-    assert.equal(htlLift(c + HTL_CYCLE_S), htlLift(c), `c=${c} 处 htlLift 应以 30 s 为周期`)
+  for (const c of [0.5, 1.5, 4, 6, 12, HTL_STOP_C]) {
+    assert.equal(htlLift(c + HTL_CYCLE_S), htlLift(c), `c=${c} 处 htlLift 应以 44 s 为周期`)
     assert.equal(htlLift(c + HTL_CYCLE_S * 2), htlLift(c), `c=${c} 处 htlLift 隔两周期应一致`)
   }
 

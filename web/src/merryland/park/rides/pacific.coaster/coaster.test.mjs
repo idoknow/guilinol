@@ -115,6 +115,7 @@ test('过山车：上座走位连续、限速、走完贴座，乘坐随车', as
   const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
   const { COASTER_STATION_Y } = await import('../../lands/pacific/coaster-course.ts')
   const flow = (await import('./flow.ts')).default
+  const { COASTER_DWELL, COASTER_BOARD_CLOSE } = await import('../../life/ride-phase.ts')
   const pose = await fakePose()
   for (const [cars, desk] of [[8, true], [5, false]]) {
     const list = seatList(cars)
@@ -131,7 +132,7 @@ test('过山车：上座走位连续、限速、走完贴座，乘坐随车', as
       let prev = start.clone()
       let maxV = 0
       let done = -1
-      for (let t = 1 + 1 / 30; t < 7.5; t += 1 / 30) {
+      for (let t = 1 + 1 / 30; t < COASTER_DWELL; t += 1 / 30) {
         fn(t, seat, fwd, { stage: 'seating', slot })
         maxV = Math.max(maxV, seat.distanceTo(prev) * 30)
         prev.copy(seat)
@@ -147,7 +148,23 @@ test('过山车：上座走位连续、限速、走完贴座，乘坐随车', as
         }
       }
       assert.ok(maxV < 4.6, `slot ${slot} 上座走太快 ${maxV.toFixed(2)} m/s`)
-      assert.ok(done > 0 && done < 7.6, `slot ${slot} 停站内没坐上（${done}）`)
+      assert.ok(done > 0 && done < COASTER_DWELL - 0.4, `slot ${slot} 停站内没坐上（${done}）`)
+      // 关闸前最后一刻才按 F：剩 COASTER_BOARD_CLOSE 秒也要在发车前坐稳
+      {
+        const fn2 = coasterSeat(pose, cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look)
+        const t1 = COASTER_DWELL - COASTER_BOARD_CLOSE - 0.05
+        fn2(t1, seat, fwd, { stage: 'seating', slot })
+        let late = -1
+        for (let t = t1 + 1 / 30; t < COASTER_DWELL + 0.5 && late < 0; t += 1 / 30) {
+          fn2(t, seat, fwd, { stage: 'seating', slot })
+          const s = list[slot]
+          const m = new THREE.Matrix4()
+          pose(t, 1 + s.car, m)
+          live.set(s.e * Math.abs(COASTER_SEAT.eye[0]), COASTER_SEAT.eye[1], COASTER_SEAT.eye[2]).applyMatrix4(m)
+          if (seat.distanceTo(live) < 1e-3) late = t
+        }
+        assert.ok(late > 0 && late <= COASTER_DWELL - 0.4, `slot ${slot} 关闸前上座来不及（${late.toFixed(2)}）`)
+      }
       // 发车后：ride 阶段贴活座位
       for (const t of [12, 20, 30]) {
         fn(t, seat, fwd, { stage: 'ride', slot })
@@ -322,4 +339,37 @@ test('V2-A 替 NPC 读座（ctx.npc）不动玩家的上座走位：玩家走到
   assert.equal(ctx.pose, 'sit')
   fn(t + 1 / 30, seat, fwd, { stage: 'seating', slot: 0 })
   assert.ok(seat.distanceTo(before) < 0.2, `玩家走位被 NPC 读座打断：跳了 ${seat.distanceTo(before).toFixed(2)} m`)
+})
+
+test('过山车：timeline 与几何互锁（双档事件时刻 ≤ 0.15 s、末圈停稳 = 周期、顶速 ≥ 90 km/h、回环 / 翻滚位姿无 NaN 且倒挂）', async () => {
+  const THREE = await import('three')
+  const { makeTrack } = await import('../../lands/pacific/track.ts')
+  const { COASTER_PTS } = await import('../../lands/pacific/coaster-course.ts')
+  const { coasterTiming } = await import('../../lands/pacific/coaster-timing.ts')
+  const { coasterPose } = await import('../../lands/pacific/coaster-frame.ts')
+  const { COASTER_LAPS_T } = await import('./timeline.ts')
+  const rp = await import('../../life/ride-phase.ts')
+  for (const per of [14, 10]) {
+    const tm = coasterTiming(makeTrack(COASTER_PTS, true, per))
+    assert.equal(tm.laps.length, COASTER_LAPS_T.length)
+    tm.laps.forEach((l, i) => {
+      for (const k of Object.keys(l)) assert.ok(Math.abs(l[k] - COASTER_LAPS_T[i][k]) <= 0.15, `per ${per} 第 ${i + 1} 圈 ${k}: 几何 ${l[k].toFixed(2)} vs 表 ${COASTER_LAPS_T[i][k]}`)
+    })
+    assert.ok(Math.abs(tm.laps[0].crest - rp.COASTER_CREST_AT) <= 0.15)
+    assert.ok(Math.abs(tm.laps[tm.laps.length - 1].home - rp.COASTER_BRAKE_AT) <= 0.3)
+    assert.ok(Math.abs(tm.headX(rp.COASTER_CYCLE - 1e-3) - tm.X) < 0.5, '末圈回到停站位')
+    let vmax = 0
+    for (let c = 0; c < rp.COASTER_CYCLE; c += 0.05) vmax = Math.max(vmax, tm.speed(c))
+    assert.ok(vmax * 3.6 >= 90, `顶速 ${(vmax * 3.6).toFixed(0)} km/h`)
+    const m = new THREE.Matrix4()
+    const up = new THREE.Vector3()
+    let minUp = 1
+    for (let s = 0; s < tm.tr.len; s += 0.25) {
+      coasterPose(tm.sh, tm.tr, s, m, 0, tm.roll(s))
+      for (const e of m.elements) assert.ok(Number.isFinite(e), `s ${s} 位姿 NaN`)
+      up.setFromMatrixColumn(m, 1)
+      minUp = Math.min(minUp, up.y)
+    }
+    assert.ok(minUp < -0.95, `回环 / 翻滚应倒挂：最低 up.y ${minUp.toFixed(2)}`)
+  }
 })

@@ -1,5 +1,5 @@
 /**
- * 乐满地生命层游客纯模拟（L0 纯逻辑，零 THREE / DOM）：
+ * 笑满天生命层游客纯模拟（L0 纯逻辑，零 THREE / DOM）：
  * - 按档位确定性生成游客，沿园路图步行并按路宽固定左右偏移（对向错开）；
  * - 路由结果按 (起点边, 目的地) 做 LRU(<=256) 缓存，每步零堆分配；
  * - 支持设施排队 / 按周期放行游玩 / 驻足拍照 / 座椅休息 / 离园重生、近远圈降频与夜间亮处偏好。
@@ -23,13 +23,17 @@ import { rideMoving, type BigRideId } from './ride-phase.ts'
 import { onStair } from '../relief.ts'
 import { STAIR_NPC_PACE } from './gait-rules.ts'
 import type { FlowSeatBuf, FlowSeatInfo } from './seated.ts'
+import { createExitFile, spreadSeats, stackOffset } from './platform.ts'
+export { spreadSeats, stackOffset } from './platform.ts'
+import { peerQueueArc, type FlowPeerState } from '../play/peers.ts'
 import { ARCH_OUT_M, bigAdmitDue, createRider, FLOW_WALK_MPS, flowGeoExtra, loadWindow, rideMovingHook, windowStartAt, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from '../play/ride-flow.ts'
-import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry, type SeatLayout } from './ride-groups.ts'
+import { flowJoinRoad, joinVia } from './join-road.ts'
+import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
 import { budgetShare, demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, FAR_FLOOR_M, farFloor, fillNeed, localScale, npcBatch, QUEUE_BUDGET, queueBand, reach, setpoint, type DemandTier, type QueueBand } from './demand.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
-  desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
-  mobile: { simulated: 200, nearDraw: 50, midDraw: 120, nearHz: 30, farHz: 2 },
+  desktop: { simulated: 480, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
+  mobile: { simulated: 240, nearDraw: 50, midDraw: 120, nearHz: 30, farHz: 2 },
 }
 
 export interface CrowdDestination {
@@ -106,6 +110,19 @@ export const FLOW_PLAYER_CYCLE_MAX_S = 60
 const GAP_SAME_GROUP = 0.42
 const GAP_QUEUE = 0.58
 const GAP_PLAYER = 0.80
+/**
+ * 自由排队（12-10，flow-session 玩家自己走、不再 puppet）：flowPlayerFree 最近一次报到后这么久内算「在自由走」
+ * （排队按物理弧长重排、放行也看玩家走不走得到、放行后队首闸前给虚位间距）；纯 sim 单测不报 = 旧口径。
+ */
+const FREE_LIVE_S = 0.5
+/** 物理重排滞回（米）：前后相邻的人和玩家弧长反超超过它才换队序。 */
+const REORDER_HYST_M = 0.35
+/**
+ * 倒走让位：玩家往回走、身后的人在这个弧长差内（身后的人被 GAP_PLAYER 逼退时正好落在里面）持续 YIELD_S 秒，
+ * 就换到那人身后（他补上来，玩家接着往外走；不把整条队往后推）。
+ */
+const YIELD_GAP_M = GAP_PLAYER + 0.15
+const YIELD_S = 0.2
 /** 白天离园基准速率：每分钟 ~1%（夜间 >0.5 时翻倍）。 */
 const BASE_LEAVE_RATE_PER_S = 0.01 / 60
 /** 开场直接落在所选目的地（排队 / 驻足 / 拍照 / 长椅）的游客比例：园子是「开园已久」，不是刚开门。 */
@@ -127,7 +144,6 @@ const FOLLOW_OFF_VIEW_ANG = Math.acos(FOLLOW_OFF_VIEW_COS)
 export const SPAWN_MIN_CAM_M = 15
 /** 上座点错开权重每秒变化量：1 s 渐入渐出（load → seating 不跳；0.1 s 一步最多挪 0.085 m）。 */
 const STACK_FADE_PER_S = 1
-const STACK_COL = [0, 0.6, -0.6] as const
 
 /** 出生点 (sx,sz) 对相机 (ex,ez) / 朝向 facing 看不见：离相机 ≥ SPAWN_MIN_CAM_M，且方向余弦 ≤ FOLLOW_OFF_VIEW_COS（两档视野都在此锥内）。 */
 export function spawnHidden(sx: number, sz: number, ex: number, ez: number, facing: readonly [number, number]): boolean {
@@ -138,97 +154,6 @@ export function spawnHidden(sx: number, sz: number, ex: number, ez: number, faci
   return (vx * facing[0] + vz * facing[1]) / vl <= FOLLOW_OFF_VIEW_COS
 }
 
-/**
- * 玩家那班坐不满时把连号座位均匀撒开（隔座分），环绕帧里不留整片空座。seats[k] = 第 k 个 pick 的座号（原地改）；group[k] = 组 id（-1 单人）。
- * 多节（car < capacity）：用到的节按节号升序第 u 名（共 U 节）→ 新节 floor(u × nCars / U)，节内位置不变（同组不跨节）。
- * 单节：同组相邻的 pick 合成一个单元，C − T 个空座平均插进单元之间：第 u 单元新起座 = cum + floor(u × (C − T) / 单元数)，单元内相对偏移不变（大组后面不多空）。
- * 前提不满足（坐满、越界、重号、单节单元座号不连续）→ 不改，返回 false。
- */
-export function spreadSeats(seats: number[][], group: readonly number[], layout: SeatLayout): boolean {
-  const C = layout.capacity
-  let T = 0
-  const seen = new Set<number>()
-  for (const ss of seats) {
-    for (const v of ss) {
-      if (!Number.isInteger(v) || v < 0 || v >= C || seen.has(v)) return false
-      seen.add(v)
-      T++
-    }
-  }
-  if (T === 0 || T >= C) return false
-  const car = Math.max(1, Math.floor(layout.car))
-  if (car < C) {
-    const nCars = Math.floor(C / car)
-    // 同组（含玩家与远端同伴）必须在同一节，否则按节撒会拆组 → 不改
-    for (let k = 0; k < seats.length; k++) {
-      const ss = seats[k]
-      if (ss.length === 0) continue
-      const c0 = Math.floor(ss[0] / car)
-      for (const v of ss) if (Math.floor(v / car) !== c0) return false
-      for (let m = k + 1; m < seats.length; m++) {
-        if (group[m] !== -1 && group[m] === group[k] && seats[m].length > 0 && Math.floor(seats[m][0] / car) !== c0) return false
-      }
-    }
-    const used = [...new Set([...seen].map(v => Math.floor(v / car)))].sort((x, y) => x - y)
-    const U = used.length
-    if (U >= nCars || used[U - 1] >= nCars) return false
-    for (const ss of seats) {
-      for (let j = 0; j < ss.length; j++) {
-        const u = used.indexOf(Math.floor(ss[j] / car))
-        ss[j] = Math.floor((u * nCars) / U) * car + (ss[j] % car)
-      }
-    }
-    return true
-  }
-  // 单节：切单元（同组相邻 pick 合一），每单元座号须从最小号起连续
-  const starts: number[] = []
-  const ends: number[] = []
-  const unitGroups = new Set<number>()
-  for (let k = 0; k < seats.length; k++) {
-    if (seats[k].length === 0) continue
-    const g = group[k]
-    if (starts.length > 0 && g !== -1 && g === group[ends[ends.length - 1]]) ends[ends.length - 1] = k
-    else {
-      // 同组号隔开出现（不相邻）→ 撒开会拆组，不改
-      if (g !== -1) {
-        if (unitGroups.has(g)) return false
-        unitGroups.add(g)
-      }
-      starts.push(k)
-      ends.push(k)
-    }
-  }
-  const mins: number[] = []
-  for (let u = 0; u < starts.length; u++) {
-    let lo = Infinity
-    let n = 0
-    for (let k = starts[u]; k <= ends[u]; k++) for (const v of seats[k]) { lo = Math.min(lo, v); n++ }
-    for (let k = starts[u]; k <= ends[u]; k++) for (const v of seats[k]) if (v - lo >= n) return false
-    mins.push(lo)
-  }
-  let cum = 0
-  const nU = starts.length
-  for (let u = 0; u < nU; u++) {
-    const shift = cum + Math.floor((u * (C - T)) / nU) - mins[u]
-    for (let k = starts[u]; k <= ends[u]; k++) {
-      const ss = seats[k]
-      for (let j = 0; j < ss.length; j++) ss[j] += shift
-      cum += ss.length
-    }
-  }
-  return true
-}
-
-/** 第 slot 座在上座点的错开量（米）：k = slot % 6，横 [0, 0.6, -0.6][k % 3]，向后 k < 3 ? 0 : 0.6；yaw = 0 朝 -Z，右 = (cos y, -sin y)，后 = (sin y, cos y)。 */
-export function stackOffset(slot: number, yaw: number, out: { x: number; z: number }): void {
-  const k = Number.isFinite(slot) && slot > 0 ? Math.floor(slot) % 6 : 0
-  const col = STACK_COL[k % 3]
-  const row = k < 3 ? 0 : 0.6
-  const c = Math.cos(yaw)
-  const s = Math.sin(yaw)
-  out.x = col * c + row * s
-  out.z = -col * s + row * c
-}
 /** 从远处挪来补队、落地就往队里走的人：落点离视野边至少这么远（路宽偏移 ≤ 1.4 m + 第一步），落地走一步不跨进画面。 */
 const FOLLOW_WALK_IN_M = 2
 const FOLLOW_TELEPORT_M = 40
@@ -252,8 +177,8 @@ const FOLLOW_REDIRECT_M = 70
 export const FOLLOW: Readonly<
   Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number; readonly queueDonorM: number; readonly cutQueue: number; readonly midIn: number; readonly cutMid: number }>
 > = {
-  desktop: { r: 130, want: 70, perTick: 2, queueDonorM: 210, cutQueue: 0, midIn: 60, cutMid: 0 },
-  mobile: { r: 90, want: 36, perTick: 2, queueDonorM: 136, cutQueue: 40, midIn: 42, cutMid: 50 },
+  desktop: { r: 130, want: 84, perTick: 2, queueDonorM: 210, cutQueue: 0, midIn: 60, cutMid: 0 },
+  mobile: { r: 90, want: 43, perTick: 2, queueDonorM: 136, cutQueue: 40, midIn: 42, cutMid: 50 },
 }
 /** 中景圈补人落点：r 外留 2 m（瞬移那一下 r 内人数不变），midR 内留 8 m（驻足散开 / 走一步不出圈）。 */
 const MID_PLACE_IN_PAD_M = 2
@@ -624,13 +549,14 @@ function compileRouteSegments(
   return segs
 }
 
-/** 沿排队折线定位第 slot 位游客（每格 0.7 m，溢出队尾时在末段紧凑错排）。 */
+/** 沿排队折线定位第 slot 位游客（每格 0.7 m，溢出队尾时在末段紧凑错排；back = 队头离 pts[0] 的退让，同 RiderGeo.headBackM）。 */
 function sampleQueueSlot(
   pts: readonly XZ[],
   cumLen: Float64Array,
   totalLen: number,
   slot: number,
   out: PoseScratch,
+  back = 0,
 ): void {
   if (pts.length === 0) {
     out.x = 0
@@ -647,7 +573,7 @@ function sampleQueueSlot(
     return
   }
 
-  const rawDist = slot * QUEUE_SPACING_M
+  const rawDist = slot * QUEUE_SPACING_M + back
   let dist = rawDist
   let sideOff = 0
   if (rawDist > totalLen) {
@@ -727,7 +653,26 @@ function sortNearBuffers(idxs: Int32Array, dist2s: Float64Array, lo: number, hi:
  */
 export type FlowPlayerMoving = (id: string, r: Rider, settled: boolean, now?: number) => boolean | null
 
-/** 创建乐满地园区游客纯模拟实例。 */
+/** 自由排队（12-10）：flow-session 玩家自己走时报给 sim 的两件事（只有 createCrowdSim 有；宿主按可选方法调）。 */
+export interface FlowFreeApi {
+  /** 在流程里每帧报一次；ghost = 已放行、还没过队首闸时离队首闸的剩余弧长（NaN = 无），队首的人照它停在玩家身后。 */
+  flowPlayerFree(ghost: number): void
+  /** 放行后玩家自己走开：同班不再等他。 */
+  flowPlayerDrop(): void
+  /** 取走上次以来玩家（自由走）从身后越过到前面的那个 NPC 下标（-1 = 没有）：插队信号。 */
+  flowPlayerPassed(): number
+  /**
+   * 联机别的真人（12-10，只读，step 开头取一次；null / 空表 = 行为同改前）：按各自弧长排先后，
+   * NPC 对每个真人让路（身后的停在真人弧长 + 0.8 m），真人身后的人（NPC、本机玩家）这班都不放。
+   */
+  setQueuePeers(src: (() => readonly Readonly<FlowPeerState>[]) | null): void
+  /** 离场单列（12-10 晚）：玩家在项目 id 离座 / 出口段每帧报 exitLeft（NaN = 不在），返回他的下限（前人身后停；-Infinity = 无限制），身后的 NPC 停在他身后。 */
+  flowPlayerExit(id: string, left: number): number
+}
+
+const NO_PEERS: readonly Readonly<FlowPeerState>[] = Object.freeze([]) as readonly Readonly<FlowPeerState>[]
+
+/** 创建笑满天园区游客纯模拟实例。 */
 export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[]
   activityCounts(): Record<GuestActivity, number>
@@ -738,7 +683,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   /** V2 上下车时序：排队中离队首还有多少米（不在排队 = 0）。 */
   flowLeft(i: number): number
   flowPlayerMoving: FlowPlayerMoving
-} {
+} & FlowFreeApi {
   const { paths, destinations, tier } = opts
   const graph = paths.graph
   const tierCfg = CROWD_TIER[tier]
@@ -762,7 +707,6 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       maxBrightWeight = d.weight
     }
   }
-
   const dayWeights = new Float64Array(destCount)
   const nightWeights = new Float64Array(destCount)
   const exitWeights = new Float64Array(destCount)
@@ -771,7 +715,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   for (let i = 0; i < destCount; i++) {
     const spec = destinations[i]
     destById.set(spec.id, i)
-    const hit = paths.nearest(spec.at[0], spec.at[1])
+    const hit = spec.flow ? flowJoinRoad(paths, spec.flow.geo) : paths.nearest(spec.at[0], spec.at[1])
     const roadEdge = hit ? hit.edge : 0
     const roadS = hit ? hit.s : 0
     const roadPt = graph.edges.length > 0 ? paths.pointAt(roadEdge, roadS) : { x: spec.at[0], z: spec.at[1], dx: 1, dz: 0 }
@@ -1316,6 +1260,46 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   let pAdmitAt = 0
   let pPhase = 3
   let pSeenAt = -Infinity
+  /** 自由排队：最近一次 flowPlayerFree 的 simTime；放行后还在队首闸前的离队首剩余弧长（NaN = 无）；倒走让位起算时刻与上一帧弧长。 */
+  let pFreeAt = -Infinity
+  let pGhostLeft = NaN
+  let pYieldSince = -1
+  let pPrevLeft = 0
+  /** 刚让过位的那人（还没从玩家身边走过去之前，不因为「他在玩家身后」又把玩家换回他前面，防来回换）。 */
+  let pYieldId = -1
+  /** 上次 flowPlayerPassed 以来玩家越过的那个 NPC（-1 = 没有）。 */
+  let pPassed = -1
+  /** 联机别的真人：源与本帧快照（step 开头取一次；没接 = 空表）。 */
+  let peerSrc: (() => readonly Readonly<FlowPeerState>[]) | null = null
+  let peersNow: readonly Readonly<FlowPeerState>[] = NO_PEERS
+  const exitFile = createExitFile()
+  /** 排在 left 处的 NPC：前面（弧长更小）最近那位真人的弧长 + GAP_PLAYER（没有 = -Infinity）。 */
+  function peerCap(d: DestState, left: number): number {
+    let c = -Infinity
+    for (let i = 0; i < peersNow.length; i++) {
+      const a = peerQueueArc(peersNow[i], d.spec.id)
+      if (a < left && a + GAP_PLAYER > c) c = a + GAP_PLAYER
+    }
+    return c
+  }
+  /** d 这条队里最靠前那位真人的弧长（NaN = 没有）。 */
+  function peerFront(d: DestState): number {
+    let m = Infinity
+    for (let i = 0; i < peersNow.length; i++) {
+      const a = peerQueueArc(peersNow[i], d.spec.id)
+      if (a < m) m = a
+    }
+    return m < Infinity ? m : NaN
+  }
+  /** d 这条队里弧长小于 left 的真人数。 */
+  function peersAhead(d: DestState, left: number): number {
+    let n = 0
+    for (let i = 0; i < peersNow.length; i++) if (peerQueueArc(peersNow[i], d.spec.id) < left) n++
+    return n
+  }
+  const freeLive = (): boolean => simTime - pFreeAt <= FREE_LIVE_S
+  /** 已放行玩家还没过 d 的队首闸：队里最前面的人照这个弧长 + GAP_PLAYER 停（NaN = 不管）。 */
+  const ghostOf = (d: DestState): number => (pDest === d.index && playerDest !== d.index && pPhase === 0 && freeLive() && pGhostLeft > 0 ? pGhostLeft : NaN)
   /** 分组用独立随机流（不扰动主 rng 的游客选点序列）。 */
   const grng = createRng((opts.seed ?? DEFAULT_SEED) ^ 0x5bd1e995)
   let nextGroup = 0
@@ -1356,16 +1340,18 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
    */
   function syncQueueCaps(d: DestState): void {
     const q = d.queueIds
-    let prevLeft = 0
+    // 放行后还在队首闸前的玩家（自由走）当虚位前人：队首的人停在他身后 GAP_PLAYER
+    const ghost = ghostOf(d)
+    let hasPrev = !Number.isNaN(ghost)
+    let prevLeft = hasPrev ? ghost : 0
     let prevAid = PLAYER
-    let hasPrev = false
     for (let k = 0; k < q.length; k++) {
       const aid = q[k]
       const cur = leftOf(d, aid, k)
       if (!Number.isFinite(cur)) continue
       if (!hasPrev) {
-        if (aid === PLAYER) playerCapLeft = 0
-        else d.riders!.get(aid)?.setCap(0)
+        if (aid === PLAYER) playerCapLeft = peersNow.length ? Math.max(0, peerCap(d, cur)) : 0
+        else d.riders?.get(aid)?.setCap(peersNow.length ? Math.max(0, peerCap(d, cur)) : 0)
         prevLeft = cur
         hasPrev = true
       } else {
@@ -1375,8 +1361,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         const adv = prevLeft + gap
         const far = adv > cur + 3
         const cap = far ? cur : adv
-        if (aid === PLAYER) playerCapLeft = cap
-        else d.riders!.get(aid)?.setCap(cap)
+        if (aid === PLAYER) playerCapLeft = peersNow.length ? Math.max(cap, peerCap(d, cur)) : cap
+        else d.riders?.get(aid)?.setCap(peersNow.length ? Math.max(cap, peerCap(d, cur)) : cap)
         prevLeft = far ? cur : Math.max(cur, adv)
       }
       prevAid = aid
@@ -1473,18 +1459,20 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
   /** 流程项目：游客入队（snap = 不在画面里，直接站到队位）。 */
   function flowJoin(i: number, d: DestState, slot: number, snap: boolean): void {
+    const f = d.flow
+    if (!f || !d.riders) return
     const a = agents[i]
     const minMps = playerDest === d.index ? 1.25 : 1.1
-    const r = createRider(withFlowGeo(d.flow!.geo, d.spec.id), { rideS: d.flow!.rideS, auto: true, walkMps: Math.min(FLOW_WALK_MPS, Math.max(minMps, a.speed)) })
+    const r = createRider(withFlowGeo(f.geo, d.spec.id), { rideS: f.rideS, auto: true, exitLine: true, walkMps: Math.min(FLOW_WALK_MPS, Math.max(minMps, a.speed)) })
     const from = { x: a.x, y: 0, z: a.z, yaw: a.yaw }
     if (snap) {
-      sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose)
+      sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose, Math.min(Math.max(0, f.geo.headBackM ?? 0), QUEUE_SPACING_M))
       from.x = tmpPose.x
       from.z = tmpPose.z
       from.yaw = tmpPose.yaw
     }
-    r.join(from, slot)
-    d.riders!.set(i, r)
+    r.join(from, slot, snap ? undefined : false, snap ? undefined : joinVia(f.geo, from, d.roadX, d.roadZ))
+    d.riders.set(i, r)
     stackW[i] = 0
     a.x = r.pose.x
     a.z = r.pose.z
@@ -1509,20 +1497,25 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       }
       if (e.id !== PLAYER) n++
     }
-    // 走不到的这班不放（小设施）：离队首 > reachM 的 NPC 起（整组退到组头）留到下一班；玩家不截（排在切口后也照放）
+    // 走不到的这班不放（小设施）：离队首 > reachM 的 NPC 起（整组退到组头）留到下一班；玩家报着真弧长（flow-session 每帧报）同 NPC 截
+    // 没报弧长（旧接口 / 没真 rider）的玩家不截：排在切口后也照放；报了的放了也是隔着前面没放的人走过去，所以同 NPC 看走不走得到
+    const pFree = playerLeftLive
     let reach = cut
-    if (!d.flow!.big) {
-      const lim = reachM(d.capacity)
+    // 联机真人还在这条队里（排队 / 闸前）：排在他身后的人（NPC、自由走的本机玩家）这班都不放，谁也挤不掉别人的队位
+    const pf = peersNow.length ? peerFront(d) : NaN
+    if (!d.flow?.big || !Number.isNaN(pf)) {
+      const lim = d.flow?.big ? pf : !Number.isNaN(pf) ? Math.min(pf, reachM(d.capacity)) : reachM(d.capacity)
       for (let k = 0; k < cut; k++) {
         const e = entries[k]
-        if (e.id === PLAYER || !((d.riders!.get(e.id)?.left ?? 0) > lim)) continue
+        const lk = e.id === PLAYER ? (pFree ? playerLeftState : 0) : (d.riders?.get(e.id)?.left ?? 0)
+        if (!(lk > lim)) continue
         reach = k
         while (reach > 0 && e.group >= 0 && entries[reach - 1].group === e.group) reach--
         break
       }
     }
     const pick = entries.slice(0, reach)
-    for (let k = reach; k < cut; k++) if (entries[k].id === PLAYER) pick.push(entries[k])
+    if (!pFree) for (let k = reach; k < cut; k++) if (entries[k].id === PLAYER) pick.push(entries[k])
     const plan = planBoarding(pick, layout)
     if (plan.picks.length === 0 && pick.length > 0 && pick[0].id !== PLAYER && pick[0].group >= 0) {
       // 队首整组比一班座位还多（旧组 / 改过容量）：拆成单人，不然整条队永远放不出人
@@ -2544,21 +2537,25 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       queueStepped.fill(0)
       stepTick = 1
     }
+    peersNow = peerSrc ? peerSrc() : NO_PEERS
+    // 离场单列：各项目离座 / 出口段的人按离出口终点的剩余米数排成一列（platform.ts），NPC 步进前定好下限
+    for (const d of destStates) if (d.flow && d.riders?.size) exitFile.sync(d.spec.id, d.flow.geo.exitPath, d.flow.geo.exitGate, d.riders, peersNow, simTime)
     for (let di = 0; di < destCount; di++) {
       const d = destStates[di]
       if (!d.flow || d.queueIds.length === 0) continue
       const q = d.queueIds
-      let prevLeft = 0
+      const ghost = ghostOf(d)
+      let hasPrev = !Number.isNaN(ghost)
+      let prevLeft = hasPrev ? ghost : 0
       let prevAid = PLAYER
-      let hasPrev = false
       for (let k = 0; k < q.length; k++) {
         const aid = q[k]
         const before = leftOf(d, aid, k)
         if (!Number.isFinite(before)) continue
         let gap = GAP_QUEUE
         if (!hasPrev) {
-          if (aid === PLAYER) playerCapLeft = 0
-          else d.riders!.get(aid)?.setCap(0)
+          if (aid === PLAYER) playerCapLeft = peersNow.length ? Math.max(0, peerCap(d, before)) : 0
+          else d.riders?.get(aid)?.setCap(peersNow.length ? Math.max(0, peerCap(d, before)) : 0)
         } else {
           const hasPlayer = aid === PLAYER || prevAid === PLAYER
           const sameGrp = !hasPlayer && grpOf[aid] >= 0 && grpOf[aid] === grpOf[prevAid]
@@ -2566,8 +2563,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
           const adv = prevLeft + gap
           const far = adv > before + 3
           const cap = far ? before : adv
-          if (aid === PLAYER) playerCapLeft = cap
-          else d.riders!.get(aid)?.setCap(cap)
+          if (aid === PLAYER) playerCapLeft = peersNow.length ? Math.max(cap, peerCap(d, before)) : cap
+          else d.riders?.get(aid)?.setCap(peersNow.length ? Math.max(cap, peerCap(d, before)) : cap)
         }
         if (aid !== PLAYER && queueStepped[aid] !== stepTick) {
           queueStepped[aid] = stepTick
@@ -2651,6 +2648,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     playerLeftLive = false
     playerCapLeft = 0
     playerMultiRound = false
+    pYieldSince = -1
+    pYieldId = -1
     const q = d.queueIds
     const at = q.indexOf(PLAYER)
     if (at < 0) return
@@ -2670,6 +2669,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     leaveQueue()
     playerBoarded = null
     pDest = -1
+    pGhostLeft = NaN
+    pPassed = -1
+    pPrevLeft = playerLeft !== undefined && Number.isFinite(playerLeft) ? playerLeft : d.queueTotalLen
     const q = d.queueIds
     seedLeft[d.index] = 0
     playerDest = d.index
@@ -2706,6 +2708,82 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return slot
   }
 
+  /**
+   * 自由排队：玩家队序跟身体走（每次 playerQueue 至多换一位，零分配；换了才 reslot）。
+   * 前一位物理上落后玩家 > REORDER_HYST_M → 玩家换到他前面；后一位物理上超前 > REORDER_HYST_M → 换到他后面；
+   * 玩家倒走顶到后一位（弧长差 < YIELD_GAP_M）持续 YIELD_S → 让位换到他后面（他补上来）。换进同组中间的，玩家身后的同组员解组。
+   */
+  function reorderPlayer(d: DestState): void {
+    const q = d.queueIds
+    const at = q.indexOf(PLAYER)
+    if (at < 0) return
+    const me = playerLeftState
+    if (at > 0) {
+      const pid = q[at - 1]
+      const pl = leftOf(d, pid, at - 1)
+      if (pid === pYieldId) {
+        if (!(pl > me)) pYieldId = -1
+      } else if (Number.isFinite(pl) && pl > me + REORDER_HYST_M) {
+        swapPlayer(d, at, at - 1)
+        pPassed = pid
+        return
+      }
+    }
+    if (at + 1 < q.length) {
+      const nl = leftOf(d, q[at + 1], at + 1)
+      if (Number.isFinite(nl)) {
+        if (nl < me - REORDER_HYST_M) {
+          swapPlayer(d, at, at + 1)
+          return
+        }
+        if (nl - me < YIELD_GAP_M && me > pPrevLeft + 1e-4) {
+          if (pYieldSince < 0) pYieldSince = simTime
+          else if (simTime - pYieldSince >= YIELD_S) {
+            const id = q[at + 1]
+            swapPlayer(d, at, at + 1)
+            pYieldId = id
+          }
+          return
+        }
+      }
+    }
+    pYieldSince = -1
+  }
+  function swapPlayer(d: DestState, at: number, to: number): void {
+    const q = d.queueIds
+    q[at] = q[to]
+    q[to] = PLAYER
+    pYieldSince = -1
+    pYieldId = -1
+    if (to > 0 && to + 1 < q.length && q[to - 1] !== PLAYER && q[to + 1] !== PLAYER) {
+      const g = grpOf[q[to - 1]]
+      if (g >= 0 && grpOf[q[to + 1]] === g) for (let k = to + 1; k < q.length && q[k] !== PLAYER && grpOf[q[k]] === g; k++) grpOf[q[k]] = -1
+    }
+    reslot(d)
+  }
+  /** 自由排队：flow-session 每帧报一次（在流程里就报）；ghost = 已放行、还没过队首闸时离队首闸的剩余弧长（NaN = 无）。 */
+  function flowPlayerFree(ghost: number): void {
+    pFreeAt = simTime
+    pGhostLeft = ghost
+  }
+  /** 放行后玩家自己走开（上座点前放弃本班）：同班不再等他、队首闸前虚位撤掉。 */
+  function flowPlayerPassed(): number {
+    const i = pPassed
+    pPassed = -1
+    return i
+  }
+  const flowPlayerExit = (id: string, left: number): number => exitFile.player(id, left, simTime)
+  function setQueuePeers(src: (() => readonly Readonly<FlowPeerState>[]) | null): void {
+    peerSrc = src
+    if (!src) peersNow = NO_PEERS
+  }
+  function flowPlayerDrop(): void {
+    pGhostLeft = NaN
+    if (pDest < 0) return
+    pPhase = 3
+    pSerial = -1
+  }
+
   function playerQueue(playerLeft?: number): PlayerQueueState | null {
     if (playerBoarded) {
       const id = playerBoarded
@@ -2718,9 +2796,12 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const wasLive = playerLeftLive
       playerLeftState = playerLeft
       playerLeftLive = true
-      if (!wasLive && d.flow) syncQueueCaps(d)
+      if (d.flow && freeLive()) reorderPlayer(d)
+      else if (!wasLive && d.flow) syncQueueCaps(d)
+      pPrevLeft = playerLeft
     }
-    const ahead = Math.max(0, d.queueIds.indexOf(PLAYER))
+    // 前面人数 = 队序里排在前的 + 弧长更靠前的联机真人
+    const ahead = Math.max(0, d.queueIds.indexOf(PLAYER)) + (peersNow.length && playerLeftLive ? peersAhead(d, playerLeftState) : 0)
     const round = Math.floor(ahead / d.capacity) + 1
     const big = d.flow?.big
     const etaS = big
@@ -2821,6 +2902,11 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     flowGroup: (i: number) => grpOf[i] ?? -1,
     flowLeft: (i: number) => flowDestOf(i)?.riders!.get(i)?.left ?? 0,
     flowPlayerMoving,
+    flowPlayerFree,
+    flowPlayerDrop,
+    flowPlayerPassed,
+    setQueuePeers,
+    flowPlayerExit,
     nearAgents,
     activityCounts,
   }

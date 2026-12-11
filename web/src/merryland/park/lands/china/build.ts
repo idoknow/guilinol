@@ -17,6 +17,7 @@ import { PATTERN_INDEX, type LegacyLandAdapter } from '../../core/types.ts'
 import type { XZ } from '../../survey.ts'
 import { groundHeight } from '../../terrain.ts'
 import { carousel, extremeSpin, shenma, swing } from './rides.ts'
+import { buildStoneLion } from './stone-lion.ts'
 import {
   archRing, balustrade, crenels, hipShape, jingshe, lanternString, louge, octRoof, paintRoof, palaceLantern, polyShape, xieshan,
   type RoofPaint,
@@ -398,10 +399,15 @@ function chinaGate(b: ParkBuild): void {
     archLining(k, 0, P.chinaArchHalf, 3.0)
     archLining(k, -sc, sr, 2.4)
     archLining(k, sc, sr, 2.4)
-    gateDoorLeaf(k, -2.18, 2.7, 0.95)
-    gateDoorLeaf(k, 2.18, 2.7, PI - 0.95)
-    k.box(WOOD_DARK, 4.5, 0.14, 0.6, 0, 0.02, 2.7)
-    k.box(GOLD, 4.5, 0.05, 0.62, 0, 0.14, 2.7)
+    // 门扇 / 门槛落门洞地面：门洞随城台西缘往西降，门槛线（外 2.7 m）比门心低 ~0.23 m，按门心高放会整排悬空
+    const sillY = groundHeight(cg.x + 2.7 * Math.sin(cg.yaw), cg.z + 2.7 * Math.cos(cg.yaw))
+    const sill = k.at(0, (sillY - p0.y) / H, 0)
+    gateDoorLeaf(sill, -2.18, 2.7, 0.95)
+    gateDoorLeaf(sill, 2.18, 2.7, PI - 0.95)
+    // 门槛压成贴地槛条（顶高地面 +0.035 m，随门洞 1 : 12 纵坡）：脚底走地面跨不过 0.21 m 高槛，原样会半截小腿穿槛（P 单 b798）
+    const sillTilt = Math.atan(0.0833 / H)
+    sill.box(WOOD_DARK, 4.5, 0.16 / H, 0.6, 0, -0.07 / H, 2.7, 0, sillTilt)
+    sill.box(GOLD, 4.5, 0.03 / H, 0.62, 0, 0.02 / H, 2.7, 0, sillTilt)
     k.box(DOOR_RED, 4.5, 0.26, 0.4, 0, 3.0, 2.7)
   }
   // M4：三券拱心石雕花 + 汉白玉抱鼓石（中拱两面、边拱迎面；西坡侧下探至 baseY 防悬空）
@@ -606,59 +612,6 @@ function chinaGate(b: ParkBuild): void {
 
 const STONE = 0xc9c1b0
 
-/** 蹲坐石狮（面朝局部 +z）：须弥座（坡肩下探裙座防悬空）+ 后身 + 前腿 + 鬃毛头 + 绣球。桌面档 100×：三层须弥座 / 卷鬃 / 绶带铃铛 / 尾卷。 */
-function stoneLion(p: Place): void {
-  const k = p.k
-  const s = sinkUnder(p, 0.85, 1.0, 0, 0, 0.4)
-  if (p.b.toon.tier !== 'desktop') {
-    if (s > 0.02) k.block(0x8e8677, 1.38, s + 0.15, 1.78, 0, -(s + 0.15), 0)
-    k.block(0xa8a090, 1.3, 0.22, 1.7, 0, 0, 0)
-    k.block(0xd6cfbf, 1.1, 0.72, 1.5, 0, 0.22, 0)
-    k.box(0xa8a090, 1.16, 0.08, 1.56, 0, 0.9, 0)
-    k.ball(STONE, 0.42, 0, 1.3, -0.2, 8, 6, 1.0, 0.95, 1.15)
-    for (const e of [-1, 1]) k.block(STONE, 0.17, 0.62, 0.2, e * 0.2, 0.94, 0.32)
-    k.ball(0xb3aa98, 0.4, 0, 1.78, 0.14, 8, 6, 0.95, 1.0, 0.85)
-    k.ball(STONE, 0.3, 0, 1.86, 0.36, 8, 6)
-    for (const e of [-1, 1]) k.ball(0x2a2622, 0.05, e * 0.11, 1.92, 0.63, 6, 4)
-    k.ball(0xb3aa98, 0.15, 0.32, 1.08, 0.5, 6, 4)
-    if (s <= 0.08) shade(p, 1.8, 2.1)
-    return
-  }
-  // 坡肩下探裙座 + 三层须弥座（下枋 / 束腰 / 上枋）+ 正面雕花 panel
-  if (s > 0.02) k.block(0x8e8677, 1.58, s + 0.15, 1.98, 0, -(s + 0.15), 0)
-  k.block(0xa8a090, 1.5, 0.26, 1.9, 0, 0, 0)
-  k.block(0xbfb7a5, 1.24, 0.42, 1.64, 0, 0.26, 0)
-  k.block(0xd6cfbf, 1.42, 0.16, 1.82, 0, 0.68, 0)
-  k.box(0xa8a090, 1.48, 0.08, 1.88, 0, 0.84, 0)
-  k.plane(0xb3aa98, 0.8, 0.3, 0, 0.47, 0.83)
-  // 后身 + 胸
-  k.ball(STONE, 0.44, 0, 1.34, -0.22, 8, 6, 1.05, 0.95, 1.15)
-  k.ball(0xb3aa98, 0.3, 0, 1.42, 0.16, 6, 4, 1.1, 1.0, 0.9)
-  for (const e of [-1, 1]) {
-    k.block(STONE, 0.18, 0.66, 0.22, e * 0.21, 0.92, 0.34)
-    k.box(0xb3aa98, 0.22, 0.1, 0.3, e * 0.21, 0.92, 0.42)
-  }
-  // 头 + 吻 + 眼 + 耳
-  k.ball(0xb3aa98, 0.4, 0, 1.86, 0.14, 8, 6, 0.95, 1.0, 0.85)
-  k.box(STONE, 0.3, 0.2, 0.22, 0, 1.78, 0.42)
-  for (const e of [-1, 1]) {
-    k.ball(0x2a2622, 0.05, e * 0.12, 1.96, 0.46, 6, 4)
-    k.cone(0xb3aa98, 0.07, 0.12, 4, e * 0.26, 2.14, 0.05)
-  }
-  // 卷鬃一圈
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU
-    k.ball(0xa89f8c, 0.11, Math.sin(a) * 0.36, 1.86 + Math.cos(a) * 0.3, 0.0, 6, 4)
-  }
-  // 绶带 + 金铃 + 绣球（右前爪）+ 尾卷
-  k.box(0x8c1d1a, 0.5, 0.07, 0.06, 0, 1.56, 0.34)
-  k.ball(GOLD, 0.07, 0, 1.48, 0.4, 6, 4)
-  k.ball(MARBLE, 0.16, 0.3, 1.02, 0.52, 6, 4)
-  k.plane(0x8c1d1a, 0.3, 0.06, 0.3, 1.02, 0.69)
-  k.ball(0xa89f8c, 0.13, 0, 1.5, -0.62, 6, 4)
-  if (s <= 0.08) shade(p, 1.8, 2.1)
-}
-
 /** 广场入口仿古石刻宫灯柱：须弥座（坡地自动下探）+ 雕箍石柱 + 石框四面棂窗灯室（neon 夜亮）+ 四坡石顶金珠。 */
 function stoneLampPost(p: Place): void {
   const k = p.k
@@ -705,12 +658,22 @@ const KIOSK_TONES: readonly { body: number; roof: number; awning: readonly [numb
 
 function layoutProps(b: ParkBuild): void {
   const rnd = lcg(0xc41a0644)
+  // 门前双狮强制左右等高对称：统一取双狮与城门中线同 x 处的最高台面高，坡侧由 buildStoneLion 深探石基补齐。
+  const lionItems = CHINA_LAYOUT.props.filter(it => it.kind === 'lion')
+  const lionSymY = lionItems.reduce(
+    (hi, it) => Math.max(hi, groundHeight(it.at[0], it.at[1]), groundHeight(it.at[0], MLD_PARK.chinaGate.z)),
+    -Infinity,
+  )
   for (const it of CHINA_LAYOUT.props) {
     const p = place(b, 'china', it.at[0], it.at[1], it.yaw)
     switch (it.kind) {
-      case 'lion':
-        stoneLion(p)
+      case 'lion': {
+        const dy = Number.isFinite(lionSymY) ? Math.max(0, lionSymY - p.y) : 0
+        const lp = dy > 1e-4 ? { ...p, y: p.y + dy, k: p.k.at(0, dy, 0) } : p
+        // 建筑礼制「左雄右雌」（坐东朝西的城门：门之左为南侧 z > gate.z = 雄狮踩绣球，门之右为北侧 = 雌狮护幼狮）
+        buildStoneLion(lp, it.at[1] > MLD_PARK.chinaGate.z ? 'male' : 'female')
         break
+      }
       case 'gate-lantern':
         gateLanternPost(p)
         break

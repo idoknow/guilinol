@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
 import type { NpcWalk, UnseatPt } from '../../play/ride-flow.ts'
 import { SWING_CYCLE_S, SWING_RIG } from '../../lands/china/spec.ts'
-import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame } from './kin.ts'
+import { SWING_EYE, chairAngle, chairMatrix, newSwingFrame, swingFrame } from './kin.ts'
 import type { SwingLayout } from './kin.ts'
 
 type XZ = readonly [number, number]
@@ -525,4 +525,31 @@ export const swingNpcWalk: NpcWalk = {
     return path
   },
   left: swingLoadLeft,
+}
+
+const orbitFr = newSwingFrame()
+
+/** 查询 slot 在 t 时刻对应的吊椅下标（未绑定或无效返回 -1）。 */
+export function swingChairOfSlot(slot: number, t: number, stage: 'seating' | 'ride' | 'landed' = 'ride'): number {
+  const b = bound
+  if (!b || !Number.isFinite(slot) || !Number.isFinite(t)) return -1
+  const ref = b.refs.get(slot)
+  if (ref && Number.isFinite(ref.i)) return ref.i
+  const i = b.npcChair(slot, t, stage)
+  return Number.isFinite(i) ? i : -1
+}
+
+/**
+ * 电影级环绕视角首选吊臂角：对标 dream.flying `flyOrbitYaw`，落在本椅前外侧（+2.14 rad ≈ π − 1.0）。
+ * 几何口径：局部 +X 朝中心外侧、−Z 朝前进方向；前外侧吊臂（配合 index.ts orbitM 7.4）
+ * 垂直脱离全部 48 把吊椅与伞冠裙檐，正侧方回望玩家鎏金凤凰座、椅后长凤尾流光与完整青花孔雀华盖。
+ */
+export function swingOrbitYaw(slot: number, t: number): number | null {
+  const b = bound
+  if (!b || !Number.isFinite(t)) return null
+  const i = swingChairOfSlot(slot, t, 'ride')
+  if (i < 0) return null
+  swingFrame(t, orbitFr)
+  const { a } = chairAngle(orbitFr, i, b.lay)
+  return wrapPi(a + 2.14)
 }

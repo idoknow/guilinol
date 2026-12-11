@@ -10,6 +10,7 @@
  * - unload：正前台阶左侧台阶外地面（局部 (−2.7, 5.5)）= seat.ts HTL_UNSEAT_EXIT（单测互锁）；出口通道从这里回支路端，
  *   与左前台阶的上客线 / 引道零交叉。spec.exit 同步挪到局部 (−3.2, 8.4)。
  * - 座位：片区 rides.ts 登记 seat.ts 的 htlSeat（按 slot 分空座 + 上台走位），这里不覆盖；相机第一人称，环绕 7 m。
+ * - autoUnseatS：停稳 8 s 自动离座，小于停站窗 14.12 s，不会被连坐。
  */
 import type { RideFlowConfig } from '../../mods/host.ts'
 
@@ -20,6 +21,11 @@ const flow: RideFlowConfig = {
   /** = seat.ts HTL_DECK（flow.ts 只许 type import，单测互锁）：上座点在台面上。 */
   loadY: 0.6,
   camera: { mode: 'first', eyeY: 0.05, orbitM: 7 },
+  /**
+   * 停稳 8 s 不按 F 就自动起身下台：停站窗只有 14.12 s（timing.ts HTL_CYCLE − HTL_END），框架缺省 AUTO_UNSEAT_S 20 s
+   * 比它长，玩家不按离座会被连坐下一趟。8 s 够看落地票根，再留约 6 s 起身走出座位区（unseat.test.mjs 互锁）。
+   */
+  autoUnseatS: 8,
 }
 
 export default flow

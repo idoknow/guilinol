@@ -240,3 +240,40 @@ test('fringe: 只给 europe/kart（reflect = false）开，别的簇不填', () 
   assert.equal(lines.length, 1, '只许一处 fringe')
   assert.match(lines[0], /c\('kart', [^)]*, false, \['kart'\]\)/, 'fringe 只配 kart，且 kart 不进倒影层（镜面 pass 画不到分段网格）')
 })
+
+test('routeParts 支撑链：远圈子集里的大屋顶带上托住它的柱子（不悬空）；无大件的簇也有远圈子集', () => {
+  // 高细分盒：柱子 / 屋顶面数可控
+  const dense = new THREE.BoxGeometry(1, 1, 1, 6, 6, 6)
+  const at = (geo, x, y, z, sx, sy, sz) => ({
+    geo,
+    m: new THREE.Matrix4().compose(new THREE.Vector3(x, y + sy / 2, z), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz)),
+    color: new THREE.Color(0x998877),
+    phase: 0,
+    owned: false,
+    pat: 0,
+  })
+  const solid = [
+    at(dense, 0, 6, 0, 14, 0.6, 14), // 屋顶：离地 6 m（远圈大件）
+    at(dense, -5, 0, -5, 0.5, 6.2, 0.5), // 四根柱子：细小件（远圈判据不收）
+    at(dense, 5, 0, -5, 0.5, 6.2, 0.5),
+    at(dense, -5, 0, 5, 0.5, 6.2, 0.5),
+    at(dense, 5, 0, 5, 0.5, 6.2, 0.5),
+    at(dense, 0, 0, 0, 0.3, 0.3, 0.3), // 地上小件
+  ]
+  const small = [at(new THREE.BoxGeometry(1, 1, 1), 60, 0, 0, 1, 1, 1), at(new THREE.BoxGeometry(1, 1, 1), 62, 0, 0, 0.8, 0.8, 0.8)]
+  const groups = routeParts(
+    [{ parts: solid, cloth: false }, { parts: small, cloth: false }],
+    [{ key: 'pavilion', x: 0, z: 0, r: 10 }, { key: 'tiny', x: 61, z: 0, r: 3 }],
+    5,
+    80,
+    () => 0,
+  )
+  const g = groups.find(x => x.key === 'pavilion')
+  const roof = g.parts.find(p => p.y0 > 5)
+  assert.ok(g.far.includes(roof), '屋顶进远圈')
+  const posts = g.far.filter(p => p.span > 6 && p.y0 < 0.1)
+  assert.ok(posts.length >= 1, '远圈带上至少一根落地柱子托住屋顶')
+  for (const p of g.mid) if (p.y0 > 0.8) assert.ok(g.mid.some(c => c !== p && c.y1 >= p.y0 - 0.35 && c.y0 < p.y0), '中圈无悬空件')
+  const tiny = groups.find(x => x.key === 'tiny')
+  assert.ok(tiny.far.length > 0, '无大件的簇也有远圈子集（远处不消失）')
+})

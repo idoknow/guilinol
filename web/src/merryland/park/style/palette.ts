@@ -1,5 +1,5 @@
 /**
- * 乐满地风格色板（ARCHITECTURE.md C1 / C3；R2a）。纯数据 L0：零 THREE / DOM，只有 `import type`，Node 可直接引用。
+ * 笑满天风格色板（ARCHITECTURE.md C1 / C3；R2a）。纯数据 L0：零 THREE / DOM，只有 `import type`，Node 可直接引用。
  *
  * - 色值一律 sRGB 十六进制；着色器侧由 style/toon.ts、style/ground.ts 转线性。
  * - 片区色板照 C3 原值录入（起点值，R3/R4 对照实拍终调）；铺装 / 草坪 / 天际线等派生用色在本文件统一给出。

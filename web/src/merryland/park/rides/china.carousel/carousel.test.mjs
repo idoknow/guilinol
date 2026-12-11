@@ -129,15 +129,22 @@ test('旋转木马：双档 draw call 与三角形预算', async () => {
   const { createToonSet } = await import('../../style/toon.ts')
   const { triangleCount } = await import('../../../kit.ts')
   const mod = (await import('./index.ts')).default
-  for (const [tier, dc, tri] of [['desktop', 2, 5000], ['mobile', 1, 2500]]) {
+  for (const [tier, maxMeshes, maxVisMeshes, tri] of [['desktop', 4, 3, 7200], ['mobile', 1, 1, 2500]]) {
     const inst = mod.mount(ctxOf(w, tier, createToonSet(tier)))
     const meshes = []
-    inst.group.traverse(o => o.isMesh && meshes.push(o))
+    const pts = []
+    inst.group.traverse(o => {
+      if (o.isMesh) meshes.push(o)
+      if (o.isPoints) pts.push(o)
+    })
+    const visMeshes = meshes.filter(m => m.visible)
     const t = triangleCount(inst.group)
-    console.log(`# ${tier} dc=${meshes.length} tri=${t}`)
-    assert.ok(meshes.length <= dc, `${tier} DC ${meshes.length} > ${dc}`)
+    console.log(`# ${tier} meshes=${meshes.length}(vis=${visMeshes.length}) pts=${pts.length} tri=${t}`)
+    assert.ok(meshes.length <= maxMeshes, `${tier} meshes ${meshes.length} > ${maxMeshes}`)
+    assert.ok(visMeshes.length <= maxVisMeshes, `${tier} visible meshes ${visMeshes.length} > ${maxVisMeshes}`)
+    assert.equal(pts.length, 1, `${tier} 应有 1 组 0△ GPU 粒子剧场`)
     assert.ok(t <= tri, `${tier} △ ${t} > ${tri}`)
-    assert.ok(t > tri * 0.25, `${tier} △ ${t} 太少，陈设没画出来`)
+    assert.ok(t > 1200, `${tier} △ ${t} 太少，陈设没画出来`)
     inst.dispose()
   }
 })
@@ -289,4 +296,43 @@ test('旋转木马 V2：上座点在汉白玉圆台面上（loadY = 台面 0.45�
   const r = Math.hypot(flow.load[0] - s.x, flow.load[1] - s.z)
   // 台沿 RIM = r − 0.05，台上围栏环 RIM − 0.2；上座点要在环内（闸口内）、又不压马（马在 r ≤ 7.6）
   assert.ok(r <= s.r - 0.25 && r >= 8.6, `上座点离圆心 ${r.toFixed(2)} m，应在台面围栏环内 [8.6, ${(s.r - 0.25).toFixed(2)}]`)
+})
+
+test('旋转木马 100×：马背接管 busy/keys（F 换姿势 / P 拍票根）、不再占 W/S，landed 立即归还离座，留影画坊可 F 交互', async () => {
+  const w = await world()
+  const { createToonSet } = await import('../../style/toon.ts')
+  const { planCarousel } = await import('./index.ts')
+  const mod = (await import('./index.ts')).default
+  const L = planCarousel(w.extra, w.edgeDist)
+  let stage = 'idle'
+  const ctx = {
+    ...ctxOf(w, 'desktop', createToonSet('desktop'), [L.photo.x, L.photo.z]),
+    ride: () => ({ id: stage === 'idle' ? null : 'china.carousel', stage, slot: 0 }),
+  }
+  const inst = mod.mount(ctx)
+  // 留影画坊 F 提示与交互
+  assert.match(inst.hud()?.prompt ?? '', /御马典藏阁/)
+  assert.equal(inst.interact(), true)
+  // 进入乘坐 ride 段：接管 busy / keys，F 轮换姿势；摘星 / W/S 策马已下线（不占输入轴、不叠提示带）
+  stage = 'ride'
+  inst.step(1 / 30, 40, 0.8)
+  assert.equal(inst.busy(), true, 'ride 段应接管 busy')
+  assert.equal(inst.steer, undefined, '马背不再占 W/S 输入轴')
+  const keys = (inst.keys() ?? []).map(k => `${k.k} ${k.label}`)
+  assert.ok(keys.includes('F 换姿势') && keys.includes('P 拍票根'), `ride 段底栏应写 F 换姿势 / P 拍票根：${keys.join(' / ')}`)
+  assert.equal(inst.hud(), null, '马背只留姿势签条 + 底栏键位，不叠提示带')
+  inst.step(1 / 30, 40.5, 0.8)
+  assert.equal(inst.interact(), true, 'ride 段 F 应被换姿势接住')
+  // 切到 landed：立即释放 busy / keys，确保不挡玩家按 F 离座
+  stage = 'landed'
+  inst.step(1 / 30, 88, 0.8)
+  assert.equal(inst.busy(), false, 'landed 必须释放 busy 以便 F 离座')
+  assert.equal(inst.keys(), null, 'landed 必须恢复底栏键提示')
+  let settleToast = ''
+  for (let i = 0; i < 6; i++) {
+    const t = inst.takeToast()
+    if (typeof t === 'string' && t.includes('奖券')) settleToast = t
+  }
+  assert.match(settleToast, /奖券/, '离座结算应发放奖券并提示')
+  inst.dispose()
 })

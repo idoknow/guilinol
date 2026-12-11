@@ -256,13 +256,22 @@ export function pickParasols(ctx: LayoutCtx, m: MazeBox, arch: ArchPose | null, 
 /** 火把：迷宫四角外 0.5 m（压路 / 障碍 / 牌坊前庭 / 轨道底下 / 队伍连接道上的角跳过）。 */
 export function pickTorches(ctx: LayoutCtx, m: MazeBox, arch: ArchPose | null, avoid: readonly (readonly XZ[])[] = []): XZ[] {
   const outs: XZ[] = []
-  for (const [s, t, ds, dt] of [[0, 0, -1, -1], [0, 1, -1, 1], [1, 0, 1, -1], [1, 1, 1, 1]] as const) {
-    const [x, z] = mazeAt(m, s * m.depth + ds * 0.5, t * m.width + dt * 0.5)
-    if (ctx.edgeDist(x, z) < 0.35 || ctx.blocked(x, z, 0.25) || ctx.water(x, z)) continue
-    if (arch && Math.hypot(x - arch.x, z - arch.z) < ARCH_CLEAR_M / 2 + PILLAR_M + 0.4) continue
-    if (underTrack(x, z, 1.3, 2.9)) continue
-    if (avoid.some(pl => polyDist([x, z], pl) < 0.9)) continue
-    outs.push([x, z])
+  const ok = (x: number, z: number) => {
+    if (ctx.edgeDist(x, z) < 0.35 || ctx.blocked(x, z, 0.25) || ctx.water(x, z)) return false
+    if (arch && Math.hypot(x - arch.x, z - arch.z) < ARCH_CLEAR_M / 2 + PILLAR_M + 0.4) return false
+    if (underTrack(x, z, 1.3, 2.9)) return false
+    if (avoid.some(pl => polyDist([x, z], pl) < 0.9)) return false
+    return !outs.some(q => Math.hypot(q[0] - x, q[1] - z) < 2)
+  }
+  // 先四个外角（离栏 0.5 m）；迷宫缩小后角上落不下（压路 / 水 / 轨下）时，再试外扩一点的角和长边中点，兜底补到 2 支为止
+  const corners = [[0, 0, -1, -1], [0, 1, -1, 1], [1, 0, 1, -1], [1, 1, 1, 1]] as const
+  const tries: [number, number][] = corners.map(([s, t, ds, dt]) => [s * m.depth + ds * 0.5, t * m.width + dt * 0.5])
+  for (const [s, t, ds, dt] of corners) tries.push([s * m.depth + ds * 1.1, t * m.width + dt * 1.1])
+  for (const t of [-0.8, m.width + 0.8]) tries.push([m.depth / 2, t])
+  for (const [i, [s, t]] of tries.entries()) {
+    if (outs.length >= (i < corners.length ? 4 : 2)) break
+    const [x, z] = mazeAt(m, s, t)
+    if (ok(x, z)) outs.push([x, z])
   }
   return outs
 }
@@ -391,4 +400,132 @@ export function pickCamera(ctx: LayoutCtx): Spot | null {
     }
   }
   return best
+}
+
+/** 二次破浪湖心低掠点：splashPoint() 之后最后一个 y < 2.0 的最低控制点（≈ [145, 1.4, 57.8]）。 */
+export function splash2Point(): readonly [number, number, number] {
+  const i0 = COASTER_PTS.indexOf(splashPoint())
+  let best = -1
+  for (let i = i0 + 1; i < COASTER_PTS.length; i++) {
+    const p = COASTER_PTS[i]
+    if (p[1] < 2.0 && (best < 0 || p[1] <= COASTER_PTS[best][1])) best = i
+  }
+  return best >= 0 ? COASTER_PTS[best] : splashPoint()
+}
+
+export interface ReefSpot {
+  readonly x: number
+  readonly z: number
+  readonly ry: number
+  readonly scale: number
+  readonly geyser: boolean
+}
+
+/**
+ * 火山礁石 + 喷泉落点：首降 / 二次两个破浪点两侧水域，离轨 3.2–7.5 m（不压轨道、浪花够得着）、
+ * 在水里、不压已有障碍；两处破浪各挑一半，相互间隔 ≥ 3 m，最多 6 处。确定性（无随机）。
+ */
+export function pickLagoonReefs(ctx: LayoutCtx): ReefSpot[] {
+  const anchors = [splashPoint(), splash2Point()]
+  const out: ReefSpot[] = []
+  const perAnchor = 3
+  for (let ai = 0; ai < anchors.length; ai++) {
+    const [ax, , az] = anchors[ai]
+    const cands: { x: number; z: number; score: number }[] = []
+    for (let dx = -8; dx <= 8; dx += 0.5) {
+      for (let dz = -8; dz <= 8; dz += 0.5) {
+        const x = ax + dx
+        const z = az + dz
+        const d = trackDist(x, z)
+        if (d < 3.2 || d > 7.5) continue
+        if (!ctx.water(x, z) || ctx.blocked(x, z, 1.2)) continue
+        // 偏两侧（垂直来车方向），离破浪点 3–7 m 的观浪带
+        const r = Math.hypot(dx, dz)
+        if (r < 2.5 || r > 8) continue
+        cands.push({ x, z, score: Math.abs(d - 5.2) + Math.abs(r - 5) * 0.4 })
+      }
+    }
+    cands.sort((a, b) => a.score - b.score)
+    let picked = 0
+    for (const c of cands) {
+      if (picked >= perAnchor || out.length >= 6) break
+      if (out.some(q => Math.hypot(q.x - c.x, q.z - c.z) < 3)) continue
+      const i = out.length
+      out.push({
+        x: c.x,
+        z: c.z,
+        ry: faceTo(c.x, c.z, ax, az),
+        scale: 0.85 + ((i * 37 + ai * 11) % 5) * 0.11,
+        geyser: i % 2 === 0,
+      })
+      picked++
+    }
+  }
+  return out
+}
+
+export interface PalmSpot {
+  readonly x: number
+  readonly z: number
+  readonly ry: number
+  readonly lean: number
+  readonly scale: number
+}
+
+/**
+ * 弯干椰子树落点：牌坊左右前庭 + 迷宫外围空地，3–5 棵。避园路（edgeDist ≥ 0.6）、避水、
+ * 避碰撞 r 0.5、避排队 / 上客 / 出口折线 ≥ 1.2 m、避低空轨道（underTrack 1.8 / 5.5）、避 keepOff ≥ 1.3 m。
+ * 确定性：朝向 / 弯干 / 树径按落点序号散列，不用随机。
+ */
+export function pickPalms(ctx: LayoutCtx, m: MazeBox, arch: ArchPose | null, avoid: readonly (readonly XZ[])[], keepOff: readonly XZ[]): PalmSpot[] {
+  const cands: XZ[] = []
+  if (arch) {
+    const lat = ARCH_CLEAR_M / 2 + PILLAR_M
+    for (const e of [1, -1]) {
+      for (const o of [0.4, 1.3, 2.2]) {
+        for (const l of [0.7, 1.6]) {
+          cands.push([arch.x + arch.lat[0] * (lat + l) * e + arch.out[0] * o, arch.z + arch.lat[1] * (lat + l) * e + arch.out[1] * o])
+        }
+      }
+    }
+  }
+  const off = 1.15
+  const perim = 2 * (m.depth + m.width)
+  const n = Math.max(6, Math.round(perim / 1.6))
+  for (let i = 0; i < n; i++) {
+    let q = ((i + 0.5) / n) * perim
+    let s: number
+    let t: number
+    if (q < m.depth) [s, t] = [q, -off]
+    else if ((q -= m.depth) < m.width) [s, t] = [m.depth + off, q]
+    else if ((q -= m.width) < m.depth) [s, t] = [m.depth - q, m.width + off]
+    else [s, t] = [-off, m.width - (q - m.depth)]
+    cands.push(mazeAt(m, s, t))
+  }
+  const out: PalmSpot[] = []
+  for (const [x, z] of cands) {
+    if (out.length >= 5) break
+    const p: XZ = [x, z]
+    if (ctx.edgeDist(x, z) < 0.6 || ctx.water(x, z) || ctx.blocked(x, z, 0.5)) continue
+    if (mazeDist(m, x, z) < 0.45) continue
+    if (avoid.some(pl => polyDist(p, pl) < 1.2)) continue
+    if (underTrack(x, z, 1.8, 5.5)) continue
+    if (keepOff.some(q => Math.hypot(q[0] - x, q[1] - z) < 1.3)) continue
+    if (out.some(q => Math.hypot(q.x - x, q.z - z) < 2.4)) continue
+    const i = out.length
+    out.push({
+      x,
+      z,
+      ry: faceRoad(ctx, x, z) + (((i * 53) % 7) - 3) * 0.14,
+      lean: 0.12 + ((i * 29) % 5) * 0.05,
+      scale: 0.9 + ((i * 17) % 4) * 0.12,
+    })
+  }
+  return out
+}
+
+/** 热带硬木栈道垫板：紧贴地面铺在排队迷宫脚下，中心 = 迷宫盒中心，朝向随盒长轴，四周外扩 0.45 m。 */
+export function pickBoardwalkBox(m: MazeBox): { readonly cx: number; readonly cz: number; readonly ry: number; readonly w: number; readonly d: number } {
+  const [cx, cz] = mazeAt(m, m.depth / 2, m.width / 2)
+  return { cx, cz, ry: Math.atan2(-m.u[1], m.u[0]), w: m.depth + 0.9, d: m.width + 0.9 }
 }

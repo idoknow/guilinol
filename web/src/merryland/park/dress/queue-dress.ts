@@ -99,11 +99,13 @@ export function planParkMazes(b: ParkBuild, specs: readonly LandSpec[], paths: P
   return { plans, legacyGroups, planMs: performance.now() - t0 }
 }
 
-/** 迷宫碰撞（移动档只要栏与牌坊柱：看不见的亭子 / 闸机不挡人）。 */
+/** 迷宫碰撞（移动档保留栏、牌坊柱与出口闸机箱，确保双档体积碰撞一致）。 */
 export function mazeColliders(plan: MazePlan, tier: MldTier): MldObstacle[] {
   const all = mazeObstacles(plan)
   if (tier === 'desktop') return all
-  return all.slice(0, plan.rails.length + 2)
+  const base = all.slice(0, plan.rails.length + 2)
+  if (plan.exitGate) base.push(all[all.length - 1]!)
+  return base
 }
 
 /**
@@ -124,8 +126,8 @@ export function buildQueueMazes(b: ParkBuild, plans: ReadonlyMap<string, MazePla
     if (tier === 'desktop') {
       drawGauge(b, plan, group)
       if (plan.booth) drawBooth(b, plan, st, group)
-      if (plan.exitGate) drawExit(b, plan, group)
     }
+    if (plan.exitGate) drawExit(b, plan, group)
     b.extra.push(...mazeColliders(plan, tier))
     for (const z of plan.zones) clearZone(b, z.x, z.z, z.hw, z.hd, z.rot)
     if (plan.booth) b.clear.push({ x: plan.booth.x, z: plan.booth.z, r: 1.6 })
@@ -193,14 +195,22 @@ function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, t
     for (let i = 1; i < n; i++) post(r.a[0] + (dx * i) / n, r.a[1] + (dz * i) / n, false, ry)
     if (!desktop) {
       // 移动档：整条一根扶手（12 △）
+      // 两端柱各落各的地面 → 扶手随坡倾斜，两头都搭在柱顶
       const p = mazePlace(b, group, (r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, ry)
-      p.k.box(st.rail, 0.06, 0.06, L, 0, RAIL_TOP - 0.03, 0)
+      const dy = mazeFloorY(r.b[0], r.b[1]) - mazeFloorY(r.a[0], r.a[1])
+      const ym = (mazeFloorY(r.b[0], r.b[1]) + mazeFloorY(r.a[0], r.a[1])) / 2 - mazeFloorY((r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2)
+      p.k.box(st.rail, 0.06, 0.06, Math.hypot(L, dy), 0, RAIL_TOP - 0.03 + ym, 0, 0, -Math.atan2(dy, L))
       return
     }
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n
-      const p = mazePlace(b, group, r.a[0] + dx * t, r.a[1] + dz * t, ry)
-      span(p.k, st, ls)
+      const xm = r.a[0] + dx * t
+      const zm = r.a[1] + dz * t
+      const p = mazePlace(b, group, xm, zm, ry)
+      const ym = mazeFloorY(xm, zm)
+      const y0 = mazeFloorY(r.a[0] + (dx * i) / n, r.a[1] + (dz * i) / n) - ym
+      const y1 = mazeFloorY(r.a[0] + (dx * (i + 1)) / n, r.a[1] + (dz * (i + 1)) / n) - ym
+      span(p.k, st, ls, y0, y1)
       spans++
     }
   }
@@ -224,14 +234,23 @@ function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, t
   return { spans, posts: posts.size }
 }
 
-/** 一跨（局部 +z 沿栏，长 ls）：扶手 + 跨中主题板 + 两侧各一根竖杆（32 △）。 */
-function span(k: Place['k'], st: Style, ls: number): void {
-  k.cyl(st.rail, HAND_R, HAND_R, ls, 4, 0, RAIL_TOP - HAND_R, -ls / 2, 0, Math.PI / 2, 0, true)
+/**
+ * 一跨（局部 +z 沿栏，长 ls）：扶手 + 跨中主题板 + 两侧各一根竖杆（32 △）。
+ * y0 / y1 = 跨两端（两根柱脚）地面相对跨中落点的高差：扶手两头搭在柱顶、竖杆落到各自脚下地面，坡上不悬空不穿地。
+ */
+function span(k: Place['k'], st: Style, ls: number, y0 = 0, y1 = 0): void {
+  const dy = y1 - y0
+  const at = (z: number) => y0 + (dy * (z + ls / 2)) / ls
+  k.cyl(st.rail, HAND_R, HAND_R, Math.hypot(ls, dy), 4, 0, RAIL_TOP - HAND_R + y0, -ls / 2, 0, Math.PI / 2 - Math.atan2(dy, ls), 0, true)
   const pw = ls * 0.56
-  // 跨中主题板（压条已省：每跨 −12 △，桌面档 28 机位最坏 +47k → 预算留余量）
-  if (pw > 0.25) k.box(st.panel, 0.024, 0.5, pw, 0, 0.62, 0)
-  const bz = pw / 2 + (ls / 2 - pw / 2) / 2
-  for (const e of [-1, 1]) k.cyl(st.rail, BAR_R, BAR_R, RAIL_TOP - 0.12, 3, 0, 0.1, e * bz, 0, 0, 0, true)
+  // 跨中主题板（压条已省：每跨 −12 △，桌面档 28 机位最坏 +47k → 预算留余量）：随坡同斜
+  if (pw > 0.25) k.box(st.panel, 0.024, 0.5, pw, 0, 0.62 + at(0), 0, 0, -Math.atan2(dy, ls))
+  // 竖杆贴主题板两侧边夹住板、从脚下地面（略埋 4 cm）直通扶手；无板时落在半跨中点
+  const bz = pw > 0.25 ? pw / 2 + BAR_R : pw / 2 + (ls / 2 - pw / 2) / 2
+  for (const e of [-1, 1]) {
+    const yb = at(e * bz) - 0.04
+    k.cyl(st.rail, BAR_R, BAR_R, RAIL_TOP - HAND_R + 0.04, 3, 0, yb, e * bz, 0, 0, 0, true)
+  }
 }
 
 /** 截断活门（开启，贴端盖内侧）：细框 + 扶手 + 板。 */
@@ -240,11 +259,18 @@ function gateLeaf(b: ParkBuild, g: MazeRail, st: Style, group: SolidGroup): void
   const dz = g.b[1] - g.a[1]
   const L = Math.hypot(dx, dz)
   if (L < 0.1) return
-  const p = mazePlace(b, group, (g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2, Math.atan2(dx, dz))
+  const xm = (g.a[0] + g.b[0]) / 2
+  const zm = (g.a[1] + g.b[1]) / 2
+  const p = mazePlace(b, group, xm, zm, Math.atan2(dx, dz))
   const k = p.k
-  for (const e of [-1, 1]) k.cyl(st.post, 0.022, 0.022, 1.05, 4, 0, 0.05, (e * L) / 2, 0, 0, 0, true)
-  k.cyl(st.rail, 0.022, 0.022, L, 4, 0, 1.05, -L / 2, 0, Math.PI / 2, 0, true)
-  k.box(st.panel, 0.02, 0.42, L - 0.12, 0, 0.6, 0)
+  // 两根门框各落各的地面（坡上不悬空），扶手与门板随坡同斜
+  const ym = mazeFloorY(xm, zm)
+  const ya = mazeFloorY(g.a[0], g.a[1]) - ym
+  const dy = mazeFloorY(g.b[0], g.b[1]) - ym - ya
+  const tilt = Math.atan2(dy, L)
+  for (const e of [-1, 1]) k.cyl(st.post, 0.022, 0.022, 1.08, 4, 0, (e < 0 ? ya : ya + dy) - 0.03, (e * L) / 2, 0, 0, 0, true)
+  k.cyl(st.rail, 0.022, 0.022, Math.hypot(L, dy), 4, 0, 1.05 + ya, -L / 2, 0, Math.PI / 2 - tilt, 0, true)
+  k.box(st.panel, 0.02, 0.42, L - 0.12, 0, 0.6 + ya + dy / 2, 0, 0, -tilt)
 }
 
 // ── 入口牌坊 ────────────────────────────────────────────────────────────
@@ -481,19 +507,23 @@ function drawBooth(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup): 
 
 const STEEL = 0xb8bcc0
 
-/** 出口三辊闸（机箱在出口点左侧）+ 机箱上的绿底白箭头（朝里，给出来的人看）/ 红圈禁行（朝外）。 */
+/** 出口三辊闸（机箱在出口点左侧 + 对侧不锈钢限位挡柱）+ 绿底白箭头（朝里）/ 红圈禁行（朝外）。
+ *  三根旋转不锈钢闸杆改由 exit-turnstiles.ts 动态 InstancedMesh 统一接管（顺向放人转动 120°、逆行卡滞抖动）。 */
 function drawExit(b: ParkBuild, plan: MazePlan, group: SolidGroup): void {
   const X = plan.exitGate!
   const p = mazePlace(b, group, X.x, X.z, X.yaw)
   const k = p.k
   const cx = -0.75
-  k.block(STEEL, 0.32, 1.0, 1.24, cx, 0, 0)
-  k.block(DARK, 0.36, 0.04, 1.28, cx, 1.0, 0)
-  // 三辊：一根横挡在通道上，两根斜下
-  const hx = cx + 0.18
-  k.cyl(STEEL, 0.06, 0.06, 0.1, 8, hx, 0.88, 0, 0, 0, -Math.PI / 2)
-  k.box(STEEL, 0.5, 0.035, 0.035, hx + 0.33, 0.9, 0)
-  for (const e of [-1, 1]) k.box(STEEL, 0.48, 0.035, 0.035, hx + 0.18, 0.72, e * 0.2, e * 0.9, 0, -0.75)
+  // 机箱：底座护裙 + 拉丝不锈钢箱体 + 黑色防滑顶盖 + 进/出状态指示灯
+  k.block(DARK, 0.36, 0.08, 1.3, cx, 0, 0)
+  k.block(STEEL, 0.32, 0.92, 1.24, cx, 0.08, 0)
+  k.block(DARK, 0.36, 0.05, 1.28, cx, 1.0, 0)
+  // 里侧绿灯（允许出站）、外侧红灯（禁止进入）
+  p.neon.box(0x3ce87a, 0.12, 0.04, 0.02, cx, 0.9, -0.63)
+  p.neon.box(0xf03838, 0.12, 0.04, 0.02, cx, 0.9, 0.63)
+  // 通道右侧限位护柱（配成规整单人通道，对应 enclosure 出口右端柱碰撞）
+  k.cyl(STEEL, 0.05, 0.05, 0.96, 8, 0.78, 0, 0)
+  k.ball(DARK, 0.055, 0.78, 0.97, 0, 6, 4)
   // 图标牌：立杆 + 双面牌
   k.cyl(DARK, 0.03, 0.03, 1.0, 4, cx, 1.04, 0, 0, 0, 0, true)
   k.box(GREEN, 0.5, 0.5, 0.04, cx, 2.25, 0)

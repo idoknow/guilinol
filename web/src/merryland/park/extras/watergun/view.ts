@@ -340,10 +340,10 @@ export function createWaterView(toon: ToonSet, tier: MldTier): WaterView {
   const spawn = (p: THREE.Vector3, speed: number, up: number) => {
     const d = drops[dropNext]!
     dropNext = (dropNext + 1) % drops.length
-    const a = Math.random() * Math.PI * 2
+    const a = Math.random() * Math.PI * 2 // rng:visual
     d.pos.copy(p)
-    d.v.set(Math.sin(a) * speed * (0.4 + Math.random() * 0.6), up * (0.6 + Math.random() * 0.6), Math.cos(a) * speed * (0.4 + Math.random() * 0.6))
-    d.life = 0.45 + Math.random() * 0.25
+    d.v.set(Math.sin(a) * speed * (0.4 + Math.random() * 0.6), up * (0.6 + Math.random() * 0.6), Math.cos(a) * speed * (0.4 + Math.random() * 0.6)) // rng:visual
+    d.life = 0.45 + Math.random() * 0.25 // rng:visual
   }
 
   /** 一道水柱：nozzle → end 抛物线，K 段拉伸方块沿线流动；reach < 1 时只画到 reach。 */
@@ -450,9 +450,9 @@ export function createWaterView(toon: ToonSet, tier: MldTier): WaterView {
           nozzle.set(0, 0, BARREL_L - 0.06).applyMatrix4(m4)
           const on = g.spraying(s.id)
           drawJet(jets[i]!, nozzle, aim, dt, on)
-          if (on && jets[i]!.reach > 0.9 && Math.random() < dt * (mobile ? 10 : 18)) spawn(aim, 1.6, 2.2)
+          if (on && jets[i]!.reach > 0.9 && Math.random() < dt * (mobile ? 10 : 18)) spawn(aim, 1.6, 2.2) // rng:visual
           // 被浇：头顶淋水
-          if (s.stun > 0 && Math.random() < dt * 10) {
+          if (s.stun > 0 && Math.random() < dt * 10) { // rng:visual
             const [su, sv] = standLocal(i)
             spawn(worldOf(su, sv, 1.9), 0.5, 0.4)
           }
@@ -502,7 +502,7 @@ export function createWaterView(toon: ToonSet, tier: MldTier): WaterView {
           const beak = new THREE.Vector3(0, 0.25, 0.32).applyMatrix4(T(dw.x, dy, dw.z, yaw, tilt))
           const tgt = worldOf(q.at[0], q.at[1], BODY_Y + 0.3)
           drawJet(jets[POSTS]!, beak, tgt, dt, q.t < 1.0)
-          if (q.t > 0.35 && q.t < 1.0 && Math.random() < dt * 14) spawn(tgt, 1.2, 1.6)
+          if (q.t > 0.35 && q.t < 1.0 && Math.random() < dt * 14) spawn(tgt, 1.2, 1.6) // rng:visual
         } else drawJet(jets[POSTS]!, nozzle, nozzle, dt, false)
         if (dk.dive > 0) {
           // 叫一声扎下去，潜一会儿再浮上来

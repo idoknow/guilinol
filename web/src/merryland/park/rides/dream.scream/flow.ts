@@ -9,7 +9,8 @@
  * - exit：V2-E 起出口从下客点朝东北出到尖叫支路（≈ (200.7, −58.4)）。默认出口 spec.exit 朝西南斜出到 (191.6, −59.1)，
  *   正好卡在套圈东角与尖叫西栏之间，梦幻巡游东移后彩车和队形圈要从这道口子拐上台南空场，让开。
  * - 座位：片区 rides.ts 登记 seat.ts 的 screamSeat（24 座按 slot 分座 + 台阶走位 + 防晕视线），这里不覆盖；
- *   相机第一人称、眼位抬 0.1 m 越过过肩护杠，环绕 7 m（看得见整个座环与自己）。
+ *   相机第一人称、眼位抬 0.12 m 越过过肩护杠，环绕 12.2 m（框住整台 30 m 大摆锤摆动面）。
+ *   下客走线 screamUnseatPath / 环绕首选角 screamOrbitYaw 在 seat.ts 导出（本文件保持纯数据），由 index.ts 挂到 mod.flow。
  */
 import type { RideFlowConfig } from '../../mods/host.ts'
 
@@ -18,7 +19,7 @@ const flow: RideFlowConfig = {
   load: [201.98, -59.77],
   unload: [196.07, -62.22],
   exit: [201.6, -56.6],
-  camera: { mode: 'first', eyeY: 0.1, orbitM: 7 },
+  camera: { mode: 'first', eyeY: 0.12, orbitM: 12.2 },
 }
 
 export default flow

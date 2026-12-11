@@ -8,7 +8,7 @@
  * 全部部件 place(b, 'pacific') → 按几何进 bungee / surf / coaster / hall 四簇（不新增簇）。道具无字（红线 1）。
  */
 import { PATTERN_INDEX, type LegacyLandAdapter } from '../../core/types.ts'
-import { bm, glow, hip, place, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { bm, glow, hip, place, placeOnSlope, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { bench, queueLanes } from '../../kits/props.ts'
 import { groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
@@ -16,6 +16,7 @@ import { pacificLandmarks } from './landmarks.ts'
 import { fringe, swallowtail, tikiTorch, totemFace, totemPole, type TorchPaint, type TotemPal } from '../../kits/polynesian.ts'
 import { PACIFIC_GATE, PACIFIC_LAYOUT, PACIFIC_PAVE, PACIFIC_QUEUES, PACIFIC_SPEC, type PacificProp, type PacificQueueId } from './spec.ts'
 import { RELIEF_CONES } from '../../relief.ts'
+import { COASTER_PTS } from './coaster-course.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 export const pacificLand: LegacyLandAdapter & { readonly spec: typeof PACIFIC_SPEC } = {
@@ -122,7 +123,9 @@ function hibiscus(p: Place, rnd: () => number): void {
 function layoutProps(b: ParkBuild): void {
   const rnd = lcg(0x9ac1f1c)
   for (const it of PACIFIC_LAYOUT.props as readonly PacificProp[]) {
-    const p = place(b, 'pacific', it.at[0], it.at[1], it.yaw)
+    // 竹栏 / 长椅顺坡剪切贴地（两头不悬空）；其余单点件只按占地下探
+    const foot = it.kind === 'bamboo-fence' ? [1.45, 0.1, 0.3] : it.kind === 'bench' ? [0.9, 0.3, 0.3] : [0.4, 0.4, 0]
+    const p = placeOnSlope(b, 'pacific', it.at[0], it.at[1], it.yaw, foot[0]!, foot[1]!, foot[2])
     const tone = it.tone ?? 0
     switch (it.kind) {
       case 'tiki-torch':
@@ -227,6 +230,27 @@ function volcanoSummit(b: ParkBuild): void {
   for (const c of RELIEF_CONES) b.clear.push({ x: c.x, z: c.z, r: c.tiers[c.tiers.length - 1][0] + 1 })
 }
 
+/** 过山车轨面离地 < 此高（m）的段：沿线清树（树冠 ≈ 6 m 高，列车 / 车头第一视角不穿树）。 */
+const COASTER_CLEAR_H = 9
+/** 清树半径（m）：车宽一半 + 树冠半径余量。 */
+const COASTER_CLEAR_R = 3.6
+
+/** 过山车低段（站台、回头弯、贴水段）沿中心线折线每 2 m 登记清树圆。 */
+function coasterClears(b: ParkBuild): void {
+  const n = COASTER_PTS.length
+  for (let i = 0; i < n; i++) {
+    const [ax, ay, az] = COASTER_PTS[i]
+    const [cx, cy, cz] = COASTER_PTS[(i + 1) % n]
+    const m = Math.max(1, Math.ceil(Math.hypot(cx - ax, cz - az) / 2))
+    for (let j = 0; j < m; j++) {
+      const k = j / m
+      const x = ax + (cx - ax) * k
+      const z = az + (cz - az) * k
+      if (ay + (cy - ay) * k - groundHeight(x, z) < COASTER_CLEAR_H) b.clear.push({ x, z, r: COASTER_CLEAR_R })
+    }
+  }
+}
+
 function southPacificLand(b: ParkBuild): void {
   pacificLandmarks(b)
   tikiGate(b)
@@ -234,5 +258,6 @@ function southPacificLand(b: ParkBuild): void {
   queueGroups(b)
   paveClears(b)
   volcanoSummit(b)
+  coasterClears(b)
   b.extra.push(...PACIFIC_SPEC.obstacles)
 }

@@ -5,6 +5,7 @@
  * 每把椅单独求外张角：tan f = ω²(R + L sin f) / (g + a_v)，a_v = 伞冠倾斜进动带来的吊点竖向加速度
  * （吊点高 h = R sin(tilt) sin(a − tiltDir)，a_v ≈ −R sin(tilt)(ω + ω_p)² sin(a − tiltDir)）→ 高侧外张小、低侧大，即「波浪」。
  * 后拖：角加速度 atan(R_h α / g) + 满速风阻 ≈ 2°；个体摆动 ±1°（乘客晃动）。停后回摆沿用 spec.swingState 的 flare。
+ * 倒转幕 ω < 0：座椅朝向不变（乘客背飞），后拖 / 风阻随转向反号。
  */
 import * as THREE from 'three'
 import { SWING_RIG, swingState, type SwingState } from '../../lands/china/spec.ts'
@@ -12,7 +13,7 @@ import { SWING_RIG, swingState, type SwingState } from '../../lands/china/spec.t
 const TAU = Math.PI * 2
 const RPM = TAU / 60
 const G = 9.81
-/** 满速角速度（rad/s）= spec 里 SWING_WP（8.1 rpm）。 */
+/** 归一角速度（rad/s）= spec 里 SWING_WP（8.1 rpm）；speed 1 对应它。 */
 export const SWING_W_PEAK = 8.1 * RPM
 const PRECESS_W = SWING_RIG.precessRpm * RPM
 /** 风阻后拖（rad，满速）。 */
@@ -22,6 +23,38 @@ const FLARE_MAX = 0.8
 
 /** 第一视角眼位（吊椅局部系）：座面 + 0.77 m，靠背前约 0.2 m。 */
 export const SWING_EYE: readonly [number, number, number] = [0, -SWING_RIG.chainL + 0.8, 0.06]
+
+/**
+ * 玩家乘坐期间的御风操控状态（rides/china.swing/index.ts 逐帧写入，离座 / reset 归零）。
+ * chair < 0 时所有函数与原始物理公式完全一致，不影响任何 NPC 与既定单测。
+ */
+export interface SwingPlayerCtrl {
+  chair: number
+  /** 主动压风外摆增量（rad，正 = 向外甩出冲外环，负 = 向内收拢）。 */
+  flareBoost: number
+  /** 主动压风侧倾角（rad，正 = 向外微倾）。 */
+  rollLean: number
+  /** 蓄力 / 腾云微抬（m）。 */
+  liftBoost: number
+  /** 冲刺前倾角（rad）。 */
+  surgePitch: number
+}
+
+export const swingPlayerCtrl: SwingPlayerCtrl = {
+  chair: -1,
+  flareBoost: 0,
+  rollLean: 0,
+  liftBoost: 0,
+  surgePitch: 0,
+}
+
+export function resetSwingPlayerCtrl(): void {
+  swingPlayerCtrl.chair = -1
+  swingPlayerCtrl.flareBoost = 0
+  swingPlayerCtrl.rollLean = 0
+  swingPlayerCtrl.liftBoost = 0
+  swingPlayerCtrl.surgePitch = 0
+}
 
 export interface SwingLayout {
   /** 外圈 / 内圈座数（双档同 48 座，与 spec capacity 对齐）。 */
@@ -37,7 +70,7 @@ export function swingLayout(_desktop: boolean): SwingLayout {
 export interface SwingFrame {
   t: number
   st: SwingState
-  /** 角速度 / 角加速度（rad/s, rad/s²）。 */
+  /** 角速度 / 角加速度（rad/s, rad/s²；带号，倒转为负）。 */
   w: number
   alpha: number
   /** 轮毂（吊点平面中心，设施局部系，y 为局部高）。 */
@@ -57,8 +90,10 @@ export function swingFrame(t: number, out: SwingFrame = newSwingFrame()): SwingF
   const h = 0.05
   out.t = t
   out.st = st
-  out.w = st.speed * SWING_W_PEAK
-  out.alpha = ((swingState(t + h).speed - swingState(t - h).speed) / (2 * h)) * SWING_W_PEAK
+  out.w = st.speed * st.dir * SWING_W_PEAK
+  const sp1 = swingState(t + h)
+  const sp0 = swingState(t - h)
+  out.alpha = ((sp1.speed * sp1.dir - sp0.speed * sp0.dir) / (2 * h)) * SWING_W_PEAK
   out.hub.set(0, SWING_RIG.hubY + st.lift * SWING_RIG.lift, 0)
   axis.set(Math.cos(st.tiltDir), 0, -Math.sin(st.tiltDir))
   out.qt.setFromAxisAngle(axis, st.tilt)
@@ -80,7 +115,7 @@ export function chairSwing(fr: SwingFrame, i: number, lay: SwingLayout): { flare
   const w = fr.w
   const sp = st.speed
   let f: number
-  if (w > 1e-3) {
+  if (Math.abs(w) > 1e-3) {
     const wv = w + PRECESS_W
     const av = -R * Math.sin(st.tilt) * wv * wv * Math.sin(a - st.tiltDir)
     f = st.flare
@@ -90,9 +125,16 @@ export function chairSwing(fr: SwingFrame, i: number, lay: SwingLayout): { flare
     f = outer ? st.flare : Math.atan(Math.tan(st.flare) * ((SWING_RIG.innerR + L * Math.sin(st.flare)) / (SWING_RIG.outerR + L * Math.sin(st.flare))))
   }
   f += 0.012 * sp * Math.sin(1.3 * fr.t + i * 1.1)
-  f = Math.min(FLARE_MAX, Math.max(-0.2, f))
+  if (i === swingPlayerCtrl.chair && sp > 0.05) {
+    f += swingPlayerCtrl.flareBoost * sp
+    f = Math.min(FLARE_MAX + 0.22, Math.max(-0.2, f))
+  } else {
+    f = Math.min(FLARE_MAX, Math.max(-0.2, f))
+  }
   const Rh = R + L * Math.sin(Math.max(0, f))
-  const trail = Math.atan((Rh * fr.alpha) / G) + DRAG_TRAIL * sp * sp + 0.018 * sp * Math.sin(1.7 * fr.t + i * 2.39)
+  const dir = st.dir
+  let trail = Math.atan((Rh * fr.alpha) / G) + DRAG_TRAIL * sp * sp * dir + 0.018 * sp * Math.sin(1.7 * fr.t + i * 2.39)
+  if (i === swingPlayerCtrl.chair && sp > 0.05) trail += swingPlayerCtrl.surgePitch * sp * dir
   return { flare: f, trail }
 }
 
@@ -105,8 +147,11 @@ export function chairMatrix(fr: SwingFrame, i: number, lay: SwingLayout, out: TH
   const { a, R } = chairAngle(fr, i, lay)
   const { flare, trail } = chairSwing(fr, i, lay)
   piv.set(R * Math.cos(a), 0, -R * Math.sin(a)).applyQuaternion(fr.qt).add(fr.hub)
+  const sp = fr.st.speed
+  const controlled = i === swingPlayerCtrl.chair && sp > 0.05
+  if (controlled) piv.y += swingPlayerCtrl.liftBoost * sp
   out.makeRotationY(a)
-  out.multiply(rz.makeRotationZ(flare))
+  out.multiply(rz.makeRotationZ(flare + (controlled ? swingPlayerCtrl.rollLean * sp * 0.45 : 0)))
   out.multiply(rx.makeRotationX(-trail))
   out.setPosition(piv)
   return out

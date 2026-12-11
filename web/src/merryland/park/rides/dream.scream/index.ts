@@ -1,310 +1,384 @@
 /**
- * 惊声尖叫 `dream.scream`（梦幻世界）V1 项目插件。
+ * 惊声尖叫 `dream.scream`（梦幻世界）项目插件（12-10 重做，首玩投诉清单见 PLAN.md「12-10 自查」）。
  *
- * 乘坐流程（围合 / 闸 / 出口通道 / 同队 / 自由视角）由框架按 ./flow.ts 全自动；24 座分座 + 前台台阶上座 + 防晕视线在 ./seat.ts
- * （片区 lands/dream/rides.ts 登记）。本文件只管陈设与彩蛋：迷宫上空两张粉 / 奶白条纹糖果遮阳篷（拐杖糖立柱）、
- * 迷宫四角软糖墩、出口外路肩上的蘑菇顶照片取件亭（V2 钩子占位）、专属彩蛋「尖叫计」。
+ * 照真设备做：一台 24 座朝外的大摆锤（本体 body.ts，片区 lands/dream/rides.ts 只转调；时钟 timing.ts，114 s 一轮）。
+ * 1. 停稳才上下：rideMovingHook 挂 timing.ts screamMoving —— 停稳 → 起摆前 9 s 上客，摆动约 78 s；车在摆时人在台上等，给倒计时。
+ * 2. 骑手本人（rider.ts）：借玩家角色坐进座位随摆随转；F（触屏互动键）切「握杠 / 举手」。默认第一视角（只缩头，看得见自己的腿和压杠），
+ *    C 切环绕看整台，R 回正。
+ * 3. 车上抓拍：满幅顶点里挑骑手正前最平、离地最高的一个，倒数三声快门 → 横版票根 v2（只进票根册，不弹窗）。
+ * 4. 落地小结一句（最高摆角 / 甩过水平几次 / 双手离把几秒）+ 2 张奖券。
+ * 5. 声音（audio.ts，接 parkSfxOut）：随摆速的风啸（顶点屏息压低）、压杠落锁 / 松开气声、倒数铃、快门、入账。
+ * 6. 场边：排队迷宫两侧蓝白糖果柱 + 暖白灯串（夜里亮，满足夜灯契约：桌面 1 cutout + 1 night，移动 1 网格带夜灯顶点）。
  *
- * 彩蛋「尖叫计」：出口闸外路肩上一根糖果温度计。摆锤每荡到满幅正向顶点（座上人尖叫那一拍，ride-phase 尖叫 cue），
- * 红液柱自己蹿一截再慢慢回落；走近按 F 跟着喊——单喊只到一半，踩在摆锤顶点前后 1.2 s 内和座上人一起喊，液柱冲顶、
- * 顶上的糖果星转起来。
- *
- * 预算：桌面 2 DC（静态 cutout + 夜灯 night），移动 1 DC；液柱 / 星顶点并在静态网格末尾逐帧改写（不另起 DC）。
- * 离摆锤 / 迷宫中心 / 取件亭 / 尖叫计都超 70 m（移动 40 m）整组隐藏。
+ * 撤掉（12-10 投诉）：外壳 rig-mesh、粒子 fx、三档付费票、A/D 压浪、摘星、QTE、明信片 / 星轨工坊、尖叫塔助威、照相屋弹层、读数牌。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
+import { requestTicket } from '../../../photo/ticket-api.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
-import { screamSwingCrossed } from '../../life/ride-phase.ts'
-import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModInstance, ModToast, ParkMod } from '../../mods/host.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
+import { rideMovingHook } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
+import { createScreamAudio } from './audio.ts'
 import flow from './flow.ts'
-import { meterStep, MOD_LABEL, planScream, rectAt, RIDE_ID, RIDE_LEVEL, RIG_C, SHOUT_WIN_S, SOLO_LEVEL, type XZ } from './layout.ts'
+import { MOD_LABEL, planScream, RIDE_ID, RIG_C, type XZ } from './layout.ts'
+import {
+  BELL_LEAD_S,
+  createScreamTally,
+  pickScreamShot,
+  rideSummary,
+  screamRideKeys,
+  screamRidePrompt,
+  SHOT_TITLE,
+  shotCount,
+  shotDue,
+  shotLine,
+  shotStamp,
+} from './play.ts'
+import { createScreamRider } from './rider.ts'
+import { screamOrbitYaw, screamUnseatPath } from './seat.ts'
+import {
+  SCREAM_BOARD_CLOSE,
+  SCREAM_GO,
+  SCREAM_STOP,
+  screamBoardWait,
+  screamCycleT,
+  screamGoIn,
+  screamMoving,
+  screamSwingAngle,
+} from './timing.ts'
 
-const HIDE_M = { desktop: 70, mobile: 40 } as const
-const USE_M = 2.2
+const HIDE_M = { desktop: 78, mobile: 44 } as const
+/** 环绕臂长（m）：斜前大景框住整台 30 m 摆动面。 */
+const ORBIT_M = 19.5
+/** 落地多久自动松压杠起身（s）。 */
+const AUTO_UNSEAT_S = 1.5
+/** 快门前后强制显示角色（第一视角也拍得到自己）。 */
+const SHOT_HOLD_S = 0.9
+/** 闸口久等时倒计时 toast 的间隔（秒）。 */
+const WAIT_TOAST_S = 12
+/** 一趟发几张奖券。 */
+const RIDE_TICKETS = 2
+/** 满幅摆角速度峰值（rad/s，110° 摆幅、14.5 m 臂）：风声按它归一。 */
+const PEAK_W = 1.35
+/** 开摆铃 / 气声听得到的距离（m）。 */
+const HEAR_M = 60
 
-const PINK = 0xf58cb8
-const CREAM = 0xf6ecd8
-const YEL = 0xffd02a
-const RED = 0xe23a3a
-const MINT = 0x8fd8b8
-const WHITE = 0xfaf6f0
-const INK = 0x3a2a3a
-const LAMP = 0xffd890
+/** 糖果柱配色（同本体 body.ts）。 */
+const BLUE = 0x1f4fb4
+const WHITE = 0xf1efe8
+const RED = 0xd42a2a
+const WIRE = 0x2a2a30
+const BULB = 0xffd88a
 
-const POST_H = 3.2
-const BAR_Y0 = 0.5
-const BAR_H = 1.9
-const STAR_Y = 2.95
+const verify = (() => {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
+  } catch {
+    return false
+  }
+})()
 
-const SHOUT_HUD = { prompt: 'F 跟着尖叫', act: '尖叫' } as const
-const TOAST_TOP = '和摆锤上的人一起喊——尖叫计冲到顶，糖果星转起来了'
-const TOAST_SOLO = '差一拍：等摆锤荡到最高、座上的人尖叫时一起喊'
-
-// ── 绘制 ─────────────────────────────────────────────────────────────────────
-
-/** 拐杖糖立柱（白柱 + 粉环，桌面档加环）。 */
-function drawPost(k: Kit, x: number, y: number, z: number, mobile: boolean): void {
-  k.cyl(WHITE, 0.1, 0.09, POST_H + 0.2, mobile ? 5 : 6, x, y, z)
-  if (!mobile) for (let i = 0; i < 4; i++) k.cyl(PINK, 0.115, 0.115, 0.16, 6, x, y + 0.5 + i * 0.75, z, 0, 0, 0, true)
+/** 糖果柱（k 原点 = 柱脚）：蓝杆 + 白 / 红箍 + 圆顶。返回挂灯点高度。 */
+function drawPost(k: Kit, mobile: boolean): number {
+  const H = 2.7
+  k.cyl(0x8a8478, 0.2, 0.2, 0.12, 8, 0, 0, 0)
+  k.cyl(BLUE, 0.07, 0.07, H, mobile ? 6 : 8, 0, 0.12, 0)
+  for (let i = 0; i < (mobile ? 2 : 4); i++) {
+    const y = 0.5 + i * (mobile ? 1.0 : 0.5)
+    k.cyl(i % 2 ? RED : WHITE, 0.085, 0.085, 0.16, mobile ? 6 : 8, 0, y, 0)
+  }
+  k.ball(RED, 0.13, 0, H + 0.2, 0, mobile ? 6 : 8, mobile ? 4 : 5)
+  return H
 }
 
-/** 条纹遮阳帆：四角 a b c d，条纹沿 a→b 方向分段（粉 / 奶白交替）。 */
-function drawSail(k: Kit, corners: readonly XZ[], y: number, mobile: boolean): void {
-  const [a, b, , d] = corners
-  const cx = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4
-  const cz = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4
-  const lx = Math.hypot(b[0] - a[0], b[1] - a[1])
-  const lz = Math.hypot(d[0] - a[0], d[1] - a[1])
-  const ry = Math.atan2(b[0] - a[0], b[1] - a[1])
-  const p = k.at(cx, y, cz, ry)
-  const n = mobile ? 1 : 5
+/** 两柱之间一段下垂灯串：wire 画在 w，灯泡画在 lit。 */
+function drawString(w: Kit, lit: Kit, a: THREE.Vector3, b: THREE.Vector3, mobile: boolean): void {
+  const n = Math.max(3, Math.round(a.distanceTo(b) / (mobile ? 0.9 : 0.55)))
+  const sag = Math.min(0.5, a.distanceTo(b) * 0.06)
+  const p0 = new THREE.Vector3()
+  const p1 = new THREE.Vector3()
+  const at = (u: number, out: THREE.Vector3) => out.lerpVectors(a, b, u).setY(a.y + (b.y - a.y) * u - sag * 4 * u * (1 - u))
   for (let i = 0; i < n; i++) {
-    const f = -lx / 2 + (i + 0.5) * (lx / n)
-    p.box(mobile || i % 2 === 0 ? PINK : CREAM, lz, 0.05, lx / n + 0.01, 0, 0, f)
+    at(i / n, p0)
+    at((i + 1) / n, p1)
+    if (!mobile) w.beam(WIRE, p0, p1, 0.025, 0.025)
+    if (i > 0) lit.ball(BULB, mobile ? 0.07 : 0.06, p0.x, p0.y - 0.06, p0.z, 6, 4)
   }
-  if (!mobile) for (const e of [-1, 1]) p.box(YEL, lz + 0.1, 0.08, 0.1, 0, -0.02, e * (lx / 2))
-}
-
-/** 软糖墩（低多边形圆锥 + 糖粒）。 */
-function drawDrop(k: Kit, x: number, y: number, z: number, c: number, mobile: boolean): void {
-  k.cone(c, 0.42, 0.7, mobile ? 5 : 7, x, y, z)
-  if (!mobile) k.ball(WHITE, 0.07, x, y + 0.7, z, 5, 3)
-}
-
-/** 蘑菇顶照片取件亭（局部 +z = 柜台朝园路）：奶白柜台 + 柱 + 红蘑菇顶白点 + 样片板（V2 钩子，无字）。 */
-function drawPhoto(k: Kit, lit: Kit, x: number, y: number, z: number, ry: number, mobile: boolean): void {
-  const p = k.at(x, y, z, ry)
-  p.block(MINT, 1.9, 0.1, 1.5, 0, 0, 0)
-  p.block(CREAM, 1.7, 1.0, 0.5, 0, 0.1, 0.45)
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.cyl(WHITE, 0.07, 0.07, 2.2, 6, sx * 0.8, 0.1, sz * 0.6)
-  p.ball(RED, 1.25, 0, 2.3, 0, mobile ? 7 : 9, mobile ? 4 : 5, 0.62)
-  if (!mobile) for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2 + 0.3
-    p.ball(WHITE, 0.16, Math.sin(a) * 0.8, 2.72, Math.cos(a) * 0.8, 5, 3, 0.5)
-  }
-  p.box(INK, 1.2, 0.8, 0.04, 0, 1.5, -0.6)
-  if (!mobile) for (let i = 0; i < 4; i++) p.box([0xf4c9a0, 0x9cc7e0, 0xb8d89a, 0xf6e08a][i], 0.22, 0.26, 0.02, -0.42 + i * 0.28, 1.5, -0.57)
-  lit.at(x, y, z, ry).box(LAMP, 0.16, 0.16, 0.16, 0.65, 2.05, 0.55)
-}
-
-/** 尖叫计静态部分（局部 +z = 正面朝园路）：粉底座 + 奶白刻度板 + 黄边框 + 红液泡。 */
-function drawMeter(k: Kit, lit: Kit, x: number, y: number, z: number, ry: number, mobile: boolean): void {
-  const p = k.at(x, y, z, ry)
-  p.block(PINK, 0.9, 0.3, 0.6, 0, 0, 0)
-  p.block(CREAM, 0.56, 2.45, 0.16, 0, 0.3, -0.04)
-  for (const e of [-1, 1]) p.block(YEL, 0.08, 2.45, 0.2, e * 0.3, 0.3, -0.04)
-  p.ball(RED, 0.19, 0, BAR_Y0, 0.08, mobile ? 6 : 8, mobile ? 4 : 5)
-  if (!mobile) for (let i = 1; i <= 4; i++) p.box(INK, 0.14, 0.03, 0.02, 0.16, BAR_Y0 + (BAR_H * i) / 4.4, 0.05)
-  p.cyl(YEL, 0.05, 0.05, 0.32, 5, 0, 2.75, -0.04)
-  lit.at(x, y, z, ry).box(LAMP, 0.14, 0.14, 0.14, 0, 2.62, 0.08)
-}
-
-/** 液柱（局部，满格画；逐帧按液位压 y）。 */
-function drawBar(k: Kit): void {
-  k.box(RED, 0.16, BAR_H, 0.06, 0, BAR_Y0 + BAR_H / 2, 0.08)
-}
-
-/** 糖果星（局部原点 = 星心）：四片交叉薄片 + 黄心。 */
-function drawStar(k: Kit, mobile: boolean): void {
-  const n = mobile ? 2 : 4
-  for (let i = 0; i < n; i++) k.box(PINK, 0.62, 0.12, 0.06, 0, 0, 0, 0, 0, (i / n) * Math.PI)
-  k.ball(YEL, 0.11, 0, 0, 0.02, 5, 3)
-}
-
-function vcount(b: Bucket): number {
-  let n = 0
-  for (const p of b.parts) n += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count
-  return n
 }
 
 function mount(ctx: ModCtx): ModInstance {
   const mobile = ctx.tier === 'mobile'
   const edgeDist = pathEdgeDist(ctx.paths ?? getPathQuery())
-  const L = planScream(ctx.extra, edgeDist)
+  const layout = planScream(ctx.extra, edgeDist)
   const own: MldObstacle[] = []
+
+  // ── 场边：排队迷宫两侧糖果柱 + 灯串（同侧相邻柱之间挂一段）
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
   const lit = lampKit(lb, mobile)
-
-  // 遮阳篷：立柱 0..5 = 三排 × 两侧；两张帆盖迷宫两半
-  if (L.maze) {
-    for (const p of L.posts) {
-      if (!p) continue
-      drawPost(k, p[0], groundHeight(p[0], p[1]), p[1], mobile)
-      own.push({ kind: 'circle', x: p[0], z: p[1], r: 0.14, label: MOD_LABEL })
+  const tops: (THREE.Vector3 | null)[] = []
+  for (const p of layout.posts) {
+    if (!p) {
+      tops.push(null)
+      continue
     }
-    const m = L.maze
-    const yTop = groundHeight(...rectAt(m, m.depth / 2, m.width / 2)) + POST_H
-    for (const [s0, s1] of [[0, m.depth / 2], [m.depth / 2, m.depth]] as const) {
-      drawSail(k, [rectAt(m, s0 + 0.15, -0.2), rectAt(m, s1 - 0.15, -0.2), rectAt(m, s1 - 0.15, m.width + 0.2), rectAt(m, s0 + 0.15, m.width + 0.2)], yTop, mobile)
+    const y = groundHeight(p[0], p[1])
+    const h = drawPost(k.at(p[0], y, p[1]), mobile)
+    tops.push(new THREE.Vector3(p[0], y + h, p[1]))
+    own.push({ kind: 'circle', x: p[0], z: p[1], r: 0.2, label: MOD_LABEL })
+  }
+  // posts 顺序：s = 0 / 中 / 末 × 两侧（t = 0、t = width），同侧 = 隔一个
+  for (const side of [0, 1]) {
+    for (let j = 0; j < 2; j++) {
+      const a = tops[j * 2 + side]
+      const b = tops[(j + 1) * 2 + side]
+      if (a && b) drawString(k, lit, a, b, mobile)
     }
   }
-  const DROP_C = [PINK, MINT, YEL, 0xf6a04a]
-  L.drops.forEach((p, i) => {
-    drawDrop(k, p[0], groundHeight(p[0], p[1]), p[1], DROP_C[i % DROP_C.length], mobile)
-    own.push({ kind: 'circle', x: p[0], z: p[1], r: 0.42, label: MOD_LABEL })
-  })
-  if (L.photo) {
-    const [x, z] = L.photo.at
-    drawPhoto(k, lit, x, groundHeight(x, z), z, L.photo.ry, mobile)
-    own.push({ kind: 'circle', x, z, r: 1.0, label: MOD_LABEL })
+  const countTri = (bk: Bucket) => {
+    let n = 0
+    for (const part of bk.parts) n += part.geo.index ? part.geo.index.count : part.geo.attributes.position.count
+    return Math.round(n / 3)
   }
-  // 尖叫计：静态件 → 液柱 → 星（液柱与星在静态网格末尾，逐帧改写）
-  const meter = L.meter
-  const my = meter ? groundHeight(meter.at[0], meter.at[1]) : 0
-  let bv0 = 0
-  let sv0 = 0
-  let sv1 = 0
-  if (meter) {
-    const [x, z] = meter.at
-    drawMeter(k, lit, x, my, z, meter.ry, mobile)
-    own.push({ kind: 'circle', x, z, r: 0.45, label: MOD_LABEL })
-    bv0 = vcount(sb)
-    drawBar(k.at(x, my, z, meter.ry))
-    sv0 = vcount(sb)
-    drawStar(k.at(x, my + STAR_Y, z, meter.ry), mobile)
-    sv1 = vcount(sb)
-  }
+  const tri = countTri(sb) + (mobile ? 0 : countTri(lb))
 
   const group = new THREE.Group()
-  group.name = `mod:${RIDE_ID}`
+  group.name = `${RIDE_ID}-props`
   const meshes: THREE.Mesh[] = []
   const add = (g: THREE.BufferGeometry | null, slot: 'cutout' | 'night', name: string) => {
     if (!g) return null
-    const mesh = new THREE.Mesh(g, ctx.toon.slot(slot, g))
-    mesh.name = name
-    mesh.matrixAutoUpdate = false
-    mesh.castShadow = false
-    group.add(mesh)
-    meshes.push(mesh)
-    return mesh
+    const m = new THREE.Mesh(g, ctx.toon.slot(slot, g))
+    m.name = name
+    m.matrixAutoUpdate = false
+    m.castShadow = false
+    group.add(m)
+    meshes.push(m)
+    return m
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
-  if (!mobile) add(lb.build(), 'night', `${RIDE_ID}-lamps`)
-  else lightLamps(ctx.toon, stat, 'cutout')
+  if (mobile) lightLamps(ctx.toon, stat, 'cutout')
+  else add(lb.build(), 'night', `${RIDE_ID}-night-lit`)
+
+  // 根组 = 场边陈设（按距离藏）+ 骑手（独立挂，陈设藏起来时座上的人不能跟着消失）
+  const riderRoot = new THREE.Group()
+  riderRoot.name = `${RIDE_ID}-rider`
+  const rider = createScreamRider({ ctx, group: riderRoot, mobile })
+  const root = new THREE.Group()
+  root.name = `mod:${RIDE_ID}`
+  root.add(group, riderRoot)
   ctx.extra.push(...own)
-  group.userData.exitHook = L.photo ? { x: L.photo.at[0], z: L.photo.at[1], yaw: L.photo.ry, kind: 'photo' } : null
-  group.userData.easterEgg = meter ? { x: meter.at[0], z: meter.at[1], kind: 'scream-meter' } : null
+  root.userData.budget = { dc: meshes.length, tri, static: { dc: meshes.length, tri } }
 
-  // 液柱 / 星：改写静态网格末尾那段顶点
-  const geo = stat?.geometry ?? null
-  const P = geo && meter && sv1 > bv0 ? (geo.attributes.position as THREE.BufferAttribute) : null
-  const base = P ? (P.array as Float32Array).slice(bv0 * 3, sv1 * 3) : null
-  if (P) P.setUsage(THREE.DynamicDrawUsage)
-  const cx = meter?.at[0] ?? 0
-  const cz = meter?.at[1] ?? 0
-  const barY0 = my + BAR_Y0
-  const starY = my + STAR_Y
-  const write = (level: number, spin: number, pulse: number) => {
-    if (!P || !base) return
-    const a = P.array as Float32Array
-    for (let i = 0; i < sv0 - bv0; i++) {
-      const y = base[i * 3 + 1]
-      a[(bv0 + i) * 3 + 1] = barY0 + (y - barY0) * level
-    }
-    const c = Math.cos(spin)
-    const s = Math.sin(spin)
-    for (let i = sv0 - bv0; i < sv1 - bv0; i++) {
-      const lx = base[i * 3] - cx
-      const lz = base[i * 3 + 2] - cz
-      a[(bv0 + i) * 3] = cx + lx * c + lz * s
-      a[(bv0 + i) * 3 + 2] = cz - lx * s + lz * c
-      a[(bv0 + i) * 3 + 1] = starY + (base[i * 3 + 1] - starY) * (1 + 0.3 * pulse)
-    }
-    P.clearUpdateRanges()
-    P.addUpdateRange(bv0 * 3, (sv1 - bv0) * 3)
-    P.needsUpdate = true
+  // ── 钩子、声音、奖券
+  const moving = (_slot: number, t: number) => screamMoving(t)
+  rideMovingHook.set(RIDE_ID, moving)
+  const audio = createScreamAudio()
+  const link = createLocalLink(typeof localStorage === 'undefined' ? null : localStorage)
+
+  const toasts: ModToast[] = []
+  const tally = createScreamTally()
+  let clock = 0
+  let lastC = Number.NaN
+  let lastAng = 0
+  let lastStage: string | null = null
+  let waitToastT = -Infinity
+  let inRide = false
+  let shotT = Number.NaN
+  let lastCount = -1
+  let shotDone = false
+  let photos = 0
+  let rides = 0
+  let granted = 0
+
+  const stageNow = () => {
+    const r = ctx.ride?.()
+    return r && r.id === RIDE_ID ? r.stage : null
   }
-
-  let level = 0.04
-  let target = 0.04
-  let spinT = 0
-  let spin = 0
-  let lastT = 0
-  let lastCue = -Infinity
-  let pending = -1
-  let drawn = -1
-  const toasts: string[] = []
-  const nearMeter = () => !!meter && Math.hypot(ctx.player.x - cx, ctx.player.z - cz) < USE_M
-  const top = () => {
-    target = 1
-    spinT = 2.6
-    pending = -1
-    toasts.push(TOAST_TOP)
-  }
-
-  const keys: XZ[] = [RIG_C]
-  if (L.maze) keys.push(rectAt(L.maze, L.maze.depth / 2, L.maze.width / 2))
-  if (L.photo) keys.push(L.photo.at)
-  if (meter) keys.push(meter.at)
+  const riding = () => stageNow() === 'ride'
   const hideM = HIDE_M[ctx.tier]
-  write(level, 0, 0)
+  const keys: XZ[] = [RIG_C]
+  for (const p of layout.posts) if (p) keys.push(p)
+
+  const startRide = (t: number) => {
+    rides++
+    tally.reset()
+    shotDone = false
+    lastCount = -1
+    shotT = pickScreamShot(t, p => rider.shotScoreAt(p))
+  }
+  const endRide = () => {
+    shotT = Number.NaN
+    rider.setHandsUp(false)
+    lastCount = -1
+    const line = rideSummary(tally)
+    if (line) {
+      link.grantTickets(RIDE_TICKETS, 'merryland.scream.ride')
+      granted += RIDE_TICKETS
+      toasts.push({ text: `${line} · 奖券 +${RIDE_TICKETS}`, prio: 'self' })
+      audio.playCoin(false)
+    }
+  }
+  const shoot = (t: number) => {
+    shotDone = true
+    tally.snap(t, rider.handsUp)
+    rider.holdVisible(SHOT_HOLD_S)
+    const frame = rider.shotFrame(t)
+    audio.playShutter()
+    const ok = requestTicket({
+      source: 'dream-scream',
+      title: SHOT_TITLE,
+      line: shotLine(tally),
+      stamp: shotStamp(tally),
+      tag: { deg: tally.shot?.deg ?? 0, hands: tally.shot?.hands ?? false, over: tally.over },
+      open: false,
+      ...(frame ? { frame } : {}),
+    })
+    if (ok) photos++
+  }
+
+  /** 验收探针（只读）；?verify 下挂 globalThis.__mldScream。 */
+  const probe = () => ({
+    stage: stageNow(),
+    riding: inRide,
+    seated: rider.seated,
+    cycleT: screamCycleT(clock),
+    moving: screamMoving(clock),
+    boardWait: screamBoardWait(clock),
+    goIn: screamGoIn(clock),
+    deg: (screamSwingAngle(clock) * 180) / Math.PI,
+    handsUp: rider.handsUp,
+    maxDeg: tally.maxDeg,
+    over: tally.over,
+    handsS: tally.handsS,
+    shot: tally.shot,
+    shotIn: Number.isFinite(shotT) ? shotT - clock : null,
+    photos,
+    rides,
+    granted,
+    posts: layout.posts.filter(Boolean).length,
+    budget: root.userData.budget,
+  })
+  root.userData.screamState = probe
+  if (verify) {
+    ;(globalThis as Record<string, unknown>).__mldScream = {
+      state: probe,
+      setHandsUp: (up: boolean) => {
+        rider.setHandsUp(up)
+        return rider.handsUp
+      },
+    }
+  }
 
   return {
-    group,
-    hud: () => (nearMeter() ? SHOUT_HUD : null),
+    group: root,
+    busy: () => riding(),
+    keys: () => (riding() ? screamRideKeys(rider.handsUp) : null),
+    hud() {
+      if (!riding()) return null
+      return screamRidePrompt({ handsUp: rider.handsUp, count: shotCount(clock, shotT), goIn: screamGoIn(clock) })
+    },
     interact() {
-      if (!nearMeter()) return false
-      if (lastT - lastCue <= SHOUT_WIN_S) top()
-      else {
-        target = Math.max(target, SOLO_LEVEL)
-        pending = lastT
-      }
+      if (!riding()) return false
+      if (rider.seated) rider.setHandsUp(!rider.handsUp)
       return true
     },
+    clearAt: () => rider.clearAt(),
     step(dt, t) {
+      clock = t
       const px = ctx.player.x
       const pz = ctx.player.z
       let d = Infinity
       for (const [x, z] of keys) d = Math.min(d, Math.hypot(px - x, pz - z))
       group.visible = d < hideM
-      const prevT = lastT
-      lastT = t
-      if (screamSwingCrossed(prevT, t)) {
-        lastCue = t
-        target = Math.max(target, RIDE_LEVEL)
-        if (pending >= 0 && t - pending <= SHOUT_WIN_S) top()
+
+      const st = stageNow()
+      const nowRide = st === 'ride'
+      if (nowRide && !inRide) startRide(t)
+      else if (!nowRide && inRide) endRide()
+      inRide = nowRide
+      // 闸口 / 上座点等停稳：flow 只写「轮到你了」，这里补倒计时（进来报一次，久等每 WAIT_TOAST_S 再报）
+      const waiting = (st === 'gate' || st === 'load') && screamMoving(t)
+      if (waiting && (st !== lastStage || t - waitToastT >= WAIT_TOAST_S) && screamBoardWait(t) > 3) {
+        waitToastT = t
+        toasts.push({ text: `车在摆 · 约 ${Math.ceil(screamBoardWait(t))} 秒后停稳上客`, prio: 'self' })
       }
-      if (pending >= 0 && t - pending > SHOUT_WIN_S) {
-        pending = -1
-        toasts.push(TOAST_SOLO)
+      if (st && !lastStage) audio.wake()
+      lastStage = st
+      rider.step(dt, t)
+
+      const ang = screamSwingAngle(t)
+      const ok = dt > 0 && dt < 0.5
+      if (nowRide) {
+        tally.step(dt, t, rider.handsUp)
+        const c = shotDone ? -1 : shotCount(t, shotT)
+        if (c > 0 && c !== lastCount) audio.playStar(4 - c)
+        if (!shotDone && shotDue(t, shotT)) shoot(t)
+        lastCount = c
       }
-      ;[level, target] = meterStep(level, target, dt)
-      if (spinT > 0) {
-        spinT = Math.max(0, spinT - dt)
-        spin += dt * 9 * Math.min(1, spinT)
+      // 风啸：座上 = 满音量随摆速；台边 60 m 内随距离衰减；顶点（摆速低、摆角大）屏息
+      const rig = Math.hypot(px - RIG_C[0], pz - RIG_C[1])
+      const w = ok ? Math.abs(ang - lastAng) / dt : 0
+      const speed = Math.min(1, w / PEAK_W)
+      const high = Math.min(1, Math.abs(ang) / 1.6)
+      audio.updateRide({
+        active: screamMoving(t) && (nowRide || rig < HEAR_M),
+        speed01: speed,
+        weightless01: high * (1 - speed),
+        resonance: 0,
+        fever: false,
+        distM: nowRide ? 0 : rig,
+      })
+      lastAng = ang
+
+      // 压杠落锁 / 松开气声、开摆铃（站台附近都听得到）
+      const cyc = screamCycleT(t)
+      if (Number.isFinite(lastC) && ok && (nowRide || rig < HEAR_M)) {
+        const crossed = (x: number) => (lastC <= cyc ? lastC < x && x <= cyc : lastC < x || x <= cyc)
+        if (crossed(SCREAM_BOARD_CLOSE)) audio.playHydraulic(true)
+        if (crossed(SCREAM_STOP + 0.5)) audio.playHydraulic(false)
+        if (crossed(SCREAM_GO - BELL_LEAD_S)) audio.playGroundShout(false)
       }
-      if (!group.visible || !base) return
-      const pulse = Math.min(1, spinT)
-      const key = Math.round(level * 200) * 1e6 + Math.round(spin * 50) * 100 + Math.round(pulse * 50)
-      if (key === drawn) return
-      drawn = key
-      write(level, spin, pulse)
+      lastC = cyc
     },
     takeToast: () => toasts.shift() ?? null,
     reset() {
-      level = 0.04
-      target = 0.04
-      spinT = 0
-      spin = 0
-      pending = -1
-      drawn = -1
-      toasts.length = 0
-      write(level, 0, 0)
+      inRide = false
+      lastStage = null
+      waitToastT = -Infinity
+      shotT = Number.NaN
+      lastCount = -1
+      shotDone = false
+      tally.reset()
+      rider.setHandsUp(false)
+      audio.stopAll()
     },
     dispose() {
+      if (verify) delete (globalThis as Record<string, unknown>).__mldScream
+      if (rideMovingHook.get(RIDE_ID) === moving) rideMovingHook.delete(RIDE_ID)
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
       for (const m of meshes) m.geometry.dispose()
-      group.clear()
+      rider.dispose()
+      audio.dispose()
+      root.clear()
     },
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow, mount }
+const mod: ParkMod = {
+  id: RIDE_ID,
+  flow: {
+    ...flow,
+    unseatPath: screamUnseatPath,
+    autoUnseatS: AUTO_UNSEAT_S,
+    camera: { ...flow.camera, orbitM: ORBIT_M, orbitYaw: screamOrbitYaw },
+  },
+  mount,
+}
+
 export default mod

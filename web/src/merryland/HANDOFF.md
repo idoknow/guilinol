@@ -1,4 +1,4 @@
-# 乐满地（IDOK-644）移交总卡
+# 笑满天（IDOK-644）移交总卡
 
 > 2026-12-07 写。老板宣布项目 V1 全部结束，整体移交给新 agent。
 > **本文是唯一入口。** 工作树根目录的 `HANDOFF-MERRYLAND.md`（12-04/05）和 `CAGE-TASK.md`（12-03）都已过时，以本文为准。
@@ -6,7 +6,7 @@
 
 ## 0. 三十秒读懂
 
-- **是什么**：「网上桂林（桂林OL）」浏览器 3D 游戏里的子场景「兴安乐满地」主题乐园。玩家在主城站台坐每天 16:00 的旅游专线大巴进园；园内第三人称步行，排队乘坐 23 个项目，玩 7 个额外项目和 13 个互动小游戏，按 Esc 返程回桂林。
+- **是什么**：「网上桂林（桂林OL）」浏览器 3D 游戏里的子场景「兴安笑满天」主题乐园。玩家在主城站台坐每天 16:00 的旅游专线大巴进园；园内第三人称步行，排队乘坐 23 个项目，玩 7 个额外项目和 13 个互动小游戏，按 Esc 返程回桂林。
 - **现状**：分支 `feat/idok-644-merryland` @ `aef52729`，已推 origin。没进 `main`，也没开 PR。12-07 00:30 总验全过，V2 检查点完成度 85%（14.5 / 17）。
 - **规模**：约 12.2 万行 TS，182 个单测文件。相对 `main` 有 512 个提交，其中 349 个非合并提交改了 `web/src/merryland/`。
 - **最先要处理的**：§5.1 老板 12-07 真机反馈的 4 条。最严重的是 NPC 常常不像人、只剩「骨架」，根因是渲染路线本身选错了，不是参数问题。
@@ -68,6 +68,7 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 | 目录 / 文件 | 管什么 |
 |---|---|
 | `entry.ts` `runtime.ts` `bus.ts` `station.ts` `schedule.ts` `transit.ts` | 主城侧：16:00 专线、站台、上车懒加载园区、离园释放 |
+| `boarding.ts` `park/transit.ts` `city-figure.ts` | 公交过场（12-10 重做）：**上车**两处（主城站台、园区返程站）共用 `boarding.ts` 编排——玩家本人（桂林OL人物，主城侧由 `city-figure.ts` 在站台 60 m 内预载同款形象）挂到车身上，走上三级踏步 → 过道 → 门侧第 2 排靠窗坐下（`sit` 片段），机位先车门侧前方、再切司机位旁回望过道，关门起步后盖票根幕；车厢尺寸常量 `bus.ts` 的 `BUS_CABIN`。**下车**不演第三人称：揭幕即站在车门里第一人称开门、走下踏步落地，再越肩拉回跟拍（`ALIGHT`）。过场期间园区 HUD 隐藏（`HudView.cut`），主城残留的钱包角标、「载入街区」小签随 `body[data-merryland-cut]` 一并淡出（`runtime.ts` 的 `markCut`）。没借到人物时退回旧空镜 |
 | `contract.ts` `types.ts` `kit.ts` `collision.ts` | 坐标契约、`MLD_BUDGET`、共享类型；`kit.ts` 共用材质工具（含镜头让镜 `withCamClear` / `mldClearCut`）；`collision.ts` 碰撞与片区判定 |
 | `park/survey.ts` | 园区实测底座（OSM 闭合多边形，纯数据），`SCALE-PLAN` 压缩前的原始坐标 |
 | `ui.ts` `merryland-ui.css` `brand/` `led.ts` | HUD、珐琅灯牌、图标、F 提示条 |
@@ -75,9 +76,10 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 | `park/lands/` | 六大片区（中国城、欧洲、南太平洋、海盗村、梦幻世界、曼陀罗 / 西部）立面、地标、片区内项目注册 |
 | `park/rides/<片区>.<项目>/` | 23 个乘坐项目，每个一个目录 + `PLAN.md` |
 | `park/extras/` | 7 个额外项目：碰碰车、抓娃娃、彩蛋、打靶、剧场、寻宝、水枪 |
-| `park/play/` | 乘坐动线状态机 `ride-flow.ts`、会话、印章、拍照，`games/` 下 13 个互动小游戏（舞龙、猜灯谜、抢绣球、套圈、跟彩车、放河灯、打竹鼠、合影、木头人、丢沙包、斗陀螺等） |
-| `park/flow-session.ts` `ride-session.ts` | 玩家侧入队 / 离队 / 上座（flow 项目走前者） |
-| `park/life/` | **人群**：`sim.ts` 纯逻辑仿真（游客、排队、放行、同班分组，2.6k 行）；`crowd.ts` 人群渲染（1.4k 行）；`glol-people.ts` 主城角色桥接；`glol-bake.ts` 角色烘焙减面；`seated.ts` 乘客坐姿；`festive.ts` 节庆小贩 |
+| `park/play/` | 乘坐动线状态机 `ride-flow.ts`、会话、印章、拍照，`games/` 下 13 个互动小游戏（舞龙、猜灯谜、抢绣球、套圈、跟彩车、放河灯、打竹鼠、合影、木头人、躲避球、斗陀螺等）；桌的公共接口在 `games/table.ts`，合影一桌整体在 `games/photo/table.ts`（快门签 `cue.ts`、音效 `audio.ts`），躲避球一桌在 `games/dodge/table.ts`，玩法见 `V1-PLAY.md` P13 |
+| `photo/` | 拍票根（12-09 横版重构）：`shoot.ts` 离屏分块超清出片（2.25× → 照片 2952×1791、票根 4050×2250，失败逐档降）、`hold.ts` 快门帧满血（人群名额临时拉满）、`portrait.ts` 人像机位（快门时人转身挥手、平视长焦、人在左三分线；手里气球 / 佩戴宠物 / 彩绸随身转、挡脸就镜像到身后）、`lens.ts` 景深（同机位低分辨率深度图 → 弥散分档模糊）、`grade.ts` 胶片调色（曲线 / 分离色调 / 暗角 / 颗粒 / 高光暖晕）、`viewer.ts` 票根相册（保存 / 分享 / 翻页 / 关闭，按键 ≥ 44 px）、`ticket-book.ts` 按玩家票根簿（`mld.postcards.v1`，防刷 1.5 s、每人 40 张）、`ticket-api.ts` 通用「记一张票根」：玩法调 `requestTicket({ source, title?, line?, stamp?, open?, delayMs?, frame?, onDone? })`（window 事件 `mld:ticket`；`frame: { eye, at, fovDeg }` 是玩法指定的固定机位，如合影打卡从木箱相机拍整排，走 `portrait.ts` 的 `frameFixed`，人转身面向镜头挥手），旧 `mld:wish-snap` 照旧等同 `source: 'balloon'`；版式在 `park/play/ticket-postcard.ts` |
+| `park/flow-session.ts` `ride-session.ts` | 玩家侧入队 / 离队 / 上座（flow 项目走前者）。12-10 晚起 flow 项目是**F 排队**：排队区里 / 牌坊 3.5 m 内按 F 准备，之后脚本跟着前一个人走（`queueWalk` rider + sim `capLeft`），排队中 F 离队；放行起锁定（自动过闸、自动上座，F 不能取消），落地 F 离座、插进离场单列走出出口闸（`life/platform.ts` `createExitFile`，NPC / 玩家 / 联机真人按离出口剩余米数排一列，前后 0.6 / 0.8 m）；`demand.npcBatch` 每班坐满；人数档 12-10 晚 +20%（`life/sim.ts` `CROWD_TIER` 桌面 480 / 移动 240、`FOLLOW.want` 84 / 43，画人上限 `crowd.ts` `LIFE_DRAW` 不变）；同步事件 `onSync` / `shared()`；sim 侧 `flowPlayerFree` / `flowPlayerDrop` / `flowPlayerPassed` / `setQueuePeers`，Rider 侧 `free` / `follow` / `setPace` / `headLeft` / `gateHold`；联机真人 `play/peers.ts`（`park.flow.peers.set`，实体只挡不推 + 队里按弧长虚位），NPC 接触信号 `onCrowd` / `park.flow.listen`（`cut` 插队越过、`shove` 挤开）。详见 `ARCHITECTURE.md` D10「F 排队」，单测 `park/play/station-join.test.mjs`、`park/life/free-queue.test.mjs`、`park/life/exit-file.test.mjs` |
+| `park/life/` | **人群**：`sim.ts` 纯逻辑仿真（游客、排队、放行、同班分组，2.9k 行）；`platform.ts` 站台（座位撒开、上座点错开、离场单列）；`crowd.ts` 人群渲染（1.9k 行）；`looks.ts` 游客外观表（肤色 8 档加权、69 套季节搭配库、轮廓愿望、胖瘦个体差；年龄 / 性别 / 身高哈希被 `extras/talk/pick.ts` 复刻，勿改）；`glol-merge.ts` 模板池（桌面 16 / 移动 10 套，按季节穿主城衣橱）；`glol-people.ts` 主城角色桥接；`glol-bake.ts` 角色烘焙减面；`seated.ts` 乘客坐姿；`festive.ts` 节庆小贩 |
 | `park/dress/` | 排队迷宫、围合、整园围墙、路边陈设 |
 | `park/relief.ts` `terrain.ts` `bridges.ts` `water*.ts` `shore-*.ts` | 地形起伏、桥、水面、驳岸 |
 | `park/player.ts` `cam-clear.ts` `ride-camera.ts` `cam-floor.ts` | 玩家、镜头避墙、乘坐镜头 |
@@ -109,7 +111,9 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
   - 两种做法都要先实测主城角色的面数（代码注释记的是「每个带骨骼 NPC ≈ 7 DC / 1.3 万△」）。现行预算 95 DC / 280k△ 如果装不下，要拿实测数找老板定，不要再靠降面数硬塞。
   - **不要在 QEM 减面和甩肢 shader 上继续调参。**
 
-**② 排队时后面的 NPC 直接穿过玩家，要真正的队伍、跟着人流走。**（代码核实，未逐帧实机复现）
+**② 排队时后面的 NPC 直接穿过玩家，要真正的队伍、跟着人流走。**（代码核实，未逐帧实机复现；12-10 晚 F 排队：玩家按 sim `capLeft` 停在前人 0.8 m 后、身后的人停在玩家 0.8 m 后，见 `ARCHITECTURE.md` D10）
+
+- 12-10 补（老板木马截图「外来行人插入队伍又出去」）：NPC 园路接入点按上客闸找、到点直线走去牌坊斜穿迷宫，已改为牌坊外点接入（`life/join-road.ts`，`no-cut-queue.test.mjs` 锁住），见 `ARCHITECTURE.md` D10「NPC 入队走法」。
 
 - 根因 a：队里每个人（`play/ride-flow.ts` 的 Rider）只朝自己的队位目标走（`walkStep` 第 680 行、`slotS` 第 664 行），没有「不许走进前一个人身后」的约束。NPC 步速 1.1–1.65 m/s（`life/sim.ts:1362`），玩家 1.65 m/s（`FLOW_WALK_MPS`，第 88 行）。队伍一往前挪，后面走得快的人就会叠到前面的人身上。
 - 根因 b：`sim.ts:2497` 的 `playerSlot()` 在队伍超过 `rounds` 批时，把玩家**插到第 rounds 批末尾**。结果是玩家从牌坊一路穿过一串 NPC 走到插队位，后面的 NPC 再整体后退一位，从玩家视角看就是「人从我身上穿过去」。
@@ -120,7 +124,7 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
   3. 去掉 `playerSlot` 的插队逻辑。
   4. 后退时保持面朝队首、小碎步，不要原地转 180°。
 
-**③ 只要在队伍里就能按 F；前面空着时，自己跑到队尾那个人身后按 F 就地排队。**
+**③ 只要在队伍里就能按 F；前面空着时，自己跑到队尾那个人身后按 F 就地排队。**（12-10 老板两次改口：先改成走进排队区自动入队；当晚又改回按 F 准备 + 自动跟随 + 放行后锁定，已落地）
 
 - 现状：`flow-session.ts:155` 只在离迷宫中心线 0.9 m 内、或靠近牌坊时才判定可入队。`ride-flow.ts:863` 就地上轨的阈值也是 0.9 m。入队位永远是队尾，或者是上面的插队位，没有「按站的位置插入」。站在迷宫里但偏离中心线时，会被从牌坊开始牵着走完整条空迷宫。
 - 修法：判定改成「在该项目排队车道或围合内」。入队位 = 物理上排在他前面的人数。迷宫里就地上轨，跟住前一个人走。
@@ -165,7 +169,7 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 
 **未核**
 22. 游湖桌面湖心片区匾跳「欧洲区」；11 项乘坐的瞬移没逐项核。
-23. 魔术城堡桌面乘坐中 DC 偏高，推测是近景人物网格没做视锥裁剪，未验证。
+23. 魔术城堡桌面乘坐中 DC 偏高 —— 12-10 V3 三帽藏鸽重做后已解：演出段只画大厅 1 + 演出 4 DC、场外隐藏，无头实测整园演出段桌面 73–82 DC（同机园路步行 91），移动 50–51 DC。V3.1 五个戏法只在飞牌 / 穿环两幕各多 1 DC（大牌 / 铜环）。
 
 ### 5.3 等老板拍板
 
@@ -174,7 +178,7 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 - 真多人同园（要改主城 `net.ts`，越范围红线）。
 - 飞翔 `flying-suggest.diff` 合不合。
 - 5.1 ① 如果超出现行预算，预算怎么调。
-- 主城 `shizijie/crowd/crowd.test.mjs` 4 处、`traffic/duty-traffic.test.mjs` 1 处裸墙钟断言，不在乐满地范围，要不要转给对应项目。
+- 主城 `shizijie/crowd/crowd.test.mjs` 4 处、`traffic/duty-traffic.test.mjs` 1 处裸墙钟断言，不在笑满天范围，要不要转给对应项目。
 - 调度台在老板外出期间代定的事项（`/Users/pan-work/z-rubbish/mld-orch/desk2-decisions.md`、`pending-boss-1205.md` 第 1–11 条），老板回来后还没逐条确认。
 
 ### 5.4 没合进 feat 的分支 / 半成品
@@ -186,8 +190,8 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 | `codex/mld-mobile-budget`（`z-rubbish/mld-codex/wt-budget`） | `e9e5e5a9`（12-04） | 移动档减面，改 `core/park.ts` | 后续预算单可能已替代，核 diff 后定 |
 | `claude/mld-v2-realqueue` | 等于 `aef52729` | 12-07 叫停的排队修复，零改动 | 空分支，直接删 |
 
-- 本地分支 `worktree-agent-a648ad2215c4dbf8d` 现在指向 `186fd6a3`（IDOK-1155 主城地形审计），已不属于乐满地，别动。
-- 其余本机乐满地工作树（`mld-play-07bb56`、`mld-r-mtl-*`、`mld-v2-brand-8fae75`、`mld-v2-p06b`、`z-rubbish/mld-codex/wt-flow`）都是 0 改动、0 领先 feat。按规矩要等合进 `main` 之后再清理。
+- 本地分支 `worktree-agent-a648ad2215c4dbf8d` 现在指向 `186fd6a3`（IDOK-1155 主城地形审计），已不属于笑满天，别动。
+- 其余本机笑满天工作树（`mld-play-07bb56`、`mld-r-mtl-*`、`mld-v2-brand-8fae75`、`mld-v2-p06b`、`z-rubbish/mld-codex/wt-flow`）都是 0 改动、0 领先 feat。按规矩要等合进 `main` 之后再清理。
 
 ### 5.5 长尾遗留（各文档自记，细节见 DOC-INDEX.md 各条「遗留」）
 
@@ -204,7 +208,7 @@ zsh /Users/pan-work/z-rubbish/mld-orch/rebuild-4180.sh
 | 日期 | 阶段 | 做了什么 |
 |---|---|---|
 | 11-29 | Phase 1 | 独立 3D 园区 + 每日 16:00 旅游专线（`BLUEPRINT.md`）：主城站台、大巴、上车懒加载、离园全部释放 GPU 资源 |
-| 11-30 | 比例 | `SCALE-PLAN.md`：老板定「要像不要比例」，坐标压到约 1:2.5；乐满地允许用本机 Opus 额度 |
+| 11-30 | 比例 | `SCALE-PLAN.md`：老板定「要像不要比例」，坐标压到约 1:2.5；笑满天允许用本机 Opus 额度 |
 | 12-03 | R1 / R1b | `ARCHITECTURE.md`：8 条诊断、风格圣经、分阶段路线；比例重构、南太平洋设备补全、夜间关阴影、双档预算回收 |
 | 12-04 上午 | R4 / R5 | `R4-AUDIT.md` 审计 → 六区立面、色板汇总、路边带扩到六区、预算让位四级、内容占比 ≥ 0.55、夜灯、集印合影、交互实测 |
 | 12-04 | V1 立项 | 老板真机 8 条（骨架渲染、排队真 NPC 和围合、NPC 换桂林OL人物、乘坐自由视角、背后物体消失、多人互动、全动线）→ `V1-PER-RIDE.md`（逐项目清单）、`V1-RIDE-FLOW.md`（动线框架）、`V1-PLAY.md`（互动）。统筹会话 + 3 个子会话（渲染修复 / 项目动线 / 新互动） |

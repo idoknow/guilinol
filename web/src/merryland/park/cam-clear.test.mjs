@@ -451,3 +451,121 @@ test('压顶矮墙索引：条带（墙体外扩 pad）内返回沿边插值顶�
   assert.equal(idx.top(-0.5, -0.3), -Infinity)
   assert.equal(idx.top(40, 40), -Infinity)
 })
+
+test('占地：正门假山按竖直段挡 —— 贴着假山把镜头转向岩团不再收到 0.45 m；台上吉祥物 / 云牌照挡', async () => {
+  const { MLD_OBSTACLES } = await import('../contract.ts')
+  const rock = MLD_OBSTACLES.find(o => o.label === 'gate-mascot-rock')
+  assert.ok(rock && rock.kind === 'circle')
+  const fi = new FootprintIndex([rock])
+  assert.equal(fi.size, 1)
+  // 站在假山边（碰撞圆外 0.35 m），臂指向假山中心，默认俯角 −0.16
+  const d0 = rock.r + 0.35
+  const yaw = Math.atan2(-1, 0) // 臂 = (sin yaw, ·, cos yaw) = (−1, ·, 0)：人站中心 +x 侧、臂朝 −x 指向中心
+  const h = armReach(query(rock.x + d0, rock.z, yaw, -0.16, 6.5), fi, null)
+  assert.equal(h.by, 1)
+  assert.ok(h.reach > 1.2, `reach ${h.reach}`)
+  // 臂从吉祥物 / 云牌中间穿过去不行：收在雕塑段之前
+  assert.ok(h.reach < d0 - 2.6, `reach ${h.reach}`)
+  // 仰视（臂压到台面以下）不归占地管（台面岩团交体块三角）
+  assert.equal(armReach(query(rock.x + d0, rock.z, yaw, 0.3, 6.5), fi, null).by, 0)
+  // 臂背离假山：不挡
+  assert.equal(armReach(query(rock.x + d0, rock.z, -yaw, -0.16, 6.5), fi, null).by, 0)
+  assert.equal(fi.hitLabel(rock.x, rock.z, R, 2.5), 'gate-mascot-rock')
+  assert.equal(fi.hitLabel(rock.x + 3.2, rock.z, R, 1.6), null)
+})
+
+test('占地：返程大巴镜头外包盒 —— 开场镜头不停在后视镜后；上车点能站；绕车一圈相机不贴车身 / 镜子 / 外摆门；行走盒不变', async () => {
+  const { MLD_OBSTACLES, MLD_PARK, returnDoorPoint } = await import('../contract.ts')
+  const bus = MLD_OBSTACLES.find(o => o.label === 'return-bus')
+  assert.ok(bus && bus.kind === 'box')
+  // 行走碰撞盒保持原样（只改镜头）
+  assert.equal(bus.hw, 1.32)
+  assert.equal(bus.hd, 6.1)
+  const fi = new FootprintIndex([bus])
+  const c = Math.cos(bus.rot)
+  const s = Math.sin(bus.rot)
+  // 大巴局部（同 footHit：+x 车门侧，车头 −z）⇄ 世界
+  const local = (x, z) => [(x - bus.x) * c - (z - bus.z) * s, (x - bus.x) * s + (z - bus.z) * c]
+  const world = (lx, lz) => [bus.x + lx * c + lz * s, bus.z - lx * s + lz * c]
+  const camAt = (q, reach) => [q.lx + q.bx * reach, q.lz + q.bz * reach]
+  // 实际外壳（bus.ts）：车身 2.55 × 12、兔耳后视镜（两侧车头）、开足的外摆门（右侧滑到 z −4.58..−3.53）
+  // 高度离地（米）：车身 0–3.4、镜子 + 镜臂 2.2–3.0、门 0.36–2.78
+  const box3 = (x, y, z, x0, x1, y0, y1, z0, z1) =>
+    Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1), Math.max(z0 - z, 0, z - z1))
+  const shellDist = (x, z, y) =>
+    Math.min(
+      box3(x, y, z, -1.275, 1.275, 0, 3.4, -6.1, 6.1),
+      box3(Math.abs(x), y, z, 1.16, 1.49, 2.2, 3.0, -6.52, -5.98),
+      box3(x, y, z, 1.375, 1.45, 0.36, 2.78, -4.58, -3.53),
+    )
+  const camY = (q, reach) => q.ly + q.by * reach - q.feetY
+
+  // 1) 正门开场：下车点朝正门，臂擦车头右角 —— 收臂、相机离外壳 ≥ 相机球、后视镜偏出视场（水平半视场 ≈ 47°）
+  const a = MLD_PARK.arrival
+  const q0 = query(a.x, a.z, a.yaw, -0.16, MLD_PLAYER.follow)
+  const h0 = armReach(q0, fi, null)
+  assert.equal(h0.by, 1)
+  assert.ok(h0.reach > 2.4, `opening reach ${h0.reach}`)
+  const [cx, cz] = local(...camAt(q0, h0.reach))
+  assert.ok(shellDist(cx, cz, camY(q0, h0.reach)) >= R, `opening cam ${cx.toFixed(2)},${cz.toFixed(2)}`)
+  const fx = -(q0.bx * c - q0.bz * s)
+  const fz = -(q0.bx * s + q0.bz * c)
+  const mx = 1.44 - cx
+  const mz = -6.44 - cz
+  const ang = Math.acos((mx * fx + mz * fz) / (Math.hypot(mx, mz) * Math.hypot(fx, fz)))
+  assert.ok(ang > (50 * Math.PI) / 180, `mirror off-axis ${((ang * 180) / Math.PI).toFixed(1)}°`)
+  // 旧行走盒当镜头盒：开场相机贴着车头停在镜子后（本条修的就是它）
+  const hOld = armReach(q0, new FootprintIndex([{ ...bus, label: 'x' }]), null)
+  const [ox, oz] = local(...camAt(q0, hOld.reach))
+  assert.ok(oz > -6.36 && Math.abs(ox) < 1.49 + 0.4, `old cam ${ox.toFixed(2)},${oz.toFixed(2)}`)
+
+  // 2) 上车点：站在车门光圈里，镜头沿车身前后看 —— 不收臂
+  const d = returnDoorPoint()
+  for (const yaw of [bus.rot, bus.rot + Math.PI]) {
+    assert.equal(armReach(query(d.x, d.z, yaw, -0.16, MLD_PLAYER.follow), fi, null).by, 0, `door yaw ${yaw.toFixed(2)}`)
+  }
+
+  // 3) 绕车一圈（两圈人位 × 镜头 24 个朝向）：外圈人离行走盒 1.5 m、贴车圈人中心离行走盒 0.37 m（行走碰撞能贴到的最近）。
+  //    外包盒生效的：没被收到最短的，相机中心离实际外壳 ≥ 相机球；人贴车头（外包盒不查，旧行为）：相机不进近裁面 0.15 m。
+  //    任何人位：外包盒不额外把镜头收到 0.7 m 以下（不钻进脑袋）。收到最短 = 人背贴车、镜头朝外看，车在镜头背后（旧行为不变）。
+  const oldFi = new FootprintIndex([{ ...bus, label: 'x' }])
+  const SKIP = R + 2 * 0.35
+  assert.ok(!fi.softAt(a.x, a.z, SKIP), '开场人位外包盒应生效')
+  const ringAt = off => {
+    const out = []
+    for (let z = -6.1; z <= 6.1; z += 0.25) out.push([1.32 + off, z], [-1.32 - off, z])
+    for (let x = -1.32; x <= 1.32; x += 0.25) out.push([x, -6.1 - off], [x, 6.1 + off])
+    for (let k = 0; k <= 8; k++) {
+      const t = (k / 8) * (Math.PI / 2)
+      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) out.push([sx * (1.32 + Math.cos(t) * off), sz * (6.1 + Math.sin(t) * off)])
+    }
+    return out
+  }
+  let active = 0
+  for (const off of [1.5, MLD_PLAYER.radius + 0.02]) {
+    let checked = 0
+    let total = 0
+    for (const [lx, lz] of ringAt(off)) {
+      const [px, pz] = world(lx, lz)
+      const on = !fi.softAt(px, pz, SKIP)
+      for (let j = 0; j < 24; j++) {
+        const q = query(px, pz, (j / 24) * Math.PI * 2, -0.16, MLD_PLAYER.follow)
+        const h = armReach(q, fi, null)
+        total++
+        const was = armReach(q, oldFi, null).reach
+        assert.ok(h.reach >= Math.min(was, 0.7) - 1e-9, `ring ${off} ${lx.toFixed(2)},${lz.toFixed(2)} yaw#${j} reach ${h.reach} was ${was}`)
+        if (h.reach <= 0.45 + 1e-9) continue
+        checked++
+        if (on && h.reach < was) active++
+        const [ux, uz] = local(...camAt(q, h.reach))
+        const need = on ? R : 0.15
+        assert.ok(shellDist(ux, uz, camY(q, h.reach)) >= need - 1e-6, `ring ${off} ${lx.toFixed(2)},${lz.toFixed(2)} yaw#${j} cam ${ux.toFixed(2)},${uz.toFixed(2)} reach ${h.reach.toFixed(2)}`)
+      }
+    }
+    assert.ok(checked > total * 0.3, `ring ${off} checked ${checked}/${total}`)
+  }
+  assert.ok(active > 20, `soft box active ${active}`)
+  // 贴车侧走（臂顺车身往后）：不收臂
+  const [hx, hz] = world(1.32 + MLD_PLAYER.radius + 0.02, -2)
+  assert.equal(armReach(query(hx, hz, Math.atan2(...world(0, 1).map((v, k) => v - [bus.x, bus.z][k])), -0.16, MLD_PLAYER.follow), fi, null).reach, MLD_PLAYER.follow)
+})

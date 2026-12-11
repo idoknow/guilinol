@@ -1,8 +1,8 @@
-# 乐满地园区架构 R1（IDOK-644 重构拍板）
+# 笑满天园区架构 R1（IDOK-644 重构拍板）
 
 > 范围：`web/src/merryland/park/**` 园区场景的目标架构、风格圣经、迁移与分阶段路线。R1 只交本文 + `park/core/types.ts`（接口），不改现有实现。
 > 红线（老板已拍板）：100% 原型招牌原文 · 1:1 米制坐标（`park/survey.ts`）· 只走园路 / 5 座实桥 / 古画舫，无瞬移 · 第三人称步行（仅乘坐切第一人称）· 只改 `web/src/merryland/*` · `MLD_BUDGET` 双档预算 · 审美由 Opus 操刀终审。
-> 新放宽：不守主城写实，**风格化主题乐园**，目标「游乐园感 + 乐满地辨识度 + 置身其中」。
+> 新放宽：不守主城写实，**风格化主题乐园**，目标「游乐园感 + 笑满天辨识度 + 置身其中」。
 
 ## 0. 拍板摘要（结论先行）
 
@@ -94,7 +94,7 @@
 
 **正门 A 票口 `gate`（门楼 · 中式长廊）**
 - 原型：6 根朱红圆柱 + 红橙（赭红）琉璃瓦平檐长廊门楼（按实拍；旧卡「翠绿瓦」有误，R3b 更正）；左右 2 层白墙八角重檐红橙瓦阁楼；白女儿墙深蓝立体字；红褐假山台 + 三只皮索家族吉祥物。
-- 招牌：`桂林 樂滿地 主題樂園` · `GUILIN MERRYLAND THEME PARK` · `Merryland`（蓝色云朵笑脸太阳徽标）· `5A级旅游景区` · `AAAAA / MERRYLAND`
+- 招牌：`桂林 笑滿天 主題樂園` · `GUILIN MERRYLAND THEME PARK` · `Merryland`（蓝色云朵笑脸太阳徽标）· `5A级旅游景区` · `AAAAA / MERRYLAND`
 - 色板：朱红 `#B3231E` · 红橙瓦 `#C8552E`（封檐 `#9E2A22`）· 白墙 `#F2EFE6` · 字蓝 `#1F3F8F` · 金 `#D9A53F` · 假山 `#8A4A32` · 闸机 `#F2C21A`/`#1C1C1C`
 - 夸张：檐出挑 ×1.3 · 招牌 ×1.2 · 柱径 ×1.15 · 道具 ×1.1
 - 铺装：人字砖（红褐 / 暖灰）`#A8664A #C08A6A #8E7F72`；停车场沥青 + 白线
@@ -213,7 +213,7 @@ web/src/merryland/park/
   kits/   shapes.ts chinese.ts western.ts fairy.ts pirate.ts polynesian.ts european.ts props.ts
   dress/  rules.ts solve.ts build.ts
   flora/  density.ts build.ts
-  life/   sim.ts mesh.ts crowd.ts anim.ts mascot.ts
+  life/   sim.ts mesh.ts crowd.ts looks.ts anim.ts mascot.ts
   audio/  ambience.ts voices.ts bgm.ts
   play/   attractions.ts queue.ts ride.ts stamps.ts guide.ts
   lands/  gate/ china/ west/ dream/ pirate/ pacific/ europe/ mantuoluo/ bridge/
@@ -266,6 +266,13 @@ fix3（终测后玩家可见缺口）再加两条：
 - 进园起步：`warm()` 末尾把让位直接置为最高级（`createEntryYieldState`），未测过的各档倒影 / 阴影用「宁高勿低」的种子值估算，再按常规回升逐级放开。旧做法从 0 级起步，正门落点前两帧读到 87 DC / 301k。传送 / 机位仍从全量重新判定。
 实测（Cage VM，SwiftShader，每个视角等流式稳定后逐帧取最大值 ≥ 1.8 s，含阴影刷新帧）：湖岸 97 点 × 4 朝向共 388 个视角，超 280k 的从 45 个降到 7 个，最重 340k / 95 DC → 311k / 88 DC，无新增超线；剩下 7 个都在中国城 / 南太平洋北岸，已在 3 级，主画面单独约 245–265k（中国城近圈 plaza / gate / colonnade / street 合计约 90k），要压回只能动主画面内容。旧验收口径（单次读数）读不到阴影刷新帧：按逐帧最大值，改动前验收机位 2 / 5 / 9 / 13 本就超线（281k / 282k / 296k / 281k），改动后为 250k / 252k / 290k / 279k。
 
+帧时自适应画质（`core/adapt.ts`，12-10，两档都跑；老板：流畅第一，拍票根 / 拍照 / 展示满血）：上面的让位只看 DC / 三角形，本机负载高或弱机 GPU 慢时 DC 不超线也会掉帧。这一层只看帧时 EMA（系数 0.05，> 250 ms 的帧不计）：高于 21 ms 降一级（桌面每 2 s、手机每 1 s 最多一级），低于 17.5 ms 每 6 s 还一级。起步满血。
+- 桌面：1 倒影只留天际线层 + 阴影收近 → 2 像素比 ×0.85 → 3 像素比 ×0.7 + 关特效 → 4 关太阳阴影（绘制那一帧把强度归零，不改 castShadow，不重编材质）；倒影档与让位档取较粗者。
+- 手机：1 像素比 ×0.85 → 2 ×0.7 → 3 ×0.6 → 4 关特效（人群压力先收到 ≥ 0.95 才关）；像素比没到底前帧慢不计入人群压力，人群回满才还像素比。
+- 特效 = 点精灵 / 加色混合 / 名字带 fx、particle、confetti、sparkle 的物体，只在主画面绘制那一下藏，远景代理子树不碰，主体在任何档都不隐藏。
+- `pauseAdaptive()`（拍票根 / 出片，可嵌套）与展示（`__mldPerf.shotAt` / `freeCam` 自动开，`showcase(false)` / `freeCam(null)` 关）期间恒满血，像素比还给宿主。自动化环境（`navigator.webdriver`）不按帧时降。手机进园揭幕后提示一次 `MOBILE_FLUID_HINT`（runtime.ts）。
+- 调试：`__mldPerf.adapt()` 看档位，`forceAdapt(level, cut)` 钉 60 s（`level < 0` 解除）；单测 `core/adapt.test.mjs`。
+
 **桌面档（≤ 95 DC / ≤ 280k tris / ≤ 28 MB）**
 
 | 层 | DC | tris | 内容 |
@@ -308,7 +315,7 @@ fix3（终测后玩家可见缺口）再加两条：
 - **程序纹样**：瓦垄、砖缝、木纹、茅草、鱼鳞、条石由 `aPat` 选择，片元里用世界坐标沿面切向生成（屋面沿坡向、墙面沿水平切向），远处淡为平均色。零贴图。
 - **路边带**（`dress/`）：`DressingRule`（纯数据）沿 `PathGraph` 边按侧、间距、抖动、外偏、净距求解出 `DressingItem[]`（纯、确定性、可单测：不落水、不压路、不进障碍、间距达标）；生成层按「kind × StyleFamily」选变体（例：灯 = 宫灯柱 / 煤油灯 / 糖果柱灯 / 火把桩 / tiki 火把 / 铸铁煤气灯 / 石灯笼）。静态件并入所属簇合批；旗、气球、灯笼串走实例化 + 顶点摆动。种类：栏杆、灯、花坛、长椅、垃圾桶、小卖部、排队栏、指示牌、气球摊、旗、花箱、灯笼串、彩旗串、遮阳伞、系船桩、实景导览图牌（静态，不传送）。
 - **植被**（`flora/`）：密度图 = survey 林地 + 片区 `FloraRule` − 清空掩码（园路、占地、桥头、视线走廊）；泊松盘采样，确定性种子。近圈实例化（≤ 100 tris/株，冠顶亮冠底影）；中圈 5–10 株合一簇团；远圈并入天际线林冠片。目标：全园逻辑株数 ~6000（现 ~700），近圈同屏 ≤ 300 树 + 600 灌丛 / 花卡。
-- **招牌图集**：每区 `spec.signs` 注册，`atlas/pack.ts` 确定性 shelf 装箱（纯）分配矩形，片区间无布局冲突；通用样式由 `atlas/draw.ts` 画，特殊徽标（云朵笑脸太阳、AAAAA 云牌、海盗圆盾）由片区 `drawSign` 回调画。移动档按同一归一化布局半分辨率绘制。单测：总面积 ≤ 图集 80%，文案只来自 spec，且不得出现「桂林 OL」「GLOL」类自造字样。
+- **招牌图集**：每区 `spec.signs` 注册，`atlas/pack.ts` 确定性 shelf 装箱（纯）分配矩形，片区间无布局冲突；通用样式由 `atlas/draw.ts` 画，特殊徽标（云朵笑脸太阳、5A 证书牌面、海盗圆盾）由片区 `drawSign` 回调画。移动档按同一归一化布局半分辨率绘制。单测：总面积 ≤ 图集 80%，文案只来自 spec，且不得出现「桂林 OL」「GLOL」类自造字样。
 
 ### D7 园路图 `PathGraph`
 
@@ -333,14 +340,26 @@ fix3（终测后玩家可见缺口）再加两条：
 ### D9 声景层
 
 - 复用 `city-audio.ts` 的共享 `AudioContext`（`existingCityAudio()` / `audioCtor()`），**离园只断开节点，不 close 共享上下文**；主链仿 `drinks/audio/synth.ts`（高通 + 压缩 + 主增益）。
-- 片区 BGM：每片区一首真实音频（`assets/bgm/<land>.m4a`，AAC 80 kbps，-18 LUFS，来源与许可证见 `assets/bgm/CREDITS.md`），权重首次 > 0 才懒加载（fetch + decodeAudioData，失败静默、限次重试，离开 45 s 后释放解码缓冲）。无缝循环不用 `loop=true`（AAC 编码延迟会出缝）：`park/audio/bgm-loop.ts` 把同一 AudioBuffer 排成首尾相接的两路 source，接缝处 1.5 s 等功率交叉淡化，沿 ctx.currentTime 续排；静音 / 隐藏 / 权重归零时停排并记住曲内位置，恢复时续上。片区权重 3 s 交叉淡入（权重按到片区边界距离），夜间 -4 dB。旧程序合成音序器（`mix.ts` BGM_PATTERNS / `voices.ts` playNote）保留但 ambience 不再调用。
+- 片区 BGM：每片区一首真实音频（`assets/bgm/<land>.m4a`，AAC 80 kbps，-18 LUFS，来源与许可证见 `assets/bgm/CREDITS.md`），权重首次 > 0 才懒加载（fetch + decodeAudioData，失败静默、限次重试，离开 45 s 后释放解码缓冲）。无缝循环不用 `loop=true`（AAC 编码延迟会出缝）：`park/audio/bgm-loop.ts` 把同一 AudioBuffer 排成首尾相接的两路 source，接缝处等功率交叉淡化，沿 ctx.currentTime 续排；交叠时长与首尾静音裁剪按曲登记在 `bgm-files.ts` 的 `BGM_LOOP_SHAPE`（gate/china/west/dream 整小节无缝曲只交叠 10 ms，europe/mantuoluo 先裁静音边再 1 s 淡化，未登记默认 1.5 s）；静音 / 隐藏 / 权重归零时停排并记住曲内位置，恢复时续上。片区权重 3 s 交叉淡入（权重按到片区边界距离），夜间 -4 dB。旧程序合成音序器（`mix.ts` BGM_PATTERNS / `voices.ts` playNote）保留但 ambience 不再调用。共享 AudioContext 的解锁与切后台由 `park/audio/ctx-life.ts` 负责：pointerup / touchend / click / keydown（捕获阶段）里直接 `ctx.resume()`（触屏 pointerdown 不算用户激活，不能靠 `resumeCityAudio` 的缓存 Promise）；页面 hidden 时挂起正在跑的 ctx，回前台只恢复自己挂起的那次，BGM 原样续上不重排。
 - 点声源：同时 ≤ 8 个（取最近），`PannerNode` equalpower，参考距离 6 m；类型：尖叫（带通噪声 + 音高滑落）、机械 / 链条、水、泼水、风铃、汽笛、锣、鸟、闸机、广播。尖叫与设施周期同步。
-- 人群底噪：滤波噪声，增益随近圈游客数。夜间 BGM 降 4 dB、加虫鸣。
-- 静音：沿用宿主音量设定；票根遮罩期间压低。
+- 人群底噪、夜间虫鸣床：已关（`ambience.ts` 的 `CROWD_BED_SCALE = 0`、`NIGHT_INSECT_BED = false`）；噪声类点声源（机械 / 引擎 / 尖叫 / 链条 / 水 / 泼水 / 虫 / 鸟 / 鸥 / 闸机 / 哨）由 `SFX_KIND_GAIN` 置 0。夜间 BGM 降 4 dB。
+- BGM 总线：坐设施（`ride.state().phase === 'ride'`）、玩小游戏或项目插件时让位 -10 dB（`park/audio/park-out.ts` 的 `setParkBgmDuck`，`runtime.ts` 每帧报）；桥等无曲区域沿用上一片区的曲子并略降（最多 -4.4 dB，`mix.ts` 的 `bgmCarryWeights`），不再整段静音。
+- 设施 / 小游戏 / 彩蛋音效统一出口 `parkSfxOut(ac)`（`park-out.ts`）：推子 = 主城总音量 × 静音，事件即时生效（播到一半点静音立刻停），后接 -6 dBFS 限幅；`oneshot.ts` 端口和各设施原来直连 destination 的地方都接这里。设施里随机噪声合成的风 / 水 / 引擎 / 溅水在噪声缓冲构造处乘 `PARK_SYNTH_NOISE`（现为 0，改回 1 即恢复）。威尼斯商店改借共享 ctx，不再自建。
+- 静音 / 音量：与主城设置同一份偏好（`glol.rideSoundMuted` / `glol.masterVolume`，`walk/ride-sound-pref.ts`），BGM 与音效都跟；顶栏声音键 + 弹层（`sound-pop.ts`）可调，直达模式也有，弹层里展示 europe 曲的 CC BY 4.0 署名。票根遮罩期间压低。
 
 ### D10 体验层
 
 - **乘坐（红线 3：只在此时第一人称）**：靠近入口 → 提示「F 排队」→ 沿 `queue` 折线自动步行（可取消）→ 短等待（≤ 15 s，F 跳过）→ 淡切第一人称 → 相机吃 `Attraction.seatPose()`（含 roll / FOV / 轻微抖动，舒适档可降）→ 出口落地恢复第三人称。首批：海盗船（摆荡）、高空飞翔（旋转升降）、破浪过山车（轨道样条）、古画舫（`ferry` 航线，**通行手段**，航线以实拍 / 导览图核对）。
+- **F 排队（12-10 晚，取代同日的「自由排队」，flow 项目全园适用）**：`park/flow-session.ts` idle 时每帧找附近能排的项目（`canQueueAt`：`queueJoinLeft` 判在排队区里，或离牌坊 `JOIN_NEAR_M` 3.5 m 内且直线走到牌坊外点不穿本项目栏 `clearToArch`），提示「排队乘坐 / 参观 · 名」，**不自动入队**。按 F（触屏 = 右下互动键「排队」）→ 建 `createRider({ free: true, queueWalk: true })`，排队区里就地接上迷宫、牌坊外先直线走到牌坊外点；按它的剩余弧长 `rider.qArc` 调 `sim.joinQueue(id, left)` 就地插进队序（只数真在前面的人），立即 puppet。排队段脚本沿迷宫走：每帧 `sim.playerQueue(qArc)` 取 `capLeft`（前一个人 = NPC 或联机真人的弧长 + 0.8 m `GAP_PLAYER`）喂 `rider.setCap`，步速 1.65 m/s，离前人 > 3 m 小跑 3.2 m/s（`QUEUE_JOG_MPS`），不和 NPC 抢位 / 互推。排队中 F = 离队（`sim.leaveQueue`，原地交还，0.5 s 内不再提示）。**放行（`playerQueue().boarded`）起锁定**：`rider.admit` 直接自动过闸（`queueWalk` 不 `gateHold`），当帧起 `sim.flowPlayerFree(headLeft)` 报闸前虚位，迷宫内 3.2 m/s、出队首闸后跑速 9 m/s，前方锥内有人按距离让速；到上座点停 `LOAD_SEAT_S` 0.5 s 自动上座（车没停稳就等）；过闸 / 上座点 / 车上 F 一律吞掉（`flowKeyAct` 返回 null），不能取消；落地 F 离座，插进离场单列走完出口通道、出了出口闸才交还（见下条）。底中排队提示「离队 · 前面 N 人 · 约 T 秒」；`flow.touch()` 给 `act`（idle 近处「排队」、排队「离队」、可离座「离座」、锁定段 null 藏键）、`free: false`（脚本态藏摇杆 / 跑键）；`runtime.ts` 在流程 idle 有提示时把 `act` 交给互动键。**满座放行**：`demand.npcBatch` = `min(队里人数, 容量)`，只要还有 NPC 在排就每班坐满（不再按设定点攒人）。多人：入队 / 离队 / 放行 / 上座 / 离座 / 交还发 `onSync(FlowSyncEvent{who:'self',id,kind,arc,t})`，`flow.shared()` 给「大家看得到」的快照（未接 `net.ts`）。
+- **离场单列（12-10 晚，全园 flow 项目，老板：「出门也是按顺序出去，用户按了 F 插入规律人堆中出去」）**：`park/life/platform.ts` 的 `createExitFile()`（sim 持有，每步 NPC 步进前对每个有骑手的项目 `sync` 一次）把离座走线 + 出口通道上的人——NPC、本机玩家、联机真人——按「离出口通道终点还剩多少米」`Rider.exitLeft` 从小到大排成一列，后一位的下限 = 前一位 + `EXIT_GAP_M` 0.6 m（前后有真人 `EXIT_GAP_HUMAN_M` 0.8 m），经 `rider.setExitCap` 停在前人身后、只停不退；过了出口通道终点（出口闸外）才 released、散开走下一段。按位置排不按身份：谁离出口近谁先走，同班 NPC 依次起身后自然错开，没有排到的在座前 / 走线上等。三种离座都受限：NPC 真走离座线 `npcWalk`（梦幻旅程 / 海盗船 / 秋千，按走线米数 `unS` 增量走）、`unseatPath` 走线（过山车 / 陀螺 / 轰天雷等）、没配走线或走线接不上的（转马等）改成「座前 `standReach` 处起身 + 按走速直线走到出口口」（`startStraightUnseat`，取代一口气滑到出口口；只对 `exitLine` rider 生效：sim 的 NPC 和 `queueWalk` 玩家打开，其它 rider 逐帧同改前，黄金样本 / 模糊测试锁住）。玩家（`queueWalk`）离座后每帧 `sim.flowPlayerExit(id, exitLeft)` 取下限，前面空 > 3 m 小跑 3.2 m/s、否则 1.65 m/s，身后 NPC 让 0.8 m，底中提示「依次离场 · 名」，期间 F 吞掉；联机真人按 `FlowPeerState`（stage `exit` 且离出口通道中线 ≤ 1.2 m，或 `unseating` 且离出口口 ≤ 3 m）插进同一列。锁定：`park/life/exit-file.test.mjs`（同班 12 人同时离座：出口通道前后 ≥ 0.55 m、出口闸 1 m 闸道最多 2 人，对照不排单列 4–8 人；玩家插入前后 ≥ 0.75 m、出闸后才交还；纯逻辑排序 / 过期 / 通道外真人）。
+- **NPC 入队走法（12-10，排队不穿人）**：流程项目的 NPC 园路接入点 = 牌坊外点（`arch` 沿朝向 `ARCH_OUT_M`）附近直线畅通的路点（`park/life/join-road.ts` 的 `flowJoinRoad`：先取最近路点，直线穿本项目栏 / 进排队区就在 16 m 内按距离往外找），不再按上客闸找——闸在迷宫另一头，从闸边直线走去牌坊会斜穿整座迷宫。入队 `r.join(from, slot, false, joinVia(...))`：显式 `false` 禁隔栏上轨，游客侧偏站位直线被挡先回路中再进牌坊。锁定：`park/life/no-cut-queue.test.mjs`（全园接入点直线零穿栏零进区；全园仿真 120 s 外来游客落进排队区 0 次、本队只从牌坊进、不中途横穿出）。
+- **联机真人与流程事件（12-10，`park/play/peers.ts` + `flow-session.ts` 头注释，字段定死，订阅方只读）**：
+  - 真人实体：`PeerHub`（park.ts 建，`park.flow.peers`）包在 `player.solidPeople` 外面：先 `crowd.pushOutPeople`（玩家照旧挤得开 NPC），再把本机玩家推出每个站着的真人圆柱（`PEER_R` 0.32 m，车上 / 落座中的不挡），**本机从不改远端位置**，真人之间谁也推不动谁。联机层接法 `park.flow.peers.set(() => FlowPeer[])`；没接 = 空表，行为同改前（`free-queue.test.mjs` 逐帧比对）。
+  - 真人队位：`sim.setQueuePeers(src)`（flow-session 建会话时把 `peers.list` 交给 sim）。真人在某条队里（stage `queue`，或 `gate` 且离闸弧长 > 0）就是按弧长的虚位：NPC 对每个真人让路（身后的停在真人弧长 + 0.8 m），真人身后的人（NPC、本机玩家）这班都不放，谁也挤不掉别人的队位；本机「前面 N 人」把弧长更靠前的真人算进去。自动过闸的锥形让速也让真人。
+  - `FlowPeerState`（`shared()` / `onSync` / 远端表共用）：`queue` 占着的队 id | null、`arc` 离队首闸弧长 m（不在队里 -1）、`x` `z`、`stage`、`seq` 单调递增（每发一个 onSync +1）、`t` 会话时钟 s。`FlowPeer` = 它 + `id` 对方玩家 id；`FlowShared` = 它 + `id` 当前项目（idle ''）+ `face`，idle 也给。
+  - `onSync(FlowSyncEvent)` = `FlowPeerState` + `who: 'self'`、`id` 项目、`kind` `join` / `leave` / `admit` / `seat` / `unseat` / `release`。`leave` / `release` 一律 `queue: null`、`stage: 'idle'`、`arc: -1`（收端清掉旧队位）；`admit` 后 `stage: 'gate'`，还在闸前时 `queue` = 该项目、`arc` = 离闸剩余。
+  - `onCrowd(FlowCrowdEvent)`（NPC 路遇对话等只读订阅）：`cut` `{ queue, npc, x, z, arc, t }` = 玩家从某 NPC 身后越到他前面（sim `reorderPlayer` 换序那一刻，`sim.flowPlayerPassed()` 取；F 排队后脚本跟随不越人，基本只在闸前虚位换序时出现），同一 NPC 2 s（`CUT_QUIET_S`）内来回只发一次、每次越过重新计时；`shove` `{ npc, x, z, queue, speed, push, t }` = `solidPeople` 命中 NPC 且玩家 ≥ 0.5 m/s（`SHOVE_MIN_MPS`），取离推离前位置 1 m 内最近的地面 NPC，`queue` = 该 NPC 在排的队 id | null，`push` = 玩家被推开的米数，同一 NPC 1.5 s（`SHOVE_QUIET_S`）节流。`npc` = `sim.agents` 下标，`x` `z` = 该 NPC 位置。
+  - 订阅：建会话时传 `onSync` / `onCrowd`，或运行时 `park.flow.listen({ sync, crowd })`（可多个，返回退订）。都在 `flow.update` 里发，不另起循环。
 - **集印**：每区 1–3 枚，在地标 / 合影点半径内且面朝地标时盖章；toast + HUD 计数；`localStorage` 键 `mld.stamps.v1`。
 - **合影点**：吉祥物假山、城门楼前、海盗船前等；R5 加拍照模式（隐藏 HUD、受限环绕相机）。
 - **集印 / 合影实现（R5 已落地）**：纯逻辑在 `park/play/stamps.ts`（印位取各区 `spec.stamps`，印名即地标原名；半径内且视线或身体朝向在 ±50° 内、驻留 0.4 s 盖章；存储不可用时退回内存，写前合并多标签页）与 `park/play/photo.ts`（合影点 = photo 节拍 ∪ mascot 印位；入镜时地标在人身后、人面向镜头；左右 ±70° 受限环绕）；`park/play/session.ts` 汇总，由 `core/park.ts` 持有为 `ParkScene.play`，step 紧跟 `ride.update`，dispose 时清会话态。`player.ts` 实现合影相机态，走动即退出；`runtime.ts` 负责盖章 toast 与 F 键链（合影中 → 排队 / 乘坐 → 返程站 → 项目入口 → 合影点）；`ui.ts` 的 `HudView` 新增可选字段 `stamps` / `photo` / `act`。集印点、合影点**不加任何场景几何**，只经 HUD / toast 表现（移动档机位 14 三角形贴着 160k 红线）。
@@ -418,3 +437,42 @@ Phase A 已核对的坐标、桥轴、占地、招牌原文全部从 `contract.t
 | 并行冲突 | 片区目录隔离；图集自动装箱；只有 `core/registry.ts` 是共享登记点（一行一区） |
 | 音频 | 共享上下文不 close；自动播放策略下首个输入后才出声；点声源上限 8 |
 | 提交边界 | 只改 `web/src/merryland/*`；不动 `main.ts`、`walk/*`、`traffic/*`；`.research-idok644/` 与 `z-rubbish` 永不提交（spec 中 `ref` 仅为路径字符串） |
+
+## H. 按键仲裁（`keys.ts`，12-10）
+
+**唯一入口**：`ui.ts` 在 `window` 捕获阶段收键，`stopPropagation` 后依次交 攻略页 → `mldKeys.down(e)` → 园区全局（Esc / M / H / F / 移动）。项目**不得**再自己 `addEventListener('keydown')`：捕获阶段被宿主吃掉的键到不了冒泡 / `document` 监听（修前西游驿站 B、镭射 B / 空格、蹦极 1–4、怒海 1–3、画舫 G、秋千 P、尖叫 / 花果山空格、城堡翻牌全是死键），后注册的捕获监听又会和宿主双响（修前 8 个项目面板 Esc 关面板的同时弹返程单，水世界 F 关小票又触发互动）。
+
+**优先级**：面板（后开的在上）> 正在乘坐的项目 > 所在项目区（按 `dist()` 由近到远）> 园区全局。一个键同一时刻只给一家；`down` 返回 `false` = 不接，往下传。
+
+| 键 | 园路行走 | 排队 / 上座 / 离座 | 乘坐中 | 任一面板开着 |
+|---|---|---|---|---|
+| W A S D / Shift | 走 / 跑 | 排队可自由走（流程管） | 项目 `ride` 认领才给（如镭射开船、城堡翻牌 A/D），否则流程 `steer` | 面板吞掉，角色松键站住 |
+| F / E / Enter | 互动（最近的项目） | 只在上座点近处（上座）和可离座时生效，底栏只在这两时显示；排队中只放被动「前面 N 人 · 约 T 秒」，入队 / 离队靠走进 / 走出排队区 | 同左；与项目登记同名时底栏不重复 | 面板吞掉（水世界 F = 关小票） |
+| 空格 / 数字 / G / B | 交项目区（西游驿站 B、画舫码头 1–3） | 同左 | 项目 `ride` 认领（尖叫 / 花果山空格、蹦极 1–4、怒海 1–3、画舫 G） | 面板吞掉 |
+| P | 地基报告 / 合影快门（宿主，项目区不可认领） | 同左 | 项目可认领（秋千定格留影） | 面板吞掉（威尼斯海报） |
+| Esc | 退指针锁定 → 退合影 → 返程单 | 同左 | 同左 | **只关最上层面板**，一次一层 |
+| M / H | 地图 / 攻略（宿主保留） | 同左 | 同左 | 面板吞掉（地图开着时 M = 关） |
+
+**接入**（项目里）：
+
+```ts
+import { claimKeys, setRideHints } from '../../../keys.ts'
+const offs = [
+  claimKeys('pacific.laser', { tier: 'panel', active: () => open, close: () => closePanel() }), // 模态：开着时吞全部键；Esc → close()
+  claimKeys('pacific.laser', { tier: 'ride', codes: ['Space'], active: () => riding(), down: e => { if (!e.repeat) fire() }, up: () => release() }),
+  claimKeys('west.journey', { tier: 'zone', codes: ['KeyB'], active: () => nearHub(), dist: () => hallDist(), down: () => openHub() }),
+]
+setRideHints('pacific.laser', [{ k: 'W A S D', label: '开船' }, { k: '空格', label: '开炮' }]) // 乘坐中底栏；null 撤销
+// dispose：for (const off of offs) off(); setRideHints('pacific.laser', null)
+```
+
+- `tier: 'panel'` 默认模态；`modal: false` 只接 Esc 与自己 `codes`（如时段小弹层）。面板 `down` 返回 `true` 才 `preventDefault`，其余键不拦默认行为（按钮焦点 Enter / Tab 照常）。
+- 保留键：`Escape` / `KeyM` / `KeyH` 只归面板与宿主；`KeyP` 项目区不可认领（行走时是地基报告 / 合影快门）。松键只还给接了按下的那家。
+- 底栏 `barKeys()`：行走用宿主默认行；乘坐流程中 = 项目 `setRideHints` 登记 + 转向（已登记 WASD 则不追加）+ C / R + F 动作（与登记同名则不追加）；插件 `mods.keys()` 整段覆盖。
+- 任一面板打开：宿主松开全部移动键、摇杆归零、退出指针锁定、底栏整条收起（面板自带关闭）；`interact` 不触发。
+
+**指针锁定取舍**：保留「双击锁定」（主城是单击锁 + Alt，笑满天默认拖拽转头，锁定是可选项）。只认原地双击（两次按下都没拖动 > 6 px）、退出后 1.5 s 内不再锁、任一面板开着不锁、面板打开即退锁；Esc 在锁定时只退锁。不自动重锁，Chrome 顶部提示条只在玩家主动双击时出现一次。
+
+**手机**：同一套语义，摇杆 / 拖屏转头 / 情境键（`touch/ctx.ts`）不变，不新增触屏按钮。
+
+**待各自会话接入**（本次未改的文件）：`china.shenma/panel-ui` Esc 仍是死键；`extras/claw` 空格、`extras/eggs` G、`extras/eggs/balloon-shop-ui` Esc 仍是捕获监听（会与宿主双响）；`west.htl/ui` 标签页 ← → 被宿主截停（鼠标可切）；镭射由主会话接入。验收：`node --experimental-strip-types --test web/src/merryland/keys.test.mjs`（随 `npm run test:merryland`）。

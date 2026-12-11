@@ -34,6 +34,13 @@ export interface RoutedPart {
   readonly verts: number
   readonly cx: number
   readonly cz: number
+  /** 世界包围盒（支撑链判定用）。 */
+  readonly x0: number
+  readonly x1: number
+  readonly y0: number
+  readonly y1: number
+  readonly z0: number
+  readonly z1: number
 }
 
 export interface RouteTarget {
@@ -97,6 +104,12 @@ export function measurePart(p: BucketPart, cloth: boolean): RoutedPart {
     verts: g.index ? g.index.count : g.attributes.position.count,
     cx: (_box.min.x + _box.max.x) / 2,
     cz: (_box.min.z + _box.max.z) / 2,
+    x0: _box.min.x,
+    x1: _box.max.x,
+    y0: _box.min.y,
+    y1: _box.max.y,
+    z0: _box.min.z,
+    z1: _box.max.z,
   }
 }
 
@@ -115,6 +128,81 @@ function pick(parts: readonly RoutedPart[], test: (p: RoutedPart) => boolean, ca
   return { list, tris }
 }
 
+/*
+ * 12-09 支撑链（主体不碎）：中 / 远圈子集按大小截上限，曾只留屋顶 / 灯头、丢掉下面的柱子墙体 → 远处悬空碎片。
+ * 子集里离地超过 FLOAT_M、下面又没有已选件托着的件，从簇内全部件里补一根支撑（底最低优先），沿链补到落地；
+ * 补件最多吃到 cap × SUPPORT_CAP_K，补不起的悬空件宁可不进子集（近圈全量照常）。
+ */
+const FLOAT_M = 0.8
+const SUPPORT_GAP_M = 0.35
+const SUPPORT_PAD_M = 0.1
+const SUPPORT_CAP_K = 2
+
+export type GroundFn = (x: number, z: number) => number
+
+const restsOn = (p: RoutedPart, c: RoutedPart) =>
+  c !== p &&
+  c.y1 >= p.y0 - SUPPORT_GAP_M &&
+  c.y0 < p.y0 - 0.05 &&
+  c.x0 <= p.x1 + SUPPORT_PAD_M &&
+  c.x1 >= p.x0 - SUPPORT_PAD_M &&
+  c.z0 <= p.z1 + SUPPORT_PAD_M &&
+  c.z1 >= p.z0 - SUPPORT_PAD_M
+
+function withSupports(
+  sel: { list: RoutedPart[]; tris: number },
+  pool: readonly RoutedPart[],
+  cap: number,
+  ground: GroundFn,
+  /** true = 找不到支撑件的照留（全量里本来就这么摆，如浮码头），只补能补的支撑。 */
+  keepUnheld = false,
+): { list: RoutedPart[]; tris: number } {
+  if (!sel.list.length) return sel
+  const chosen = new Set(sel.list)
+  const limit = cap * SUPPORT_CAP_K
+  let tris = sel.tris
+  const floating = (p: RoutedPart) => p.y0 > ground(p.cx, p.cz) + FLOAT_M
+  const stack = sel.list.filter(floating)
+  const dropped = new Set<RoutedPart>()
+  while (stack.length) {
+    const p = stack.pop()!
+    let held = false
+    for (const c of chosen) if (restsOn(p, c)) { held = true; break }
+    if (held) continue
+    let best: RoutedPart | null = null
+    for (const c of pool) {
+      if (chosen.has(c) || !restsOn(p, c)) continue
+      if (!best || c.y0 < best.y0 - 0.01 || (Math.abs(c.y0 - best.y0) <= 0.01 && c.verts < best.verts)) best = c
+    }
+    const t = best ? (best.verts / 3) * sides(best, true) : 0
+    if (!best || tris + t > limit) {
+      if (!keepUnheld) dropped.add(p)
+      continue
+    }
+    chosen.add(best)
+    tris += t
+    if (floating(best)) stack.push(best)
+  }
+  if (!dropped.size) return { list: [...chosen], tris }
+  // 补不起支撑的悬空件不进子集；压在它们上面的件随之失去支撑，逐轮剔到稳定
+  for (const p of dropped) chosen.delete(p)
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const p of chosen) {
+      if (!floating(p)) continue
+      let held = false
+      for (const c of chosen) if (restsOn(p, c)) { held = true; break }
+      if (!held) {
+        chosen.delete(p)
+        changed = true
+      }
+    }
+  }
+  let sum = 0
+  for (const p of chosen) sum += (p.verts / 3) * sides(p, true)
+  return { list: sel.list.filter(p => chosen.has(p)).concat([...chosen].filter(p => !sel.list.includes(p))), tris: sum }
+}
+
 const isMid = (p: RoutedPart) => p.size >= LOD_RULES.midSize || p.span >= LOD_RULES.midSpan
 const isFar = (p: RoutedPart) => p.size >= LOD_RULES.farSize || (p.span >= LOD_RULES.farSpan && p.second >= LOD_RULES.farSecond)
 
@@ -124,6 +212,8 @@ export function routeParts(
   targets: readonly RouteTarget[],
   marginM: number,
   cellM: number,
+  /** 地面高度（簇局部同系）；不给 = 每簇最低件底当地面。 */
+  ground?: GroundFn,
 ): PartGroup[] {
   const groups = new Map<string, PartGroup>()
   const make = (key: string, x: number, z: number, r: number, cell: boolean, fringe: ClusterFringe | null): PartGroup => ({
@@ -177,8 +267,16 @@ export function routeParts(
     g.radius = r
     g.nearTris = Math.round(near)
     // 网格散件簇（园路灯 / 围栏 / 散落摆件）不出中圈（省中圈 DC，预算让给地标簇）：远圈直接取细高件子集进全园远圈总表（0 DC）。
-    const mid = g.cell ? { list: [] as RoutedPart[], tris: 0 } : pick(g.parts, isMid, LOD_RULES.midCapTris)
-    const far = g.cell ? pick(g.parts, isMid, LOD_RULES.cellFarCapTris) : pick(g.parts, isFar, LOD_RULES.farCapTris)
+    let floor = Infinity
+    if (!ground) for (const p of g.parts) floor = Math.min(floor, p.y0)
+    const gr: GroundFn = ground ?? (() => floor)
+    const mid = g.cell ? { list: [] as RoutedPart[], tris: 0 } : withSupports(pick(g.parts, isMid, LOD_RULES.midCapTris), g.parts, LOD_RULES.midCapTris, gr)
+    const farCap = g.cell ? LOD_RULES.cellFarCapTris : LOD_RULES.farCapTris
+    let farSel = g.cell ? pick(g.parts, isMid, farCap) : pick(g.parts, isFar, farCap)
+    // 12-09 主体不消失：没有够大件的簇也要有远圈表示（退取中圈判据 → 任意件，按大小截上限）
+    if (!farSel.list.length) farSel = pick(g.parts, isMid, farCap)
+    if (!farSel.list.length) farSel = pick(g.parts, () => true, farCap)
+    const far = withSupports(farSel, g.parts, farCap, gr)
     g.mid = mid.list
     g.midTris = Math.round(mid.tris)
     g.far = far.list
@@ -585,9 +683,18 @@ export interface BridgeMeshes {
   readonly lod: ReadonlyMap<THREE.Mesh, { readonly full: THREE.BufferGeometry; readonly far: THREE.BufferGeometry }>
   /** 大件镜面代理（只在 REFLECT_LAYER）。 */
   readonly mirror: THREE.Mesh | null
+  /** 全部桥件（装饰闸找托件用）：所在块 + 是否在远看版里。 */
+  readonly carriers: readonly BridgeCarrier[]
 }
 
-export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, cellM = 120, mirrorCapTris = 6000): BridgeMeshes {
+export interface BridgeCarrier {
+  readonly rp: RoutedPart
+  readonly mesh: THREE.Mesh
+  /** 块换远看版时仍画。 */
+  readonly lean: boolean
+}
+
+export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, cellM = 120, mirrorCapTris = 6000, ground?: GroundFn): BridgeMeshes {
   const cellsByKey = new Map<string, RoutedPart[]>()
   const routed: RoutedPart[] = []
   for (const p of parts) {
@@ -603,6 +710,7 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
   }
   const cells: THREE.Mesh[] = []
   const lod = new Map<THREE.Mesh, { full: THREE.BufferGeometry; far: THREE.BufferGeometry }>()
+  const carriers: BridgeCarrier[] = []
   for (const [key, l] of cellsByKey) {
     const geo = runSync(flattenParts(l))
     if (!geo) continue
@@ -612,8 +720,13 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
     m.receiveShadow = true
     m.layers.enable(CASTER_LAYER)
     cells.push(m)
-    const keep = l.filter(isMid)
+    // 12-09 不悬空：远看版只留中圈件时，栏杆横档 / 灯头下面的矮望柱、桩被去掉 → 上部结构悬空、码头只剩平板；补支撑链
+    let floor = Infinity
+    if (!ground) for (const p of l) floor = Math.min(floor, p.y0)
+    const keep = withSupports({ list: l.filter(isMid), tris: 0 }, l, Infinity, ground ?? (() => floor), true).list
     const far = keep.length && keep.length < l.length ? runSync(flattenParts(keep)) : null
+    const kept = far ? new Set(keep) : null
+    for (const rp of l) carriers.push({ rp, mesh: m, lean: !kept || kept.has(rp) })
     if (far) {
       far.name = `mld-bridges-lod:${key}`
       // 换几何不重算包围球：远看版沿用整块的，视锥 / 阴影逐块剔除口径不变
@@ -630,5 +743,389 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
     mirror.name = 'mld-bridges-mirror'
     mirror.layers.set(REFLECT_LAYER)
   }
-  return { cells, lod, mirror }
+  return { cells, lod, mirror, carriers }
+}
+
+/**
+ * 诊断（__mldPerf.floating）：中 / 远圈子集里离地 > FLOAT_M 且子集内无件托着的悬空件。
+ * legacy = 按 12-09 前的截上限选法（无支撑链）重算子集，用于对照旧构建。
+ */
+export function diagFloating(groups: readonly PartGroup[], ground: GroundFn, legacy: boolean): [string, string, number, number, number, number, string][] {
+  const out: [string, string, number, number, number, number, string][] = []
+  for (const g of groups) {
+    const mid = legacy ? (g.cell ? [] : pick(g.parts, isMid, LOD_RULES.midCapTris).list) : g.mid
+    const far = legacy ? (g.cell ? pick(g.parts, isMid, LOD_RULES.cellFarCapTris).list : pick(g.parts, isFar, LOD_RULES.farCapTris).list) : g.far
+    for (const [ring, list] of [['mid', mid], ['far', far]] as const) {
+      const set = new Set(list)
+      for (const p of list) {
+        if (p.y0 <= ground(p.cx, p.cz) + FLOAT_M) continue
+        let held = false
+        for (const c of set) if (restsOn(p, c)) { held = true; break }
+        if (!held) out.push([g.key, ring, Math.round(p.cx), Math.round(p.y0 * 10) / 10, Math.round(p.cz), Math.round(p.span * 10) / 10, `#${p.part.color.getHexString()}`])
+      }
+    }
+  }
+  return out
+}
+
+// ── 常驻装饰闸（霓虹 / 跑马灯 / 招牌字面） ────────────────────────────────
+
+/*
+ * 12-09 不悬空：灯笼灯面、霓虹字、招牌字面在 mld-neon / mld-chase / mld-signs 三张全园常驻网格里（1 桶 1 DC），
+ * 托着它们的灯杆 / 灯框 / 牌板却随簇流式——簇在中 / 远圈只画子集，托件不在子集里 → 灯面、字面悬在半空（远看纯色方块）。
+ * 这里给三张网格加动态索引：每个装饰件找出与它相碰的托件（簇件 / 跨水桥件），托件一件都没画出来时不画它；
+ * 贴地件（离地 ≤ FLOAT_M）与找不到托件的（挂在设施插件 / 动件层上，那边自管显隐）照常画。
+ * 簇驻留档 / 桥块远近变了才重写索引（走动跨圈时几次 / 分钟）。
+ */
+const DECO_PAD_M = 0.12
+const DECO_GRID_M = 4
+
+/** 大号装饰（招牌字面 / 灯牌）最长边门槛：够大的远处要看得见，托件补进中 / 远子集；小灯头远处随托件省掉。 */
+export const DECO_ADOPT_SPAN_M = 1.2
+
+const decoTouches = (c: RoutedPart, d: RoutedPart) =>
+  c.x0 <= d.x1 + DECO_PAD_M && c.x1 >= d.x0 - DECO_PAD_M &&
+  c.y0 <= d.y1 + DECO_PAD_M && c.y1 >= d.y0 - DECO_PAD_M &&
+  c.z0 <= d.z1 + DECO_PAD_M && c.z1 >= d.z0 - DECO_PAD_M
+
+/**
+ * 12-09 不缺件：大号常驻装饰（最长边 ≥ minSpan）在簇的中 / 远子集里一件托件都没有时，挑最省的一件托件补进该子集，
+ * 再沿支撑链补到落地（接不到地的补件不要）——远处照样「牌 + 柱 + 字」，不悬空也不整块消失。
+ * 须在 buildFarBatch / 流式登记 / buildDecoGate 之前调用（改 g.mid / g.far）。返回补进的件数与三角形。
+ */
+export function adoptDecoCarriers(groups: readonly PartGroup[], deco: readonly BucketPart[], ground: GroundFn, minSpan = DECO_ADOPT_SPAN_M): { mid: number; far: number; tris: number } {
+  const grid = new Map<number, [number, RoutedPart][]>()
+  const key = (i: number, j: number) => (i + 8192) * 16384 + (j + 8192)
+  groups.forEach((g, gi) => {
+    for (const p of g.parts) {
+      for (let i = Math.floor((p.x0 - DECO_PAD_M) / DECO_GRID_M); i <= Math.floor((p.x1 + DECO_PAD_M) / DECO_GRID_M); i++) {
+        for (let j = Math.floor((p.z0 - DECO_PAD_M) / DECO_GRID_M); j <= Math.floor((p.z1 + DECO_PAD_M) / DECO_GRID_M); j++) {
+          const k = key(i, j)
+          const l = grid.get(k)
+          if (l) l.push([gi, p])
+          else grid.set(k, [[gi, p]])
+        }
+      }
+    }
+  })
+  const sets = new Map<PartGroup, { mid: Set<RoutedPart>; far: Set<RoutedPart> }>()
+  const setsOf = (g: PartGroup) => {
+    let s = sets.get(g)
+    if (!s) sets.set(g, (s = { mid: new Set(g.mid), far: new Set(g.far) }))
+    return s
+  }
+  const adds = new Map<PartGroup, { mid: Set<RoutedPart>; far: Set<RoutedPart> }>()
+  for (const bp of deco) {
+    const d = measurePart(bp, false)
+    if (d.span < minSpan || d.y0 <= ground(d.cx, d.cz) + FLOAT_M) continue
+    const byGroup = new Map<number, RoutedPart[]>()
+    const seen = new Set<RoutedPart>()
+    for (let i = Math.floor((d.x0 - DECO_PAD_M) / DECO_GRID_M); i <= Math.floor((d.x1 + DECO_PAD_M) / DECO_GRID_M); i++) {
+      for (let j = Math.floor((d.z0 - DECO_PAD_M) / DECO_GRID_M); j <= Math.floor((d.z1 + DECO_PAD_M) / DECO_GRID_M); j++) {
+        for (const [gi, c] of grid.get(key(i, j)) ?? []) {
+          if (seen.has(c) || !decoTouches(c, d)) continue
+          seen.add(c)
+          const l = byGroup.get(gi)
+          if (l) l.push(c)
+          else byGroup.set(gi, [c])
+        }
+      }
+    }
+    for (const [gi, cs] of byGroup) {
+      const g = groups[gi]
+      const have = setsOf(g)
+      for (const ring of ['mid', 'far'] as const) {
+        // 本来没有这一圈（网格簇无中圈 / 小簇远处整簇不画）就不凭空加圈，避免改流式圈层
+        if (!(ring === 'mid' ? g.mid : g.far).length) continue
+        if (cs.some(c => have[ring].has(c))) continue
+        let best = cs[0]
+        for (const c of cs) if (c.verts < best.verts) best = c
+        let a = adds.get(g)
+        if (!a) adds.set(g, (a = { mid: new Set(), far: new Set() }))
+        a[ring].add(best)
+        have[ring].add(best)
+      }
+    }
+  }
+  let mid = 0
+  let far = 0
+  let tris = 0
+  for (const [g, a] of adds) {
+    for (const ring of ['mid', 'far'] as const) {
+      if (!a[ring].size) continue
+      const base = ring === 'mid' ? g.mid : g.far
+      const baseTris = ring === 'mid' ? g.midTris : g.farTris
+      let addTris = 0
+      for (const p of a[ring]) addTris += (p.verts / 3) * sides(p, true)
+      const cap = ring === 'mid' ? LOD_RULES.midCapTris : g.cell ? LOD_RULES.cellFarCapTris : LOD_RULES.farCapTris
+      // 已有子集 + 补件为起点，支撑链最多再吃一份本圈上限；补件往下接不到地（吊在上方梁下的挂钩等）就不补——
+      // 原子集本身已稳定（每件都有托），剔掉的只会是这次补进来的；那块装饰在本圈照旧由装饰闸藏掉（远处简化，不悬空）
+      const sel = withSupports({ list: [...base, ...a[ring]], tris: baseTris + addTris }, g.parts, (baseTris + addTris + cap) / SUPPORT_CAP_K, ground)
+      const added = sel.list.length - base.length
+      if (ring === 'mid') {
+        mid += added
+        tris += sel.tris - g.midTris
+        g.mid = sel.list
+        g.midTris = Math.round(sel.tris)
+      } else {
+        far += added
+        tris += sel.tris - g.farTris
+        g.far = sel.list
+        g.farTris = Math.round(sel.tris)
+      }
+    }
+  }
+  return { mid, far, tris: Math.round(tris) }
+}
+
+export interface DecoLayer {
+  readonly name: string
+  readonly mesh: THREE.Mesh
+  /** 与 mesh 几何同序（kit.Bucket.build：部件依次展开、非索引）。 */
+  readonly parts: readonly BucketPart[]
+}
+
+export interface DecoGate {
+  /** residency = 簇当前驻留档；bridgeLean = 该桥块此刻画的是远看版。状态变了才重写索引。 */
+  update(residency: (key: string) => string, bridgeLean: (mesh: THREE.Mesh) => boolean): void
+  stats(): { parts: number; gated: number; hidden: number; writes: number }
+  /** 诊断：当前藏掉的装饰件 [层, 托件所在簇, x, y0, z, 最长边, 色]。 */
+  hiddenList(): [string, string, number, number, number, number, string][]
+  /** 诊断：(x, z) 半径 r 内的装饰件及其托件（簇 / 是否在中、远子集）。 */
+  probe(x: number, z: number, r: number): { layer: string; x: number; y0: number; z: number; span: number; col: string; shown: boolean; carriers: [string, boolean, boolean, number, number][] }[]
+}
+
+interface DecoCarrier {
+  readonly rp: RoutedPart
+  /** 簇序号；桥件 = −1。 */
+  readonly gi: number
+  readonly mid: boolean
+  readonly far: boolean
+  /** 桥块序号；簇件 = −1。 */
+  readonly bi: number
+  readonly lean: boolean
+}
+
+interface DecoMesh {
+  readonly name: string
+  readonly geo: THREE.BufferGeometry
+  readonly index: THREE.BufferAttribute
+  readonly start: Int32Array
+  readonly len: Int32Array
+  /** 托件表区间 [refAt[i], refAt[i + 1])；空 = 常画。 */
+  readonly refAt: Int32Array
+  readonly refs: Int32Array
+  readonly info: { x: number; y0: number; z: number; span: number; col: string }[]
+  readonly shown: Uint8Array
+}
+
+export function buildDecoGate(
+  layers: readonly DecoLayer[],
+  groups: readonly PartGroup[],
+  bridges: readonly BridgeCarrier[],
+  ground: GroundFn,
+): DecoGate {
+  const carriers: DecoCarrier[] = []
+  groups.forEach((g, gi) => {
+    const mid = new Set(g.mid)
+    const far = new Set(g.far)
+    for (const rp of g.parts) carriers.push({ rp, gi, mid: mid.has(rp), far: far.has(rp), bi: -1, lean: true })
+  })
+  const bridgeMeshes: THREE.Mesh[] = []
+  for (const b of bridges) {
+    let bi = bridgeMeshes.indexOf(b.mesh)
+    if (bi < 0) bi = bridgeMeshes.push(b.mesh) - 1
+    carriers.push({ rp: b.rp, gi: -1, mid: true, far: true, bi, lean: b.lean })
+  }
+  // 平面网格哈希（4 m）：托件包围盒（外扩 PAD）覆盖到的格都登记
+  const grid = new Map<number, number[]>()
+  const cellKey = (i: number, j: number) => (i + 8192) * 16384 + (j + 8192)
+  carriers.forEach((c, ci) => {
+    const p = c.rp
+    const i0 = Math.floor((p.x0 - DECO_PAD_M) / DECO_GRID_M)
+    const i1 = Math.floor((p.x1 + DECO_PAD_M) / DECO_GRID_M)
+    const j0 = Math.floor((p.z0 - DECO_PAD_M) / DECO_GRID_M)
+    const j1 = Math.floor((p.z1 + DECO_PAD_M) / DECO_GRID_M)
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        const k = cellKey(i, j)
+        const l = grid.get(k)
+        if (l) l.push(ci)
+        else grid.set(k, [ci])
+      }
+    }
+  })
+  const stamp = new Int32Array(carriers.length).fill(-1)
+  let stampAt = 0
+  const usedGroups = new Set<number>()
+  const usedBridges = new Set<number>()
+  const meshes: DecoMesh[] = []
+  let total = 0
+  let gated = 0
+  for (const layer of layers) {
+    const geo = layer.mesh.geometry
+    const pos = geo.attributes.position
+    if (!pos || geo.index) continue
+    let count = 0
+    for (const p of layer.parts) count += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count
+    // 与 Bucket.build 不同口径（几何被换过）就不闸，宁可原样常画
+    if (count !== pos.count) continue
+    const n = layer.parts.length
+    const start = new Int32Array(n)
+    const len = new Int32Array(n)
+    const refAt = new Int32Array(n + 1)
+    const refs: number[] = []
+    const info: DecoMesh['info'] = []
+    let at = 0
+    for (let i = 0; i < n; i++) {
+      const bp = layer.parts[i]
+      const l = bp.geo.index ? bp.geo.index.count : bp.geo.attributes.position.count
+      start[i] = at
+      len[i] = l
+      at += l
+      refAt[i] = refs.length
+      const d = measurePart(bp, false)
+      info.push({ x: Math.round(d.cx), y0: Math.round(d.y0 * 10) / 10, z: Math.round(d.cz), span: Math.round(d.span * 10) / 10, col: `#${bp.color.getHexString()}` })
+      total++
+      if (d.y0 <= ground(d.cx, d.cz) + FLOAT_M) continue
+      stampAt++
+      const i0 = Math.floor((d.x0 - DECO_PAD_M) / DECO_GRID_M)
+      const i1 = Math.floor((d.x1 + DECO_PAD_M) / DECO_GRID_M)
+      const j0 = Math.floor((d.z0 - DECO_PAD_M) / DECO_GRID_M)
+      const j1 = Math.floor((d.z1 + DECO_PAD_M) / DECO_GRID_M)
+      for (let gi = i0; gi <= i1; gi++) {
+        for (let gj = j0; gj <= j1; gj++) {
+          const cand = grid.get(cellKey(gi, gj))
+          if (!cand) continue
+          for (const ci of cand) {
+            if (stamp[ci] === stampAt) continue
+            stamp[ci] = stampAt
+            const c = carriers[ci].rp
+            if (
+              c.x0 <= d.x1 + DECO_PAD_M && c.x1 >= d.x0 - DECO_PAD_M &&
+              c.y0 <= d.y1 + DECO_PAD_M && c.y1 >= d.y0 - DECO_PAD_M &&
+              c.z0 <= d.z1 + DECO_PAD_M && c.z1 >= d.z0 - DECO_PAD_M
+            ) refs.push(ci)
+          }
+        }
+      }
+      if (refs.length > refAt[i]) {
+        gated++
+        for (let r = refAt[i]; r < refs.length; r++) {
+          const c = carriers[refs[r]]
+          if (c.gi >= 0) usedGroups.add(c.gi)
+          else usedBridges.add(c.bi)
+        }
+      }
+    }
+    refAt[n] = refs.length
+    const index = new THREE.BufferAttribute(new Uint32Array(pos.count), 1)
+    index.setUsage(THREE.DynamicDrawUsage)
+    const arr = index.array as Uint32Array
+    for (let v = 0; v < pos.count; v++) arr[v] = v
+    geo.setIndex(index)
+    meshes.push({ name: layer.name, geo, index, start, len, refAt, refs: Int32Array.from(refs), info, shown: new Uint8Array(n).fill(1) })
+  }
+  // 驻留档码：0 未画 / 1 近 / 2 中 / 3 远
+  const ring = new Uint8Array(groups.length).fill(1)
+  const lean = new Uint8Array(bridgeMeshes.length)
+  const gList = [...usedGroups]
+  const bList = [...usedBridges]
+  let hidden = 0
+  let writes = 0
+  const code = (r: string) => (r === 'near' ? 1 : r === 'mid' ? 2 : r === 'far' ? 3 : 0)
+  const drawn = (ci: number): boolean => {
+    const c = carriers[ci]
+    if (c.bi >= 0) return lean[c.bi] ? c.lean : true
+    const r = ring[c.gi]
+    return r === 1 || (r === 2 && c.mid) || (r === 3 && c.far)
+  }
+  const rewrite = () => {
+    hidden = 0
+    for (const m of meshes) {
+      const arr = m.index.array as Uint32Array
+      let w = 0
+      let changed = false
+      for (let i = 0; i < m.start.length; i++) {
+        let show = true
+        const a = m.refAt[i]
+        const b = m.refAt[i + 1]
+        if (b > a) {
+          show = false
+          for (let r = a; r < b; r++) {
+            if (drawn(m.refs[r])) {
+              show = true
+              break
+            }
+          }
+        }
+        if ((m.shown[i] === 1) !== show) changed = true
+        m.shown[i] = show ? 1 : 0
+        if (!show) {
+          hidden++
+          continue
+        }
+        const s0 = m.start[i]
+        const l = m.len[i]
+        for (let v = 0; v < l; v++) arr[w++] = s0 + v
+      }
+      if (!changed) continue
+      m.geo.setDrawRange(0, w)
+      m.index.clearUpdateRanges()
+      if (w > 0) {
+        m.index.addUpdateRange(0, w)
+        m.index.needsUpdate = true
+      }
+      writes++
+    }
+  }
+  return {
+    update(residency, bridgeLean) {
+      let dirty = false
+      for (const gi of gList) {
+        const r = code(residency(groups[gi].key))
+        if (ring[gi] !== r) {
+          ring[gi] = r
+          dirty = true
+        }
+      }
+      for (const bi of bList) {
+        const l = bridgeLean(bridgeMeshes[bi]) ? 1 : 0
+        if (lean[bi] !== l) {
+          lean[bi] = l
+          dirty = true
+        }
+      }
+      if (dirty) rewrite()
+    },
+    stats: () => ({ parts: total, gated, hidden, writes }),
+    probe(x, z, r) {
+      const out: ReturnType<DecoGate['probe']> = []
+      for (const m of meshes) {
+        for (let i = 0; i < m.start.length; i++) {
+          const f = m.info[i]
+          if (Math.hypot(f.x - x, f.z - z) > r) continue
+          const cs: [string, boolean, boolean, number, number][] = []
+          for (let k = m.refAt[i]; k < m.refAt[i + 1]; k++) {
+            const c = carriers[m.refs[k]]
+            cs.push([c.gi >= 0 ? groups[c.gi].key : 'bridge', c.mid, c.far, Math.round(c.rp.y0 * 10) / 10, Math.round(c.rp.span * 10) / 10])
+          }
+          out.push({ layer: m.name, ...f, shown: m.shown[i] === 1, carriers: cs })
+        }
+      }
+      return out
+    },
+    hiddenList() {
+      const out: [string, string, number, number, number, number, string][] = []
+      for (const m of meshes) {
+        for (let i = 0; i < m.start.length; i++) {
+          if (m.shown[i]) continue
+          const c = carriers[m.refs[m.refAt[i]]]
+          const f = m.info[i]
+          out.push([m.name, c.gi >= 0 ? groups[c.gi].key : 'bridge', f.x, f.y0, f.z, f.span, f.col])
+        }
+      }
+      return out
+    },
+  }
 }

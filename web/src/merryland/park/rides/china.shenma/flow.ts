@@ -9,12 +9,12 @@
  * - 座位：片区 rides.ts 登记 ./seat.ts 的 shenmaSeat（5 排 × 10 座按 slot 分座 + 进出场走位 + 4D 抖动），这里不覆盖；
  *   相机第一人称看银幕，环绕 3.5 m（厅内净高 5.6 m、座排进深 6 m，更大会钻出墙 / 顶）。
  */
-import type { RideFlowConfig } from '../../mods/host.ts'
+import type {RideFlowConfig} from '../../mods/host.ts'
 
 /**
- * 侧走道镜头区（V2-CAMFIX 第二段 C，ride-camera zones）：两条侧走道（影院局部 x = ±7.9，世界 x 155.9 / 140.1，z 201.3–207.8）。
+ * 侧阶梯走道镜头区（V2-CAMFIX 第二段 C，ride-camera zones）：两条侧阶梯走道（影院局部 x = ±6.8，世界 x 154.8 / 141.2；连侧平台 z 200.8–208.3）。
  * 走道里座位视线顺着走道，座排端占右下约 40%（遗留 3）；区内第一视角转向银幕中心并上抬（aim = 银幕中心 (148, 213.74)、高 = 台基 2 + 3.9），
- * 只改镜头、眼位不动（上次抬眼 0.45 m 手机镜头钻出厅外，已撤）。aimCone 1.4：散场背向银幕沿东走道出去时不回头；后横道横走时不偏。
+ * 只改镜头、眼位不动（上次抬眼 0.45 m 手机镜头钻出厅外，已撤）。aimCone 1.4：散场背向银幕沿侧阶梯走道往上走时不回头；后横道横走时不偏。
  * mods/host 的 camera 类型没有 zones：单独成对象再挂到 flow 上，flow-session 原样透传。
  */
 const camera = {
@@ -22,8 +22,8 @@ const camera = {
   eyeY: 0,
   orbitM: 3.5,
   zones: [
-    { box: [154.9, 200.8, 157.0, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true },
-    { box: [139.0, 200.8, 141.1, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true },
+    {box: [154.2, 200.8, 155.4, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true},
+    {box: [140.6, 200.8, 141.8, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true},
   ],
 } as const
 

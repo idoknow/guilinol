@@ -1,6 +1,6 @@
 // @frame survey
 /**
- * 乐满地旅游专线（IDOK-644）纯数据契约：线路、主城站台、园区锚点、片区、桥面、碰撞体与性能预算。
+ * 笑满天旅游专线（IDOK-644）纯数据契约：线路、主城站台、园区锚点、片区、桥面、碰撞体与性能预算。
  *
  * 零 THREE / DOM 依赖：schedule.ts、collision.ts 与 Node 单测（merryland.test.mjs）直接导入；
  * 3D 构建（station.ts / park/*.ts）也从这里取同一份坐标，保证「看到的」和「走到的」一致。
@@ -21,14 +21,14 @@ export interface MldXZ {
 }
 
 export const MLD_LINE = {
-  name: '乐满地旅游专线',
-  short: '乐满地专线',
+  name: '笑满天旅游专线',
+  short: '笑满天专线',
   city: '兴安',
   from: '桂林中心广场',
-  to: '兴安灵湖乐满地',
+  to: '兴安灵湖笑满天',
   en: 'MERRYLAND EXPRESS',
   /** 车身侧标。 */
-  livery: '桂林 ⇄ 乐满地 MERRYLAND',
+  livery: '桂林 ⇄ 笑满天 MERRYLAND',
 } as const
 
 /** 宿主 F 键仲裁用的固定 id（walk/interact-arbiter.ts 放行 tour + solo）。 */
@@ -42,7 +42,7 @@ const PLAZA_E = { x: 0.938, z: 0.346 } as const
 
 export const MLD_STOP = {
   id: MLD_INTERACT_ID,
-  name: '乐满地旅游专线站',
+  name: '笑满天旅游专线站',
   world: { x: -828.2, z: 175.0 },
   /** 站台局部系 rotation.y：局部 +x → 广场 E 轴。 */
   yaw: Math.atan2(-PLAZA_E.z, PLAZA_E.x),
@@ -484,9 +484,10 @@ export const MLD_DECKS: readonly MldDeck[] = [
     const tip = P(x, surveyPontoonShore(x) + 19)
     const end: XZ = PLAN_ENABLED ? [tip[0], shoreZ + (tip[1] - pz)] : [px, shoreZ + 19]
     return lineDeck({
+      // 陆端伸进岸内 3 m（过 SHORE_CLEAR），陆上段贴地，rampStart 内余下 ~2 m 在水面上下到浮箱（collision.deckFloor 下沉引桥）
       id: `pontoon-${i + 1}`, group: `pontoon-${i + 1}`, name: '翡翠湾游船浮桥',
       axis: [[px, shoreZ - 3], end],
-      halfWidth: 1.15, outerHalf: 1.5, deckY: -0.45, rampStart: 4.2, rampEnd: 0, padStart: true, padEnd: false, bridge: false,
+      halfWidth: 1.15, outerHalf: 1.5, deckY: -0.45, rampStart: 5.6, rampEnd: 0, padStart: true, padEnd: false, bridge: false,
     })
   }),
   // 海盗船：6 孔白拱基座平台（北湾水上）+ 西半岛东北角栈道。
@@ -767,12 +768,13 @@ export const MLD_PLAYER = {
   /** 同主城 walkConfig：走 1.65、Shift 跑 9（片段 / 步态层按主城规则切 walk / run / sprint）。 */
   walk: 1.65,
   run: 9,
-  accel: 12,
+  // 加减速 / 侧向抓地 / 转身见 park/move-feel.ts（主城 walkConfig 同款线性口径）
   fovDeg: 62,
   pitchMin: -1.15,
   pitchMax: 1.05,
-  lookRadPerPx: 0.0032,
-  touchLookRadPerPx: 0.0052,
+  /** 拖拽 / 指针锁定转头灵敏度（rad/px），同主城 walkConfig.sensitivity / touchSensitivity。 */
+  lookRadPerPx: 0.003,
+  touchLookRadPerPx: 0.0046,
   returnRadius: 6.5,
   /** 第三人称跟随距离（滚轮 3.2–16 m）、缺省俯仰。 */
   follow: 6.5,

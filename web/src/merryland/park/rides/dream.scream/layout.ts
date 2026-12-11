@@ -19,10 +19,15 @@ export const EXIT_GATE: XZ = [192.6, -59.79]
  *  尖叫计在出口闸西侧路肩；照相取件亭在出口闸东侧、前台外栏与排队板栏夹出的路肩凹口里。 */
 export const METER_AT: readonly XZ[] = [[190.75, -61.7], [190.3, -62.25], [189.8, -62.75], [191.2, -61.15]]
 export const PHOTO_AT: readonly XZ[] = [[195.2, -58.9], [195.0, -59.1], [195.5, -58.7], [194.7, -58.6]]
+/** 路肩若被路灯/长椅局部占用时的兜底候补（均保持在出口广场沿路肩且离小游戏占位 ≥ 1 m）。 */
+const METER_EXTRA: readonly XZ[] = [[189.4, -63.3], [191.6, -60.6], [190.1, -60.9], [188.9, -62.2], [191.9, -62.1]]
+const PHOTO_EXTRA: readonly XZ[] = [[196.1, -58.3], [194.2, -58.2], [196.6, -57.9], [193.6, -57.8], [195.8, -59.6]]
 /**
  * 摆锤实体碰撞：双 A 字架脚 4 根、前后上客台、摆动通道安全包络（片区 place 局部系：site + ry，摆动面后退 3 m）。
  * lands/dream/rides.ts 落笔时推进 b.extra；dress/queue-maze.ts 选址前预占同一份，单测与运行时用同一障碍池。
  */
+/** 操作亭在本体局部系的位置（x, z）：后台台阶西侧地面。body.ts 画、这里挡。 */
+export const SCREAM_BOOTH: XZ = [-3.2, -3 - 8.8]
 export function screamRigObstacles(x: number, z: number, ry: number): MldObstacle[] {
   const Z0 = -3
   const at = (lx: number, lz: number) => localToWorld(x, z, ry, lx, lz)
@@ -37,6 +42,9 @@ export function screamRigObstacles(x: number, z: number, ry: number): MldObstacl
   }
   const c = at(0, Z0)
   out.push({ kind: 'box', x: c.x, z: c.z, hw: 10.2, hd: 4.3, rot: ry, label: 'dream-scream-envelope' })
+  // 操作亭：后台台阶西侧地面（12-10 从后台挪下来，离座环约 5 m，低摆时不贴脸）
+  const b = at(SCREAM_BOOTH[0], SCREAM_BOOTH[1])
+  out.push({ kind: 'circle', x: b.x, z: b.z, r: 1.3, label: 'dream-scream-booth' })
   return out
 }
 /** 摆臂低位扫掠（座环 5 m 以下的水平半径约 11.5 m）外再让 1 m：篷 / 墩不进这个圈。 */
@@ -139,9 +147,9 @@ export function planScream(
     }
     return null
   }
-  // 两件都面朝出口外的园路
-  const meter = pick(METER_AT, 0.45, [189.2, -60.2])
-  const photo = pick(PHOTO_AT, 1.0, [192.4, -57.2])
+  // 两件都面朝出口外的园路（主位被路边摆件占用时自动启用近邻路肩兜底，保证实机 100% 落位）
+  const meter = pick([...METER_AT, ...METER_EXTRA], 0.42, [189.2, -60.2])
+  const photo = pick([...PHOTO_AT, ...PHOTO_EXTRA], 0.82, [192.4, -57.2])
   return { maze, posts, drops, photo, meter }
 }
 

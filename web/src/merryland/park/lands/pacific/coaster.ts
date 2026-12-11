@@ -5,8 +5,8 @@
  * - 造型照实拍（official_pacific_04 / mld_aerial_2_02）：锈棕双轨 + 方脊梁 + 弧形枕木，锈橙圆柱墩（高处 A 字架），
  *   黑车身红裙边、高靠背，红脸机车打头；墩脚围火山岩。
  * - 提升段 + 坡顶 + 首降画进常驻层（rideStatic：入园视廊远看即见坡顶），其余轨道 / 站房随南太平洋簇流式。
- * - 48 s 相位（life/ride-phase：COASTER_*）：0–8 s 停站 → 出站 + 回头弯 + 链条提升 → 23 s 越顶
- *   → 惯性滑行（速度 ∝ √(2gΔh)，整段按 21 s 归一）→ 44 s 进站刹车 → 48 s 停稳。车厢侧倾随弯道（±38°）。
+ * - 71 s 相位（life/ride-phase：COASTER_*）跑 3 圈：0–14 s 停站 → 链条提升 → 29.75 s 越顶 → 首降破浪 / 零重力翻滚 / 湖心破浪入垂直回环
+ *   → 穿站弹射（第 2、3 圈）→ 68 s 末圈刹车 → 71 s 停稳。速度表 / 侧倾 coaster-timing.ts，回环 / 翻滚位姿 coaster-frame.ts。
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
@@ -14,10 +14,12 @@ import { PATTERN_INDEX } from '../../core/types.ts'
 import { fringe, swallowtail, tapaBand } from '../../kits/polynesian.ts'
 import { bm, glow, hip, place, rockGeo, shade, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import { BAR_Y, CONCRETE, STEEL, barSeat, booth, fenceLine, litSign, stairs } from '../../kits/ride-parts-pirate-pacific.ts'
-import { COASTER_BRAKE_AT, COASTER_CREST_AT, COASTER_CYCLE, COASTER_DWELL, rideStatic } from '../../life/rides.ts'
+import { rideStatic } from '../../life/rides.ts'
 import { COASTER_LIFT_X, COASTER_STATION_Y, COASTER_STATION_Z } from './coaster-course.ts'
 import { coasterPierSpots, coasterTrack, pierGap, pierObstacle } from './coaster-piers.ts'
-import { lerp, mod, smooth, sweep, trackAt, trackPose, trackPts, trackTurn, rect, type Prof, type Track } from './track.ts'
+import { mod, rect, type Prof, type Track } from './track.ts'
+import { coasterPose, sweepTrack } from './coaster-frame.ts'
+import { coasterTiming, nearestS, type CoasterTiming } from './coaster-timing.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 import { COASTER_CARS } from '../../rides/pacific.coaster/seat.ts'
 
@@ -30,13 +32,11 @@ const TRIM = 0xc8202a
 const THATCH = MLD_LAND_TONES.pacific.thatch.light
 const THATCH_D = MLD_LAND_TONES.pacific.thatch.dark
 const WOOD = 0x6b4a2a
-const G = 9.8
 /** 车厢沿轨间距 / 机车长（m）。 */
 const CAR_L = 1.9
 const LOCO_L = 3.0
 /** 车底到轨面（m）。 */
 const RIDE_LIFT = 0.32
-const BANK_MAX = (38 * Math.PI) / 180
 
 
 export interface CoasterRide {
@@ -49,122 +49,8 @@ export interface CoasterRide {
   pose(t: number, i: number, out: THREE.Matrix4): void
   /** 机车头部弧长（周期内）。 */
   head(t: number): number
-}
-
-// ── 相位：弧长 ↔ 时间 ───────────────────────────────────────────────────────
-
-interface Timing {
-  readonly sStop: number
-  /** 链条起点（提升段坡脚）。 */
-  readonly sLift: number
-  readonly sCrest: number
-  readonly sBrake: number
-  /** 越顶后弧长表（等距 1 m）→ 累计秒（归一到 COASTER_BRAKE_AT − COASTER_CREST_AT）。 */
-  readonly tAt: Float32Array
-  readonly bank: Float32Array
-}
-
-function nearestS(tr: Track, x: number, z: number): number {
-  let best = Infinity
-  let bs = 0
-  for (let i = 0; i < tr.n; i++) {
-    const d = Math.hypot(tr.px[i] - x, tr.pz[i] - z)
-    if (d < best) {
-      best = d
-      bs = tr.s[i]
-    }
-  }
-  return bs
-}
-
-function timing(tr: Track): Timing {
-  const P = new THREE.Vector3()
-  // 停站：车头在站台东段（尾车不越过站台西端）
-  const sStop = nearestS(tr, 165.5, COASTER_STATION_Z)
-  const sLift = nearestS(tr, COASTER_LIFT_X[0], 66.5)
-  let crestI = 0
-  for (let i = 1; i < tr.n; i++) if (tr.py[i] > tr.py[crestI]) crestI = i
-  const sCrest = tr.s[crestI] + 1.5
-  // 刹车起点：车头到站台西端前 4 m
-  const sBrake = mod(nearestS(tr, 149, COASTER_STATION_Z) - 4, tr.len)
-  const run = mod(sBrake - sCrest, tr.len)
-  const n = Math.ceil(run) + 1
-  const tAt = new Float32Array(n)
-  trackAt(tr, sCrest, P)
-  const yc = P.y
-  let acc = 0
-  for (let i = 1; i < n; i++) {
-    trackAt(tr, sCrest + i - 0.5, P)
-    // 坡顶 2.2 m/s 起，摩擦按弧长衰减 0.18 %/m
-    const v = Math.max(2.2, Math.sqrt(2.2 * 2.2 + 2 * G * Math.max(0, yc - P.y)) * (1 - 0.0018 * i))
-    acc += 1 / v
-    tAt[i] = acc
-  }
-  const k = (COASTER_BRAKE_AT - COASTER_CREST_AT) / acc
-  for (let i = 0; i < n; i++) tAt[i] *= k
-  // 侧倾：按归一后的速度与水平曲率，atan(v²κ/g)，限 ±38°，再 9 m 滑动平均
-  const L = Math.ceil(tr.len)
-  const raw = new Float32Array(L)
-  for (let s = 0; s < L; s++) {
-    const off = mod(s - sCrest, tr.len)
-    let v = 3.5
-    if (off < n - 1) {
-      const i = Math.max(1, Math.floor(off))
-      v = 1 / Math.max(1e-3, tAt[i] - tAt[i - 1])
-    }
-    raw[s] = Math.max(-BANK_MAX, Math.min(BANK_MAX, Math.atan((v * v * trackTurn(tr, s)) / G)))
-  }
-  const bank = new Float32Array(L)
-  for (let s = 0; s < L; s++) {
-    let sum = 0
-    for (let d = -4; d <= 4; d++) sum += raw[mod(s + d, L)]
-    bank[s] = sum / 9
-  }
-  return { sStop, sLift, sCrest, sBrake, tAt, bank }
-}
-
-/** 链条速度（m/s）。 */
-const LIFT_V = 4.2
-
-function headAt(tr: Track, T: Timing, t: number): number {
-  const c = mod(t, COASTER_CYCLE)
-  if (c < COASTER_DWELL) return T.sStop
-  if (c < COASTER_CREST_AT) {
-    // 出站 + 回头弯：静止起步、末速 = 链条速度（三次缓动 f = a x³ + b x²）；链条段匀速 LIFT_V 到坡顶
-    const DA = mod(T.sLift - T.sStop, tr.len)
-    const DB = mod(T.sCrest - T.sLift, tr.len)
-    const tB = Math.min(DB / LIFT_V, COASTER_CREST_AT - COASTER_DWELL - 3)
-    const tA = COASTER_CREST_AT - COASTER_DWELL - tB
-    const u = c - COASTER_DWELL
-    if (u >= tA) return mod(T.sLift + (DB * (u - tA)) / tB, tr.len)
-    const r = Math.min(3, ((DB / tB) * tA) / DA)
-    const x = u / tA
-    return mod(T.sStop + DA * ((r - 2) * x * x * x + (3 - r) * x * x), tr.len)
-  }
-  if (c < COASTER_BRAKE_AT) {
-    const want = c - COASTER_CREST_AT
-    const a = T.tAt
-    let lo = 0
-    let hi = a.length - 1
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1
-      if (a[mid] <= want) lo = mid
-      else hi = mid
-    }
-    const w = (want - a[lo]) / Math.max(1e-6, a[hi] - a[lo])
-    return mod(T.sCrest + lo + w, tr.len)
-  }
-  // 刹车：匀减速停到停站点
-  const D = mod(T.sStop - T.sBrake, tr.len)
-  const u = (c - COASTER_BRAKE_AT) / (COASTER_CYCLE - COASTER_BRAKE_AT)
-  return mod(T.sBrake + D * (1 - (1 - u) * (1 - u)), tr.len)
-}
-
-const bankAt = (T: Timing, tr: Track, s: number): number => {
-  const L = T.bank.length
-  const u = mod(s, tr.len)
-  const i = Math.floor(u)
-  return lerp(T.bank[i % L], T.bank[(i + 1) % L], u - i)
+  /** 时序（速度 / 各圈事件）。 */
+  readonly timing: CoasterTiming
 }
 
 // ── 静态：轨道 / 立柱 / 站房 ────────────────────────────────────────────────
@@ -182,48 +68,61 @@ function railProf(desk: boolean, side: number): Prof {
 }
 const SPINE: Prof = rect(-0.2, 0.2, -0.82, -0.32)
 
-function drawTrack(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
+/** 弧长 [s0, s1] 等步长采样（含两端）。 */
+function spans(s0: number, s1: number, step: number): number[] {
+  const n = Math.max(1, Math.round(Math.abs(s1 - s0) / step))
+  return Array.from({ length: n + 1 }, (_, i) => s0 + ((s1 - s0) * i) / n)
+}
+
+function drawTrack(b: ParkBuild, T: CoasterTiming, desk: boolean): void {
+  const { tr, sh } = T
   const lift0 = nearestS(tr, COASTER_LIFT_X[0], 66.5) - 6
   const keep = mod(T.sCrest + 34 - lift0, tr.len)
   const always = rideStatic(b)
   const ks = b.solid.pacific
   const step = desk ? 1.2 : 3
+  const roll = (s: number) => T.roll(s)
   // 两段：常驻（提升 → 坡顶 → 首降）/ 流式（其余）；移动档整条走流式（远处由远圈代理兜底，常驻层不加三角）
   const runs: [number, number, Kit][] = desk
     ? [[lift0, lift0 + keep, ks.on(always)], [lift0 + keep, lift0 + tr.len, ks]]
     : [[lift0, lift0 + tr.len, ks]]
   for (const [s0, s1, k] of runs) {
-    // 常驻段（远看剪影）钢轨一律 4 边、步长 2 m；流式近景段按档位
+    // 常驻段（远看剪影）钢轨一律 4 边、步长 2 m；流式近景段按档位；回环 / 翻滚段加密（弯得急）
     const resident = k !== ks
-    const path = trackPts(tr, s0, s1, resident ? 2 : step)
-    const bk = (i: number) => bankAt(T, tr, s0 + ((s1 - s0) * i) / (path.length - 1))
+    const ss = spans(s0, s1, resident ? 2 : step).flatMap((s, i, a) => {
+      if (i === 0) return [s]
+      const p = a[i - 1]
+      const tight = [sh.loop, sh.roll].some(([x0, x1]) => mod(s - x0, tr.len) < x1 - x0 + step || mod(p - x0, tr.len) < x1 - x0 + step)
+      return tight ? [p + (s - p) / 2, s] : [s]
+    })
     if (!desk) {
       // 移动档：双轨 + 脊梁合成一根箱形轨道梁（每采样 8 面），不画枕木（中圈代理按大件收，整条扫掠都会进中圈）
-      k.geo(RAIL, sweep(path, rect(-0.62, 0.62, -0.62, 0.06), true, false, bk), 0, 0, 0)
+      k.geo(RAIL, sweepTrack(sh, tr, ss, rect(-0.62, 0.62, -0.62, 0.06), roll), 0, 0, 0)
       continue
     }
-    for (const e of [-1, 1]) k.geo(RAIL, sweep(path, railProf(desk && !resident, e), true, false, bk), 0, 0, 0)
-    k.geo(RAIL_D, sweep(path, SPINE, true, false, bk), 0, 0, 0)
+    for (const e of [-1, 1]) k.geo(RAIL, sweepTrack(sh, tr, ss, railProf(desk && !resident, e), roll), 0, 0, 0)
+    k.geo(RAIL_D, sweepTrack(sh, tr, ss, SPINE, roll), 0, 0, 0)
     // 枕木（单块工字梁，每 2 m）
     const tie = 2
     const m = new THREE.Matrix4()
     for (let s = s0; s < s1; s += tie) {
-      trackPose(tr, s, m, 0, bankAt(T, tr, s))
+      coasterPose(sh, tr, s, m, 0, roll(s))
       const t = k.at()
       t.m.multiply(m)
       t.box(RAIL_D, 1.25, 0.14, 0.16, 0, -0.17, 0)
     }
   }
   // 链条（提升段中缝，深灰）+ 检修梯道（桌面）：近景细节，随簇流式
-  const lift = trackPts(tr, lift0 + 4, T.sCrest - 1, desk ? 1 : 2)
+  const lift = spans(lift0 + 4, T.sCrest - 1, desk ? 1 : 2)
   if (desk) {
-    ks.geo(0x37474f, sweep(lift, rect(-0.09, 0.09, -0.06, 0.02)), 0, 0, 0)
-    ks.geo(0x5d6670, sweep(lift, rect(0.95, 1.75, -0.38, -0.3)), 0, 0, 0)
-    ks.geo(STEEL, sweep(lift, rect(1.72, 1.78, 0.72, 0.8)), 0, 0, 0)
+    const flat = () => 0
+    ks.geo(0x37474f, sweepTrack(sh, tr, lift, rect(-0.09, 0.09, -0.06, 0.02), flat), 0, 0, 0)
+    ks.geo(0x5d6670, sweepTrack(sh, tr, lift, rect(0.95, 1.75, -0.38, -0.3), flat), 0, 0, 0)
+    ks.geo(STEEL, sweepTrack(sh, tr, lift, rect(1.72, 1.78, 0.72, 0.8), flat), 0, 0, 0)
   }
 }
 
-function drawPiers(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
+function drawPiers(b: ParkBuild, tr: Track, T: CoasterTiming, desk: boolean): void {
   const lift0 = nearestS(tr, COASTER_LIFT_X[0], 66.5) - 6
   const keepEnd = lift0 + mod(T.sCrest + 34 - lift0, tr.len)
   const gap = pierGap(desk)
@@ -348,22 +247,24 @@ export function coasterRide(b: ParkBuild, desk: boolean): CoasterRide {
   const tr = coasterTrack(desk)
   // 双档同节数（实座 = capacity，V2-A 线）：移动档多 3 节只多几块盒子，partRig 合批不加 DC
   const cars = desk ? COASTER_CARS.desk : COASTER_CARS.mobile
-  const T = timing(tr)
-  drawTrack(b, tr, T, desk)
+  const T = coasterTiming(tr)
+  drawTrack(b, T, desk)
   drawPiers(b, tr, T, desk)
   drawStation(b, desk)
   const offs = [0, ...Array.from({ length: cars }, (_, i) => -(LOCO_L / 2 + CAR_L / 2 + 0.1 + i * CAR_L))]
+  const head = (t: number) => mod(T.sStop + T.headX(t), tr.len)
   return {
     tr,
     cars,
-    head: t => headAt(tr, T, t),
+    timing: T,
+    head,
     draw(i, k) {
       if (i === 0) drawLoco(k, desk)
       else drawCar(k, desk)
     },
     pose(t, i, out) {
-      const s = headAt(tr, T, t) + (offs[i] ?? 0)
-      trackPose(tr, s, out, 0, bankAt(T, tr, s), i === 0 ? 1.2 : 0.8)
+      const s = head(t) + (offs[i] ?? 0)
+      coasterPose(T.sh, tr, s, out, 0, T.roll(s), i === 0 ? 1.2 : 0.8)
     },
   }
 }

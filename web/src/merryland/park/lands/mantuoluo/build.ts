@@ -7,7 +7,7 @@
  * 福满云天排队栏。全部部件 place(b, 'mantuoluo') → 按几何进 yuelao / fuman / pier 三簇（不新增簇）。道具无字（红线 1）。
  */
 import type { LegacyLandAdapter } from '../../core/types.ts'
-import { GOLD, MARBLE, glow, isWater, place, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { GOLD, MARBLE, glow, isWater, place, placeOnSlope, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { bambooFence, lanternPost, meirenkao, redLantern, squarePavilion, stoneLantern } from '../../kits/garden.ts'
 import { kiosk, queueLanes } from '../../kits/props.ts'
 import { CAUSE_WALK_HALF, groundHeight } from '../../terrain.ts'
@@ -89,7 +89,9 @@ function layoutProps(b: ParkBuild): void {
   const rnd = lcg(0x6440a7)
   const near = b.toon.tier === 'desktop'
   for (const it of MANTUOLUO_LAYOUT.props as readonly MantuoluoProp[]) {
-    const p = place(b, 'mantuoluo', it.at[0], it.at[1], it.yaw)
+    // 竹篱 / 美人靠顺坡剪切贴地（两头不悬空）；小卖亭台基自己下探（kiosk），其余单点件只按占地下探
+    const foot = it.kind === 'bamboo-fence' ? [1.45, 0.1, 0.3] : it.kind === 'meirenkao' ? [1.0, 0.3, 0.3] : it.kind === 'kiosk' ? [0, 0, 0] : [0.4, 0.4, 0]
+    const p = placeOnSlope(b, 'mantuoluo', it.at[0], it.at[1], it.yaw, foot[0]!, foot[1]!, foot[2])
     switch (it.kind) {
       case 'stone-lantern':
         stoneLantern(p, { stone: STONE, stoneDark: STONE_D, fire: 0xffc070, near })

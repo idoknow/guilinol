@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import { MLD_CRUISE_BOAT, MLD_DECKS, MLD_PONTOON_SHORE, axisPoint, deckById, localToWorld, type MldLineDeck, type MldRectDeck } from '../contract.ts'
-import { deckFloor, isWater } from '../collision.ts'
+import { deckFloor, deckLandRun, deckSurface, isWater } from '../collision.ts'
 import type { Kit } from '../kit.ts'
 import { atlasGeo, type AtlasKey } from './atlas.ts'
 import type { ParkBuild } from './build.ts'
@@ -59,6 +59,8 @@ function frame(d: MldLineDeck, s: number): Frame {
 /** 桥面分段节点：两端、坡顶、折点。 */
 function nodes(d: MldLineDeck): number[] {
   const out = [0, d.rampStart, d.length - d.rampEnd, d.length]
+  const knee = deckLandRun(d)
+  if (knee > 0) out.push(knee)
   let acc = 0
   for (let i = 1; i < d.axis.length; i++) {
     acc += Math.hypot(d.axis[i][0] - d.axis[i - 1][0], d.axis[i][1] - d.axis[i - 1][1])
@@ -82,10 +84,12 @@ function run(k: Kit, d: MldLineDeck, s0: number, s1: number, lat: number, c: num
   const bz = b.z + m.nz * lat
   const len = Math.hypot(bx - ax, bz - az)
   if (len < 0.02) return
-  const dy = b.y - a.y
+  const ay = deckSurface(d, s0, lat)
+  const by = deckSurface(d, s1, lat)
+  const dy = by - ay
   const ry = Math.atan2(bx - ax, bz - az)
   const rx = -Math.atan2(dy, len)
-  k.box(c, w, h, Math.hypot(len, dy) + 0.04, (ax + bx) / 2, (a.y + b.y) / 2 + yOff, (az + bz) / 2, ry, rx)
+  k.box(c, w, h, Math.hypot(len, dy) + 0.04, (ax + bx) / 2, (ay + by) / 2 + yOff, (az + bz) / 2, ry, rx)
 }
 
 /** 整座桥按节点分段铺 run。 */
@@ -93,6 +97,39 @@ function runAll(k: Kit, d: MldLineDeck, lat: number, c: number, w: number, h: nu
   const ns = nodes(d).filter(s => s > from + 0.01 && s < to - 0.01)
   const list = [from, ...ns, to]
   for (let i = 0; i + 1 < list.length; i++) run(k, d, list[i], list[i + 1], lat, c, w, h, yOff)
+}
+
+/**
+ * 整幅桥面板（横向 ±half）：桥头落在横坡上时（deckSurface 引坡段横向随地面），该段用变形盒，中线折一次、左右半幅各贴 deckSurface；
+ * 其余段同 run（单块盒随纵坡）。
+ */
+function slab(k: Kit, d: MldLineDeck, c: number, half: number, h: number, yOff: number, from = 0, to = d.length): void {
+  const ns = nodes(d).filter(s => s > from + 0.01 && s < to - 0.01)
+  const list = [from, ...ns, to]
+  const tilted = (s: number) => Math.abs(deckSurface(d, s, half) - deckFloor(d, s)) > 1e-4 || Math.abs(deckSurface(d, s, -half) - deckFloor(d, s)) > 1e-4
+  for (let i = 0; i + 1 < list.length; i++) {
+    const s0 = list[i]
+    const s1 = list[i + 1]
+    if (!tilted(s0) && !tilted(s1)) {
+      run(k, d, s0, s1, 0, c, half * 2, h, yOff)
+      continue
+    }
+    const a = frame(d, s0)
+    const b = frame(d, s1)
+    const m = frame(d, (s0 + s1) / 2)
+    const g = new THREE.BoxGeometry(1, 1, 1, 2, 1, 1)
+    const pos = g.attributes.position
+    for (let j = 0; j < pos.count; j++) {
+      // 局部 +x → 右（-左法向）、+z → 里程增向：保持盒面绕序
+      const lat = -pos.getX(j) * 2 * half
+      const t = pos.getZ(j) + 0.5
+      const x = a.x + (b.x - a.x) * t + m.nx * lat
+      const z = a.z + (b.z - a.z) * t + m.nz * lat
+      pos.setXYZ(j, x, deckSurface(d, s0 + (s1 - s0) * t, lat) + yOff + pos.getY(j) * h, z)
+    }
+    g.computeVertexNormals()
+    k.geo(c, g)
+  }
 }
 
 /** 立柱 / 栏杆柱：沿桥每 step 一根（两侧）。 */
@@ -103,8 +140,9 @@ function posts(k: Kit, d: MldLineDeck, lat: number, step: number, c: number, w: 
     for (const side of [-1, 1]) {
       const x = f.x + f.nx * lat * side
       const z = f.z + f.nz * lat * side
-      if (round) k.cyl(c, w / 2, w / 2, h, 6, x, f.y, z)
-      else k.block(c, w, h, w, x, f.y, z, f.ry)
+      const y = deckSurface(d, from + ((to - from) * i) / n, lat * side)
+      if (round) k.cyl(c, w / 2, w / 2, h, 6, x, y, z)
+      else k.block(c, w, h, w, x, y, z, f.ry)
     }
   }
 }
@@ -572,7 +610,7 @@ function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
   const L = d.length
   const r0 = d.rampStart
   const r1 = L - d.rampEnd
-  runAll(k, d, 0, 0xd9d4c8, o * 2, 0.4, -0.2)
+  slab(k, d, 0xd9d4c8, o, 0.4, -0.2)
   // 雕花石栏：收腰望柱（下枋 + 收腰 + 枋帽）+ 莲瓣宝珠柱头；桥头 / 中段柱顶青铜宫灯
   const lat = o - 0.1
   const n = Math.max(1, Math.round(L / 2.4))
@@ -586,22 +624,23 @@ function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
     for (const side of [-1, 1]) {
       const x = f.x + f.nx * lat * side
       const z = f.z + f.nz * lat * side
-      k.block(WHITE_STONE, 0.26, 0.5, 0.26, x, f.y, z, f.ry)
-      k.block(WHITE_STONE, 0.19, 0.28, 0.19, x, f.y + 0.5, z, f.ry)
-      k.block(STONE_CAP, 0.32, 0.08, 0.32, x, f.y + 0.78, z, f.ry)
+      const y = deckSurface(d, s, lat * side)
+      k.block(WHITE_STONE, 0.26, 0.5, 0.26, x, y, z, f.ry)
+      k.block(WHITE_STONE, 0.19, 0.28, 0.19, x, y + 0.5, z, f.ry)
+      k.block(STONE_CAP, 0.32, 0.08, 0.32, x, y + 0.78, z, f.ry)
       // M4 双层莲瓣须弥基座：下枋 + 仰莲 + 覆莲（桌面精雕）
       if (!mob) {
-        k.block(WHITE_STONE, 0.36, 0.1, 0.36, x, f.y, z, f.ry)
-        k.cone(WHITE_STONE, 0.2, 0.1, 4, x, f.y + 0.42, z, f.ry + Math.PI / 4)
-        k.cyl(WHITE_STONE, 0.13, 0.2, 0.09, 4, x, f.y + 0.7, z, f.ry + Math.PI / 4)
+        k.block(WHITE_STONE, 0.36, 0.1, 0.36, x, y, z, f.ry)
+        k.cone(WHITE_STONE, 0.2, 0.1, 4, x, y + 0.42, z, f.ry + Math.PI / 4)
+        k.cyl(WHITE_STONE, 0.13, 0.2, 0.09, 4, x, y + 0.7, z, f.ry + Math.PI / 4)
       }
       if (lampI.has(i)) {
-        if (mob) palaceLantern(b, x, f.y + 0.86, z, f.ry)
+        if (mob) palaceLantern(b, x, y + 0.86, z, f.ry)
         else {
-          hexPalaceLantern(b, x, f.y + 0.86, z, f.ry)
+          hexPalaceLantern(b, x, y + 0.86, z, f.ry)
           lampXZ.push([x, z])
         }
-      } else lotusFinial(k, x, f.y + 0.86, z, f.ry, 0.09)
+      } else lotusFinial(k, x, y + 0.86, z, f.ry, 0.09)
     }
   }
   // 望柱间镂空花窗栏板：底枋 + 上枋 + 双竖棂，平跨段中心嵌海棠雕件 + 回纹钩头
@@ -614,8 +653,9 @@ function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
       run(k, d, a, z2, lat * side, WHITE_STONE, 0.14, 0.12, 0.14)
       run(k, d, a, z2, lat * side, WHITE_STONE, 0.14, 0.08, 0.68)
       for (const t of [0.3, 0.7]) {
-        const f = frame(d, ss[i] + (ss[i + 1] - ss[i]) * t)
-        k.block(WHITE_STONE, 0.07, 0.44, 0.07, f.x + f.nx * lat * side, f.y + 0.2, f.z + f.nz * lat * side, f.ry)
+        const sv = ss[i] + (ss[i + 1] - ss[i]) * t
+        const f = frame(d, sv)
+        k.block(WHITE_STONE, 0.07, 0.44, 0.07, f.x + f.nx * lat * side, deckSurface(d, sv, lat * side) + 0.2, f.z + f.nz * lat * side, f.ry)
       }
       if (flat) {
         k.box(STONE_CAP, 0.05, 0.2, 0.2, fm.x + fm.nx * lat * side, fm.y + 0.42, fm.z + fm.nz * lat * side, fm.ry, Math.PI / 4)
@@ -623,8 +663,9 @@ function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
       // M4 回纹钩头（两端交圈）+ 平跨海棠四瓣栏心
       if (!mob) {
         for (const [t, yy] of [[0.1, 0.58], [0.9, 0.24]] as const) {
-          const f = frame(d, ss[i] + (ss[i + 1] - ss[i]) * t)
-          k.box(WHITE_STONE, 0.05, 0.07, 0.2, f.x + f.nx * lat * side, f.y + yy, f.z + f.nz * lat * side, f.ry)
+          const sv = ss[i] + (ss[i + 1] - ss[i]) * t
+          const f = frame(d, sv)
+          k.box(WHITE_STONE, 0.05, 0.07, 0.2, f.x + f.nx * lat * side, deckSurface(d, sv, lat * side) + yy, f.z + f.nz * lat * side, f.ry)
         }
         if (flat) {
           const cx = fm.x + fm.nx * lat * side
@@ -731,9 +772,9 @@ function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
 function pontoon(b: ParkBuild, d: MldLineDeck): void {
   const k = b.solid.bridges
   const o = d.outerHalf
-  // 下坡石阶段（岸 → 浮桥）
+  // 跳板：陆上段贴地平铺，入水后下坡到浮箱（防滑条只铺坡段）
   runAll(k, d, 0, 0xcfcac0, o * 2, 0.3, -0.15, 0, d.rampStart)
-  for (let s = 0.5; s < d.rampStart; s += 0.6) run(k, d, s, s + 0.1, 0, 0x9a968e, o * 2 - 0.2, 0.03, 0.01)
+  for (let s = deckLandRun(d) + 0.3; s < d.rampStart; s += 0.6) run(k, d, s, s + 0.1, 0, 0x9a968e, o * 2 - 0.2, 0.03, 0.01)
   // 白色浮箱板（2 m 一节，留缝）+ 灰色浮体
   for (let s = d.rampStart; s < d.length - 0.1; s += 2.05) {
     const e = Math.min(d.length, s + 1.95)
@@ -783,8 +824,8 @@ function pontoonRail(b: ParkBuild): void {
 function canyonBridge(b: ParkBuild, d: MldLineDeck): void {
   const k = b.solid.bridges
   const o = d.outerHalf
-  runAll(k, d, 0, BEIGE, o * 2, 0.4, -0.2)
-  for (let s = 0.6; s < d.length; s += 0.9) run(k, d, s, s + 0.05, 0, 0xb8a27a, o * 2 - 0.2, 0.02, 0.005)
+  slab(k, d, BEIGE, o, 0.4, -0.2)
+  for (let s = 0.6; s < d.length; s += 0.9) slab(k, d, 0xb8a27a, o - 0.1, 0.02, 0.005, s, s + 0.05)
   // 深棕粗壮仿木栏：粗方柱 + 两道粗横杆
   posts(k, d, o - 0.2, 1.8, FAUX_WOOD, 0.34, 1.2)
   for (const side of [-1, 1]) {

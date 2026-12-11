@@ -32,12 +32,15 @@ import { MLD_RING_RADII, MLD_TIER_BUDGET } from './types.ts'
 import { planBudget as defaultPlanBudget } from './budget.ts'
 import { classifyRing, viewForwardCos } from './rings.ts'
 import { ResourceLedger, createResourceLedger } from './ledger.ts'
+import { createTpCatchup, type TpCatchup } from './tp-catchup.ts'
 import {
   BUDGET_LAYERS,
   DEFAULT_FRAME_BUDGET_MS,
   DITHER_PROGRAM_CACHE_TAG,
   NEAR_LRU_CAPACITY,
   NearLru,
+  budgetFloor,
+  budgetPriority,
   compareJobPriority,
   computeJobPriority,
   detectVerifyMode,
@@ -81,8 +84,11 @@ export interface RingDecision {
 
 const RING_ORDER: readonly LodRing[] = ['near', 'mid', 'far']
 
-/** 适配 ./rings.ts 的 classifyRing：簇缺该圈表示时取更粗一档，都没有则 'none'。 */
-const defaultDecideRing = (target: RingTarget, view: StreamView, radii: RingRadii, state: RingState, dt: number): RingDecision => {
+/**
+ * 适配 ./rings.ts 的 classifyRing：簇缺该圈表示时取更粗一档；更粗的都没有就退回簇里最粗的现有档
+ * （12-09 主体不消失：没有远圈件的簇远处画它的中 / 近圈，不判 'none'；簇一圈都没有才 'none'）。
+ */
+export const defaultDecideRing = (target: RingTarget, view: StreamView, radii: RingRadii, state: RingState, dt: number): RingDecision => {
   const prev = state.current === 'none'
     ? null
     : { distanceRing: state.current, ring: state.current, dist: 0, behindS: state.behindS, prefetchNear: false, inFront: true, demotedBehind: false }
@@ -90,6 +96,11 @@ const defaultDecideRing = (target: RingTarget, view: StreamView, radii: RingRadi
   let want: Residency = 'none'
   for (let k = RING_ORDER.indexOf(s.ring); k < RING_ORDER.length; k++) {
     if (target.rings.includes(RING_ORDER[k])) { want = RING_ORDER[k]; break }
+  }
+  if (want === 'none') {
+    for (let k = RING_ORDER.length - 1; k >= 0; k--) {
+      if (target.rings.includes(RING_ORDER[k])) { want = RING_ORDER[k]; break }
+    }
   }
   return { want, dist: s.dist, prefetchNear: s.prefetchNear, forwardCos: viewForwardCos(view, target.center), behindS: s.behindS }
 }
@@ -139,6 +150,34 @@ export interface ParkStreamer extends Streamer {
   readonly defaultBudgetMs: number
   /** 仅驱动当前驻留近圈的单元动画器（中圈冻结定格）。 */
   stepAnimators(t: number, dt: number, night: number): void
+  /** 显示体检（__mldPerf.audit）：各簇驻留档 / 目标档，及此刻正在交叉淡入的网格（挂 dither 克隆属正常）。 */
+  inspect(): { units: StreamUnitInfo[]; fadingMeshes: Set<THREE.Mesh>; fades: StreamFadeInfo[] }
+  /**
+   * 传送断点（core/tp-catchup.ts）：按新视点瞬时重判各簇——已建好的档直接切、没建好的旧件顶着（主体不消失），
+   * 再在 msBudget 内按优先级（近圈 / 近处 / 视线前方先）补建；剩下的交给之后每帧 pump。返回剩余作业数。不走 rAF。
+   */
+  retarget(view: StreamView, msBudget: number): number
+  /** 传送后分帧收敛状态（park.teleport 落地 / step 追赶预算与错帧放行）。 */
+  readonly tp: TpCatchup
+}
+
+export interface StreamFadeInfo {
+  readonly key: string
+  readonly from: Residency
+  readonly to: Residency
+  readonly elapsed: number
+  readonly duration: number
+  readonly chain: number
+}
+
+export interface StreamUnitInfo {
+  readonly key: string
+  readonly cx: number
+  readonly cz: number
+  readonly r: number
+  readonly resident: Residency
+  readonly want: Residency
+  readonly rings: readonly LodRing[]
 }
 
 // ── 内部数据结构 ─────────────────────────────────────────────────────────
@@ -178,6 +217,8 @@ interface ActiveFade {
   readonly swaps: MaterialSwap[]
   readonly duration: number
   elapsed: number
+  /** 连环打断次数：上一次淡入没走完就被这次接上 +1（显示体检用：正常 0–2，持续涨 = 淡入走不完）。 */
+  readonly chain: number
 }
 
 /** 池化的 dither 克隆：alpha uniform 在首次编译时绑进材质，复用时只改 value。 */
@@ -212,6 +253,8 @@ const DITHER_POOL_OWNER = 'dither-pool'
 /** 克隆 → 原材质：网格上残留 / 同一淡入里重复遇到的克隆一律回溯原材质，绝不克隆克隆（否则缓存键逐次叠 '|dither'、每帧编新 program）。 */
 const ditherBaseOf = new WeakMap<THREE.Material, THREE.Material>()
 const ditherBase = (m: THREE.Material): THREE.Material => ditherBaseOf.get(m) ?? m
+/** 显示体检：材质是不是流式淡入的 dither 克隆（淡入结束后还挂在网格上 = 残留抖点 / 隐形）。 */
+export const isDitherClone = (m: THREE.Material): boolean => ditherBaseOf.has(m)
 
 // ── Dither 材质克隆与着色器复用 ──────────────────────────────────────────
 
@@ -328,6 +371,9 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
   const decideRing: RingDecider = options.decideRing ?? (defaultDecideRing as RingDecider)
   const settleSliceMs = options.settleSliceMs ?? 12
   const now = options.now ?? (() => performance.now())
+  // retarget 在下方返回对象里；?verify 不启用（验收走同步 settle 的确定画面），?mldTp=0 关掉作 A/B 对照
+  const tpOn = !verify && !/[?&]mldTp=0\b/.test(defaultSearch())
+  const tp = createTpCatchup({ tier, enabled: tpOn, now, retarget: (view, ms) => api.retarget(view, ms) })
 
   const units = new Map<string, UnitRecord>()
   const jobs = new Map<string, QueuedJob>()
@@ -420,7 +466,13 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
   /** 切换单簇展示档（必要时启动互补 4×4 Bayer dither 交叉淡入）。 */
   const transitionTo = (rec: UnitRecord, nextRing: Residency, instant = false): void => {
     const prevRing = rec.resident
-    if (prevRing === nextRing && !activeFades.has(rec.unit.key)) {
+    // 淡入开始时 resident 已置为目标档：同一目标档每帧重申（update 每帧对每簇都调）必须让淡入接着走完。
+    // 12-09 前这里会 finishFade 再按「同档→同档」重开，α 每帧回到 1 → 近件永远挂 dither 克隆（高帧率整件隐形、中帧率 1/16 点阵）。
+    if (prevRing === nextRing && activeFades.has(rec.unit.key)) {
+      if (instant) finishFade(rec.unit.key, true)
+      return
+    }
+    if (prevRing === nextRing) {
       if (nextRing !== 'none') {
         const cur = rec.pieces[nextRing]
         if (cur?.object) cur.object.visible = true
@@ -430,6 +482,7 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
     }
 
     // 中断未完成的旧淡入，避免孤儿克隆材质残留。
+    const chain = activeFades.has(rec.unit.key) ? activeFades.get(rec.unit.key)!.chain + 1 : 0
     if (activeFades.has(rec.unit.key)) {
       finishFade(rec.unit.key, true)
     }
@@ -501,6 +554,7 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
       swaps,
       duration: radii.fadeS,
       elapsed: 0,
+      chain,
     })
   }
 
@@ -717,14 +771,8 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
         want: decision.want,
         layer: rec.unit.layer,
         cost,
-        priority: computeJobPriority({
-          ring: priorityRing,
-          dist: decision.dist,
-          center: rec.unit.center,
-          camX: view.camX,
-          camZ: view.camZ,
-          yaw: view.yaw,
-        }),
+        priority: budgetPriority(priorityRing, decision.dist),
+        floor: budgetFloor(decision.want, rec.unit.rings),
       })
     }
 
@@ -775,10 +823,11 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
     pruneNearCache()
   }
 
-  return {
+  const api: ParkStreamer = {
     tier,
     ledger,
     defaultBudgetMs,
+    tp,
 
     register(unit, produce) {
       if (disposed) return
@@ -806,12 +855,13 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
       })
     },
 
+    // 传送追赶期件到即切：传送是画面断点，交叉淡入只会在落地后多编一批 dither 着色器（实测多 ~75 ms）
     update(view, dt) {
-      updateInternal(view, dt, false)
+      updateInternal(view, dt, tp.active)
     },
 
     pump(msBudget) {
-      return pumpInternal(msBudget, false)
+      return pumpInternal(msBudget, tp.active)
     },
 
     async settle(view) {
@@ -835,8 +885,29 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
       }
     },
 
+    retarget(view, msBudget) {
+      if (disposed) return 0
+      updateInternal(view, 0, true)
+      finishAllFades()
+      return pumpInternal(msBudget, true)
+    },
+
     residency(key) {
       return units.get(key)?.resident ?? 'none'
+    },
+
+    inspect() {
+      const list: StreamUnitInfo[] = []
+      for (const rec of units.values()) {
+        list.push({ key: rec.unit.key, cx: rec.unit.center[0], cz: rec.unit.center[1], r: rec.unit.radius, resident: rec.resident, want: rec.wantRing, rings: rec.unit.rings })
+      }
+      const fadingMeshes = new Set<THREE.Mesh>()
+      const fades: StreamFadeInfo[] = []
+      for (const fade of activeFades.values()) {
+        for (const swap of fade.swaps) fadingMeshes.add(swap.mesh)
+        fades.push({ key: fade.unitKey, from: fade.fromRing, to: fade.toRing, elapsed: fade.elapsed, duration: fade.duration, chain: fade.chain })
+      }
+      return { units: list, fadingMeshes, fades }
     },
 
     stepAnimators(t, dt, night) {
@@ -915,6 +986,7 @@ export function createStreamer(options: StreamerOptions): ParkStreamer {
       return ledger.releaseAll()
     },
   }
+  return api
 }
 
 export type { StreamView }

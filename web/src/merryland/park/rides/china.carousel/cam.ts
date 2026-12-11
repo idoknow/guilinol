@@ -9,6 +9,7 @@
  */
 import { carouselSeatSpots } from '../../lands/china/rides.ts'
 import { carouselState } from '../../lands/china/spec.ts'
+import { carouselSlotSwap } from './game.ts'
 
 /** 环绕臂长（米）。 */
 export const CAROUSEL_ORBIT_M = 2.8
@@ -25,6 +26,8 @@ export const CAROUSEL_RINGS = {
 
 /** 每座：方位（转盘系）与吊臂偏角的 cos / sin（mount 时按档预算，帧内零分配）。 */
 let spotA = new Float64Array(0)
+/** 本档马数（座表前 spotH 座是马背）。 */
+let spotH = 0
 let spotC = new Float64Array(0)
 let spotS = new Float64Array(0)
 
@@ -40,6 +43,7 @@ export function setCarouselCamTier(mobile: boolean): void {
   spotA = new Float64Array(spots.length)
   spotC = new Float64Array(spots.length)
   spotS = new Float64Array(spots.length)
+  spotH = spots.filter(sp => sp.horse).length
   spots.forEach((sp, k) => {
     // 眼位极坐标（座位回调同式）：马上外移 0.15、沿前进方向后退 0.28 → 半径 hypot(r, back)、方位角少 atan2(back, r)
     const r = sp.r + (sp.horse ? 0.15 : 0)
@@ -64,4 +68,10 @@ export function carouselOrbitYaw(slot: number, t = 0): number | null {
   const sa = Math.sin(A)
   const ca = Math.cos(A)
   return Math.atan2(-sa * spotC[k] + ca * spotS[k], -ca * spotC[k] - sa * spotS[k])
+}
+
+/** 本机玩家的环绕首选角：玩家分到马间站位时按 carouselSlotSwap 换到同序马背（与座位回调 / rider 同口径）。 */
+export function carouselMyOrbitYaw(slot: number, t = 0): number | null {
+  if (!spotA.length) setCarouselCamTier(false)
+  return carouselOrbitYaw(carouselSlotSwap(slot, slot, spotH, spotA.length, false), t)
 }

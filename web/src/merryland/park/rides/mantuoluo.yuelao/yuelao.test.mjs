@@ -6,6 +6,7 @@ import { isWaterAt } from '../../terrain.ts'
 import { rideDuration } from '../../play/ride-flow.ts'
 import { tsImport } from 'tsx/esm/api'
 import { CAPACITY } from './seat.ts'
+import { YUELAO_BUDGET } from './palette.ts'
 import { MANTUOLUO_SPEC } from '../../lands/mantuoluo/spec.ts'
 
 const { default: mod } = await tsImport('./index.ts', import.meta.url)
@@ -58,32 +59,69 @@ test('十二人参观队按里程错开，逐人过南门、西门，始终在�
   }
 })
 
-test('双档单次绘制；F 收拢与解开红绳、离园复位、距离剔除', () => {
+test('双档 ≤ 3 DC 与三角面守卫；F 系解同心红绳、离园复位、距离剔除', () => {
   for (const tier of ['desktop', 'mobile']) {
     const player = { x: -71.6, z: -131.8 }
     const mat = new MeshBasicMaterial()
-    const m = mod.mount({ tier, player, blocked: () => false, toon: {slot: () => mat} })
+    const m = mod.mount({ tier, player, blocked: () => false, toon: { slot: () => mat } })
     const group = m.group
-    assert.equal(group.children.length, 1)
+    // 3 DC：cutout + radiance + particles
+    assert.equal(group.children.length, 3)
     assert.equal(group.userData.exitHook.kind, 'photo')
-    const pos = group.children[0].geometry.attributes.position
-    assert.ok(pos.count / 3 < (tier === 'desktop' ? 3000 : 1500))
+    assert.ok(group.userData.stats.dc <= YUELAO_BUDGET.maxDc[tier], `dc 超限: ${group.userData.stats.dc}`)
+    assert.ok(group.userData.stats.tri <= YUELAO_BUDGET.maxTri[tier], `tri 超限: ${group.userData.stats.tri}`)
+
+    const pos = group.userData.primaryMesh.geometry.attributes.position
     const original = pos.array.slice()
     assert.equal(m.hud().act, '系结')
     assert.ok(m.interact())
-    m.step(1, 0, 0)
+    m.step(1, 1, 0)
     assert.notDeepEqual(pos.array, original)
     assert.equal(m.hud().act, '解开')
     assert.ok(m.interact())
-    m.step(1, 0, 0)
+    m.step(1, 2, 0)
     assert.deepEqual(pos.array, original)
     m.reset()
-    player.x = site.x + (tier === 'desktop' ? 71 : 41)
-    player.z = site.z
-    m.step(.1, 0, 0)
+
+    // 超距剔除（离阁心和岸上月洞亭均超限）
+    player.x = site.x + (tier === 'desktop' ? 75 : 45)
+    player.z = site.z - 20
+    m.step(.1, 3, 0)
     assert.equal(group.visible, false)
     assert.equal(m.interact(), false)
     m.dispose()
     mat.dispose()
   }
+})
+
+test('27 秒殿内巡礼三幕 F 互动：敬香 -> 摇签 -> 放灯，离座让出 busy', () => {
+  const player = { x: site.x, z: site.z }
+  const mat = new MeshBasicMaterial()
+  let stage = 'ride'
+  const m = mod.mount({
+    tier: 'desktop',
+    player,
+    blocked: () => true,
+    toon: { slot: () => mat },
+    ride: () => ({ id: 'mantuoluo.yuelao', stage, slot: 0 }),
+  })
+  assert.equal(m.busy(), true)
+  m.step(0.5, 0.5, 0.8)
+  assert.equal(m.hud().act, '敬香')
+  assert.ok(m.interact())
+  // 推进到第 10 秒：问卜幕
+  m.step(10, 10.5, 0.8)
+  assert.equal(m.hud().act, '摇签')
+  assert.ok(m.interact())
+  assert.ok(m.takeToast(), '摇签后应弹出签文提示')
+  // 推进到第 19 秒：放灯幕
+  m.step(9, 19.5, 0.8)
+  assert.equal(m.hud().act, '放灯')
+  assert.ok(m.interact())
+  // 切到 landed 立即让出 busy
+  stage = 'landed'
+  m.step(0.1, 19.6, 0.8)
+  assert.equal(m.busy(), false)
+  m.dispose()
+  mat.dispose()
 })

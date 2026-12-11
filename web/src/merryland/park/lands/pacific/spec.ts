@@ -264,7 +264,7 @@ export const PACIFIC_EXITS = {
 const ATTRACTIONS: readonly AttractionSpec[] = [
   { ...attraction('bungee', '蹦极跳', 'bungee', PACIFIC_SPURS.bungee, 2, 30, 3, PACIFIC_EXITS.bungee), entrance: [86, 47] },
   { ...attraction('surf', '飞艇冲浪', 'surfStation', PACIFIC_SPURS.surf, 16, 50, 2, PACIFIC_EXITS.surf), entrance: [114, 21] },
-  { ...attraction('coaster', '破浪过山车', 'coasterStation', PACIFIC_SPURS.coaster, 16, 48, 3, PACIFIC_EXITS.coaster), entrance: [164, 78.6] },
+  { ...attraction('coaster', '破浪过山车', 'coasterStation', PACIFIC_SPURS.coaster, 16, 71, 3, PACIFIC_EXITS.coaster), entrance: [164, 78.6] },
   { id: 'pacific.laser', name: '镭射战船', land: 'pacific', kind: 'ride', site: 'laserPool', entrance: [97, 92], exit: PACIFIC_EXITS.laser, queue: [], capacity: 8, cycleS: 60, thrill: 1 },
 ]
 

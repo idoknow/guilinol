@@ -8,7 +8,7 @@ import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes, withMazeQueues } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf, withEnclosureQueues } from '../dress/enclosure.ts'
 import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
-import { DEMAND_BAND, ENROUTE_NEAR_M, FAR_SCALE, HOLD_LOW_S, HOLD_S, LOCAL, QUEUE_BUDGET, SETPOINT, budgetShare, demandGain, demandTierOf, fillNeed, localScale, npcBatch, queueBand, setpoint } from './demand.ts'
+import { DEMAND_BAND, ENROUTE_NEAR_M, FAR_SCALE, LOCAL, QUEUE_BUDGET, SETPOINT, budgetShare, demandGain, demandTierOf, fillNeed, localScale, npcBatch, queueBand, setpoint } from './demand.ts'
 import { createCrowdSim, CROWD_TIER, FOLLOW } from './sim.ts'
 
 test('分档：老板点名的热门项目归 hot；观演 / 步行游览 / 售票处归 small；园区每个带队项目都登记了', async () => {
@@ -51,20 +51,15 @@ test('远近：玩家附近全额，画不到的远处队降到 FAR_SCALE；增�
   assert.equal(demandGain(b.hi, b), 0, '到上沿没人再往那走')
   assert.equal(demandGain(b.hi + 5, b), 0)
   assert.ok(demandGain(0, b) > demandGain(b.lo, b) && demandGain(b.lo, b) > 0)
+  // 12-10 老板：只要还有 NPC 排队，每班都坐满（min(排队, 座位)），不攒人、不空座发车
   assert.equal(npcBatch(0, 24, b), 0)
-  assert.equal(npcBatch(3, 24, b), 1, '队短：每班只走 1 人（整组），队伍往目标长')
-  assert.equal(npcBatch(3, 24, b, HOLD_S - 1), 0, '队短于下沿且刚放过：这班攒人')
-  assert.equal(npcBatch(Math.ceil(b.lo), 24, b, 0), 0, '到下沿、没到设定点：刚放过也攒（不把队放回下沿以下）')
-  assert.equal(npcBatch(30, 24, b, 0), 1, '过设定点照常放，不攒')
+  assert.equal(npcBatch(3, 24, b), 3, '队短：排队的全上')
+  assert.equal(npcBatch(3, 24, b, 1), 3, '刚放过也照放（不攒人）')
+  assert.equal(npcBatch(30, 24, b, 0), 24, '队长过座位：坐满')
   const s = queueBand('small', 13, 0)
-  assert.equal(npcBatch(2, 16, s, 30), 0, '小项目 2 人（下沿）：攒着，不一班放空')
-  assert.ok(npcBatch(4, 16, s, 30) >= 1 && 4 - npcBatch(4, 16, s, 30) >= s.lo, '超设定点只放多出的，队留在下沿以上')
-  const n = queueBand('small', 13, 1)
-  assert.equal(npcBatch(1, 16, n, HOLD_S), 0, '夜里小项目只剩下沿 1 人：放了就空，过 HOLD_S 也攒着')
-  assert.equal(npcBatch(1, 16, n, HOLD_LOW_S), 1, '攒到 HOLD_LOW_S 照样放 1 人，队伍不卡死')
-  assert.equal(npcBatch(Math.ceil(b.lo) + 1, 24, b, HOLD_S), 1, '下沿以上、没到设定点：HOLD_S 到点照常放 1 人')
-  assert.ok(npcBatch(48, 24, b) <= 24, '不超车容量')
-  assert.ok(npcBatch(40, 24, b) >= 40 - b.hi, '超上沿：多放，队伍回到区间')
+  assert.equal(npcBatch(2, 16, s, 30), 2)
+  assert.equal(npcBatch(48, 24, b), 24, '不超车容量')
+  assert.equal(npcBatch(5, 0, b), 0)
 })
 
 /** 真园区目的地（crowd.ts destinationsOf 同口径）。迷宫 / 围合规划一次约 4 s，全文件共用一份（sim 只读不改）。 */

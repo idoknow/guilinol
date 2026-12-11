@@ -1,5 +1,5 @@
 /**
- * 乐满地排队需求（L0 纯逻辑，零 THREE / DOM）：项目分档 → 白天 / 夜间目标占满区间 → 选目的地增益与远近衰减。
+ * 笑满天排队需求（L0 纯逻辑，零 THREE / DOM）：项目分档 → 白天 / 夜间目标占满区间 → 选目的地增益与远近衰减。
  *
  * sim.ts 用它把已有游客从闲逛 / 拍照 / 逗留转去排队（总人数不变），让玩家看得到的队像真乐园：
  * - 热门（过山车、海盗船、镭射战船、卡丁车、极限旋转、大摆这类）迷宫占满 50–80%；
@@ -225,23 +225,15 @@ export function reach(distM: number): number {
 }
 
 /**
- * NPC 每班上座上限（玩家不在这条队里时；玩家在队里照旧满座放行，「排到队尾只等 0–rounds 轮」不变）。
+ * NPC 每班上座人数（玩家不在这条队里时；玩家在队里照旧满座放行）。
  *
- * 为什么要限：23 个项目满座放行合计约 8 人 / 秒，桌面 400 人（移动 200）怎么排都喂不饱，队伍一放就空。
- * 改成「队伍守在目标区间」：每班放走超出设定点（下沿 + SETPOINT × 区间宽）的人；
- * 没超设定点时攒人：离上次放行不到 HOLD_S 秒这班不放，到点至少放 1 人（整组；队伍至少每 HOLD_S 秒往前挪一次，像真乐园的慢队）。
- * 只按下沿攒会把小项目放空：small 下沿 2 人，到 2 人就放 1 组（多是 2 人一组），一班清零，到人又慢，平均掉到 1 人上下。
- * 放一人就掉到下沿以下（q < lo + 1）时攒到 HOLD_LOW_S：夜里 small 下沿 1 人、5 分钟只到 2–5 人，按 HOLD_S 放
- * 队长 ≈ 到人率 × 100 s，本来就贴着下沿，远处走来的人早到晚到几个就掉出区间（地形前后都这样，换随机种子 8 个里 1–3 个 < 0.5 人）。
- * 放行人数 ≈ 到队人数，队伍长度稳在区间里（车上 NPC 显隐 V2-A 按此坐）。
+ * 12-10 老板：只要还有 NPC 在排队，每班都坐满 —— 放 min(排队人数, 座位数)，队里有人就不空座发车。
+ * （旧口径「队伍守在设定点、没超就攒人」会让队里明明有人、车却只放 1 人走，老板实机看到车不满。）
+ * 队伍长度靠补队（fillNeed 补到设定点）+ 人数档撑着；band / sinceLastS 留着签名不用。
  */
 export const SETPOINT = 0.4
-export const HOLD_S = 100
-export const HOLD_LOW_S = 240
 
-export function npcBatch(q: number, capacity: number, band: QueueBand, sinceLastS = Infinity): number {
+export function npcBatch(q: number, capacity: number, _band?: QueueBand, _sinceLastS = Infinity): number {
   if (q <= 0 || capacity <= 0) return 0
-  const over = Math.ceil(q - setpoint(band))
-  if (over > 0) return Math.min(q, capacity, over)
-  return sinceLastS < (q < band.lo + 1 ? HOLD_LOW_S : HOLD_S) ? 0 : 1
+  return Math.min(q, capacity)
 }

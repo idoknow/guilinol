@@ -406,9 +406,9 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
   const spray = (x: number, y: number, z: number) => {
     const g = grains[grainNext]!
     grainNext = (grainNext + 1) % grains.length
-    const a = Math.random() * Math.PI * 2
+    const a = Math.random() * Math.PI * 2 // rng:visual
     g.pos.set(x + Math.sin(a) * 0.3, y + 0.25, z + Math.cos(a) * 0.3)
-    g.v.set(Math.sin(a) * 1.4, 2.6 + Math.random() * 1.2, Math.cos(a) * 1.4)
+    g.v.set(Math.sin(a) * 1.4, 2.6 + Math.random() * 1.2, Math.cos(a) * 1.4) // rng:visual
     g.life = 0.7
     g.fresh = false
     g.by = null
@@ -443,7 +443,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     let dz = blade.z - sp.z
     const len = Math.hypot(dx, dz)
     if (len < 1e-3) {
-      const a = Math.random() * Math.PI * 2
+      const a = Math.random() * Math.PI * 2 // rng:visual
       dx = Math.sin(a)
       dz = Math.cos(a)
     } else {
@@ -454,9 +454,9 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       const idx = grainNext
       const g = grains[idx]!
       grainNext = (grainNext + 1) % grains.length
-      const a = Math.random() * Math.PI * 2
+      const a = Math.random() * Math.PI * 2 // rng:visual
       g.pos.copy(blade)
-      g.v.set(dx * 1.1 + Math.sin(a) * 0.5, 2.6 + Math.random() * 1.2, dz * 1.1 + Math.cos(a) * 0.5)
+      g.v.set(dx * 1.1 + Math.sin(a) * 0.5, 2.6 + Math.random() * 1.2, dz * 1.1 + Math.cos(a) * 0.5) // rng:visual
       g.life = 0.7
       g.fresh = true
       g.by = sp
@@ -594,7 +594,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
             const jig = Math.sin(clock * 30) * 0.04 * (1 - k)
             moundP[m.i]!.set(T(x + jig, y0, z, 0, 0, 0, 1 + k * 0.25, 1 - k * 0.7, 1 + k * 0.25))
             last[m.i] = 'dig'
-            if (Math.random() < dt * 9) spray(x, y0, z)
+            if (Math.random() < dt * 9) spray(x, y0, z) // rng:visual
           } else {
             if (last[m.i] !== 'open') {
               moundP[m.i]!.hide()

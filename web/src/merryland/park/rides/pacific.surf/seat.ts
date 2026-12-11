@@ -1,152 +1,226 @@
+/**
+ * 飞艇冲浪调度（12-10 重做）：3 条船同一条乘坐时钟（园区 uTime）连续循环，有没有人坐都在跑，谁也不冻住。
+ *
+ * - 船位姿：timing.ts 时间轴 + 片区水道（boats.ts surfPose），外加码头 / 漂流段轻晃、击水瞬间船头上扬回落。
+ * - 玩家：flow.playerMoving 按流程段答「船停着 / 在开」：上座点有船在可上座窗 → 记下这条船、可以坐；
+ *   坐好等它离港（ride-start）→ 回到码头停稳（ride-end）→ 1.5 s 后自动离座。
+ * - NPC：rideMovingHook 按座位号记船号（sim 每帧每座位问一次），同一套「停着 / 在开」；钩子里不分配对象。
+ * - 座位：4 排 × 4 座，座位号行优先（boat.ts surfSeatEye），眼位与视线直接取船矩阵（乘坐相机自带平滑）。
+ */
 import * as THREE from 'three'
-import type { SeatFn } from '../../life/seats.ts'
-import { rideDuration } from '../../play/ride-flow.ts'
-import { SURF_CYCLE, SURF_SEAT_EYE } from '../../lands/pacific/boats.ts'
-import flow from './flow.ts'
-import { aimAt, planAim, type AimTable } from './aim.ts'
+import type {SeatFn} from '../../life/seats.ts'
+import type {RideMovingFn} from '../../play/ride-flow.ts'
+import {SURF_LOOK, SURF_SEATS, surfSeatEye} from './boat.ts'
+import {
+  SURF_BOARD_FROM,
+  SURF_BOARD_TO,
+  SURF_BOATS,
+  SURF_CYCLE,
+  SURF_DWELL,
+  SURF_GAP,
+  SURF_T,
+  surfDocked,
+  surfU,
+} from './timing.ts'
 
-type PoseFn = (phase: number, boat: number, out: THREE.Matrix4) => void
+/** 水道位姿：乘坐时钟 t、船号 → 船局部系（原点槽心，+z 船头）。 */
+type PoseFn = (t: number, boat: number, out: THREE.Matrix4) => void
 
-/**
- * V2 拾珠偏航：插件在玩家本班乘坐段把 on 置真，写入载客船（0 号）此刻的右偏量 lat（米）与侧倾 roll（弧度）。
- * boatPose 对 0 号船在水道位姿上再乘一次局部平移 / 滚转；船体网格、座位眼位、V2-A 上座乘客都读 boatPose，所以一起动。
- * on 为假（默认）时 boatPose 与 V1 逐位一致。片区 boats.ts 不用改。
- */
-export const surfHelm: { on: boolean; lat: number; roll: number } = { on: false, lat: 0, roll: 0 }
+/** NPC 座位号多久没被问就忘掉它的船（秒）：乘完离座后下一班同号的人重新挑船。 */
+const SLOT_FORGET_S = 4
+/** NPC 上座窗比玩家早关 1 s（上座走位 + 坐稳要时间）。 */
+const NPC_BOARD_TO = SURF_BOARD_TO - 1
 
-/**
- * V2 拾珠机位：插件在玩家本班乘坐段把 w 从 0 缓到 1（landed 起缓回 0），只作用于玩家那个座位（slot）。
- * w > 0 时座位眼位从前排座上抬到船头上方（SURF_HELM_CAM，船局部），俯 12° 看前方水道：水平朝向取船往后
- * ahead 几个时刻所在点的平均方向（≈ 航线前方 4–16 m）；落水左钩弯、回港急弯和进港再按 aim.ts 修正表转向水面
- * （偏航角速度 ≤ 90°/s），其余地方修正为 0。
- * w = 0（默认）时座位函数与 V1 逐位一致。
- */
-export const surfCam: { w: number; slot: number } = { w: 0, slot: -1 }
-
-/** 视线修正开关（默认开；`?verify` 探针 `__mldSurf.aim(false)` 关掉做同一班修前 / 修后对比）。 */
-export const surfAim = { on: true }
-
-/** 拾珠机位（船局部：+z 船头、+x 左舷）：眼高、前后、俯角（rad）、俯仰跟船的超前（秒）、看前方取的超前时刻（秒）。 */
-export const SURF_HELM_CAM = { y: 2.6, z: 0.8, pitch: 0.21, lead: 0.38, ahead: [1.2, 2.2, 3.2, 4.2, 5.2] } as const
-const CAM_EYE = new THREE.Vector3(0, SURF_HELM_CAM.y, SURF_HELM_CAM.z)
-const SEAT_LOOK = new THREE.Vector3(...SURF_SEAT_EYE.look).normalize()
-/** 乘坐相机第一视角的眼高修正（flow.camera.eyeY）。 */
-const EYE_Y = flow.camera?.eyeY ?? 0
-
-/**
- * 乘坐相机的复本：ride-camera 第一视角每帧 dir 按 1 − e^(−4 dt) 追座位朝向、眼 = 座位眼位 + eyeY（园区 root 局部）。
- * 座位函数每帧顺手算一份，插件按它把灯格匾挂在画面左下（view.ts plaqueMatrix）。on = 正在拾珠机位上；aim = 这一帧的视线修正（弧度）。
- */
-export const surfView = { on: false, eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), aim: 0 }
+/** 模块级现场（flow.playerMoving 是静态配置，读这里）：t = 最近一次乘坐时钟；boat = 玩家这一趟的船（-1 = 没定）。 */
+export const surfLive: {t: number; boat: number; api: SurfDispatch | null} = {t: Number.NaN, boat: -1, api: null}
 
 export interface SurfDispatch {
-  /** 船体位姿（含 0 号船偏航）。 */
+  /** 船体位姿（片区 partRig 与座位共用）。 */
   boatPose(t: number, boat: number, out: THREE.Matrix4): void
-  /** 0 号船此刻在水道周期上的相位（秒，0 = 码头）；乘坐段外恒 0。 */
-  phaseAt(t: number): number
-  /** 水道原始位姿（不含偏航），phase 与 surfPose 同口径。 */
-  readonly pose: PoseFn
-  /** 拾珠机位视线修正表（首次用到时按水道排一次，约几十毫秒；插件排队时先排好）。 */
-  aim(): AimTable
   readonly seat: SeatFn
+  /** NPC 上下船钩子（index mount 时挂 rideMovingHook）。 */
+  readonly npcMoving: RideMovingFn
+  /** 此刻能上的船（-1 = 没有）。 */
+  boardable(t: number, late?: number): number
+  /** 此刻停在码头的船（-1 = 没有）。 */
+  docked(t: number): number
+  /** 船 b 在 t 时刻离码头最近的一次离港时刻（≤ t）。 */
+  departedAt(t: number, b: number): number
+  /** 最近一条有 NPC 坐着的船被问到的时刻（场景乘客 / 统计用）。 */
+  readonly boatAsk: Float64Array
 }
 
-/** 片区建好后登记的最新一份（插件按它取航线与船体矩阵；片区重建会覆盖）。 */
-export const surfLive: { current: SurfDispatch | null } = { current: null }
+const TMP = new THREE.Matrix4()
+const BOB = new THREE.Matrix4()
+const HEAVE = new THREE.Matrix4()
+/** 船身晃动：x = 俯仰（正 = 船头下压）、z = 侧倾。 */
+const EUL = new THREE.Euler(0, 0, 0, 'YXZ')
 
-const OFFSET = new THREE.Matrix4()
-const ROLL = new THREE.Matrix4()
-
-/** The boarding boat stays at the quay between dispatches. Its mesh and all eyes sample the same clock. */
+/** 片区调 surfDispatch(pose) 拿一份；最新一份同时挂到 surfLive.api（插件读）。 */
 export function surfDispatch(pose: PoseFn): SurfDispatch {
-  const duration = rideDuration(50)
-  const matrix = new THREE.Matrix4()
-  const heading = new THREE.Vector3()
-  const target = new THREE.Vector3()
-  const ahead = new THREE.Matrix4()
-  const look = new THREE.Vector3()
-  let start = -Infinity
-  let lastTime = -Infinity
-  let table: AimTable | null = null
-  const aim = () => (table ??= planAim((u, out) => pose(u, 0, out), CAM_EYE, SURF_HELM_CAM.ahead, duration / SURF_CYCLE, SURF_CYCLE))
+  const slotBoat = new Int8Array(SURF_SEATS).fill(-1)
+  const slotAsk = new Float64Array(SURF_SEATS).fill(Number.NEGATIVE_INFINITY)
+  const boatAsk = new Float64Array(SURF_BOATS).fill(Number.NEGATIVE_INFINITY)
+  const m = new THREE.Matrix4()
 
-  function phaseAt(t: number): number {
-    const elapsed = t - start
-    return elapsed >= 0 && elapsed < duration ? elapsed * SURF_CYCLE / duration : 0
+  function boatPose(t: number, boat: number, out: THREE.Matrix4): void {
+    pose(t, boat, out)
+    const u = surfU(t, boat)
+    // 码头 / 漂流段水面轻晃；击水后船头上扬再回落（链条坡、俯冲段在槽里，不晃）
+    let heave = 0
+    let pitch = 0
+    let roll = 0
+    const ph = t * 1.7 + boat * 2.1
+    if (u < SURF_T.out || u >= SURF_T.calm) {
+      const k = u < SURF_T.out ? 0.6 : Math.min(1, (u - SURF_T.calm) / 2)
+      heave = 0.025 * k * Math.sin(ph)
+      roll = 0.018 * k * Math.sin(ph * 0.73 + 1.1)
+      pitch = 0.012 * k * Math.sin(ph * 0.61 + 0.4)
+    }
+    const tau = u - SURF_T.splash
+    if (tau >= 0 && tau < 1.6) {
+      // 先扎头 0.35 s，再抬头回落（1.6 s 内衰减）
+      if (tau < 0.35) pitch -= 0.09 * Math.sin((tau / 0.35) * Math.PI)
+      if (tau > 0.3) pitch += 0.11 * Math.exp(-2.4 * (tau - 0.3)) * Math.sin(4.2 * (tau - 0.3))
+      heave += -0.12 * Math.exp(-3 * tau) * Math.sin(tau * 9)
+    }
+    if (heave !== 0 || pitch !== 0 || roll !== 0)
+      out.multiply(BOB.makeRotationFromEuler(EUL.set(-pitch, 0, roll))).multiply(HEAVE.makeTranslation(0, heave, 0))
   }
 
-  function boatPose(t: number, boat: number, out: THREE.Matrix4) {
-    // surfPose applies each boat’s offset on the loop. Keep all three on one clock.
-    pose(phaseAt(t), boat, out)
-    // V2 偏航：局部 +x 是船的左舷，右偏 lat 即沿 −x 平移；roll 绕船纵轴。
-    if (boat === 0 && surfHelm.on) out.multiply(OFFSET.makeTranslation(-surfHelm.lat, 0, 0)).multiply(ROLL.makeRotationZ(surfHelm.roll))
+  function boardable(t: number, late = 0): number {
+    for (let b = 0; b < SURF_BOATS; b++) {
+      const u = surfU(t, b)
+      if (u >= SURF_BOARD_FROM && u <= SURF_BOARD_TO - late) return b
+    }
+    return -1
+  }
+
+  function docked(t: number): number {
+    for (let b = 0; b < SURF_BOATS; b++) if (surfDocked(surfU(t, b))) return b
+    return -1
+  }
+
+  const departedAt = (t: number, b: number): number => t - ((surfU(t, b) - SURF_DWELL + SURF_CYCLE) % SURF_CYCLE)
+
+  /** 下一条进港的船（码头空着时座位读它）。 */
+  function nextIn(t: number): number {
+    let best = 0
+    let bu = -1
+    for (let b = 0; b < SURF_BOATS; b++) {
+      const u = surfU(t, b)
+      if (u > bu) {
+        bu = u
+        best = b
+      }
+    }
+    return best
+  }
+
+  const norm = (slot: number): number => ((Math.floor(slot) % SURF_SEATS) + SURF_SEATS) % SURF_SEATS
+
+  const npcMoving: RideMovingFn = (slot, t) => {
+    if (!Number.isFinite(slot) || !Number.isFinite(t)) return null
+    const k = norm(slot)
+    surfLive.t = t
+    let b = slotBoat[k]
+    if (b >= 0 && (t - slotAsk[k] > SLOT_FORGET_S || t < slotAsk[k])) b = -1
+    slotAsk[k] = t
+    if (b < 0) {
+      b = boardable(t, SURF_BOARD_TO - NPC_BOARD_TO)
+      slotBoat[k] = b
+      if (b < 0) return true
+    }
+    boatAsk[b] = t
+    return !surfDocked(surfU(t, b))
+  }
+
+  /** 这一次读座位用哪条船：玩家 = 流程记的船；NPC = 座位号记的船；都没有 = 按开船时刻 / 码头推。 */
+  function boatFor(t: number, npc: boolean, slot: number, stage: string | undefined, rideT: number): number {
+    if (!npc && surfLive.boat >= 0) return surfLive.boat
+    if (npc) {
+      const k = norm(slot)
+      const b = slotBoat[k]
+      if (b >= 0 && t - slotAsk[k] <= SLOT_FORGET_S) return b
+    }
+    if (stage === 'ride' && Number.isFinite(rideT)) {
+      // 开船时刻 ≈ t − rideT：找那时刚离港的船
+      const n = Math.round((t - rideT - SURF_DWELL) / SURF_GAP)
+      return ((n % SURF_BOATS) + SURF_BOATS) % SURF_BOATS
+    }
+    const d = docked(t)
+    return d >= 0 ? d : nextIn(t)
   }
 
   const seat: SeatFn = (t, out, fwd, ctx) => {
-    if (ctx?.stage === 'ride') start = t - ctx.rideT
-    boatPose(t, 0, matrix)
-    const slot = Math.max(0, Math.floor(ctx?.slot ?? 0)) % 16
-    const x = -0.67 + (slot % 4) * 0.45
-    const z = SURF_SEAT_EYE.eye[2] - Math.floor(slot / 4) * 1.05
-    const w = surfCam.w > 0 && slot === surfCam.slot ? surfCam.w * surfCam.w * (3 - 2 * surfCam.w) : 0
-    if (w > 0) {
-      out.set(x, SURF_SEAT_EYE.eye[1], z).lerp(CAM_EYE, w).applyMatrix4(matrix)
-      // 俯仰：lead 秒后的船身俯仰再低 12°（白槽俯冲时跟着低头）
-      boatPose(t + SURF_HELM_CAM.lead, 0, ahead)
-      const fe = ahead.elements
-      const p = Math.asin(Math.max(-1, Math.min(1, fe[9] / (Math.hypot(fe[8], fe[9], fe[10]) || 1)))) - SURF_HELM_CAM.pitch
-      // 朝向：往后几个时刻船所在点的平均方向（夹在本班终点内）；都太近（回港停稳）就用船向
-      let hx = 0
-      let hz = 0
-      const last = start + duration - 1e-3
-      for (const L of SURF_HELM_CAM.ahead) {
-        boatPose(Math.min(t + L, last), 0, ahead)
-        const dx = ahead.elements[12] - out.x
-        const dz = ahead.elements[14] - out.z
-        const l = Math.hypot(dx, dz)
-        if (l > 1) {
-          hx += dx / l
-          hz += dz / l
-        }
-      }
-      if (hx * hx + hz * hz < 1e-4) {
-        hx = fe[8]
-        hz = fe[10]
-      }
-      // 视线修正：本班开船后按相位查表（landed 缓回座位那 0.7 s 停在终点值）
-      const elapsed = t - start
-      const d = surfAim.on && elapsed >= 0 ? aimAt(aim(), Math.min(elapsed, duration) * SURF_CYCLE / duration) : 0
-      surfView.aim = d
-      if (d !== 0) {
-        const c = Math.cos(d)
-        const sn = Math.sin(d)
-        const rx = hx * c + hz * sn
-        hz = hz * c - hx * sn
-        hx = rx
-      }
-      const hl = Math.hypot(hx, hz) || 1
-      look.set((hx / hl) * Math.cos(p), Math.sin(p), (hz / hl) * Math.cos(p))
-      target.copy(SEAT_LOOK).transformDirection(matrix).lerp(look, w).normalize()
-    } else {
-      out.set(x, SURF_SEAT_EYE.eye[1], z).applyMatrix4(matrix)
-      target.set(...SURF_SEAT_EYE.look).transformDirection(matrix)
-    }
-    const dt = t - lastTime
-    const snap = dt < 0 || dt > 0.25
-    if (snap) heading.copy(target)
-    else if (dt > 0) heading.lerp(target, 1 - Math.exp(-dt / 0.13)).normalize()
-    fwd.copy(heading)
-    lastTime = t
-    // 乘坐相机复本（只给灯格匾定位用，不回写座位）
-    if (snap) surfView.dir.copy(heading)
-    else if (dt > 0) surfView.dir.lerp(heading, 1 - Math.exp(-dt * 4)).normalize()
-    surfView.eye.copy(out)
-    surfView.eye.y += EYE_Y
-    surfView.on = w > 0
-    if (w === 0) surfView.aim = 0
+    if (!Number.isFinite(t)) return false
+    surfLive.t = t
+    const b = boatFor(t, ctx?.npc === true, ctx?.slot ?? 0, ctx?.stage, ctx?.rideT ?? Number.NaN)
+    boatPose(t, b, m)
+    surfSeatEye(norm(ctx?.slot ?? 0), out).applyMatrix4(m)
+    fwd.set(SURF_LOOK[0], SURF_LOOK[1], SURF_LOOK[2]).normalize().transformDirection(m)
     return true
   }
-  const api: SurfDispatch = { boatPose, phaseAt, pose, seat, aim }
-  surfLive.current = api
+
+  const api: SurfDispatch = {boatPose, seat, npcMoving, boardable, docked, departedAt, boatAsk}
+  surfLive.api = api
   return api
+}
+
+/**
+ * 玩家流程（flow.playerMoving）：true = 船在开（不能上座、坐着的不下）/ false = 停稳（可上座 / 到站下）/ null = 照公共周期。
+ * gate 段不管（过闸走到上座点要几秒，到点再挑船）。
+ */
+export function surfPlayerMoving(stage: string): boolean | null {
+  const api = surfLive.api
+  const t = surfLive.t
+  if (!api || !Number.isFinite(t)) return null
+  if (stage === 'load') {
+    const b = api.boardable(t)
+    if (b >= 0) {
+      surfLive.boat = b
+      return false
+    }
+    surfLive.boat = -1
+    return true
+  }
+  if (stage === 'seating' || stage === 'ride' || stage === 'landed') {
+    if (surfLive.boat < 0) surfLive.boat = api.docked(t)
+    if (surfLive.boat < 0) return null
+    return !surfDocked(surfU(t, surfLive.boat))
+  }
+  if (stage === 'idle' || stage === 'queue' || stage === 'exit') surfLive.boat = -1
+  return null
+}
+
+/** 船 b 的船心此刻的位置（园区局部），没建好返回 null。 */
+export function surfBoatAt(t: number, b: number, out: THREE.Vector3): THREE.Vector3 | null {
+  const api = surfLive.api
+  if (!api) return null
+  api.boatPose(t, b, TMP)
+  return out.setFromMatrixPosition(TMP)
+}
+
+/** 座位 slot 在船 b 上的眼位（园区局部）。 */
+export function surfEyeAt(
+  t: number,
+  b: number,
+  slot: number,
+  out: THREE.Vector3,
+  fwd?: THREE.Vector3,
+): THREE.Vector3 | null {
+  const api = surfLive.api
+  if (!api) return null
+  api.boatPose(t, b, TMP)
+  surfSeatEye(slot, out).applyMatrix4(TMP)
+  if (fwd) fwd.set(SURF_LOOK[0], SURF_LOOK[1], SURF_LOOK[2]).normalize().transformDirection(TMP)
+  return out
+}
+
+/** 船 b 的船体矩阵（园区局部）。 */
+export function surfBoatMatrix(t: number, b: number, out: THREE.Matrix4): THREE.Matrix4 | null {
+  const api = surfLive.api
+  if (!api) return null
+  api.boatPose(t, b, out)
+  return out
 }

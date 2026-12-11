@@ -1,15 +1,15 @@
 /**
- * 乐满地园内北京时间营业闭环（纯函数，零 THREE / DOM）。
+ * 笑满天园内北京时间营业闭环（纯函数，零 THREE / DOM）。
  *
- * 桂林大巴发车走 schedule.ts（每日 16:00，世界时钟），与本模块互不相干；
- * 进园后园内时钟对齐真实北京时间 UTC+8，支持 ?mldBjTime=HH:MM 覆盖（测试 / 截图用）。
+ * 真实环境：桂林大巴发车走 schedule.ts（先要求北京时间 >= 10:00 营业中，再匹配游戏上午 10:00 发车）；
+ * 进园后园内时钟对齐真实北京时间 UTC+8，支持 ?mldBjTime=HH:MM 覆盖（测试 / 截图用）及本机时间调控。
  *
- *   06:00–17:00 day        自然清新日光
+ *   10:00–17:00 day        自然清新日光
  *   17:00–19:00 dusk       柔和黄金晚霞
  *   19:00–20:00 evening    蓝调亮灯 + 祈愿天灯，静候烟花
  *   20:00–22:00 fireworks  灵湖烟花大秀
  *   22:00–22:30 clearing   清场倒计时 + 分阶段广播
- *   22:30–05:59 closed     已闭园（shouldForceExit = true）
+ *   22:30–09:59 closed     未开园 / 已闭园（shouldForceExit = true）
  */
 
 export type ParkPhase = 'day' | 'dusk' | 'evening' | 'fireworks' | 'clearing' | 'closed'
@@ -18,8 +18,10 @@ export const BJ_UTC_OFFSET_MS = 8 * 3_600_000
 const DAY_MS = 86_400_000
 const MIN_MS = 60_000
 
-/** 各时段起点（北京时间分钟数）。 */
-export const PARK_OPEN_MIN = 6 * 60
+/** 各时段起点（北京时间分钟数）。真实营业时间：北京时间 10:00–22:30。 */
+export const PARK_OPEN_MIN = 10 * 60
+/** 本机试玩进园默认起点（上午 10:00）。 */
+export const DEFAULT_LOCAL_TIME_MIN = 10 * 60
 export const PARK_DUSK_MIN = 17 * 60
 export const PARK_EVENING_MIN = 19 * 60
 export const PARK_FIREWORKS_MIN = 20 * 60
@@ -60,6 +62,14 @@ export function phaseAtMs(msOfDay: number): ParkPhase {
   if (min >= PARK_FIREWORKS_MIN && min < PARK_CLEARING_MIN) return 'fireworks'
   if (min >= PARK_CLEARING_MIN && min < PARK_CLOSE_MIN) return 'clearing'
   return 'closed'
+}
+
+/** 距下次北京时间 10:00 开园的现实毫秒数；营业时段（10:00–22:29:59）返回 0。 */
+export function msUntilParkOpen(nowMs: number, overrideMinutes: number | null = null): number {
+  const msOfDay = beijingMsOfDay(nowMs, overrideMinutes)
+  if (phaseAtMs(msOfDay) !== 'closed') return 0
+  const openMs = PARK_OPEN_MIN * MIN_MS
+  return msOfDay < openMs ? openMs - msOfDay : DAY_MS - msOfDay + openMs
 }
 
 export interface ClearingBroadcast {
@@ -106,8 +116,10 @@ export interface ParkClockView {
   /** 当前已到的清场广播级（0..3）；非清场期为 -1。 */
   readonly clearingStage: number
   readonly clearingBroadcast: string | null
-  /** 22:30–05:59 已闭园，应自动返程。 */
+  /** 22:30–09:59 未开园 / 已闭园，应自动返程。 */
   readonly shouldForceExit: boolean
+  /** 营业时间外（< 10:00）视为尚未开园；>= 22:30 视为今日已闭园。 */
+  readonly beforeOpen: boolean
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
@@ -137,5 +149,6 @@ export function parkClockAt(nowMs: number, overrideMinutes: number | null = null
     clearingStage,
     clearingBroadcast: clearingStage >= 0 ? CLEARING_BROADCASTS[clearingStage].text : null,
     shouldForceExit: phase === 'closed',
+    beforeOpen: phase === 'closed' && minutes < PARK_OPEN_MIN,
   }
 }

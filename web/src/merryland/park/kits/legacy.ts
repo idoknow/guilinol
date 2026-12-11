@@ -61,6 +61,30 @@ export function place(b: ParkBuild, g: SolidGroup, x: number, z: number, ry = 0,
   return p
 }
 
+/**
+ * 顺坡落点（栏杆 / 长椅 / 篱笆这类细长件）：取占地 (±hw, ±hd) 四向地面拟合局部坡面，
+ * 用剪切（y += a·x + c·z）让整件贴坡——竖杆仍竖直，只随坡面上下错位，端头不悬空、不戳地；
+ * 坡度限 ±maxSlope（maxSlope = 0 只下探不剪切），剪切面之上的残差靠锚点下探埋住。
+ */
+export function placeOnSlope(b: ParkBuild, g: SolidGroup, x: number, z: number, ry: number, hw: number, hd: number, maxSlope = 0.3, maxSink = 0.35): Place {
+  const c = Math.cos(ry)
+  const s = Math.sin(ry)
+  const at = (u: number, v: number) => groundHeight(x + u * c + v * s, z - u * s + v * c)
+  const y0 = groundHeight(x, z)
+  const lim = (v: number) => Math.max(-maxSlope, Math.min(maxSlope, v))
+  const a = hw > 0 ? lim((at(hw, 0) - at(-hw, 0)) / (2 * hw)) : 0
+  const cz = hd > 0 ? lim((at(0, hd) - at(0, -hd)) / (2 * hd)) : 0
+  let sink = 0
+  for (const u of [-hw, 0, hw]) for (const v of [-hd, 0, hd]) sink = Math.max(sink, y0 + a * u + cz * v - at(u, v))
+  // 下探封顶：占地跨墙沿（中心在墙顶、角落在墙脚）时不整体压进墙顶
+  const p = place(b, g, x, z, ry, y0 - Math.min(sink, maxSink))
+  if (a !== 0 || cz !== 0) {
+    const m = new THREE.Matrix4().set(1, 0, 0, 0, a, 1, cz, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    for (const kit of [p.k, p.neon, p.sign, p.cloth, p.chase]) kit.m.multiply(m)
+  }
+  return p
+}
+
 export function world(p: Place, lx: number, lz: number): MldXZ {
   return localToWorld(p.x, p.z, p.ry, lx, lz)
 }

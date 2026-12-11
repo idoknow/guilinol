@@ -16,9 +16,9 @@ import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSp
 import { P, PLAN } from './plan.ts'
 import { distToPolyline, insideRing, type XZ } from './survey.ts'
 import {
-  COARSE, GRID, HILL, WALL_FOOT_Y,
-  canyonRock, coarseNodeHeight, groundHeight, hillHeight, inCanyon, mantuoluoSlope, noise2,
-  signedLand, smoothstep, surfaceAt, terrainCache, woodsAt,
+  COARSE, GRID, HILL, WALL_FOOT_Y, WATER_Y,
+  canyonRock, coarseLines, coarseNodeHeight, groundHeight, hillHeight, inCanyon, mantuoluoSlope, noise2,
+  inFineGrid, signedLand, smoothstep, surfaceAt, terrainCache, woodsAt,
 } from './terrain.ts'
 import { MLD_FOLIAGE, MLD_GROUND_STYLES, MLD_TERRAIN } from './style/palette.ts'
 import { ROAD_HALF, S202_HALF, createGround, insideGroundMap, installHeightField } from './style/ground.ts'
@@ -26,8 +26,12 @@ import { buildSkyline } from './base/skyline.ts'
 import { inGateSight } from './lands/gate/spec.ts'
 import { LAMP_R, PARK_ROADS, SHOT_EYES, lampObstacle, lampSpots, roadDistance } from './dress/park-roads.ts'
 import { mazeYield } from './dress/queue-maze.ts'
+import { PHOTO_SITE } from './play/games/sites.ts'
+import { nearPhoto } from './play/games/photo/rules.ts'
 import { linearRgb } from './style/toon.ts'
 import { TERRACE_SHORE_FACE, TERRACE_SHORE_WET, isMasonryShore, shoreKind, type ShoreKind } from './shore-kind.ts'
+import { buildFloraTreeGeometry } from './flora/tree-geo.ts'
+import { createFoliageMaterial } from './flora/foliage-mat.ts'
 
 // ── 色板（全部来自 style/palette.ts；sRGB 十六进制，入顶点色前转线性） ──────────
 
@@ -788,38 +792,27 @@ function buildScopes(walls: Stream): number {
 
 // ── 粗网格外圈 + 远景地盘 ─────────────────────────────────────────────────
 
-const COARSE_PAD = 18
-
 function buildCoarseRing(ground: Stream): THREE.Vector2 {
   const S = COARSE.step
-  const fi = Math.round((GRID.nx - 1) * GRID.step / S)
-  const fj = Math.round((GRID.nz - 1) * GRID.step / S)
-  const i0 = -COARSE_PAD
-  const i1 = fi + COARSE_PAD
-  const j0 = -COARSE_PAD
-  const j1 = fj + COARSE_PAD
+  const xs = coarseLines('x')
+  const zs = coarseLines('z')
   const node = (i: number, j: number): TV => {
-    const x = GRID.x0 + i * S
-    const z = GRID.z0 + j * S
-    const edge = Math.min(i - i0, i1 - i, j - j0, j1 - j)
-    const h = coarseNodeHeight(x, z) * smoothstep(0, 5, edge)
+    const x = xs[i]
+    const z = zs[j]
+    const edge = Math.min(i, xs.length - 1 - i, j, zs.length - 1 - j)
     const s = surfaceAt(x, z)
+    // 园外灵湖湖底压到水面下（洞边节点仍取 coarseNodeHeight，与细网格边对缝）：岸线由水面切出斜线，不是 48 m 方格锯齿
+    const h = s === 'water' && !inFineGrid(x, z) ? WATER_Y - 1.5 : coarseNodeHeight(x, z) * smoothstep(0, 5, edge)
     return { x, z, y: h, s: s === 'water' ? -1 : 1, c: groundColor(x, z, h, 0, 2), n: [0, 1, 0] }
   }
-  const grid: TV[][] = []
-  for (let j = j0; j <= j1; j++) {
-    const row: TV[] = []
-    for (let i = i0; i <= i1; i++) row.push(node(i, j))
-    grid.push(row)
-  }
-  const at = (i: number, j: number) => grid[j - j0][i - i0]
-  for (let j = j0; j < j1; j++) {
-    for (let i = i0; i < i1; i++) {
-      if (i >= 0 && i < fi && j >= 0 && j < fj) continue
-      const a = at(i, j)
-      const b = at(i + 1, j)
-      const c = at(i, j + 1)
-      const d = at(i + 1, j + 1)
+  const grid = zs.map((_, j) => xs.map((_, i) => node(i, j)))
+  for (let j = 0; j + 1 < zs.length; j++) {
+    for (let i = 0; i + 1 < xs.length; i++) {
+      if (inFineGrid(xs[i], zs[j]) && inFineGrid(xs[i + 1], zs[j + 1])) continue
+      const a = grid[j][i]
+      const b = grid[j][i + 1]
+      const c = grid[j + 1][i]
+      const d = grid[j + 1][i + 1]
       if (a.s < 0 && b.s < 0 && c.s < 0 && d.s < 0) continue
       for (const t of [[a, c, b], [b, c, d]]) {
         const [p, q, r] = t
@@ -827,7 +820,8 @@ function buildCoarseRing(ground: Stream): THREE.Vector2 {
       }
     }
   }
-  return new THREE.Vector2(GRID.x0 + (fi * S) / 2, GRID.z0 + (fj * S) / 2)
+  // 远景地盘圆心沿用原 round 洞口中心（不随插线挪）
+  return new THREE.Vector2(GRID.x0 + (Math.round((GRID.nx - 1) * GRID.step / S) * S) / 2, GRID.z0 + (Math.round((GRID.nz - 1) * GRID.step / S) * S) / 2)
 }
 
 function buildFarDisc(center: THREE.Vector2): THREE.BufferGeometry {
@@ -1252,9 +1246,9 @@ function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
   return g ?? new THREE.BufferGeometry()
 }
 
-const TREE_CAP: Record<TreeKind, number> = { round: 175, conifer: 130, palm: 54, willow: 40, maple: 40, bush: 210 }
-const FLOWER = [0xe05a78, 0xc8304a, 0xf08aa0, 0xffffff] as const
-const BUSH_GREEN = [0x4f8a3a, 0x5a9444, 0x46803a] as const
+const TREE_CAP: Record<TreeKind, number> = { round: 215, conifer: 135, palm: 62, willow: 46, maple: 46, bush: 260 }
+const FLOWER = [0xe86488, 0xffd24a, 0xf696b4, 0xfff6e8, 0xa88ef2, 0xff8a5c] as const
+const BUSH_GREEN = [0x549442, 0x62a44c, 0x48883e] as const
 
 /** 非实心占地（广场 / 池 / 赛道）不种树。 */
 const NO_TREE_SITES: readonly MldSite[] = [
@@ -1326,13 +1320,21 @@ export function plantTrees(b: ParkBuild): void {
       if (b.clear.some(c => Math.hypot(px - c.x, pz - c.z) < c.r)) continue
       if (blocksShot(px, pz) || inGateSight(px, pz, 3)) continue
       if (NO_TREE_SITES.some(s => inSite(s, px, pz, 1.5))) continue
+      // 合影打卡：站位排到木箱相机之间不种（灌木挡在人和镜头中间）；小游戏占位在种树之后才进碰撞表，这里按场地几何直接让
+      if (nearPhoto(PHOTO_SITE, px, pz, 1.2)) continue
       if (insideObstacle(px, pz, 1.4, b.extra)) continue
       const rd = roadDistance(px, pz, 8)
       if (rd < ROAD_HALF + 1.4) continue
       if (surf === 'outer') {
         if (PLAN.s202Roads.some(l => distToPolyline(l, px, pz, 8) < S202_HALF + 2)) continue
+        const nearArrival = Math.hypot(px - 148, pz - 252) < 58
         const grove = noise2(px * 0.012 + 4, pz * 0.012 - 2)
-        if (roll < (grove > 0.68 ? 0.22 : 0.025)) add('round', 0.9 + roll2 * 0.5)
+        if (nearArrival) {
+          if (roll < 0.28) add(roll2 < 0.72 ? 'round' : 'maple', 0.95 + scaleR * 0.45)
+          else if (roll < 0.46) add('bush', 0.78 + scaleR * 0.45, roll2 < 0.55 ? FLOWER : BUSH_GREEN)
+        } else if (roll < (grove > 0.68 ? 0.24 : 0.04)) {
+          add('round', 0.9 + roll2 * 0.5)
+        }
         continue
       }
       const dh = Math.hypot(px - HILL.x, pz - HILL.z)
@@ -1401,7 +1403,14 @@ function spot(x: number, z: number, s: number, rotR: number, tintR: number, colR
 }
 
 function buildTreeMeshes(b: ParkBuild): void {
-  const mat = b.toon.toon
+  // IDOK-644 活体植物管线：程序化叶簇图集 + GPU 风浪 + 逆光透叶 SSS + 夜场金桂星火，不增 DC 且比旧球体省 3× 三角！
+  const foliage = createFoliageMaterial(b.toon.tier)
+  const mat = foliage.material
+  b.textures.push(foliage.texture)
+  b.animators.push((t, _dt, night) => {
+    foliage.uniforms.uWindTime.value = t
+    foliage.uniforms.uMldNight.value = night
+  })
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
   const up = new THREE.Vector3(0, 1, 0)
@@ -1411,7 +1420,7 @@ function buildTreeMeshes(b: ParkBuild): void {
   for (const kind of TREE_KINDS) {
     const spots = b.trees[kind]
     if (!spots.length) continue
-    const geo = treeGeometry(kind)
+    const geo = buildFloraTreeGeometry(kind)
     const mesh = new THREE.InstancedMesh(geo, mat, spots.length)
     mesh.name = `mld-trees-${kind}`
     spots.forEach((t, i) => {
@@ -1440,6 +1449,9 @@ export interface Landscape {
   readonly skyline: THREE.Mesh | null
   /** 地面着色器夜度（R3b：草地随夜压暗）。 */
   readonly groundNight: { value: number }
+  /** 地面铺装 SDF 栅格图与变换（供 3D 草海 100% 避开所有广场砖面与园路）。 */
+  readonly groundTex: THREE.DataTexture
+  readonly groundXf: THREE.Vector4
 }
 
 export function buildLandscape(b: ParkBuild): Landscape {
@@ -1454,8 +1466,9 @@ export function buildLandscape(b: ParkBuild): Landscape {
 
   // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。
   b.textures.push(installHeightField(b.toon, b.root.position.y))
-  const { material: groundMat, texture: groundTex, night: groundNight } = createGround(b.toon)
+  const { material: groundMat, texture: groundTex, groundXf, night: groundNight, time: groundTime } = createGround(b.toon)
   b.textures.push(groundTex)
+  b.animators.push(t => { groundTime.value = t })
   const ground = b.addMesh(groundS.geometry(), groundMat, { name: 'mld-terrain', receive: true, reflect: true })
 
   // 驳岸 / 崖壁：条石纹样（世界坐标、随距离淡出），深度偏移压住与地面的接缝。
@@ -1469,5 +1482,5 @@ export function buildLandscape(b: ParkBuild): Landscape {
 
   buildPaving(b)
   buildLamps(b)
-  return { ground, walls, skyline, groundNight }
+  return { ground, walls, skyline, groundNight, groundTex, groundXf }
 }

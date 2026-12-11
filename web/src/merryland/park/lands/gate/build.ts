@@ -5,17 +5,19 @@
  * 返程港湾 + 常驻大巴走 buildReturnStop（base 常驻：上车点任何时刻都在）。R4 新区照抄本文件 + spec.ts 结构。
  *
  * 原型（PROTOTYPE-VISUAL-BIBLE 红线 1）：6 根大红圆柱 + 红橙（赭红）琉璃瓦平檐中式长廊门楼（R3b 按实拍定：片区卡旧写
- * 「翠绿瓦」有误），左右对称 2 层白墙八角重檐红橙瓦阁楼，白女儿墙深蓝立体繁体 `桂林 樂滿地 主題樂園` / `GUILIN MERRYLAND THEME PARK` + 云朵笑脸太阳徽标；
+ * 「翠绿瓦」有误），左右对称 2 层白墙八角重檐红橙瓦阁楼，白女儿墙深蓝立体繁体 `桂林 笑滿天 主題樂園` / `GUILIN MERRYLAND THEME PARK` + 云朵笑脸太阳徽标；
  * 门前红褐假山台 `5A级旅游景区` 红牌 + 三只皮索家族吉祥物托举 `AAAAA` 蓝云牌；黄黑腰高检票闸机。
  */
 import * as THREE from 'three'
 import { MLD_PARK, MLD_RETURN_PYLON_DX, localToWorld, returnDoorPoint, type MldXZ } from '../../../contract.ts'
 import { PATTERN_INDEX, type LegacyLandAdapter } from '../../core/types.ts'
 import { hipShape, octRoof, paintRoof, polyShape, type RoofPaint } from '../../kits/chinese.ts'
-import { WALL_ASHLAR, atlasGeo, contactShadow, createBus, crenelWall, place, rockGeo, triGeo, type BusModel, type Kit, type ParkBuild, type Place, type XZ } from '../../kits/legacy.ts'
+import { WALL_ASHLAR, atlasGeo, contactShadow, createBus, crenelWall, place, triGeo, type BusModel, type Kit, type ParkBuild, type Place, type XZ } from '../../kits/legacy.ts'
 import { PROP_COLORS, balloonStall, bench, flagPole, flowerbed, kiosk, lampPost, mapBoard, parasol, queueLanes, signpost } from '../../kits/props.ts'
-import { FENCE_TREE_RING_R, GATE_LAYOUT, GATE_QUEUE, GATE_QUEUE_YAW, GATE_SPEC, MASCOT_ROCK_K, fenceTreeSpots, gateRoadPoint } from './spec.ts'
+import { FENCE_TREE_RING_R, GATE_LAYOUT, GATE_QUEUE, GATE_QUEUE_YAW, GATE_SPEC, fenceTreeSpots, gateRoadPoint, inGateSight } from './spec.ts'
 import { mazeYield } from '../../dress/queue-maze.ts'
+import { mascotGroup } from './mascots.ts'
+import { GATE_STONE, sceneStoneGeo, stoneFaceAt, stonePlants } from './stone.ts'
 import { PROMENADE_CLEAR, PROMENADE_LAYOUT, PROMENADE_OBSTACLES } from './promenade.ts'
 import { WINDOW_GLASS } from '../../style/night.ts'
 
@@ -30,8 +32,6 @@ const PLINTH = 0xe0dacb
 const GOLD = 0xd9a53f
 const WARM = 0xffd08a
 const IRON = 0x2b3a33
-const ROCK = 0x8a4a32
-const ROCK2 = 0x9c5a3c
 const TURN_YELLOW = 0xf2c21a
 const TURN_BLACK = 0x1c1c1c
 
@@ -151,10 +151,11 @@ function colonnade(b: ParkBuild, k: Kit): void {
       k.cyl(0xece6d8, 0.7, 0.62, 0.14, 8, lx, 0.45, lz, Math.PI / 8, 0, 0, true)
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2
-        k.at(lx + Math.cos(a) * 0.62, 0.42, lz + Math.sin(a) * 0.62, -a, 0, -0.55).cone(0xe8e2d2, 0.15, 0.3, 4, 0, 0, 0, 1, 0.55)
+        // 圆瓣：压扁椭球（径向薄、切向宽、竖向长）外翻，贴近看不再是一圈白尖刺
+        k.at(lx + Math.cos(a) * 0.62, 0.42, lz + Math.sin(a) * 0.62, -a, 0, -0.55).ball(0xe8e2d2, 0.15, 0, 0.12, 0, 6, 4, 1.15, 0.42, 1.05)
         if (D) {
           const a2 = a + Math.PI / 8
-          k.at(lx + Math.cos(a2) * 0.55, 0.58, lz + Math.sin(a2) * 0.55, -a2, 0, -0.35).cone(0xf2ecdf, 0.13, 0.26, 4, 0, 0, 0, 1, 0.55)
+          k.at(lx + Math.cos(a2) * 0.55, 0.58, lz + Math.sin(a2) * 0.55, -a2, 0, -0.35).ball(0xf2ecdf, 0.13, 0, 0.1, 0, 6, 4, 1.1, 0.42, 1.05)
         }
       }
       k.cyl(VERMILION, 0.575, 0.55, 5.9, D ? 16 : 10, lx, 0.45, lz)
@@ -604,205 +605,44 @@ function turnstiles(b: ParkBuild, k: Kit): void {
   }
 }
 
-/** 吉祥物身高（R3 实际 ≈ 0.93；R1b-5 × MASCOT_ROCK_K = 1.21，托举高 / 云牌随之抬高加宽）。 */
-const MASCOT_S = 0.93 * MASCOT_ROCK_K
-
-/** 门前红褐喀斯特假山台 + 5A 红牌 + 两只皮索家族吉祥物托举 AAAAA 蓝云牌（朝东迎客）。 */
+/** 门前粉褐刻字景石 + 石后棕竹 + 吉祥物群雕托 5A 云牌（朝东迎客）。 */
 function mascotRock(b: ParkBuild): void {
   const D = b.toon.tier === 'desktop'
   const R = MLD_PARK.mascotRock
   const k = b.solid.gate.at(R.x, 0, R.z, MLD_PARK.gate.yaw)
   const nk = b.neon.at(R.x, 0, R.z, MLD_PARK.gate.yaw)
-  // R1b-5 雕塑组底座：三级汉白玉八角须弥座 + 金边（半径 4.12 < 碰撞圆 4.2，占地不变）
-  k.cyl(0xd6cfbe, 4.12, 4.06, 0.12, 8, 0, 0, 0, Math.PI / 8)
-  k.cyl(PLINTH, 4.0, 3.92, 0.3, 8, 0, 0, 0, Math.PI / 8)
-  k.cyl(GOLD, 3.94, 3.94, 0.06, 8, 0, 0.3, 0, Math.PI / 8)
-  // M4 100×：须弥座凹面浮雕板（八面）+ 8 枚莲瓣角柱（桌面档）
-  if (D) for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2
-    k.at(Math.sin(a) * 3.72, 0.16, Math.cos(a) * 3.72, a).box(0xe8e2d2, 2.2, 0.16, 0.06)
-    const ac = ((i + 0.5) / 8) * Math.PI * 2
-    k.at(Math.sin(ac) * 3.95, 0.3, Math.cos(ac) * 3.95, ac, 0, 0).cone(0xf2ecdf, 0.12, 0.26, 4)
+  // 照 gatestone_01 近景：吉祥物群雕直接站在扁平不规则的红褐刻字卧石上，身后一片棕竹，石脚一圈垂草，四周低矮地被；
+  // 无须弥座 / 喀斯特假山 / 石前立牌（刻字匾嵌在石头正面居中）。占地仍在碰撞圆 4.2 内。
+  const ST = GATE_STONE
+  const SZ = 1.0
+  k.cyl(0x3d5a30, 3.95, 4.05, 0.1, D ? 28 : 18, 0, 0, 0)
+  k.geo(0xffffff, sceneStoneGeo(ST, D ? 40 : 28), 0, 0, SZ)
+  stonePlants(k, D, ST, SZ)
+  const SHRUB = [0x2f5a2b, 0x3a6a33, 0x2a4e26, 0x44743a] as const
+  // 地被沿：小而密、互相压叠的低矮丛，连成一圈绿边（不是一颗颗绿包）
+  const ring = D ? 26 : 16
+  for (let i = 0; i < ring; i++) {
+    const a = (i / ring) * Math.PI * 2 + 0.2
+    const rr = 3.5 + ((i * 7) % 3) * 0.1
+    k.ball(SHRUB[(i * 3) % 4], 0.5 + (i % 2) * 0.08, Math.sin(a) * rr, 0.08, Math.cos(a) * rr, D ? 7 : 6, 4, 0.36, 1.25, 1.1)
   }
-  // 假山：主岩团保留椭球站立面（细分桌面提高）+ 层岩阶檐 + 四块棱面喀斯特层岩（rockGeo 分层上色）
-  // 主岩团顶 ≈ +1.99：云牌顶 ≈ 5.73，远低于门楼女儿墙下沿 7.5 × GATE_H = 9.75，不遮大标底行英文。
-  k.ball(ROCK, 3.4, 0, 0.7, 0, D ? 14 : 10, D ? 9 : 7, 0.38, 1.05, 0.92)
-  k.cyl(ROCK2, 3.62, 3.5, 0.16, 12, 0, 0.52, 0)
-  k.cyl(0x7a3f2a, 3.35, 3.2, 0.14, 12, 0, 1.12, 0)
-  if (D) k.cyl(ROCK2, 2.9, 2.75, 0.12, 12, 0, 1.5, 0)
-  const lumps: readonly [number, number, number, number, number][] = [
-    [-1.6, 0.9, -1.4, 2.0, 0.7], [1.7, 0.8, -1.2, 2.1, 0.62], [-1.9, 0.6, 1.4, 1.6, 0.6], [1.8, 0.7, 1.5, 1.7, 0.66],
-  ]
-  lumps.forEach(([x, y, z, r, sy], i) => {
-    k.geo(0xffffff, rockGeo(1, 7 + i * 13, r * 1.05, r * sy, r * 0.92, { pal: [ROCK, ROCK2, 0x7a3f2a], band: 0.4, y0: y, jit: 0.14 }), x, y, z)
-  })
-  // 喀斯特小石峰（后景两座）
-  k.geo(0xffffff, rockGeo(0, 99, 0.7, 1.5, 0.6, { pal: [ROCK2, 0x7a3f2a], band: 0.5, y0: 1.2 }), -2.6, 1.3, -2.2)
-  k.geo(0xffffff, rockGeo(0, 55, 0.6, 1.2, 0.55, { pal: [ROCK, 0x7a3f2a], band: 0.5, y0: 1.1 }), 2.7, 1.2, -2.0)
-  // M4 100×：石缝翠绿蕨叶丛 + 立体彩色花卉簇
-  const ferns: readonly [number, number, number][] = [
-    [-2.9, 0.62, 0.6], [2.9, 0.6, 0.9], [-1.2, 0.55, 2.6], [1.5, 0.55, 2.5], [-2.2, 1.0, -1.9], [2.3, 0.95, -1.7], [0.4, 1.6, -2.6], [-0.6, 0.5, 3.0],
-  ]
-  for (let i = 0; i < (D ? 8 : 4); i++) {
-    const [fx, fy, fz] = ferns[i]
-    for (let j = 0; j < 3; j++) {
-      const a = (j / 3) * Math.PI * 2 + i
-      k.at(fx + Math.sin(a) * 0.12, fy, fz + Math.cos(a) * 0.12, a, 0.7).cone(BED_GREEN[j % 3], 0.09, 0.5, 4, 0, 0, 0, 0, 1, 0.4)
-    }
-  }
-  const blooms: readonly [number, number, number, number][] = [
-    [3.1, 0.72, 1.6, 0], [-3.2, 0.7, 1.2, 1], [2.4, 1.05, 2.2, 2], [-2.5, 1.0, 2.1, 3], [0.9, 1.72, 2.7, 4], [-1.1, 1.68, 2.8, 5], [3.3, 0.66, -0.6, 1], [-3.3, 0.64, -0.4, 4],
-  ]
-  for (let i = 0; i < (D ? 8 : 4); i++) {
-    const [bx, by, bz, ci] = blooms[i]
-    k.ball(BED_FLOWERS[ci], 0.11, bx, by, bz, 4, 3)
-    k.ball(BED_GREEN[i % 3], 0.07, bx + 0.1, by - 0.06, bz + 0.06, 4, 3, 0.6)
-  }
-  // M4 100×：4 盏嵌入草石间的暖金地埋投光灯（neon + glows）
+  // 4 盏嵌入地被的暖金地埋投光灯（neon + glows）
   for (const [ux, uz] of [[2.9, 2.3], [-2.9, 2.3], [2.6, -2.6], [-2.6, -2.6]] as const) {
-    k.cyl(0x3a3630, 0.13, 0.15, 0.1, 6, ux, 0.36, uz)
-    nk.cyl(WARM, 0.09, 0.09, 0.05, 6, ux, 0.46, uz)
+    k.cyl(0x3a3630, 0.13, 0.15, 0.1, 6, ux, 0.08, uz)
+    nk.cyl(WARM, 0.09, 0.09, 0.05, 6, ux, 0.18, uz)
     const w = localToWorld(R.x, R.z, MLD_PARK.gate.yaw, ux, uz)
-    b.glows.add(w.x, 0.55, w.z, 0xffd08a, 0.9, Math.abs(ux * 0.13 + uz * 0.07) % 1)
+    b.glows.add(w.x, 0.3, w.z, 0xffd08a, 0.9, Math.abs(ux * 0.13 + uz * 0.07) % 1)
   }
   const sk = b.sign.at(R.x, 0, R.z, MLD_PARK.gate.yaw)
-  // 吉祥物（天蓝波点背带裤 + 红底白 P 徽 / 粉色紫粉裙橙发），双臂上举托云牌
-  // R1b-5：身高 0.93 → MASCOT_S（×1.3）；M4 100×：托举高再下移 0.22（云牌彻底让出大标底行英文，双臂紧托不穿头）
-  const PLAQUE_W = 6.6
-  const handY = 1.69 + 0.28 + 2.08 * MASCOT_S - 0.77
-  const PLAQUE_Y = handY - 0.05 + (PLAQUE_W / 3.2) / 2
-  // 站位：主岩团椭球 (3.57, 1.29, 3.13) 顶面 + 0.02
-  const standY = (x: number, z: number) => 0.7 + 1.29 * Math.sqrt(Math.max(0, 1 - (x / 3.57) ** 2 - (z / 3.13) ** 2)) - 0.04
-  // R1b-5b 照实拍（vr720_03 / gate_mascot_baidu_02）：只留蓝 + 粉两只（原创卡通造型、实拍配色），去掉薄荷绿恐龙；
-  // 蓝仔居左偏前（主角）、粉妞居右，两人四手托住云牌
-  const figs: readonly [number, number, 1 | 2][] = [[-1.3, 1.45, 1], [1.4, 1.15, 2]]
-  for (const [x, z, kind] of figs) {
-    const y = standY(x, z)
-    const s = Math.min(MASCOT_S, (handY - 0.28 - y) / 2.08)
-    mascot(k, sk, kind, x, y, z, s, handY, D)
-  }
-  sk.geo(0xffffff, atlasGeo('aaaaa', PLAQUE_W), 0, PLAQUE_Y, 1.5)
-  // 5A 级旅游景区红牌：假山台正面立牌（岩团前沿 ≈ 3.13 之外），加宽到 4.2 m
-  k.block(0x6a2a1c, 4.4, 1.3, 0.22, 0, 0.12, 3.6)
-  k.block(0xd9a53f, 4.5, 0.08, 0.26, 0, 1.42, 3.6)
-  sk.geo(0xffffff, atlasGeo('fiveA', 4.2), 0, 0.78, 3.73)
+  // 照 gatestone_01 群雕：深蓝云形 5A 证书牌 + 蓝河马（弓步双臂托牌）+ 粉河马（招手）+ 薄荷绿恐龙（攀牌左沿），见 mascots.ts
+  mascotGroup(k, sk, D)
+  // 刻字嵌匾：贴在景石正面后仰平切面上，居中略偏下，匾宽约石宽 55%（照 gatestone_01，匾下沿被垂草半掩）
+  const PY = 0.44
+  const face = stoneFaceAt(ST, PY)
+  sk.geo(0xffffff, atlasGeo('rockPlaque', 3.2), 0, PY, SZ + face.z + 0.012, 0, face.rx)
   contactShadow(b.shadows, R.x, R.z, R.r * 2.4, R.r * 2.4)
   b.glows.add(R.x + 4.6, 0.4, R.z - 2, 0xfff0d0, 1.4, 0.3)
   b.glows.add(R.x + 4.6, 0.4, R.z + 2, 0xfff0d0, 1.4, 0.6)
-}
-
-const FACE_DARK = 0x2a1208
-const MOUTH = 0x8a1a1a
-const TONGUE = 0xf07a8a
-const CHEEK = 0xff8a9a
-
-/**
- * 笑脸（局部 +z 朝游客）。眼 / 腮红贴在头球 (hx, hy, hz, hr) 的真实球面上（低模球面片在真球面内侧，贴片必露出）；
- * 嘴为张口 D 形下半盘 + 上排白牙 + 舌头，贴在 (hx, my, mz)。
- */
-function smileFace(k: Kit, hx: number, hy: number, hz: number, hr: number, s: number, eyeGap: number, eyeUp: number, my: number, mz: number): void {
-  const surf = (dx: number, dy: number) => hz + Math.sqrt(Math.max(0, hr * hr - dx * dx - dy * dy))
-  for (const e of [-1, 1]) {
-    const ex = e * eyeGap * s
-    const ey = eyeUp * s
-    const ez = surf(ex, ey)
-    k.ball(0xffffff, 0.12 * s, hx + ex, hy + ey, ez - 0.01 * s, 8, 5, 1.15, 1, 0.5)
-    k.ball(FACE_DARK, 0.075 * s, hx + ex, hy + ey - 0.01 * s, ez + 0.035 * s, 6, 4, 1.1, 1, 0.5)
-    k.ball(0xffffff, 0.026 * s, hx + ex - 0.025 * s, hy + ey + 0.03 * s, ez + 0.075 * s, 4, 3)
-    const cx = e * (eyeGap + 0.12) * s
-    const cy = ey - 0.19 * s
-    k.ball(CHEEK, 0.075 * s, hx + cx, hy + cy, surf(cx, cy) - 0.005 * s, 6, 4, 0.7, 1, 0.4)
-  }
-  // 下半圆张口笑（CircleGeometry θ ∈ [π, 2π] = 下半盘）+ 上排白牙 + 舌头
-  k.geo(MOUTH, new THREE.CircleGeometry(0.17 * s, 10, Math.PI, Math.PI), hx, my, mz)
-  k.box(0xffffff, 0.26 * s, 0.04 * s, 0.012 * s, hx, my - 0.02 * s, mz + 0.008 * s)
-  k.geo(TONGUE, new THREE.CircleGeometry(0.08 * s, 8, Math.PI, Math.PI), hx, my - 0.08 * s, mz + 0.01 * s)
-}
-
-/**
- * 单只吉祥物（脚底 (x, y, z)，尺度 s，局部 +z 朝游客）：0 薄荷绿恐龙、1 天蓝熊仔（波点背带裤 + P 徽）、2 粉色女孩（紫粉裙 + 橙发）。
- * 双臂由肩部直伸到 handY 托住云牌底沿。
- */
-function mascot(k: Kit, sk: Kit, kind: 0 | 1 | 2, x: number, y: number, z: number, s: number, handY: number, D: boolean): void {
-  // R1b-5b：蓝仔取实拍天蓝（偏亮）、粉妞取实拍糖果粉
-  const C = [0x55c490, 0x4aa6ec, 0xf27fb0][kind]
-  const DARK = [0x2f9a66, 0x2a74c4, 0xcc5a8a][kind]
-  const HW = D ? 16 : 12
-  const HH = D ? 10 : 8
-  // 脚 + 腿（M4 100×：脚底加 3D 鞋底片）
-  for (const e of [-1, 1]) {
-    k.cyl(0x4a4038, 0.21 * s, 0.21 * s, 0.045 * s, 8, x + e * 0.22 * s, y, z + 0.08 * s, 0, 0, 0, false)
-    k.ball(DARK, 0.2 * s, x + e * 0.22 * s, y + 0.08 * s, z + 0.08 * s, 7, 4, 0.55, 1, 1.25)
-    k.cyl(kind === 1 ? 0x1d4f9a : C, 0.15 * s, 0.14 * s, 0.42 * s, 7, x + e * 0.2 * s, y + 0.06 * s, z)
-  }
-  const bodyY = y + 0.85 * s
-  const headY = y + 1.6 * s
-  if (kind === 0) {
-    // 恐龙：圆身 + 奶黄肚 + 背棘 + 尾巴；大头 + 前凸吻部（脸在吻部）
-    k.ball(C, 0.52 * s, x, bodyY, z, 12, 8, 1.12)
-    k.ball(0xf6ecb6, 0.36 * s, x, bodyY - 0.05 * s, z + 0.3 * s, 10, 6, 1.2, 1, 0.5)
-    k.ball(C, 0.46 * s, x, headY, z, 12, 8, 1.0)
-    k.ball(C, 0.33 * s, x, headY - 0.1 * s, z + 0.3 * s, 10, 6, 0.78, 1.05, 1.0)
-    for (const [dy, dz, r] of [[0.48, -0.08, 0.13], [0.3, -0.36, 0.15], [-0.25, -0.5, 0.16], [-0.62, -0.5, 0.14]] as const) {
-      k.at(x, headY + dy * s, z + dz * s, 0, -0.75).cone(0xf2c81e, r * s, 0.3 * s, 5)
-    }
-    k.at(x, y + 0.45 * s, z - 0.45 * s, 0, -1.25).cone(C, 0.24 * s, 0.85 * s, 7)
-    // 眼在大头球面上，张口笑在吻部前沿
-    smileFace(k, x, headY, z, 0.46 * s, s, 0.2, 0.12, headY - 0.14 * s, z + 0.64 * s)
-  } else if (kind === 1) {
-    // 天蓝熊仔：蓝头蓝臂 + 圆耳；深蓝背带裤（白波点、白背带扣）+ 胸前红底白 P 圆徽
-    k.ball(0x1d4f9a, 0.54 * s, x, bodyY, z, 12, 8, 1.1)
-    k.ball(C, 0.4 * s, x, bodyY + 0.42 * s, z - 0.02 * s, 10, 6, 0.8)
-    const DOTS: readonly [number, number][] = [[-0.3, -0.25], [0.28, -0.3], [0, -0.42], [-0.26, 0.08], [0.3, 0.05], [-0.42, -0.05], [0.12, -0.16]]
-    for (const [dx, dy] of DOTS) {
-      const zz = Math.sqrt(Math.max(0, 1 - (dx / 0.54) ** 2 - (dy / 0.6) ** 2)) * 0.54
-      k.ball(0xffffff, 0.06 * s, x + dx * s, bodyY + dy * s, z + zz * s + 0.01 * s, 5, 3, 1, 1, 0.45)
-    }
-    for (const e of [-1, 1]) {
-      k.box(0x1d4f9a, 0.1 * s, 0.5 * s, 0.06 * s, x + e * 0.22 * s, bodyY + 0.42 * s, z + 0.33 * s)
-      // M4 100×：鎏金背带扣（上下两对）
-      k.ball(GOLD, 0.045 * s, x + e * 0.22 * s, bodyY + 0.28 * s, z + 0.4 * s, 5, 3)
-      if (D) k.ball(GOLD, 0.035 * s, x + e * 0.22 * s, bodyY + 0.55 * s, z + 0.37 * s, 4, 3)
-    }
-    sk.geo(0xffffff, atlasGeo('pBadge', 0.34 * s), x, bodyY + 0.12 * s, z + 0.56 * s)
-    k.ball(C, 0.48 * s, x, headY + 0.05 * s, z, HW, HH, 0.96)
-    for (const e of [-1, 1]) {
-      k.ball(C, 0.15 * s, x + e * 0.36 * s, headY + 0.38 * s, z - 0.05 * s, 6, 4, 1, 1, 0.6)
-      k.ball(0xf6c0d0, 0.08 * s, x + e * 0.36 * s, headY + 0.38 * s, z + 0.02 * s, 5, 3, 1, 1, 0.5)
-    }
-    k.ball(0xf6e6c8, 0.24 * s, x, headY - 0.08 * s, z + 0.38 * s, 10, 6, 0.8, 1.15, 0.45)
-    smileFace(k, x, headY + 0.05 * s, z, 0.47 * s, s, 0.18, 0.06, headY - 0.15 * s, z + 0.495 * s)
-    k.ball(FACE_DARK, 0.06 * s, x, headY - 0.02 * s, z + 0.49 * s, 5, 3, 0.8)
-  } else {
-    // 粉色女孩：粉身 + 紫粉蓬裙；粉脸 + 橙发（发帽偏后 + 刘海 + 双马尾）
-    k.ball(C, 0.42 * s, x, bodyY + 0.12 * s, z, 10, 6, 1.1)
-    k.cyl(0xb04a96, 0.62 * s, 0.34 * s, 0.55 * s, 10, x, y + 0.42 * s, z)
-    k.cyl(0xd87ab8, 0.64 * s, 0.62 * s, 0.07 * s, 10, x, y + 0.4 * s, z)
-    k.ball(0xfbe0d0, 0.46 * s, x, headY + 0.02 * s, z + 0.02 * s, HW, HH, 0.98)
-    k.ball(0xf08a28, 0.5 * s, x, headY + 0.1 * s, z - 0.1 * s, HW, HH, 0.98)
-    k.ball(0xf08a28, 0.3 * s, x, headY + 0.36 * s, z + 0.22 * s, 7, 4, 0.42, 1.25, 0.8)
-    for (const e of [-1, 1]) {
-      k.ball(0xf08a28, 0.2 * s, x + e * 0.5 * s, headY + 0.05 * s, z - 0.05 * s, 6, 4, 1.25)
-      k.ball(0xe0262a, 0.08 * s, x + e * 0.4 * s, headY + 0.22 * s, z - 0.02 * s, 5, 3)
-      // M4 100×：双瓣红蝴蝶结（发绳两侧小锥翼 + 金心）
-      if (D) {
-        const bx = x + e * 0.4 * s
-        const by = headY + 0.22 * s
-        const bz = z - 0.02 * s
-        k.at(bx - 0.09 * s, by, bz, 0, 0, Math.PI / 2).cone(0xe0262a, 0.06 * s, 0.12 * s, 4)
-        k.at(bx + 0.09 * s, by, bz, 0, 0, -Math.PI / 2).cone(0xe0262a, 0.06 * s, 0.12 * s, 4)
-        k.ball(GOLD, 0.03 * s, bx, by, bz + 0.02 * s, 4, 3)
-      }
-    }
-    smileFace(k, x, headY + 0.02 * s, z + 0.02 * s, 0.46 * s, s, 0.17, 0.02, headY - 0.16 * s, z + 0.456 * s)
-  }
-  // 双臂：肩 → 托牌（与身同色），手掌（熊仔白手套）
-  for (const e of [-1, 1]) {
-    const sh = new THREE.Vector3(x + e * 0.4 * s, y + 1.12 * s, z + 0.02 * s)
-    const hd = new THREE.Vector3(x + e * 0.68 * s, handY - 0.06, z + 0.06 * s)
-    k.beam(C, sh, hd, 0.17 * s)
-    k.ball(kind === 1 ? 0xffffff : DARK, 0.14 * s, hd.x, hd.y, hd.z, 6, 4)
-  }
 }
 
 // ── 围墙 / 城墙 ─────────────────────────────────────────────────────────
@@ -1098,16 +938,51 @@ function marbleUrn(b: ParkBuild, k: Kit, lx: number, lz: number): void {
   u.cyl(GOLD, 0.6, 0.6, 0.05, 10, 0, 1.1, 0, 0, 0, 0, true)
   u.cyl(GOLD, 0.63, 0.63, 0.03, 12, 0, 1.28, 0, 0, 0, 0, true)
   u.cyl(0x5a4232, 0.54, 0.54, 0.06, 10, 0, 1.38, 0)
-  u.ball(0xe05a78, 0.3, 0, 1.62, 0, 8, 5, 0.8)
-  u.ball(0xf2c81e, 0.16, 0, 1.86, 0, 6, 4)
+  // 精雕多层花瀑（翡翠底叶 + 盛放花球 + 6 朵环绕多瓣花 + 垂蔓 + 夜场微光，紧凑面数）
+  u.ball(0x46883a, 0.48, 0, 1.48, 0, 7, 5, 0.45)
+  u.ball(0xff6b8b, 0.28, 0, 1.68, 0, 7, 5, 0.85)
+  u.ball(0xffd24a, 0.14, 0, 1.92, 0, 6, 4)
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2
-    u.ball(BED_FLOWERS[(i + 1) % BED_FLOWERS.length], 0.14, Math.sin(a) * 0.4, 1.52, Math.cos(a) * 0.4, 5, 3)
-    u.ball(BED_GREEN[i % 3], 0.1, Math.sin(a + 0.3) * 0.56, 1.4, Math.cos(a + 0.3) * 0.56, 4, 3, 0.6)
+    u.ball(BED_FLOWERS[(i + 1) % BED_FLOWERS.length], 0.15, Math.sin(a) * 0.4, 1.56 + (i % 2) * 0.06, Math.cos(a) * 0.4, 6, 4)
+    u.ball(BED_GREEN[i % 3], 0.12, Math.sin(a + 0.3) * 0.58, 1.36, Math.cos(a + 0.3) * 0.58, 5, 3, 0.7)
   }
   const w = gw(lx, lz)
+  b.glows.add(w.x, 1.9, w.z, WARM, 0.72, (lx + lz) * 0.07)
   b.extra.push({ kind: 'circle', x: w.x, z: w.z, r: 1.0, label: 'gate-urn' })
   contactShadow(b.shadows, w.x, w.z, 2.4, 2.4)
+}
+
+/** 落客港湾 → A 票口 75m 黄金首屏林荫花带（严格避开 B0 视线走廊与车行道，让玩家刚下车 3 秒即置身吉卜力花树长廊）。 */
+function arrivalBoulevard(b: ParkBuild): void {
+  // 南北两侧对称迎宾金桂/红枫花树与四季花丛（含靠近正门两侧的金桂英雄树，严格避开 B0 视线走廊）
+  const trees: readonly (readonly [number, number, 'round' | 'maple', number])[] = [
+    [168.0, 237.0, 'round', 1.15],
+    [158.0, 236.5, 'maple', 1.08],
+    [148.0, 237.2, 'round', 1.18],
+    [124.0, 236.2, 'round', 1.22],
+    [168.0, 266.8, 'round', 1.12],
+    [158.0, 267.5, 'round', 1.16],
+    [148.0, 267.0, 'maple', 1.06],
+    [124.0, 272.2, 'round', 1.22],
+  ]
+  trees.forEach(([x, z, kind, s], i) => {
+    if (inGateSight(x, z, 3)) return
+    b.trees[kind].push({ x, z, s, rot: i * 1.45, tint: 1.0 })
+    b.extra.push({ kind: 'circle', x, z, r: 0.3 * s, label: 'gate-boulevard-tree' })
+    // 树下环绕三簇迎宾花丛
+    for (let j = 0; j < 3; j++) {
+      const a = i * 0.9 + (j / 3) * Math.PI * 2
+      b.trees.bush.push({
+        x: x + Math.cos(a) * 1.45,
+        z: z + Math.sin(a) * 1.45,
+        s: 0.56 + (j % 2) * 0.14,
+        rot: a,
+        tint: 1,
+        color: BED_FLOWERS[(i * 3 + j) % BED_FLOWERS.length],
+      })
+    }
+  })
 }
 
 /** 门楼长廊 + 八角阁 + 闸机 + 假山台 + 围墙绿篱 + 中国城南城墙 + R3 排队栏 / 广场道具 / 棕榈（部件进簇流式）。 */
@@ -1122,6 +997,7 @@ function gateA(b: ParkBuild): void {
   queueGroups(b)
   plazaProps(b)
   promenadeProps(b)
+  arrivalBoulevard(b)
   b.extra.push(...GATE_SPEC.obstacles)
   parkFence(b, MLD_PARK.fenceNorth[0], MLD_PARK.fenceNorth[1])
   parkFence(b, MLD_PARK.fenceSouth[0], MLD_PARK.fenceSouth[1])

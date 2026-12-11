@@ -5,6 +5,7 @@
  * 1. 平面占地（contract 碰撞表 + b.extra，FootprintIndex）：沿臂每 CAM_STEP 采样，采样点（含相机球半径）落进占地、
  *    且离脚底高度低于该占地的假定顶高就算挡。细栏（排队迷宫 / 围合 / 护栏 / 拴马桩：半厚 ≤ RAIL_HALF_M；整园围栏）
  *    顶高按 RAIL_TOP_M 算 —— 镜头从栏杆上方越过不再被收成近景；其余占地仍按 OVER_ROOF 当实心体块（同旧版）。
+ *    矮宽台（正门假山）按 CAM_FOOT_BANDS 拆成竖直圆柱段：台面交体块三角，台上不进网格的雕塑 / 招牌按段挡。
  * 2. 体块三角（TriSet = 多块 TriGrid；数据由 player 登记：园区远圈总表 mld-far 常驻 + 玩家附近 followMax+6 m 内的
  *    近圈簇网格 `<簇>:near:toon`，边全 < 1.2 m 的小件不收；城门、门楼、站台棚、挑檐这类不进碰撞表的体块靠它挡）：
  *    网格只取臂扫过的几格，5 条射线（臂中线 + 相机端上下左右各偏 camRadius 的收敛线）双面求交。
@@ -66,6 +67,50 @@ export function footTop(o: MldObstacle): number {
   return OVER_ROOF
 }
 
+/** 镜头专用占地改写的一段竖直圆柱（半径 / 底高 / 顶高，米；高度离脚底）。 */
+export interface CamFootBand {
+  readonly r: number
+  readonly lo: number
+  readonly hi: number
+}
+
+/**
+ * 镜头专用：圆形占地按 label 拆成竖直圆柱段（走路碰撞不变）。
+ * 正门假山（lands/gate/build.ts）= 须弥座 + 主岩团顶 ≈ 2 m 的矮宽台：岩团在体块三角网格里，镜头按真实岩面收；
+ * 台上两只吉祥物（脚 ≈ 1.7、托举手 ≈ 3.7，离中心 ≈ 2 m）与 6.6 m 云牌（≈ 3.66–5.72）是小件 / 招牌、不进网格，按实心段挡（各留相机球）。
+ * 旧口径整圈 r 4.2 当 12 m 高墙：贴着假山把镜头转向岩团，臂第一步就收到 FOOT_MIN_REACH（镜头钻进角色脑袋、满屏岩壁）。
+ */
+export const CAM_FOOT_BANDS: Readonly<Record<string, readonly CamFootBand[]>> = {
+  'gate-mascot-rock': [
+    { r: 2.6, lo: 1.45, hi: 4.1 },
+    { r: 3.7, lo: 3.35, hi: 6.1 },
+  ],
+}
+
+/** 镜头专用：盒形占地按 label 换外包盒（半宽 hw / 半长 hd / 中心沿局部 z 偏移 dz，米；走路碰撞不变）。 */
+export interface CamFootBox {
+  readonly hw: number
+  readonly hd: number
+  readonly dz: number
+}
+
+/**
+ * 镜头专用：盒形占地按 label 追加一块外包盒（走路碰撞不变）。
+ * 返程大巴（bus.ts 局部系车头朝 −z，+x 车门侧）：行走盒 1.32 × 6.1 不含兔耳后视镜（x ±1.49、z −6.52）与开足的外摆门
+ * （外缘 ≈ 1.45、z −5.6..−3.53）。正门开场镜头臂擦着车头右角停在镜子后 1.2 m，深色镜壳 + 车影 = 画面左上纯黑块。
+ * 外包盒只包车头 3.3 m（半宽 1.55、z −6.7..−3.4）：开场镜头收在车头右角外侧，镜子偏出视场。
+ * 外包盒是「软」占地：行走盒照留；注视点离外包盒不到相机球 + 2 步（人贴车头站）时这一臂不查它，
+ * 免得臂头一两步就被挡、镜头收到 FOOT_MIN_REACH 钻进脑袋（行走盒比相机球多出玩家半径 − 相机球 = 0.05 m，外包盒没有）。
+ */
+export const CAM_FOOT_BOXES: Readonly<Record<string, CamFootBox>> = {
+  'return-bus': { hw: 1.55, hd: 1.65, dz: -5.05 },
+}
+
+/** 镜头外包盒（局部 z 偏移按 footHit 同一旋转换回世界）。 */
+function camBox(o: MldObstacle & { kind: 'box' }, g: CamFootBox): MldObstacle {
+  return { ...o, x: o.x + g.dz * Math.sin(o.rot), z: o.z + g.dz * Math.cos(o.rot), hw: g.hw, hd: g.hd }
+}
+
 function footHit(o: MldObstacle, x: number, z: number, r: number): boolean {
   const dx = x - o.x
   const dz = z - o.z
@@ -90,19 +135,52 @@ export class FootprintIndex {
   readonly size: number
   private readonly list: readonly MldObstacle[]
   private readonly top: Float32Array
+  /** 底高（CAM_FOOT_BANDS 段才有；其余 −∞ = 落地实心）。 */
+  private readonly bot: Float32Array
   private readonly cells = new Map<number, number[]>()
+  /** CAM_FOOT_BOXES 软盒下标（少量，逐个查）。 */
+  private readonly soft: readonly number[]
+  private readonly isSoft: Uint8Array
   private readonly stamp: Uint32Array
   private tick = 0
   readonly cellM: number
-  constructor(list: readonly MldObstacle[], cellM = 16) {
+  constructor(src: readonly MldObstacle[], cellM = 16) {
     this.cellM = cellM
+    const list: MldObstacle[] = []
+    const lo: number[] = []
+    const hi: number[] = []
+    const soft: number[] = []
+    for (const o of src) {
+      const bands = o.kind === 'circle' ? CAM_FOOT_BANDS[o.label] : undefined
+      if (o.kind === 'circle' && bands) {
+        for (const b of bands) {
+          list.push({ ...o, r: b.r })
+          lo.push(b.lo)
+          hi.push(b.hi)
+        }
+      } else {
+        list.push(o)
+        lo.push(-Infinity)
+        hi.push(footTop(o))
+        const g = o.kind === 'box' ? CAM_FOOT_BOXES[o.label] : undefined
+        if (o.kind === 'box' && g) {
+          soft.push(list.length)
+          list.push(camBox(o, g))
+          lo.push(-Infinity)
+          hi.push(footTop(o))
+        }
+      }
+    }
+    this.soft = soft
+    this.isSoft = new Uint8Array(list.length)
+    for (const i of soft) this.isSoft[i] = 1
     this.list = list
-    this.size = list.length
-    this.top = new Float32Array(list.length)
+    this.size = src.length
+    this.top = Float32Array.from(hi)
+    this.bot = Float32Array.from(lo)
     this.stamp = new Uint32Array(list.length)
     for (let i = 0; i < list.length; i++) {
       const o = list[i]
-      this.top[i] = footTop(o)
       const R = o.kind === 'circle' ? o.r : Math.hypot(o.hw, o.hd)
       const x0 = Math.floor((o.x - R) / cellM)
       const x1 = Math.floor((o.x + R) / cellM)
@@ -121,12 +199,20 @@ export class FootprintIndex {
 
   /** 同 blocked，返回挡住的占地 label（验收对账用，不进每帧路径）。 */
   hitLabel(x: number, z: number, r: number, h: number): string | null {
-    for (const o of this.list) if (h < footTop(o) && footHit(o, x, z, r)) return o.label
+    for (let i = 0; i < this.list.length; i++) {
+      if (h < this.top[i] && h >= this.bot[i] && footHit(this.list[i], x, z, r)) return this.list[i].label
+    }
     return null
   }
 
-  /** 半径 r 的球心 (x, z)、离脚底 h 米：是否落进某个顶高 > h 的占地。 */
-  blocked(x: number, z: number, r: number, h: number): boolean {
+  /** 点 (x, z) 离某个软盒是否不到 r（人贴车站：这一臂只查硬占地）。 */
+  softAt(x: number, z: number, r: number): boolean {
+    for (const i of this.soft) if (footHit(this.list[i], x, z, r)) return true
+    return false
+  }
+
+  /** 半径 r 的球心 (x, z)、离脚底 h 米：是否落进某个顶高 > h 的占地（hard = 不查软盒）。 */
+  blocked(x: number, z: number, r: number, h: number, hard = false): boolean {
     const m = this.cellM
     const x0 = Math.floor((x - r) / m)
     const x1 = Math.floor((x + r) / m)
@@ -141,7 +227,8 @@ export class FootprintIndex {
           const i = c[j]
           if (this.stamp[i] === t) continue
           this.stamp[i] = t
-          if (h < this.top[i] && footHit(this.list[i], x, z, r)) return true
+          if (hard && this.isSoft[i]) continue
+          if (h < this.top[i] && h >= this.bot[i] && footHit(this.list[i], x, z, r)) return true
         }
       }
     }
@@ -697,11 +784,13 @@ export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCast
   let by: 0 | 1 | 2 | 3 = 0
   let tested = 0
   out.nz = 0
+  // 人贴着软盒站：这一臂（含提前量线）只查硬占地 —— 软盒挡住时臂长 ≥ 2 步，不收到最短
+  const hard = foot !== null && foot.softAt(q.lx, q.lz, R + 2 * CAM_STEP)
   if (foot) {
     let hit = -1
     for (let d = CAM_STEP; d <= boom + 1e-6; d += CAM_STEP) {
       const h = q.ly + q.by * d - q.feetY
-      const inside = h < OVER_ROOF && foot.blocked(q.lx + q.bx * d, q.lz + q.bz * d, R, h)
+      const inside = h < OVER_ROOF && foot.blocked(q.lx + q.bx * d, q.lz + q.bz * d, R, h, hard)
       if (hit < 0) {
         if (!inside) continue
         hit = d
@@ -774,7 +863,7 @@ export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCast
       if (foot) {
         for (let d = CAM_STEP; d <= len + 1e-6; d += CAM_STEP) {
           const h = q.ly + dy * d - q.feetY
-          if (h < OVER_ROOF && foot.blocked(q.lx + dx * d, q.lz + dz * d, R, h)) {
+          if (h < OVER_ROOF && foot.blocked(q.lx + dx * d, q.lz + dz * d, R, h, hard)) {
             const r = Math.max(FOOT_MIN_REACH, d * k - CAM_STEP)
             if (r < reach) {
               reach = r

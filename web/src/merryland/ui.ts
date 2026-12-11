@@ -1,5 +1,5 @@
 /**
- * 乐满地旅游专线 UI（山水印）：主城「去站台」小签 + 站台时刻表卡、票根换场幕、园区 HUD 与触屏操控。
+ * 笑满天旅游专线 UI（山水印）：主城「去站台」小签 + 站台时刻表卡、票根换场幕、园区 HUD 与触屏操控。
  *
  * - 样式表按 xiaoxianggang 的做法用 <link> 懒挂（Node --experimental-strip-types 下导入本模块不会撞 CSS 导入）。
  * - 只读 theme.css 令牌；画布上方不开 backdrop-filter。
@@ -10,7 +10,12 @@ import { mldIcon } from './brand/icons.ts'
 import { MLD_LINE } from './contract.ts'
 import type { MapPose, ParkMapPainter } from './park/minimap.ts'
 import type { TicketCaptureResult } from './park/play/ticket-postcard.ts'
+import { createTicketViewer } from './photo/viewer.ts'
 import { departHour } from './schedule.ts'
+import { mountTouchKit, stickGait } from './touch/index.ts'
+import { bindMerrylandGuide, merrylandGuideKey, openMerrylandGuide } from './guide/index.ts'
+import { mldKeys } from './keys.ts'
+import { mountSoundPop } from './sound-pop.ts'
 
 export interface MldUiHandlers {
   goToStop(): void
@@ -26,9 +31,16 @@ export interface MldUiHandlers {
   nightAction?(): void
   captureTicket?(): void
   goWaterfront?(): void
+  /** 本机试玩时间调控：设置分钟数 [0..1439] 或 null 切回实时北京时间。 */
+  setTimeMinutes?(minutes: number | null): void
+  setTimePaused?(paused: boolean): void
+  /** 触屏双指缩放 / 「视角」键：同滚轮 deltaY（正 = 拉远），返回当前想要的臂长（米）。 */
+  zoom?(deltaY: number): number
+  /** 触屏空格情境：合影中 = 换姿势；手牵气球够浮空 = 浮空；否则 null。 */
+  spaceAct?(): 'pose' | 'float' | null
 }
 
-/** 顶部珐琅条：北京时间 + 营业状态 + 一枚情境主按钮。 */
+/** 顶部珐琅条：北京时间 + 营业状态 + 一枚情境主按钮 + 可选本机时间调控状态。 */
 export interface ClockBarView {
   /** 如「北京 14:25」。 */
   readonly clock: string
@@ -40,6 +52,12 @@ export interface ClockBarView {
     readonly label: string
     readonly kind: 'preview' | 'live' | 'info'
     readonly disabled: boolean
+  } | null
+  /** 仅本机试玩开启；生产为 null。 */
+  readonly timeControl?: {
+    readonly minutes: number
+    readonly custom: boolean
+    readonly paused: boolean
   } | null
 }
 
@@ -78,13 +96,16 @@ export interface HudView {
   stamps?: { readonly got: number; readonly total: number } | null
   /** R5 合影中：HUD 全部隐藏，触屏只留互动键（退出合影）。 */
   photo?: boolean
+  /** 公交过场中（上车第三人称 / 下车第一人称）：HUD 全部隐藏，只留画面。 */
+  cut?: boolean
   /** 触屏互动键文案；缺省「乘车」。 */
   act?: string | null
   /**
    * V1 乘坐流程进行中（排队 → 出闸）：摇杆 / 跑键藏起（角色按脚本走）；act = 互动键字（null = 这一阶段藏键）；
    * cam = 乘坐 / 停稳时的视角（出「视角匾」：环绕开关 + 回正），其余 null。
+   * free = 这一阶段玩家自己走（自由排队 / 上座点前）：摇杆 / 跑键照常留着。
    */
-  flow?: { readonly act: string | null; readonly cam: 'first' | 'orbit' | null } | null
+  flow?: { readonly act: string | null; readonly cam: 'first' | 'orbit' | null; readonly free?: boolean } | null
   /** V2 乘坐中操控：插件要轴时的动作词——按键提示「W A S D 行走」换成它，触屏摇杆照常显示（跑键藏起）；null = 照旧。 */
   steer?: string | null
   /**
@@ -263,7 +284,13 @@ function ensureStyle(onReady: () => void): HTMLLinkElement | null {
 
 const PASS_KEYS = /^F\d{1,2}$/
 
-export function createMerrylandUi(h: MldUiHandlers): MldUi {
+/** 建 UI 时定死的开关。 */
+export interface MldUiOptions {
+  /** 直达模式（direct.ts）：没有主城可回，不放「返程回桂林」键、Esc 不弹返程确认单。 */
+  readonly noReturn?: boolean
+}
+
+export function createMerrylandUi(h: MldUiHandlers, o: MldUiOptions = {}): MldUi {
   // 两个根：城中小签 / 时刻卡挂 .mld-city-ui（与宿主普通 HUD 同级，压在全屏地图 / 室内 / 拍照之下）；
   // 票根幕与园区 HUD 挂 .mld-ui（换场 / 园区期间要盖住整个主城）。
   const cityRoot = el('div', 'mld-city-ui')
@@ -310,11 +337,15 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   cardStatus.append(cardPhase, cardCount)
   const cardDetail = el('p', 'mld-card__detail')
   const cardLine = el('ol', 'mld-card__timeline')
-  const cardNote = el('p', 'mld-card__note', `每日一班 ${String(departHour).padStart(2, '0')}:00 准点发车 · 园内随时可乘返程专线`)
+  const cardNote = el(
+    'p',
+    'mld-card__note',
+    `北京时间 10:00 开园后再匹配游戏 ${String(departHour).padStart(2, '0')}:00 准点发车 · 园内随时可乘返程专线`,
+  )
   // div 而非 footer：hud.css 对裸 <footer>（署名胶囊）有全局 fixed / 玻璃底 / opacity 样式。
   const cardFoot = el('div', 'mld-card__foot')
   const cardHint = el('span', 'mld-card__hint')
-  const cardBoard = el('button', 'mld-btn mld-btn--seal mld-card__board', '上车 · 前往乐满地')
+  const cardBoard = el('button', 'mld-btn mld-btn--seal mld-card__board', '上车 · 前往笑满天')
   cardBoard.type = 'button'
   cardBoard.addEventListener('click', () => h.board())
   cardFoot.append(cardHint, cardBoard)
@@ -341,7 +372,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const tMeta = el('p', 'mld-ticket__meta')
   tMain.append(tLine, tRoute, tMeta)
   const tStub = el('div', 'mld-ticket__stub')
-  const tStamp = el('span', 'mld-ticket__stamp', '乐满地')
+  const tStamp = el('span', 'mld-ticket__stamp', '笑满天')
   const tStubText = el('p', 'mld-ticket__stubtext', '副券')
   tStub.append(tStamp, tStubText)
   ticket.append(tMain, tStub)
@@ -378,14 +409,14 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   atlas.hidden = true
   atlas.setAttribute('role', 'dialog')
   atlas.setAttribute('aria-modal', 'true')
-  atlas.setAttribute('aria-label', '乐满地园区图')
+  atlas.setAttribute('aria-label', '笑满天园区图')
   atlas.tabIndex = -1
   const atlasPaper = el('div', 'mld-atlas__paper')
   const atlasCanvas = el('canvas', 'mld-atlas__canvas')
   const atlasLegend = el('p', 'mld-atlas__legend')
   const atlasBus = el('span', 'mld-atlas__bus')
   atlasBus.append(mldIcon('bus'))
-  atlasLegend.append(atlasBus, el('span', '', '返程专线'))
+  atlasLegend.append(atlasBus, el('span', '', o.noReturn ? '专线车站' : '返程专线'))
   const atlasClose = el('button', 'mld-atlas__close')
   atlasClose.append(mldIcon('close'))
   atlasClose.type = 'button'
@@ -401,6 +432,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   back.type = 'button'
   back.append(mldIcon('bus', 'mld-return__glyph'), el('span', 'mld-return__text', '返程回桂林'))
   back.addEventListener('click', () => openSheet(true))
+  if (o.noReturn) back.hidden = true
   const prompt = el('div', 'mld-prompt')
   prompt.hidden = true
   const promptKey = el('kbd', 'mld-key', 'F')
@@ -427,7 +459,8 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   lockKeys.classList.add('mld-keys__item--minor')
   // 底栏 = 可换段（插件占用时整段换成它给的提示，见 HudView.keys）+ 固定尾段
   const baseKeys = [walkKeys, keyItem('Shift', '跑'), keyItem('拖拽', '转头'), lockKeys, keyItem('F', '互动')]
-  const tailKeys = [keyItem('M', '地图'), keyItem('Esc', '返程')]
+  // 直达没有返程：Esc 只关面板 / 弹层，底栏不放「Esc 返程」。
+  const tailKeys = [keyItem('M', '地图'), keyItem('H', '攻略'), ...(o.noReturn ? [] : [keyItem('Esc', '返程')])]
   keys.append(...baseKeys, ...tailKeys)
   let keysKey = ''
   const setKeys = (list: readonly HudKey[] | null) => {
@@ -494,10 +527,15 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const moodBar = el('div', 'mld-moodbar')
   moodBar.setAttribute('role', 'toolbar')
   moodBar.setAttribute('aria-label', '北京时间与留念')
-  const clockChip = el('span', 'mld-moodbar__clock')
+  const clockChip = el('button', 'mld-moodbar__clock')
+  clockChip.type = 'button'
+  clockChip.disabled = true
   const clockTime = el('b', 'mld-moodbar__time')
   const clockStatus = el('em', 'mld-moodbar__status')
-  clockChip.append(clockTime, clockStatus)
+  const clockCaret = el('span', 'mld-moodbar__caret', '▾')
+  clockCaret.hidden = true
+  clockCaret.setAttribute('aria-hidden', 'true')
+  clockChip.append(clockTime, clockStatus, clockCaret)
   const nightBtn = el('button', 'mld-moodbar__btn mld-moodbar__night', '夜场预览 10s')
   nightBtn.type = 'button'
   nightBtn.addEventListener('click', () => h.nightAction?.())
@@ -507,59 +545,103 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   snapBtn.type = 'button'
   snapBtn.addEventListener('click', () => h.captureTicket?.())
   moodBar.append(clockChip, nightBtn, moodSep, snapBtn)
+  const soundPop = mountSoundPop(moodBar, moodSep, park) // 声音键 + 弹层（直达模式没有 Esc 设置）
   let lastClockBar = ''
 
-  // ── 9:16 复古电子纪念票根预览（固定视口 100dvh，零滚动，一键保存 / 切灵湖烟花位） ──
-  const postcard = el('div', 'mld-postcard')
-  postcard.hidden = true
-  postcard.setAttribute('role', 'dialog')
-  postcard.setAttribute('aria-modal', 'true')
-  postcard.setAttribute('aria-label', '乐满地纪念票根')
-  const postcardFrame = el('div', 'mld-postcard__frame')
-  const postcardImg = document.createElement('img')
-  postcardImg.className = 'mld-postcard__img'
-  postcardImg.alt = '兴安乐满地 9:16 纪念票根'
-  const postcardBar = el('div', 'mld-postcard__bar')
-  const postcardSave = el('button', 'mld-btn mld-btn--seal', '保存票根')
-  postcardSave.type = 'button'
-  const postcardSpot = el('button', 'mld-btn mld-btn--ghost', '灵湖烟花位')
-  postcardSpot.type = 'button'
-  const postcardClose = el('button', 'mld-btn mld-btn--ghost', '关闭')
-  postcardClose.type = 'button'
-  postcardBar.append(postcardSave, postcardSpot, postcardClose)
-  postcardFrame.append(postcardImg, postcardBar)
-  postcard.append(postcardFrame)
+  // ── 本机时间调控浮层（点击顶栏时钟芯片展开，生产构建默认关闭、零冗余占位） ──
+  const TIME_PRESETS = [
+    { label: '10:00 早晨', min: 10 * 60 },
+    { label: '14:30 午后', min: 14 * 60 + 30 },
+    { label: '17:45 晚霞', min: 17 * 60 + 45 },
+    { label: '19:20 蓝调', min: 19 * 60 + 20 },
+    { label: '20:30 烟花', min: 20 * 60 + 30 },
+    { label: '22:10 清场', min: 22 * 60 + 10 },
+  ] as const
+  const timePop = el('div', 'mld-timepop')
+  timePop.hidden = true
+  timePop.setAttribute('role', 'dialog')
+  timePop.setAttribute('aria-label', '笑满天时间调控')
+  const timePopHead = el('div', 'mld-timepop__head')
+  const timePopReadout = el('strong', 'mld-timepop__readout', '10:00')
+  const timePopActions = el('div', 'mld-timepop__actions')
+  const timePauseBtn = el('button', 'mld-timepop__mini', '暂停')
+  timePauseBtn.type = 'button'
+  const timeRealBtn = el('button', 'mld-timepop__mini', '实时')
+  timeRealBtn.type = 'button'
+  timePopActions.append(timePauseBtn, timeRealBtn)
+  timePopHead.append(timePopReadout, timePopActions)
+  const timeSlider = document.createElement('input')
+  timeSlider.type = 'range'
+  timeSlider.className = 'mld-timepop__slider'
+  timeSlider.min = '0'
+  timeSlider.max = '1439'
+  timeSlider.step = '1'
+  timeSlider.value = '600'
+  timeSlider.setAttribute('aria-label', '拖动调整园内时间')
+  const timePresetsEl = el('div', 'mld-timepop__presets')
+  const timePresetBtns = TIME_PRESETS.map(p => {
+    const b = el('button', 'mld-timepop__preset', p.label)
+    b.type = 'button'
+    b.addEventListener('click', () => h.setTimeMinutes?.(p.min))
+    timePresetsEl.append(b)
+    return { btn: b, min: p.min }
+  })
+  timePop.append(timePopHead, timeSlider, timePresetsEl)
 
+  let timePopOpen = false
+  let timeSliderDragging = false
+  let lastTimePaused = false
+  const openTimePop = (open: boolean) => {
+    if (timePopOpen === open) return
+    timePopOpen = open
+    setHidden(timePop, !open)
+    clockChip.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (open && document.pointerLockElement) document.exitPointerLock()
+  }
+  clockChip.addEventListener('click', e => {
+    if (clockChip.disabled) return
+    e.stopPropagation()
+    openTimePop(!timePopOpen)
+  })
+  timePauseBtn.addEventListener('click', () => h.setTimePaused?.(!lastTimePaused))
+  timeRealBtn.addEventListener('click', () => h.setTimeMinutes?.(null))
+  timeSlider.addEventListener('pointerdown', () => {
+    timeSliderDragging = true
+  })
+  timeSlider.addEventListener('pointerup', () => {
+    timeSliderDragging = false
+  })
+  timeSlider.addEventListener('change', () => {
+    timeSliderDragging = false
+  })
+  timeSlider.addEventListener('input', () => {
+    const min = Number(timeSlider.value)
+    if (Number.isFinite(min)) h.setTimeMinutes?.(min)
+  })
+  for (const ev of ['pointerdown', 'mousedown', 'wheel'] as const) {
+    timePop.addEventListener(ev, e => e.stopPropagation())
+  }
+
+  // ── 横版纪念票根相册（photo/viewer.ts：固定一屏、保存 / 分享 / 翻页 / 关闭，按键 44 px 双端同一套） ──
   let postcardOpen = false
-  let curTicket: TicketCaptureResult | null = null
-  const openPostcard = (result: TicketCaptureResult | null) => {
-    curTicket = result
-    postcardOpen = !!result
-    setHidden(postcard, !postcardOpen)
-    if (postcardOpen) park.dataset.postcard = '1'
-    else delete park.dataset.postcard
-    if (result) {
+  const ticketView = createTicketViewer({
+    onOpen: () => {
+      postcardOpen = true
+      park.dataset.postcard = '1'
       openAtlas(false)
       openSheet(false)
       h.release()
       if (document.pointerLockElement) document.exitPointerLock()
-      postcardImg.src = result.dataUrl
-      postcardSave.focus({ preventScroll: true })
-    } else {
-      postcardImg.removeAttribute('src')
-    }
-  }
-  postcardSave.addEventListener('click', () => curTicket?.download())
-  postcardSpot.addEventListener('click', () => {
-    openPostcard(null)
-    h.goWaterfront?.()
+    },
+    onClose: () => {
+      postcardOpen = false
+      delete park.dataset.postcard
+    },
   })
-  postcardClose.addEventListener('click', () => openPostcard(null))
-  postcard.addEventListener('pointerdown', e => {
-    if (e.target === postcard) openPostcard(null)
-  })
+  const postcard = ticketView.root
+  const openPostcard = (result: TicketCaptureResult | null) => (result ? ticketView.show(result) : ticketView.close())
 
-  park.append(vignette, layer, zone, moodBar, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet, postcard)
+  park.append(vignette, layer, zone, moodBar, timePop, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet, postcard)
 
   cityRoot.append(pill, card)
   root.append(park, veil)
@@ -578,8 +660,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     if (w === null || h === null || y === null) return null
     const l = pxOf(cs.left)
     const r = pxOf(cs.right)
-    const x = l ?? (r === null ? null : pw - r - w)
-    return x === null ? null : { x, y, w, h }
+    // 键位自定义用外边距挪位（touch/），藏起时也要算进去。
+    const m = (v: string) => pxOf(v) ?? 0
+    const x = l !== null ? l + m(cs.marginLeft) : r === null ? null : pw - r - w - m(cs.marginRight)
+    return x === null ? null : { x, y: y + m(cs.marginBottom), w, h }
   }
   const shown = (e: HTMLElement) => e.offsetParent === park
   let touchKey = ''
@@ -598,6 +682,9 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       add(actBtn)
       if (shown(runBtn)) add(runBtn)
       if (shown(camPlaque)) add(camPlaque)
+      // 右拇指弧形快捷键（touch/arc.ts）：同互动键一起抬底部让位线
+      const arc = park.querySelector<HTMLElement>('.mld-tk-arc')
+      if (arc && shown(arc)) add(arc)
       v = touchLayVars({ w: pw, h: ph, stick: boxOf(stick, pw, ph), stickOn: shown(stick), keys: boxes })
     }
     const vars = v
@@ -630,6 +717,11 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   let sheetOpen = false
   let locked = false
   let lockChangedAt = 0
+  /** 最近两次按下各自拖了多少像素（[上一次, 这一次]）：双击锁定只认原地双击。 */
+  const lockDrag = [0, 0]
+  const LOCK_DRAG_PX = 6
+  /** 上一帧有没有面板开着（项目面板由按键 / 点击打开，开的那一刻松开园区输入、退指针锁定）。 */
+  let panelWas = false
   let lookId: number | null = null
   let lookX = 0
   let lookY = 0
@@ -649,9 +741,27 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       relayoutTouch()
     }
   }
-  markTouch(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches)
+  // 触屏判定跟主城 input-mode 走；键位编辑 / 首入提示 / 竖屏放行在 touch/ 里。
+  const touchKit = mountTouchKit({ root, park, layer, stick, h, relayout: () => relayoutTouch(), onTouch: markTouch, release: () => h.release() })
+  // 笑满天攻略（guide/**）：桌面 H 键 / 触屏顶栏「攻略」键 / 券气泡「看攻略」共用；打开前松开园区输入。
+  const guide = bindMerrylandGuide({
+    root,
+    release: () => {
+      h.release()
+      resetStick()
+      lookId = null
+      if (document.pointerLockElement) document.exitPointerLock()
+      openAtlas(false)
+      if (timePopOpen) openTimePop(false)
+    },
+    painter: () => painter,
+    pose: () => mapPose,
+    status: () => clockStatus.textContent ?? '',
+    direct: !!o.noReturn,
+  })
 
   function openSheet(open: boolean): void {
+    if (open && o.noReturn) return
     if (open === sheetOpen) return
     sheetOpen = open
     setHidden(sheet, !open)
@@ -728,42 +838,65 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
 
   const textTarget = (t: EventTarget | null) => t instanceof Element && !!t.closest('input,textarea,select,[contenteditable]')
 
+  // 宿主弹层也走按键仲裁（keys.ts）：和项目面板排同一个「最上层」，Esc 一次只关一层。
+  const hostKeys = [
+    mldKeys.claim('host.time', { tier: 'panel', modal: false, active: () => timePopOpen, close: () => openTimePop(false) }),
+    mldKeys.claim('host.postcard', { tier: 'panel', active: () => postcardOpen, close: () => openPostcard(null), down: e => ticketView.key(e) }),
+    mldKeys.claim('host.map', {
+      tier: 'panel',
+      active: () => atlasOpen,
+      close: () => openAtlas(false),
+      down: e => {
+        if (e.code !== 'KeyM') return false
+        if (!e.repeat) openAtlas(false)
+        return true
+      },
+    }),
+    mldKeys.claim('host.return', {
+      tier: 'panel',
+      active: () => sheetOpen,
+      close: () => openSheet(false),
+      down: e => {
+        if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return false
+        openSheet(false)
+        h.confirmReturn()
+        return true
+      },
+    }),
+  ]
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (!parkOn) return
     if (PASS_KEYS.test(e.key) || e.ctrlKey || e.metaKey || e.altKey) return
     if (textTarget(e.target)) return
     e.stopPropagation()
+    if (merrylandGuideKey(e)) return
+    // 面板 > 正在乘坐的项目 > 所在项目区 > 下面的园区全局；一个键只给一家
+    if (mldKeys.down(e) !== null) return
     if (e.code === 'Escape') {
       e.preventDefault()
-      if (postcardOpen) {
-        openPostcard(null)
+      if (e.repeat) return
+      // Esc 顺序：（面板已在上面关过）→ 退指针锁定 → 退合影 → 返程菜单。刚由 Esc 退出锁定的那一下不再往下走。
+      if (locked) {
+        document.exitPointerLock()
         return
       }
-      if (atlasOpen) {
-        openAtlas(false)
+      if (performance.now() - lockChangedAt < 250) return
+      if (photoOn) {
+        h.interact()
         return
       }
-      if (photoOn && !sheetOpen) {
-        if (!e.repeat) h.interact()
-        return
-      }
-      // 刚由 Esc 退出指针锁定的那一下不弹返程确认。
-      if (locked || performance.now() - lockChangedAt < 250) return
-      openSheet(!sheetOpen)
+      openSheet(true)
       return
     }
-    if (e.code === 'KeyM' && !sheetOpen && !photoOn && !postcardOpen) {
+    if (e.code === 'KeyM' && !photoOn) {
       e.preventDefault()
-      if (!e.repeat) openAtlas(!atlasOpen)
+      if (!e.repeat) openAtlas(true)
       return
     }
-    if (atlasOpen || postcardOpen) return
-    if (sheetOpen) {
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        e.preventDefault()
-        openSheet(false)
-        h.confirmReturn()
-      }
+    if (e.code === 'KeyH' && !photoOn) {
+      e.preventDefault()
+      if (!e.repeat) openMerrylandGuide()
       return
     }
     if (e.code === 'KeyF' || e.code === 'KeyE' || e.code === 'Enter') {
@@ -776,7 +909,8 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const onKeyUp = (e: KeyboardEvent) => {
     if (!parkOn) return
     if (PASS_KEYS.test(e.key)) return
-    // 松键一律转给玩家（按住 W 时按了 Ctrl 也要能松开）。
+    // 松键先还给接了按下的项目，再一律转给玩家（按住 W 时按了 Ctrl / 开了面板也要能松开）。
+    if (mldKeys.up(e) !== null) e.preventDefault()
     if (h.key(e.code, false)) e.preventDefault()
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation()
   }
@@ -799,10 +933,13 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   }
 
   layer.addEventListener('pointerdown', e => {
+    if (timePopOpen) openTimePop(false)
     if (!parkOn || sheetOpen || atlasOpen || postcardOpen) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     markTouch(e.pointerType === 'touch' || e.pointerType === 'pen')
     if (locked || lookId !== null) return
+    lockDrag[0] = lockDrag[1]
+    lockDrag[1] = 0
     lookId = e.pointerId
     lookX = e.clientX
     lookY = e.clientY
@@ -817,6 +954,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     if (e.pointerId !== lookId || locked) return
     const dx = e.clientX - lookX
     const dy = e.clientY - lookY
+    lockDrag[1] += Math.abs(dx) + Math.abs(dy)
     lookX = e.clientX
     lookY = e.clientY
     if (dx || dy) h.look(dx, dy, e.pointerType !== 'mouse')
@@ -827,7 +965,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   layer.addEventListener('pointerup', endLook)
   layer.addEventListener('pointercancel', endLook)
   layer.addEventListener('dblclick', () => {
-    if (!parkOn || sheetOpen || atlasOpen || root.dataset.touch === '1') return
+    // 锁定视角只认「原地双击」：拖拽转头时连点两下不算（免得 Chrome「按 Esc 显示光标」横幅反复弹）；
+    // 刚解锁 1.5 s 内不再锁；有面板 / 弹层开着不锁。
+    if (!parkOn || sheetOpen || atlasOpen || postcardOpen || root.dataset.touch === '1' || mldKeys.panelOpen()) return
+    if (lockDrag[0] > LOCK_DRAG_PX || lockDrag[1] > LOCK_DRAG_PX || performance.now() - lockChangedAt < 1500) return
     try {
       const req = layer.requestPointerLock() as unknown
       if (req instanceof Promise) req.catch(() => {})
@@ -839,6 +980,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
 
   // 摇杆：按下处即中心偏移，半径 52 px。
   const STICK_R = 52
+  let stickR = STICK_R
   let stickCx = 0
   let stickCy = 0
   function resetStick(): void {
@@ -846,6 +988,11 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     knob.style.transform = ''
     stick.dataset.active = '0'
     h.stick(0, 0)
+    if (stick.dataset.run === '1') {
+      stick.dataset.run = '0'
+      running = false
+      h.run(false)
+    }
   }
   stick.addEventListener('pointerdown', e => {
     if (!parkOn || sheetOpen || atlasOpen || stickId !== null) return
@@ -853,6 +1000,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     const r = stick.getBoundingClientRect()
     stickCx = r.left + r.width / 2
     stickCy = r.top + r.height / 2
+    stickR = STICK_R * touchKit.stickScale()
     stickId = e.pointerId
     stick.dataset.active = '1'
     try {
@@ -867,15 +1015,19 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     let dx = e.clientX - stickCx
     let dy = e.clientY - stickCy
     const len = Math.hypot(dx, dy)
-    if (len > STICK_R) {
-      dx *= STICK_R / len
-      dy *= STICK_R / len
+    if (len > stickR) {
+      dx *= stickR / len
+      dy *= stickR / len
     }
     knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`
-    // 8 px 死区，外圈 ≥ 92% 视为全速。
-    const m = Math.hypot(dx, dy) / STICK_R
-    const k = m < 0.15 ? 0 : Math.min(1, (m - 0.15) / 0.77) / Math.max(m, 1e-3)
-    h.stick((dx / STICK_R) * k, (-dy / STICK_R) * k)
+    // 一个摇杆管走和跑：浅推走、推过 72% 自动跑（滞回），见 touch/gait.ts。
+    const g = stickGait(dx, dy, stickR, stick.dataset.run === '1')
+    if ((stick.dataset.run === '1') !== g.run) {
+      stick.dataset.run = g.run ? '1' : '0'
+      running = g.run
+      h.run(g.run)
+    }
+    h.stick(g.x, g.y)
   }
   stick.addEventListener('pointermove', e => {
     if (e.pointerId === stickId) moveStick(e)
@@ -946,7 +1098,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         card.dataset.urgent = view.urgent ? '1' : '0'
         card.dataset.boardable = view.boardable ? '1' : '0'
         cardBoard.disabled = !view.boardable
-        setText(cardBoard, view.boardable ? '上车 · 前往乐满地' : '未到检票时间')
+        setText(cardBoard, view.boardable ? '上车 · 前往笑满天' : '未到检票时间')
       }
       const tl = view.timeline.map(t => `${t.label}${t.time}${t.state}`).join('|')
       if (tl !== lastTimeline) {
@@ -968,15 +1120,19 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       setText(tTo, going ? MLD_LINE.to : MLD_LINE.from)
       setText(tMeta, going ? `每日 ${String(departHour).padStart(2, '0')}:00 · 自由席 · No.0644` : '返程专线 · 随到随走 · No.0644')
       setText(veilStatus, going ? '专线驶出桂林，沿桂黄公路北上…' : '返程专线驶回桂林中心广场…')
-      setText(tStamp, going ? '乐满地' : '桂林')
-      veil.dataset.dir = direction
-      veil.dataset.instant = instant ? '1' : '0'
-      veil.classList.remove('is-out', 'is-in')
-      setHidden(veil, false)
-      // 强制回流，让 is-in 的过渡从 0 开始。
-      void veil.offsetWidth
-      veil.classList.add('is-in')
-      const covered = wait(instant ? 180 : 460)
+      setText(tStamp, going ? '笑满天' : '桂林')
+      // 同向的幕已经盖着（直达模式开页就挂上去程幕，runtime 上车时再要一次）：接着用，不重播入场。
+      const keep = !veil.hidden && veil.dataset.dir === direction && veil.classList.contains('is-in') && !veil.classList.contains('is-out')
+      if (!keep) {
+        veil.dataset.dir = direction
+        veil.dataset.instant = instant ? '1' : '0'
+        veil.classList.remove('is-out', 'is-in')
+        setHidden(veil, false)
+        // 强制回流，让 is-in 的过渡从 0 开始。
+        void veil.offsetWidth
+        veil.classList.add('is-in')
+      }
+      const covered = wait(keep ? 0 : instant ? 180 : 460)
       return {
         covered,
         status(text: string) {
@@ -999,6 +1155,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         lastPill = lastCard = ''
         relayoutTouch()
       } else {
+        openTimePop(false)
         openPostcard(null)
         openSheet(false)
         openAtlas(false)
@@ -1012,13 +1169,24 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         setKeys(null)
         photoOn = false
         delete park.dataset.photo
+        delete park.dataset.cut
         hudLay = -1
       }
     },
     setHud(view) {
+      // 项目面板刚打开：停走、收摇杆、退指针锁定（宿主自己的弹层在各自 open* 里已做）
+      const panelNow = mldKeys.panelOpen()
+      if (panelNow && !panelWas) {
+        h.release()
+        resetStick()
+        lookId = null
+        if (document.pointerLockElement === layer) document.exitPointerLock()
+      }
+      if (panelNow !== panelWas) setHidden(keys, panelNow) // 面板开着：底栏键全被面板吞，整条收起（面板自带关闭）
+      panelWas = panelNow
       const st = view.stamps
       const fl = view.flow ?? null
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}|${view.keys ? `1:${view.keys.map(x => `${x.k}:${x.label}`).join(',')}` : ''}`
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}${view.cut ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}/${fl.free ? 1 : 0}` : ''}|${view.steer ?? ''}|${view.keys ? `1:${view.keys.map(x => `${x.k}:${x.label}`).join(',')}` : ''}`
       if (key === lastHud) return
       lastHud = key
       setKeys(view.keys ?? null)
@@ -1031,8 +1199,13 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       photoOn = !!view.photo
       if (photoOn) park.dataset.photo = '1'
       else delete park.dataset.photo
-      setHidden(prompt, !view.prompt)
-      setHidden(actBtn, !view.prompt || (fl !== null && view.act === null))
+      if (view.cut) park.dataset.cut = '1'
+      else delete park.dataset.cut
+      // 模态项目面板开着（如镭射战报）：F 归面板，世界互动提示一起收，免得两个 F
+      setHidden(prompt, !view.prompt || panelNow)
+      // 乘坐流程里 F 没事可做（被动排队信息、乘坐中只看视角提示）：提示条不放 F 键帽，触屏互动键藏起
+      setHidden(promptKey, fl !== null && view.act === null)
+      setHidden(actBtn, !view.prompt || panelNow || (fl !== null && view.act === null))
       if (view.prompt) setText(promptText, view.prompt)
       setText(actBtn, view.act ?? '乘车')
       // 乘坐流程：角色按脚本走，摇杆 / 跑键藏起；乘坐 / 停稳才出视角匾。插件要轴（steer）时摇杆留着给它（flow = steer），只藏跑键
@@ -1040,7 +1213,9 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       setText(walkLabel, steer ?? '行走')
       setHidden(runBtn, steer !== null)
       const mode = steer ? 'steer' : '1'
-      if (fl && park.dataset.flow !== mode) {
+      // 自由排队 / 上座点前（fl.free）：人自己走，摇杆 / 跑键不藏
+      const scripted = fl !== null && !fl.free
+      if (scripted && park.dataset.flow !== mode) {
         park.dataset.flow = mode
         resetStick()
         if (running) {
@@ -1048,7 +1223,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
           runBtn.setAttribute('aria-pressed', 'false')
           h.run(false)
         }
-      } else if (!fl && park.dataset.flow) delete park.dataset.flow
+      } else if (!scripted && park.dataset.flow) delete park.dataset.flow
       setHidden(camPlaque, !fl?.cam)
       orbitBtn.setAttribute('aria-pressed', fl?.cam === 'orbit' ? 'true' : 'false')
       // 摇杆 / 跑键 / 视角匾显隐变了才重算占位（整数位码比较，不分配）
@@ -1084,12 +1259,30 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     },
     setClockBar(view) {
       const a = view.action
-      const key = `${view.clock}|${view.status}|${view.night ? 1 : 0}|${a ? `${a.kind}:${a.label}:${a.disabled ? 1 : 0}` : ''}`
+      const tc = view.timeControl ?? null
+      const key = `${view.clock}|${view.status}|${view.night ? 1 : 0}|${a ? `${a.kind}:${a.label}:${a.disabled ? 1 : 0}` : ''}|${tc ? `${tc.minutes}:${tc.custom ? 1 : 0}:${tc.paused ? 1 : 0}` : ''}`
       if (key === lastClockBar) return
       lastClockBar = key
       setText(clockTime, view.clock)
       setText(clockStatus, view.status)
       clockChip.dataset.night = view.night ? '1' : '0'
+      const editable = Boolean(tc)
+      clockChip.disabled = !editable
+      clockChip.dataset.editable = editable ? '1' : '0'
+      clockChip.title = editable ? '点击调控笑满天时间' : ''
+      setHidden(clockCaret, !editable)
+      if (!editable && timePopOpen) openTimePop(false)
+      if (tc) {
+        lastTimePaused = tc.paused
+        setText(timePopReadout, `${view.clock}${view.status ? ` · ${view.status}` : ''}`)
+        if (!timeSliderDragging) timeSlider.value = String(tc.minutes)
+        setText(timePauseBtn, tc.paused ? '继续' : '暂停')
+        timePauseBtn.dataset.active = tc.paused ? '1' : '0'
+        timeRealBtn.dataset.active = tc.custom ? '0' : '1'
+        for (const p of timePresetBtns) {
+          p.btn.dataset.active = tc.custom && Math.abs(tc.minutes - p.min) <= 10 ? '1' : '0'
+        }
+      }
       setHidden(nightBtn, !a)
       if (a) {
         setText(nightBtn, a.label)
@@ -1113,6 +1306,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     },
     dispose() {
       parkOn = false
+      for (const off of hostKeys) off()
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
@@ -1126,6 +1320,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       painter?.dispose()
       painter = null
       touchRo?.disconnect()
+      touchKit.dispose()
+      guide.dispose()
+      ticketView.dispose()
+      soundPop.dispose()
       cityRoot.remove()
       root.remove()
       styleLink?.remove()

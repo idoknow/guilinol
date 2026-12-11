@@ -90,7 +90,7 @@ export interface GateProp {
 const PI = Math.PI
 const HALF = PI / 2
 
-/** 门头招牌「桂林 樂滿地 主題樂園」：柱廊前额枋（世界 x = 门心 + 6，沿 z 半宽 12 m）。 */
+/** 门头招牌「桂林 笑滿天 主題樂園」：柱廊前额枋（世界 x = 门心 + 6，沿 z 半宽 12 m）。 */
 const SIGN_X = G.x + 6
 const SIGN_HALF = 12
 const SHOT1 = MLD_SHOTS[0]
@@ -208,21 +208,32 @@ const SIGNS: readonly SignSpec[] = [
   {
     key: 'gate.title',
     lines: [
-      { text: '桂林 樂滿地 主題樂園', script: 'tc' },
+      { text: '桂林 笑滿天 主題樂園', script: 'tc' },
       { text: 'GUILIN MERRYLAND THEME PARK', script: 'en' },
       { text: 'Merryland', script: 'logo' },
     ],
     px: [1024, 256], style: 'custom', lit: true, ref: `${REF}vr720_03_gate_A_entrance.jpg`,
   },
   {
+    // 吉祥物托举的深蓝云牌正中嵌的 5A 证书牌面（照 mld-promo-jinian-1210/research/web-photos/gatestone_01.jpg）
     key: 'gate.aaaaa',
-    lines: [{ text: 'AAAAA', script: 'num' }, { text: 'MERRYLAND', script: 'en' }],
+    lines: [
+      { text: 'AAAAA', script: 'num' },
+      { text: '国家级旅游景区', script: 'sc' },
+      { text: 'NATIONAL TOURIST ATTRACTION', script: 'en' },
+    ],
     px: [512, 160], style: 'custom', lit: true, ref: `${REF}gate_mascot_baidu_02.jpg`,
   },
   {
     key: 'gate.fiveA',
     lines: [{ text: '5A级旅游景区', script: 'sc' }],
     px: [512, 128], style: 'gold-frame-plaque', lit: true, ref: `${REF}baidu_verified_gate_02.jpg`,
+  },
+  {
+    // 吉祥物脚下刻字景石正面的嵌匾（照 mld-promo-jinian-1210/research/web-photos/gatestone_01.jpg）
+    key: 'gate.rockPlaque',
+    lines: [{ text: '桂林笑滿天度假世界', script: 'tc' }, { text: 'GUILIN MERRYLAND', script: 'en' }],
+    px: [512, 128], style: 'custom', lit: false, ref: `${REF}gate_mascot_baidu_02.jpg`,
   },
   {
     key: 'gate.tickets',
@@ -273,7 +284,7 @@ export const GATE_SPEC: LandSpec = {
   ],
   landmarks: [
     {
-      id: 'gate', name: '桂林 樂滿地 主題樂園', tier: 1,
+      id: 'gate', name: '桂林 笑滿天 主題樂園', tier: 1,
       site: { x: G.x, z: G.z, hw: 26, hd: 6, rot: G.yaw }, heightM: 20.2,
       signs: ['gate.title', 'gate.fiveA', 'gate.tickets'],
       refs: [`${REF}vr720_03_gate_A_entrance.jpg`, `${REF}gate_full_baidu_01.jpg`, `${REF}mld_night_2_08.jpg`],
@@ -281,7 +292,7 @@ export const GATE_SPEC: LandSpec = {
     {
       id: 'mascotRock', name: 'AAAAA', tier: 2,
       site: { x: ROCK.x, z: ROCK.z, r: ROCK.r }, heightM: 7,
-      signs: ['gate.aaaaa', 'gate.pBadge'],
+      signs: ['gate.aaaaa', 'gate.pBadge', 'gate.rockPlaque'],
       refs: [`${REF}gate_mascot_baidu_02.jpg`],
     },
     {
@@ -350,7 +361,7 @@ export const GATE_SPEC: LandSpec = {
   ],
   stamps: [
     { id: 'gate.mascot', land: 'gate', name: 'AAAAA', at: [126.5, 249.4], radiusM: 6, landmark: 'mascotRock', mascot: true },
-    { id: 'gate.portal', land: 'gate', name: '桂林 樂滿地 主題樂園', at: [G.x + 6, G.z], radiusM: 8, landmark: 'gate' },
+    { id: 'gate.portal', land: 'gate', name: '桂林 笑滿天 主題樂園', at: [G.x + 6, G.z], radiusM: 8, landmark: 'gate' },
   ],
   vistas: [
     { from: [MLD_PARK.arrival.x, MLD_PARK.arrival.z], landmark: 'gate', halfAngleDeg: 7, lengthM: 34 },

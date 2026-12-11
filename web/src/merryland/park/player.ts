@@ -55,6 +55,7 @@ import { followFeet, playerMaxSpeed } from './life/gait-rules.ts'
 import { RIDE_MAX_BONES } from './life/rides.ts'
 import { onStair } from './relief.ts'
 import { createBoneLease } from './extras/treasure/arm-ik.ts'
+import { stepFeel, turnStep } from './move-feel.ts'
 
 type Dir = 'f' | 'b' | 'l' | 'r'
 
@@ -76,6 +77,7 @@ const TAU = Math.PI * 2
 const LOOK_Y = 1.45
 /** 第三人称仰视上限（再往上相机就钻地了）。 */
 const PITCH_MAX = Math.min(MLD_PLAYER.pitchMax, 0.5)
+const FEEL_OUT = { vx: 0, vz: 0 }
 /** 固定验收机位允许的最长吊臂（林丘顶俯瞰 30 m）。 */
 const SHOT_BOOM_MAX = 40
 /** 镜头体块数据 ①：园区远圈总表（core/piece.ts buildFarBatch，常驻，每簇只收 ≥ 4 m 大件、限 900 三角）。 */
@@ -395,11 +397,17 @@ export class ParkPlayer {
   /** 合影（R5）：不能走，相机只绕人受限环绕；before = 进入前的俯仰 / 吊臂（退出还原，yaw 保留当前）。 */
   private photo: PhotoFrame | null = null
   private photoBefore: { pitch: number; boom: number } | null = null
+  private face: 'neutral' | 'smile' | 'serious' = 'neutral'
   private readonly photoWant: PhotoOrbit = { yaw: 0, pitch: 0, boom: 0 }
   private gait = 0
   private swing = 0
   private readonly keys = new Set<Dir>()
   private shift = false
+  /** 《飞屋》气球浮空：牵满 ≥5 颗气球时按住空格离地缓升滑翔，松手缓缓飘落。 */
+  private balloonLift = 0
+  private floatH = 0
+  private floatKey = false
+  private floatPhase = 0
   private stickX = 0
   private stickY = 0
   private runLatch = false
@@ -414,11 +422,22 @@ export class ParkPlayer {
   concealed = false
   /** IDOK-644 V1 单向出口闸（只许从站台往园路走）。 */
   oneWays: readonly MldOneWay[] = []
+  /** 单向出口闸被反向阻挡时的反馈钩子（触发三辊闸卡滞抖动与轻响）。 */
+  onOneWayBlock: ((gate: MldOneWay) => void) | null = null
+  /** NPC / 吉祥物实体推离钩子（零分配写 out，返回是否命中重叠）。 */
+  solidPeople: ((x: number, z: number, r: number, out: { x: number; z: number }) => boolean) | null = null
+  private readonly peopleOut = { x: 0, z: 0 }
+  private readonly handTmpA = new THREE.Vector3()
+  private readonly handTmpB = new THREE.Vector3()
   /** IDOK-644 V1 乘坐流程：按键钩子（乘坐中 C 换视角 / R 回正）；返回 true = 认领。 */
   rideKeys: ((code: string, down: boolean) => boolean) | null = null
   /** IDOK-644 V1 乘坐流程：脚本位姿（排队 / 过闸 / 车上 / 出口通道），忽略移动输入与碰撞；face = 身体朝向（heading 系）。 */
   private puppetTo: { x: number; z: number; face: number } | null = null
   private glol: GlolPlayerHandle | null = null
+  /** 公交过场借走了 GLOL 角色（过场自己摆位、推片段；园区释放时照常 dispose）。 */
+  private lent = false
+  /** 借出时 GLOL 角色根的局部朝向（主城模型面朝 −z 时为绕 y 转 π），收回时原样还回。 */
+  private readonly lentQ = new THREE.Quaternion()
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
   /** poseArms / poseTorso 口子：借出的手臂 / 躯干链（按 GLOL 是否在场缓存）、借出前的骨骼姿态（position + quaternion）、本帧借过哪些。 */
@@ -466,6 +485,7 @@ export class ParkPlayer {
         c.frames = c.ms = c.maxMs = c.occMs = c.occMaxMs = c.occSlow = c.buildMs = 0
       }
       v.__mldCamProbe = (ex?: number, ey?: number, ez?: number) => this.camProbe(ex, ey, ez)
+      v.__mldPark = () => ({ scene: this.avatar.parent, camera: this.camera })
     }
   }
 
@@ -677,6 +697,60 @@ export class ParkPlayer {
     return right && left ? { right, left } : null
   }
 
+  /**
+   * 读取角色实时手腕/掌心位置（园区局部系：x/z 与 player.x/z 同系，y = 相对 MLD_PARK_Y 高度）。
+   * 只读无副作用（不触发 poseArms 骨骼借出），供手持气球等挂件精确绑在手上并随摆臂实时联动。
+   */
+  handAnchor(side: 'r' | 'l', out: THREE.Vector3): boolean {
+    if (this.disposed || this.concealed) return false
+    const parent = this.avatar.parent
+    const ox = parent ? parent.position.x : 0
+    const oy = parent ? parent.position.y : 0
+    const oz = parent ? parent.position.z : 0
+    if (this.glol) {
+      if (!this.arms || this.arms.glol !== this.glol) this.arms = { glol: this.glol, pair: this.armChains() }
+      const chain = side === 'r' ? this.arms.pair?.right : this.arms.pair?.left
+      if (chain?.hand) {
+        chain.hand.updateWorldMatrix(true, false)
+        chain.hand.getWorldPosition(this.handTmpA)
+        if (chain.tip) {
+          chain.tip.updateWorldMatrix(true, false)
+          chain.tip.getWorldPosition(this.handTmpB)
+          this.handTmpA.lerp(this.handTmpB, 0.62)
+        }
+        out.set(this.handTmpA.x - ox, this.handTmpA.y - oy - MLD_PARK_Y - 0.02, this.handTmpA.z - oz)
+        return true
+      }
+    }
+    const arm = side === 'r' ? this.rig.armR : this.rig.armL
+    arm.updateWorldMatrix(true, false)
+    this.handTmpA.set(0, -0.44, 0.04).applyMatrix4(arm.matrixWorld)
+    out.set(this.handTmpA.x - ox, this.handTmpA.y - oy - MLD_PARK_Y, this.handTmpA.z - oz)
+    return true
+  }
+
+  /** 公交上车过场借用 GLOL 角色（借出后本类不再摆位、不再推动画）；没加载出来返回 null，过场走旧的藏人兜底。 */
+  lendFigure(): GlolPlayerHandle | null {
+    if (this.glol) {
+      this.lent = true
+      this.lentQ.copy(this.glol.root.quaternion)
+    }
+    return this.glol
+  }
+
+  /** 收回借出的 GLOL 角色（过山车上下车摆完）：挂回 avatar、还原借出前的局部朝向、回站姿，之后照常摆位推动画；没借出过无事发生。 */
+  reclaimFigure(): void {
+    const g = this.glol
+    if (!g || !this.lent) return
+    this.lent = false
+    if (g.root.parent !== this.avatar) this.avatar.add(g.root)
+    g.root.position.set(0, 0, 0)
+    g.root.quaternion.copy(this.lentQ)
+    g.root.scale.set(1, 1, 1)
+    g.root.visible = true
+    g.snapIdle()
+  }
+
   /** 等待 GLOL 玩家加载完成（默认 4 s 超时，超时保留方块兜底）。 */
   waitGlol(timeoutMs = GLOL_WARM_TIMEOUT_MS): Promise<boolean> {
     return waitWithTimeout(this.glolLoad, this.glol !== null, timeoutMs)
@@ -690,11 +764,18 @@ export class ParkPlayer {
     const p = nearestWalkable(x, z, MLD_PLAYER.radius, this.extra)
     this.x = p.x
     this.z = p.z
+    if (this.solidPeople && this.solidPeople(this.x, this.z, 0.32, this.peopleOut)) {
+      const safe = resolveMove({ x: this.x, z: this.z }, this.peopleOut, MLD_PLAYER.radius, this.extra, this.oneWays)
+      this.x = safe.x
+      this.z = safe.z
+    }
     this.yaw = Number.isFinite(yaw) ? yaw : 0
     this.pitch = clamp(pitch, MLD_PLAYER.pitchMin, PITCH_MAX)
     this.heading = Math.atan2(-Math.sin(this.yaw), -Math.cos(this.yaw))
     this.vx = this.vz = this.speed = 0
     this.swing = 0
+    this.floatH = 0
+    this.floatKey = false
     this.shotLock = false
     this.boom = clamp(this.boom, MLD_PLAYER.followMin, MLD_PLAYER.followMax)
     this.feetY = MLD_PARK_Y + floorAt(p.x, p.z)
@@ -791,9 +872,42 @@ export class ParkPlayer {
     return this.photo !== null
   }
 
+  /** 小游戏表情（合影打卡按笑）：只换 GLOL 角色 rest-face 几何，不加网格；方块小人没有脸，忽略。 */
+  setFace(expr: 'neutral' | 'smile' | 'serious'): void {
+    if (expr === this.face) return
+    this.face = expr
+    const root = this.glol?.root
+    if (root) void import('../../walk/creator-face.ts').then(m => this.glol?.root === root && this.face === expr && m.setCreatorExpression(root, expr))
+  }
+
+  /** 设置当前手持气球束浮空等级（0 = 未达 5 球，1 = 5–6 球标准浮空，1.25 = 7 球高阶浮空）。 */
+  setBalloonLift(level: number): void {
+    this.balloonLift = Number.isFinite(level) && level > 0 ? level : 0
+    if (this.balloonLift <= 0) this.floatKey = false
+  }
+
+  /** 是否正处于《飞屋》气球浮空状态。 */
+  get floating(): boolean {
+    return this.floatH > 0.12
+  }
+
+  /** 触屏情境键：手牵气球够浮空（合影中空格归换姿势）。 */
+  get canFloat(): boolean {
+    return this.balloonLift > 0 && this.photo === null
+  }
+
+  /** 想要的吊臂长（米；触屏「视角」键按它切远近）。 */
+  get boomWant(): number {
+    return this.boom
+  }
+
   /** 键盘：返回是否认领了这个键（ui 据此 preventDefault）。 */
   key(code: string, down: boolean): boolean {
     if (this.rideKeys?.(code, down)) return true
+    if (code === 'Space' && this.balloonLift > 0 && !this.photo) {
+      this.floatKey = down
+      return true
+    }
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
       this.shift = down
       return true
@@ -814,6 +928,7 @@ export class ParkPlayer {
   release(): void {
     this.keys.clear()
     this.shift = false
+    this.floatKey = false
     this.stickX = this.stickY = 0
   }
 
@@ -958,21 +1073,34 @@ export class ParkPlayer {
       this.z = pp.z
       steer = 0
     } else {
-      // 松手刹得比起步快一点，脚下更「稳」。
-      const rate = steer > 0.01 ? MLD_PLAYER.accel : MLD_PLAYER.accel * 1.6
-      const a = 1 - Math.exp(-rate * dt)
-      this.vx += (wx - this.vx) * a
-      this.vz += (wz - this.vz) * a
-      if (steer < 0.01 && Math.hypot(this.vx, this.vz) < 0.05) this.vx = this.vz = 0
+      // 主城同款线性加减速 + 侧向抓地（move-feel.ts）：起步跟手、松手即停、反向先刹再走
+      stepFeel(this.vx, this.vz, wx, wz, steer, dt, FEEL_OUT)
+      this.vx = FEEL_OUT.vx
+      this.vz = FEEL_OUT.vz
     }
 
     if (!pp && dt > 0 && (this.vx !== 0 || this.vz !== 0)) {
-      const next = resolveMove({ x: this.x, z: this.z }, { x: this.x + this.vx * dt, z: this.z + this.vz * dt }, MLD_PLAYER.radius, this.extra, this.oneWays)
+      const next = resolveMove(
+        { x: this.x, z: this.z },
+        { x: this.x + this.vx * dt, z: this.z + this.vz * dt },
+        MLD_PLAYER.radius,
+        this.extra,
+        this.oneWays,
+        this.onOneWayBlock ?? undefined,
+      )
       // 贴墙滑行：速度改成实际位移，下一帧不会继续「顶」着墙攒速度。
       this.vx = (next.x - this.x) / dt
       this.vz = (next.z - this.z) / dt
       this.x = next.x
       this.z = next.z
+    }
+    // NPC / 皮索实体圆柱分离：避免与人群/吉祥物重影穿身，分离后再走 resolveMove 保证不挤进护栏/障碍/水里。
+    if (!pp && !this.photo && dt > 0 && this.solidPeople) {
+      if (this.solidPeople(this.x, this.z, 0.32, this.peopleOut)) {
+        const safe = resolveMove({ x: this.x, z: this.z }, this.peopleOut, MLD_PLAYER.radius, this.extra, this.oneWays)
+        this.x = safe.x
+        this.z = safe.z
+      }
     }
     this.speed = Math.hypot(this.vx, this.vz)
 
@@ -981,14 +1109,24 @@ export class ParkPlayer {
     if (steer > 0.01 || auto || pp) {
       const face = pp ? pp.face : steer > 0.01 ? Math.atan2(wx, wz) : auto!.face
       this.turn = wrap(face - this.heading)
-      this.heading = wrap(this.heading + this.turn * (1 - Math.exp(-12 * dt)))
+      this.heading = wrap(this.heading + turnStep(this.turn, dt))
     }
     this.inputMag = steer
 
-    // 脚底：台阶 / 坡道同帧跟上（不沉不浮），桥面边这类地面跳变平滑过去，大落差（传送）直接落位。
+    // 脚底：台阶 / 坡道同帧跟上（不沉不浮），并叠加《飞屋》气球束微重力浮空滑翔高度
     const target = MLD_PARK_Y + floorAt(this.x, this.z)
-    this.feetY = followFeet(this.feetY, target, this.groundY, Math.hypot(this.x - x0, this.z - z0), dt)
+    const baseFeet = followFeet(this.feetY - this.floatH, target, this.groundY, Math.hypot(this.x - x0, this.z - z0), dt)
     this.groundY = target
+    if (this.balloonLift > 0 && this.floatKey && !this.photo && !pp && !this.concealed) {
+      this.floatPhase += dt
+      const maxH = 3.5 * this.balloonLift
+      this.floatH = Math.min(maxH, this.floatH + dt * 2.55)
+      const bob = this.floatH > 0.4 ? Math.sin(this.floatPhase * 2.7) * 0.14 : 0
+      this.feetY = baseFeet + Math.max(0, this.floatH + bob)
+    } else {
+      this.floatH = Math.max(0, this.floatH - dt * 1.9)
+      this.feetY = baseFeet + this.floatH
+    }
 
     // 步态：相位按走过的距离推进（约 1.45 m 一个复步），摆幅随速度。
     this.gait = (this.gait + dt * this.speed * (TAU / 1.45)) % TAU
@@ -1037,6 +1175,7 @@ export class ParkPlayer {
     r.root.position.set(this.x, this.feetY, this.z)
     r.root.rotation.y = this.heading
     if (this.glol) {
+      if (this.lent) return
       this.glolMove.facing = this.heading
       this.glolMove.input = this.inputMag
       this.glolMove.turn = this.turn

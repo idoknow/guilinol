@@ -5,35 +5,37 @@
  * - 海盗船：A 字摆架（常驻层）不变；船身按真船重做——上翘船首船尾、阶梯座区 8 排 × 5 座（中间 6 排面朝船心、
  *   两端各 1 排「船头观景排」面朝船外）、整排黄色压腿杠、两舷 2.9 m 高上客站台 + 台阶 + 闸门 + 高台操作亭。
  *   摆动：45 s 一轮，满幅 70°、周期随摆幅变（ride-phase.pirateAngle）。座位 = +x 端观景排，朝船外。
- * - 惊涛骇浪：站位空地不够（四周园路 5.5–6.5 m），原地往高做：高铰 3.2 m、上客臂角 −20°（座舱落在转盘面上）、峰值 9.5 rpm、
- *   臂 38°↔52° 错相起伏、座舱 ±60° 前后翻；中央 22° 倾斜沉船 + 断桅高 ≈ 11 m。48 s 一轮。
+ * - 惊涛骇浪（12-10 重做，代码在 rides/pirate.storm/）：六臂浪卷座舱海浪转盘，高铰 3.2 m、上客臂角 −20°、峰值 9.5 rpm、
+ *   臂 8°–52° 错相起伏、座舱外摆 + 前后摇 ±25°；中央蓝柱浪冠托黄海盗船。60 s 一轮。
  * 会动的细节（海盗船座椅 / 乘客 / 圆盾 + 惊涛骇浪转盘 / 6 臂 / 6 舱）合成 1 个 partRig（1 DC，180 m 外不画）。
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, WOOD_D, bm, glow, place, shade, sign, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import {
-  BAR_Y, CONCRETE, FENCE, barSeat, booth, bulbs, fenceArc, fenceLine, gate, litSign, partRig, stairs,
+  CONCRETE, FENCE, booth, bulbs, fenceLine, gate, litSign, partRig, stairs,
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { pirateAngle, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { stormSeat, stormChair } from '../../rides/pirate.storm/seat.ts'
+import { STORM_ARMS } from '../../rides/pirate.storm/clock.ts'
+import { drawStormPart, stormStatic } from '../../rides/pirate.storm/body.ts'
+import { stormPose } from '../../rides/pirate.storm/rig.ts'
+import { stormSeat } from '../../rides/pirate.storm/seat.ts'
 import shipFlow from '../../rides/pirate.ship/flow.ts'
 import { shipSeat } from '../../rides/pirate.ship/seat.ts'
 
 const TAU = Math.PI * 2
-const smooth = (x: number): number => {
-  const u = Math.min(1, Math.max(0, x))
-  return u * u * (3 - 2 * u)
-}
-const mod = (a: number, n: number): number => ((a % n) + n) % n
 
 // ── 海盗船 ────────────────────────────────────────────────────────────────
 
-const HULL = 0x4e342e
 const HULL_RED = 0xc62828
 const TRIM = 0xd4af37
 const SAIL = 0xf4efe2
+/** 帆上墨色、骨色、桅木、麻绳（票根色板：米 / 藏青墨 / 红 / 金）。 */
+const INK = 0x1c2230
+const BONE = 0xe8dcc0
+const MAST = 0x7a5230
+const ROPE = 0x8c7a58
 /** 上客站台面（离平台面）。 */
 const PLAT_Y = 2.9
 /** 船舷上沿（龙骨起算，x ≥ 0 半边；船首 / 船尾对称）。 */
@@ -45,6 +47,201 @@ const FLOOR: readonly (readonly [number, number])[] = [[0, 1.6], [2.3, 1.6], [2.
 const ROW_X = [1.5, 3.1, 4.7, 6.3] as const
 const ROW_FLOOR = [1.6, 2.05, 2.5, 2.95] as const
 const SEAT_Z = [-1.84, -0.92, 0, 0.92, 1.84] as const
+/** 船底线升序（龙骨中点 → 尖端），供 lerpCurve。 */
+const BILGE_UP = [...BILGE].reverse()
+/** 船壳两种木板色（深浅相间 = 一道道船板）、甲板两种木色。 */
+const PLANK_A = 0x6b452a
+const PLANK_B = 0x43281a
+const DECK_A = 0x8a6440
+const DECK_B = 0x74512f
+/** 摆架 / 摆臂古铜金（深浅）。 */
+const FRAME = 0xb0832e
+const FRAME_D = 0x7a5a1e
+
+/** 船壳半宽：船中 |x| ≤ 7.2 为 W；往船首收尖到 0.12W，往船尾收到 0.74W（宽尾托船尾楼）。 */
+function halfBeam(x: number, W: number): number {
+  const ax = Math.abs(x)
+  if (ax <= 7.2) return W
+  const u = Math.min(1, (ax - 7.2) / 5.4)
+  const end = x < 0 ? 0.12 : 0.74
+  return W * (end + (1 - end) * Math.cos((u * Math.PI) / 2) ** (x < 0 ? 0.7 : 0.8))
+}
+
+/** 横剖面外扩比：s = 0 龙骨 → 1 船舷上沿；下段圆舭，上沿内倾 3%。 */
+function sectionF(s: number): number {
+  if (s < 0.42) return Math.sin(((s / 0.42) * Math.PI) / 2) ** 0.85
+  const t = (s - 0.42) / 0.58
+  return 1 - 0.03 * t * t
+}
+
+/** 船壳面上一点：船长 x、剖面高比 s、side ±1 舷、inset 往船心收（负值 = 往外凸）。 */
+function hullAt(x: number, s: number, W: number, KEEL: number, side: number, inset = 0): [number, number, number] {
+  const yb = lerpCurve(BILGE_UP, x)
+  const yt = lerpCurve(GUNWALE, x)
+  return [x, KEEL + yb + (yt - yb) * s, side * Math.max(0, halfBeam(x, W) * sectionF(s) - inset)]
+}
+
+/** 船壳外表面在 (x, 高 y) 处离中线的距离。 */
+function hullZ(x: number, y: number, W: number, KEEL: number): number {
+  const yb = lerpCurve(BILGE_UP, x)
+  const yt = lerpCurve(GUNWALE, x)
+  const s = yt - yb < 1e-3 ? 1 : Math.min(1, Math.max(0, (y - KEEL - yb) / (yt - yb)))
+  return halfBeam(x, W) * sectionF(s)
+}
+
+/** 船长方向取样站：船中稀（直舷）、两端密（收尖 + 起翘）；knots 时补上舷线 / 船底线折点。 */
+function hullStations(mid: number, end: number, knots: boolean): number[] {
+  const xs = new Set<number>([0, 7.2, -7.2, 12.6, -12.6])
+  for (let x = mid; x < 12.6; x += x < 6.8 ? mid : end) {
+    const r = Number(x.toFixed(3))
+    xs.add(r)
+    xs.add(-r)
+  }
+  if (knots) {
+    for (const [x] of [...GUNWALE, ...BILGE]) {
+      xs.add(x)
+      xs.add(-x)
+    }
+  }
+  return [...xs].filter(x => Math.abs(x) <= 12.6).sort((a, b) => a - b)
+}
+const HULL_X = hullStations(1.15, 0.42, true)
+const HULL_X_LO = hullStations(2.4, 0.9, false)
+/** 瞭望台底离龙骨高。 */
+const NEST_Y = 12.2
+/** 船尾楼（离龙骨高）：前脸 x0、后脸 x1、楼底 y、楼高 h、半宽 z（后下角收在船壳里）。 */
+const CASTLE = { x0: 10.1, x1: 11.5, y: 5.9, h: 3.2, z: 2.2 } as const
+
+/** 网格面片累加器：同色几片合成一份几何（骨桶里仍是 1 个 DC）。 */
+class Sheet {
+  readonly pos: number[] = []
+  readonly idx: number[] = []
+  /** cols × (rows + 1) 个点；flip = false 时正面朝 (i 增方向 × j 增方向)。 */
+  grid(cols: number, rows: number, at: (i: number, j: number) => readonly [number, number, number], flip: boolean): void {
+    const base = this.pos.length / 3
+    for (let j = 0; j <= rows; j++) for (let i = 0; i < cols; i++) this.pos.push(...at(i, j))
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols - 1; i++) {
+        const a = base + j * cols + i
+        const c = a + cols
+        if (flip) this.idx.push(a, c, a + 1, a + 1, c, c + 1)
+        else this.idx.push(a, a + 1, c, a + 1, c + 1, c)
+      }
+    }
+  }
+  geo(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
+    g.setIndex(this.idx)
+    g.computeVertexNormals()
+    return g
+  }
+}
+
+/** 两点间桁架（双弦杆 + 之字腹杆）：n 为弦杆错开方向（单位向量），h0 / h1 起止半宽，seg 段数。 */
+function truss(k: Kit, chord: number, web: number, a: THREE.Vector3, b: THREE.Vector3, n: THREE.Vector3, h0: number, h1: number, seg: number, tc: number, tw: number): void {
+  const P = (t: number, sg: number): THREE.Vector3 =>
+    new THREE.Vector3().lerpVectors(a, b, t).addScaledVector(n, sg * (h0 + (h1 - h0) * t))
+  for (const sg of [-1, 1]) k.beam(chord, P(0, sg), P(1, sg), tc)
+  for (let i = 0; i < seg; i++) {
+    const t0 = i / seg
+    const tm = (i + 0.5) / seg
+    const t1 = (i + 1) / seg
+    k.beam(web, P(t0, -1), P(tm, 1), tw)
+    k.beam(web, P(tm, 1), P(t1, -1), tw)
+  }
+}
+
+/** 船壳（随骨、远景剪影常画）：外舷深浅相间船板 + 红腰带夹金线 + 内舷红漆 + 金圆扶手 + 分色甲板 + 龙骨线。 */
+function shipHull(hk: Kit, W: number, KEEL: number, desk: boolean): void {
+  const xs = desk ? HULL_X : HULL_X_LO
+  const sheets = new Map<number, Sheet>()
+  const sheet = (c: number): Sheet => {
+    let s = sheets.get(c)
+    if (!s) {
+      s = new Sheet()
+      sheets.set(c, s)
+    }
+    return s
+  }
+  const band = (c: number, s0: number, s1: number, rows: number, inset: number, inner: boolean): void => {
+    for (const side of [-1, 1]) {
+      sheet(c).grid(xs.length, rows, (i, j) => hullAt(xs[i], s0 + ((s1 - s0) * j) / rows, W, KEEL, side, inset), inner ? side > 0 : side < 0)
+    }
+  }
+  // 外舷船板（剖面高比 s 分道：下 5 道 + 红腰带 + 上 4 道；圆舭段多分格）
+  const OUT: readonly (readonly [number, number, number, number])[] = desk
+    ? [
+        [0, 0.12, PLANK_B, 2],
+        [0.12, 0.23, PLANK_A, 2],
+        [0.23, 0.33, PLANK_B, 2],
+        [0.33, 0.43, PLANK_A, 1],
+        [0.43, 0.52, PLANK_B, 1],
+        [0.52, 0.61, HULL_RED, 1],
+        [0.61, 0.71, PLANK_A, 1],
+        [0.71, 0.8, PLANK_B, 1],
+        [0.8, 0.9, PLANK_A, 1],
+        [0.9, 1, PLANK_B, 1],
+      ]
+    : [
+        [0, 0.26, PLANK_B, 3],
+        [0.26, 0.52, PLANK_A, 2],
+        [0.52, 0.61, HULL_RED, 1],
+        [0.61, 0.8, PLANK_A, 1],
+        [0.8, 1, PLANK_B, 1],
+      ]
+  for (const [s0, s1, c, rows] of OUT) band(c, s0, s1, rows, 0, false)
+  band(TRIM, 0.5, 0.525, 1, -0.03, false)
+  band(TRIM, 0.605, 0.63, 1, -0.03, false)
+  band(HULL_RED, 0.12, 1, 2, 0.14, true)
+  // 船舷顶金圆扶手（外沿下 → 外沿上 → 内沿上 → 内沿下）
+  for (const side of [-1, 1]) {
+    sheet(TRIM).grid(
+      xs.length,
+      3,
+      (i, j) => {
+        const x = xs[i]
+        if (j === 0) return hullAt(x, 0.965, W, KEEL, side, -0.045)
+        const yt = KEEL + lerpCurve(GUNWALE, x)
+        const zo = halfBeam(x, W) * sectionF(1)
+        if (j === 1) return [x, yt + 0.09, side * (zo + 0.045)]
+        return [x, j === 2 ? yt + 0.09 : yt - 0.06, side * Math.max(0.03, zo - 0.18)]
+      },
+      side < 0,
+    )
+  }
+  // 甲板：阶梯座区 + 两端起翘；踏面深浅木板相间，踢面深木；宽度贴内舷
+  const poly = [...FLOOR.slice(1).map(([x, y]) => [-x, y] as const).reverse(), ...FLOOR]
+  const half = (x: number, y: number): number => Math.max(0, hullZ(x, KEEL + y, W, KEEL) - 0.15)
+  const PL = desk ? 6 : 2
+  for (let n = 1; n < poly.length; n++) {
+    const [ax, ay] = poly[n - 1]
+    const [bx, by] = poly[n]
+    if (Math.abs(bx - ax) < 1e-6) {
+      sheet(WOOD_D).grid(2, 1, (i, j) => [ax, KEEL + (j ? by : ay), (i ? 1 : -1) * half(ax, j ? by : ay)], false)
+      continue
+    }
+    const rows = Math.max(Math.abs(ax), Math.abs(bx)) > 7.15 ? Math.ceil(Math.abs(bx - ax) / (desk ? 0.45 : 0.9)) : 1
+    for (let p = 0; p < PL; p++) {
+      const u0 = -1 + (2 * p) / PL
+      const u1 = -1 + (2 * (p + 1)) / PL
+      sheet(p % 2 ? DECK_B : DECK_A).grid(
+        2,
+        rows,
+        (i, j) => {
+          const x = ax + ((bx - ax) * j) / rows
+          const y = ay + ((by - ay) * j) / rows
+          return [x, KEEL + y, (i ? u1 : u0) * half(x, y)]
+        },
+        false,
+      )
+    }
+  }
+  for (const [c, s] of sheets) hk.geo(c, s.geo())
+  // 龙骨线（深木，沿船底线首尾起翘）
+  const keel = [...BILGE.map(([x, y]) => [-x, y] as const), ...BILGE_UP.slice(1)]
+  for (let n = 1; n < keel.length; n++) bm(hk, 0x2a1a12, keel[n - 1][0], KEEL + keel[n - 1][1] - 0.06, 0, keel[n][0], KEEL + keel[n][1] - 0.06, 0, 0.26)
+}
 
 function lerpCurve(c: readonly (readonly [number, number])[], x: number): number {
   const ax = Math.abs(x)
@@ -58,38 +255,43 @@ function lerpCurve(c: readonly (readonly [number, number])[], x: number): number
   return c[c.length - 1][1]
 }
 
-/** 侧剖面（x 沿船长、y 自龙骨）：底线 + 上沿（top 曲线自船尾回船首）。 */
-function hullShape(top: readonly (readonly [number, number])[], y0: number): THREE.Shape {
-  const sh = new THREE.Shape()
-  const bottom = [...BILGE].map(([x, y]) => [-x, y] as const).concat([...BILGE].reverse().slice(1).map(([x, y]) => [x, y] as const))
-  sh.moveTo(bottom[0][0], bottom[0][1] + y0)
-  for (let i = 1; i < bottom.length; i++) sh.lineTo(bottom[i][0], bottom[i][1] + y0)
-  const back = [...top].reverse().slice(1).concat(top.slice(1).map(([x, y]) => [-x, y] as const))
-  for (const [x, y] of back) sh.lineTo(x, y + y0)
-  sh.closePath()
-  return sh
+/** 鼓帆曲面上 (x, y) 处的 z（原点 = 上沿中点，向下垂 h、向 +z 鼓 bulge，下沿外扩 14%）。 */
+function sailZ(w: number, h: number, bulge: number, x: number, y: number): number {
+  const v = Math.min(1, Math.max(0, -y / h))
+  const u = Math.min(1, Math.max(0, x / (w * (1 + 0.14 * v)) + 0.5))
+  return bulge * Math.sin(Math.PI * u) * Math.sin(0.8 * Math.PI * v)
 }
 
-function extrude(sh: THREE.Shape, z0: number, depth: number): THREE.BufferGeometry {
-  const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 4 })
-  g.translate(0, 0, z0)
-  return g
-}
-
-/** 沿曲线（两侧镜像）贴一条带：c 颜色、h 带高、dz 外表面 z、dy 相对曲线下移。 */
-function trimAlong(kit: Kit, curve: readonly (readonly [number, number])[], y0: number, c: number, h: number, d: number, z: number, dy = 0, upto = 12.6): void {
-  const pts: [number, number][] = []
-  for (const [x, y] of curve) if (x <= upto) pts.push([x, y])
-  for (const sx of [-1, 1]) {
-    for (let i = 1; i < pts.length; i++) {
-      const ax = sx * pts[i - 1][0]
-      const bx = sx * pts[i][0]
-      const ay = pts[i - 1][1] + y0 - dy
-      const by = pts[i][1] + y0 - dy
-      const len = Math.hypot(bx - ax, by - ay)
-      for (const zz of [-z, z]) kit.box(c, len + 0.04, h, d, (ax + bx) / 2, (ay + by) / 2, zz, 0, 0, Math.atan2(by - ay, bx - ax))
+/** 鼓帆片（双面，正面 +off、背面 −off）：取 v0..v1 一段；rag 给出下沿 9 点上收比例（撕口）。 */
+function sailGeo(w: number, h: number, bulge: number, v0: number, v1: number, off: number, rag: readonly number[] | null): THREE.BufferGeometry {
+  const NU = 8
+  const NV = rag ? 4 : 1
+  const pos: number[] = []
+  const idx: number[] = []
+  for (const side of [1, -1]) {
+    const base = pos.length / 3
+    for (let j = 0; j <= NV; j++) {
+      const v = v0 + ((v1 - v0) * j) / NV
+      for (let i = 0; i <= NU; i++) {
+        const u = i / NU
+        const y = -v * h + (rag && j === NV ? rag[i] * h : 0)
+        pos.push((u - 0.5) * w * (1 + 0.14 * v), y, bulge * Math.sin(Math.PI * u) * Math.sin(0.8 * Math.PI * v) + side * off)
+      }
+    }
+    for (let j = 0; j < NV; j++) {
+      for (let i = 0; i < NU; i++) {
+        const a = base + j * (NU + 1) + i
+        const c = a + NU + 1
+        if (side > 0) idx.push(a, c, a + 1, a + 1, c, c + 1)
+        else idx.push(a, a + 1, c, a + 1, c + 1, c)
+      }
     }
   }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setIndex(idx)
+  g.computeVertexNormals()
+  return g
 }
 
 interface ShipRig {
@@ -107,12 +309,16 @@ function pirateShip(b: ParkBuild): ShipRig {
   // ── A 字摆架（常驻层，沿用 R1b-6a 古铜金粗管 + 腿外侧灯带 + 双角头盔圆盾）──
   const k = p.k.on(rideStatic(b)).at(0, 0, 0, 0, 0, 0, K)
   const neon = p.neon.at(0, 0, 0, 0, 0, 0, K)
-  const FRAME = 0xb0832e
-  const FRAME_D = 0x7a5a1e
   const PIV = 17
   for (const z of [-3.0, 3.0]) {
-    bm(k, FRAME, -8.2, 0, z, 0, PIV, z * 0.88, 0.85)
-    bm(k, FRAME, 8.2, 0, z, 0, PIV, z * 0.88, 0.85)
+    // 桌面档：桁架腿（双弦杆 + 之字腹杆，底宽顶窄）；移动档：实心方梁
+    for (const e of [-1, 1]) {
+      const a = new THREE.Vector3(e * 8.2, 0, z)
+      const c = new THREE.Vector3(0, PIV, z * 0.88)
+      const d = new THREE.Vector3().subVectors(c, a).normalize()
+      if (desk) truss(k, FRAME, FRAME, a, c, new THREE.Vector3(-d.y, d.x, 0).normalize(), 0.62, 0.34, 13, 0.3, 0.13)
+      else bm(k, FRAME, e * 8.2, 0, z, 0, PIV, z * 0.88, 0.85)
+    }
     k.box(FRAME_D, 8.4, 0.5, 0.5, 0, 8.0, z * 0.94)
     bm(k, FRAME_D, -8.2 * 0.75, PIV * 0.25, z * 0.97, -8.2 * 0.45, PIV * 0.55, z * 0.95, 0.28)
     bm(k, FRAME_D, 8.2 * 0.75, PIV * 0.25, z * 0.97, 8.2 * 0.45, PIV * 0.55, z * 0.95, 0.28)
@@ -126,7 +332,7 @@ function pirateShip(b: ParkBuild): ShipRig {
   for (const e of [-1, 1]) neon.at(0, PIV + 0.2, e * 3.3, e > 0 ? 0 : Math.PI).cyl(0xffd08a, 1.7, 1.7, 0.04, 16, 0, 0, -0.2, 0, Math.PI / 2)
   for (const e of [-1, 1]) {
     const sk = k.at(0, PIV + 0.2, e * 3.3, e > 0 ? 0 : Math.PI)
-    sk.cyl(0x2e6b3a, 1.5, 1.5, 0.18, 16, 0, 0, -0.09, 0, Math.PI / 2)
+    sk.cyl(0x22304a, 1.5, 1.5, 0.18, 16, 0, 0, -0.09, 0, Math.PI / 2)
     sk.cyl(GOLD, 1.6, 1.6, 0.1, 16, 0, 0, -0.14, 0, Math.PI / 2)
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * TAU
@@ -137,66 +343,171 @@ function pirateShip(b: ParkBuild): ShipRig {
   for (const f of [-1, 1]) sign(p, 'jolly', 2.8 * K, 0, PIV * K, f * 3.45 * K, f > 0 ? 0 : Math.PI)
   glow(p, 0, PIVY + 0.8, 0, 0xffd08a, 1.4)
 
-  // ── 船身（骨：远景剪影常画）：外舷 / 内舷红漆 / 阶梯座区实体 / 金边 / 红腰带 / 炮窗 / 摆臂 / 桅帆 / 船首兽头 ──
+  // ── 船身（骨：远景剪影常画）：外舷 / 内舷红漆 / 阶梯座区实体 / 金边 / 红腰带 / 炮窗 / 摆臂 / 桅帆 / 船首骷髅 / 船尾楼 ──
   const rest = p.k.at(0, PIVY, 0).m.clone()
   const hk = rideBone(b, 'pirateShip', rest, (t, m) => {
     m.makeRotationZ(pirateAngle(t))
   })
   const W = 2.7
-  hk.geo(HULL, extrude(hullShape(GUNWALE, KEEL), W - 0.2, 0.2))
-  hk.geo(HULL, extrude(hullShape(GUNWALE, KEEL), -W, 0.2))
-  hk.geo(HULL_RED, extrude(hullShape(GUNWALE.map(([x, y]) => [x, y - 0.12] as const), KEEL), W - 0.26, 0.06))
-  hk.geo(HULL_RED, extrude(hullShape(GUNWALE.map(([x, y]) => [x, y - 0.12] as const), KEEL), -W + 0.2, 0.06))
-  hk.geo(WOOD_D, extrude(hullShape(FLOOR, KEEL), -W + 0.2, 2 * W - 0.4))
-  trimAlong(hk, GUNWALE, KEEL, TRIM, 0.18, 0.5, W - 0.05)
-  trimAlong(hk, GUNWALE, KEEL, HULL_RED, 0.36, 0.06, W + 0.01, 0.75, 11.4)
-  trimAlong(hk, GUNWALE, KEEL, TRIM, 0.08, 0.06, W + 0.02, 1.05, 11.4)
-  hk.box(0x2a1a12, 9.6, 0.3, 0.5, 0, KEEL - 0.1, 0)
-  for (let i = 0; i < 6; i++) {
-    const x = -6.25 + i * 2.5
-    for (const z of [-W - 0.02, W + 0.02]) {
-      hk.box(TRIM, 0.62, 0.52, 0.05, x, KEEL + lerpCurve(GUNWALE, x) - 1.6, z)
-      hk.box(0x1a1210, 0.42, 0.34, 0.07, x, KEEL + lerpCurve(GUNWALE, x) - 1.6, z)
-    }
-  }
-  // 摆臂：枢轴 → 船舷外挂耳（z ±2.85），两侧各一对 + X 撑
+  shipHull(hk, W, KEEL, desk)
+  // 摆臂：枢轴 → 船舷外挂耳（z ±2.85），两侧各一对平面桁架（古铜金弦杆 + 深色之字腹杆）+ 两道横拉杆 + 枢轴圆盘
   const AZ = W + 0.15
   const ax = 4.4
   const ay = KEEL + lerpCurve(GUNWALE, ax) - 0.2
   for (const z of [-AZ, AZ]) {
-    for (const e of [-1, 1]) bm(hk, 0x4a4a4a, 0, 0, z, e * ax, ay, z, 0.45)
-    hk.box(0x4a4a4a, ax * 1.05, 0.3, 0.3, 0, ay * 0.5, z)
-    bm(hk, 0x5a5a5a, -ax * 0.5, ay * 0.5, z, ax * 0.85, ay * 0.88, z, 0.22)
-    bm(hk, 0x5a5a5a, ax * 0.5, ay * 0.5, z, -ax * 0.85, ay * 0.88, z, 0.22)
-    for (const e of [-1, 1]) hk.box(TRIM, 0.7, 0.5, 0.3, e * ax, ay - 0.1, z)
+    for (const e of [-1, 1]) {
+      const a = new THREE.Vector3(0, 0, z)
+      const c = new THREE.Vector3(e * ax, ay, z)
+      const d = new THREE.Vector3().subVectors(c, a).normalize()
+      truss(hk, FRAME, FRAME_D, a, c, new THREE.Vector3(-d.y, d.x, 0), 0.42, 0.24, desk ? 11 : 6, 0.17, 0.08)
+      hk.box(TRIM, 0.7, 0.5, 0.3, e * ax, ay - 0.1, z)
+    }
+    for (const t of [0.42, 0.8]) bm(hk, FRAME_D, -ax * t, ay * t, z, ax * t, ay * t, z, 0.2)
+    hk.cyl(FRAME_D, 0.62, 0.62, 0.3, 12, 0, 0, z - 0.15, 0, Math.PI / 2)
   }
-  // 桅 + 帆 + 瞭望台 + 骷髅旗
+  // 船身雕花：两端舷侧金漆卷草（C 形卷涡，贴船壳曲面）
+  for (const ex of [-1, 1]) {
+    const cx = ex * 9.4
+    const cy = KEEL + lerpCurve(GUNWALE, cx) - 2.4
+    for (const sd of [-1, 1]) {
+      let px = cx
+      let py = cy
+      for (let i = 1; i <= 8; i++) {
+        const a = i * 0.72
+        const r = 0.62 - i * 0.06
+        const nx = cx - ex * Math.cos(a) * r + ex * 0.3
+        const ny = cy + Math.sin(a) * r
+        bm(hk, TRIM, px, py, sd * (hullZ(px, py, W, KEEL) + 0.04), nx, ny, sd * (hullZ(nx, ny, W, KEEL) + 0.04), 0.13)
+        px = nx
+        py = ny
+      }
+    }
+  }
+  // 桅（加高到瞭望台 + 顶帆）
   const mastY = KEEL + 1.6
-  hk.cyl(0x4a2a1a, 0.2, 0.14, 11.2, 7, 0, mastY, 0)
-  hk.box(0x4a2a1a, 7.4, 0.2, 0.2, 0, mastY + 9.2, 0)
-  hk.box(SAIL, 6.8, 4.4, 0.06, 0, mastY + 6.9, 0)
-  for (const dy of [5.6, 8.2]) hk.box(HULL_RED, 6.84, 0.45, 0.08, 0, mastY + dy, 0)
-  for (const z of [-0.05, 0.05]) {
-    hk.cyl(0x1c1c1c, 0.95, 0.95, 0.02, 10, 0, mastY + 6.9, z * 2, 0, Math.PI / 2)
-    hk.ball(0xf4f1ea, 0.42, 0, mastY + 7.0, z * 3, 7, 5)
-  }
-  hk.cyl(0x5a3a24, 0.55, 0.6, 0.6, 8, 0, mastY + 9.6, 0)
-  hk.box(0x1c1c1c, 1.3, 0.85, 0.04, 0.7, mastY + 10.7, 0)
-  // 船首海兽头（−x）+ 船尾卷尾（+x）
-  const head = hk.at(-12.5, KEEL + 8.6, 0)
-  head.ball(0x2e7d32, 0.75, 0, 0, 0, 8, 6, 1, 1.25, 0.9)
-  head.box(0x2e7d32, 1.1, 0.35, 0.8, -0.75, -0.35, 0)
-  head.box(0xf4f1ea, 0.9, 0.12, 0.7, -0.75, -0.18, 0)
+  const MAST_TOP = KEEL + 18.0
+  hk.cyl(MAST, 0.24, 0.14, MAST_TOP - mastY, 7, 0, mastY, 0)
+  // 主帆：横桁在桅前，帆向 +z 鼓，下沿撕口；藏青黑骷髅 + 交叉骨画在帆心
+  const mainY = KEEL + 11.4
+  hk.box(MAST, 7.8, 0.24, 0.24, 0, mainY, 0.25)
+  for (const e of [-1, 1]) hk.ball(MAST, 0.16, e * 3.95, mainY, 0.25, 6, 4)
+  const SW = 6.8
+  const SH = 4.8
+  const SB = 0.9
+  const ms = hk.at(0, mainY - 0.12, 0.25)
+  ms.geo(SAIL, sailGeo(SW, SH, SB, 0, 1, 0.012, [0, 0.07, 0.01, 0.11, 0.03, 0.09, 0, 0.06, 0.02]))
+  for (const [v0, v1] of [[0.07, 0.14], [0.79, 0.85]] as const) ms.geo(HULL_RED, sailGeo(SW, SH, SB, v0, v1, 0.035, null))
+  const zs = (x: number, y: number) => sailZ(SW, SH, SB, x, y)
+  const cy = -2.15
+  ms.ball(INK, 0.58, 0, cy + 0.1, zs(0, cy), 10, 7, 0.95, 1, 0.2)
+  ms.box(INK, 0.62, 0.36, 0.2, 0, cy - 0.5, zs(0, cy - 0.5))
+  for (const e of [-1, 1]) ms.ball(SAIL, 0.15, e * 0.22, cy - 0.02, zs(e * 0.22, cy), 8, 6, 1.15, 1, 0.9)
+  ms.box(SAIL, 0.1, 0.12, 0.3, 0, cy - 0.27, zs(0, cy - 0.27), 0, 0, Math.PI / 4)
+  for (const x of [-0.15, 0, 0.15]) ms.box(SAIL, 0.035, 0.22, 0.24, x, cy - 0.52, zs(x, cy - 0.52))
   for (const e of [-1, 1]) {
-    head.ball(0xffd400, 0.16, -0.45, 0.25, e * 0.45, 6, 4)
-    head.at(0.1, 0.55, e * 0.35, 0, e * 0.5, 0.5).cone(TRIM, 0.16, 0.9, 6, 0, 0, 0)
+    const a = new THREE.Vector3(-e * 1.0, cy - 1.22, zs(-e * 1.0, cy - 1.22))
+    const c = new THREE.Vector3(e * 1.0, cy - 0.32, zs(e * 1.0, cy - 0.32))
+    ms.beam(INK, a, c, 0.15, 0.24)
+    for (const q of [a, c]) {
+      const nx = -(c.y - a.y)
+      const ny = c.x - a.x
+      const l = Math.hypot(nx, ny)
+      for (const sg of [-1, 1]) ms.ball(INK, 0.1, q.x + (sg * 0.09 * nx) / l, q.y + (sg * 0.09 * ny) / l, q.z, 6, 4, 1, 1, 1.2)
+    }
   }
-  const tail = hk.at(12.4, KEEL + 8.4, 0)
-  for (let i = 0; i < 4; i++) {
-    const a = 0.6 + i * 0.75
-    tail.box(HULL, 0.5, 0.9, 0.5, Math.sin(a) * 0.55, 0.45 + (1 - Math.cos(a)) * 0.5, 0, 0, 0, -a)
+  // 瞭望台（圆桶 + 金箍）
+  const nestY = KEEL + NEST_Y
+  hk.cyl(WOOD_D, 0.62, 0.7, 0.75, 9, 0, nestY, 0)
+  hk.cyl(TRIM, 0.73, 0.73, 0.1, 9, 0, nestY + 0.62, 0)
+  // 顶帆
+  const topY = KEEL + 15.6
+  hk.box(MAST, 5.2, 0.18, 0.18, 0, topY, 0.2)
+  hk.at(0, topY - 0.1, 0.2).geo(SAIL, sailGeo(4.4, 2.3, 0.5, 0, 1, 0.012, [0, 0.08, 0.02, 0.1, 0, 0.07, 0.01, 0.09, 0]))
+  hk.at(0, topY - 0.1, 0.2).geo(HULL_RED, sailGeo(4.4, 2.3, 0.5, 0.72, 0.82, 0.035, null))
+  // 桅顶黑旗（向船尾飘）+ 米白小骷髅
+  const fy = MAST_TOP - 0.65
+  hk.box(INK, 1.6, 1.0, 0.04, 0.85, fy, 0)
+  hk.ball(SAIL, 0.2, 0.85, fy + 0.1, 0, 7, 5, 0.95, 1, 0.3)
+  hk.box(SAIL, 0.2, 0.1, 0.08, 0.85, fy - 0.13, 0)
+  for (const e of [-1, 1]) bm(hk, SAIL, 0.6, fy - 0.3 - e * 0.12, 0, 1.1, fy - 0.3 + e * 0.12, 0, 0.05)
+  // 前后支索 + 三角小旗（红 / 米白相间）
+  const bowTip = new THREE.Vector3(-12.7, KEEL + 8.9, 0)
+  const sternTop = new THREE.Vector3(10.8, KEEL + CASTLE.y + CASTLE.h + 0.16, 0)
+  const top = new THREE.Vector3(0, MAST_TOP - 0.15, 0)
+  for (const end of [bowTip, sternTop]) {
+    hk.beam(ROPE, top, end, 0.06)
+    hk.beam(ROPE, new THREE.Vector3(0, nestY, 0), end, 0.05)
+    for (let i = 1; i <= 7; i++) {
+      const t = i / 8.2
+      const x = top.x + (end.x - top.x) * t
+      const y = top.y + (end.y - top.y) * t
+      hk.at(x, y - 0.04, 0, 0, 0, Math.PI).cone(i % 2 ? HULL_RED : SAIL, 0.28, 0.55, 3, 0, 0, 0, 0, 1, 0.12)
+    }
   }
-  tail.box(TRIM, 0.5, 0.16, 0.56, 0.2, 0.05, 0)
+  for (const e of [-1, 1]) hk.beam(ROPE, top, new THREE.Vector3(e * 3.9, mainY, 0.25), 0.05)
+
+  // 船首像（−x）：大骷髅 + 红头巾白点 + 金角 + 金耳环 + 一颗金牙 + 背后交叉骨（朝 −x，两舷看得见侧脸）
+  const head = hk.at(-12.95, KEEL + 9.45, 0, -Math.PI / 2)
+  const crossAt = (a: THREE.Vector3, c: THREE.Vector3): void => {
+    head.beam(BONE, a, c, 0.2)
+    for (const q of [a, c]) for (const sg of [-1, 1]) head.ball(BONE, 0.16, q.x, q.y + sg * 0.1, q.z, 7, 5)
+  }
+  crossAt(new THREE.Vector3(-1.55, -1.7, -0.35), new THREE.Vector3(1.55, 0.05, -0.35))
+  crossAt(new THREE.Vector3(1.55, -1.7, -0.35), new THREE.Vector3(-1.55, 0.05, -0.35))
+  head.ball(BONE, 0.95, 0, 0, 0, 12, 8, 0.92)
+  head.box(BONE, 1.25, 0.55, 0.9, 0, -0.6, 0.28)
+  head.box(BONE, 0.98, 0.28, 0.78, 0, -1.0, 0.3)
+  head.box(INK, 0.98, 0.14, 0.06, 0, -0.84, 0.74)
+  for (let i = 0; i < 5; i++) head.box(i === 3 ? TRIM : BONE, 0.15, 0.2, 0.08, -0.36 + i * 0.18, -0.8, 0.76)
+  for (const e of [-1, 1]) head.ball(INK, 0.27, e * 0.36, -0.12, 0.78, 8, 6, 1.05, 1, 0.45)
+  head.box(INK, 0.2, 0.2, 0.08, 0, -0.42, 0.86, 0, 0, Math.PI / 4)
+  head.ball(HULL_RED, 0.99, 0, 0.18, -0.06, 12, 8, 0.62)
+  for (const [a, el] of [[-0.85, 0.75], [0, 0.85], [0.85, 0.75], [-0.42, 0.32], [0.42, 0.32]] as const) {
+    head.ball(SAIL, 0.085, 0.99 * Math.cos(el) * Math.sin(a), 0.18 + 0.614 * Math.sin(el), -0.06 + 0.99 * Math.cos(el) * Math.cos(a), 6, 4, 0.6)
+  }
+  head.ball(HULL_RED, 0.22, 0, 0.32, -1.0, 7, 5)
+  for (const e of [-1, 1]) head.box(HULL_RED, 0.2, 0.7, 0.06, e * 0.16, -0.08, -0.97, 0, 0, e * 0.35)
+  for (const e of [-1, 1]) {
+    head.at(e * 0.8, 0.32, -0.05, 0, 0, -e * 1.1).cyl(TRIM, 0.2, 0.15, 0.55, 7, 0, 0, 0)
+    head.at(e * 1.29, 0.57, -0.05, 0, 0, -e * 0.3).cone(TRIM, 0.15, 0.62, 7, 0, 0, 0)
+    head.geo(TRIM, new THREE.TorusGeometry(0.17, 0.045, 5, 10), e * 0.9, -0.45, 0, Math.PI / 2)
+  }
+
+  // 船尾楼（+x）：深木楼身 + 红檐板夹金线 + 挑檐楼顶 + 金框窗（两舷各二、尾面三、前脸二）+ 楼前隔舱板落到甲板、红舱门 + 尾角灯笼
+  const sx = (CASTLE.x0 + CASTLE.x1) / 2
+  const sl = CASTLE.x1 - CASTLE.x0
+  const sy = KEEL + CASTLE.y
+  const CZ = CASTLE.z
+  const roof = sy + CASTLE.h
+  hk.block(PLANK_B, sl, CASTLE.h, 2 * CZ, sx, sy, 0)
+  hk.box(HULL_RED, sl + 0.04, 0.32, 2 * CZ + 0.04, sx, roof - 0.5, 0)
+  for (const dy of [-0.69, -0.31]) hk.box(TRIM, sl + 0.06, 0.06, 2 * CZ + 0.06, sx, roof + dy, 0)
+  hk.box(PLANK_A, sl + 0.3, 0.16, 2 * CZ + 0.3, sx, roof + 0.08, 0)
+  hk.box(TRIM, sl + 0.32, 0.05, 2 * CZ + 0.32, sx, roof + 0.02, 0)
+  const deckY = KEEL + lerpCurve(FLOOR, CASTLE.x0)
+  const bh = hullZ(CASTLE.x0, deckY, W, KEEL) - 0.15
+  hk.block(PLANK_A, 0.12, sy - deckY + 0.05, 2 * bh, CASTLE.x0 + 0.06, deckY - 0.05, 0)
+  const fx = CASTLE.x0 - 0.01
+  hk.box(TRIM, 0.05, 1.66, 1.04, fx, deckY + 0.8, 0)
+  hk.box(HULL_RED, 0.06, 1.52, 0.86, fx - 0.02, deckY + 0.76, 0)
+  for (const dz of [-0.22, 0.22]) hk.box(0x7a1f1f, 0.04, 1.4, 0.03, fx - 0.05, deckY + 0.76, dz)
+  hk.geo(TRIM, new THREE.TorusGeometry(0.09, 0.025, 4, 8), fx - 0.07, deckY + 0.8, 0.26, Math.PI / 2)
+  const win = (x: number, y: number, z: number, ry: number): void => {
+    const w = hk.at(x, y, z, ry)
+    w.box(TRIM, 0.58, 0.74, 0.05, 0, 0, 0)
+    w.box(0x1a1210, 0.42, 0.56, 0.07, 0, 0, 0)
+    w.box(TRIM, 0.04, 0.56, 0.08, 0, 0, 0)
+    w.box(TRIM, 0.42, 0.04, 0.08, 0, 0.05, 0)
+  }
+  for (const z of [-CZ - 0.01, CZ + 0.01]) for (const x of [sx - 0.36, sx + 0.36]) win(x, sy + 1.55, z, 0)
+  for (const z of [-1.3, 0, 1.3]) win(CASTLE.x1 + 0.01, sy + 1.6, z, Math.PI / 2)
+  for (const z of [-1.1, 1.1]) win(CASTLE.x0 - 0.01, sy + 1.6, z, Math.PI / 2)
+  for (const z of [-CZ + 0.18, CZ - 0.18]) {
+    const lx = CASTLE.x1 - 0.18
+    hk.cyl(MAST, 0.05, 0.05, 0.62, 5, lx, roof + 0.16, z)
+    hk.box(0x2a1a12, 0.3, 0.06, 0.3, lx, roof + 0.98, z)
+    hk.box(GOLD, 0.24, 0.34, 0.24, lx, roof + 0.79, z)
+  }
 
   // ── 两舷上客站台（台面 2.9 m）+ 台阶 + 闸门 + 栏杆 + 高台操作亭（solid 桶，近景）──
   const PZ0 = AZ + 0.4
@@ -245,214 +556,117 @@ function pirateShip(b: ParkBuild): ShipRig {
   return { rest }
 }
 
-/** 海盗船细节件（随骨同摆）：座椅 + 压腿杠 + 舷外圆盾（乘客 = 人流真人，见 life/seated.ts）。部件局部系 = 骨局部系（原点 = 枢轴）。 */
+/** 海盗船细节件（随骨同摆、近景才画）：座椅 + 压腿杠；桌面档再加舷窗、舷外圆盾、两端金栏杆、船尾楼顶栏杆、桅侧绳梯。部件局部系 = 骨局部系（原点 = 枢轴）。 */
 function drawShipDetail(k: Kit, desk: boolean, KEEL: number): void {
   const W = 2.7
+  const NAVY = 0x22304a
   for (let j = 0; j < 4; j++) {
     for (const sx of [-1, 1]) {
-      const x = sx * ROW_X[j]
-      const fy = KEEL + ROW_FLOOR[j]
       // 中间 6 排面朝船心；两端观景排面朝船外
       const face = j === 3 ? sx : -sx
-      const ry = face > 0 ? Math.PI / 2 : -Math.PI / 2
-      const r = k.at(x, fy, 0, ry)
-      // 局部：乘客朝 +z，座排沿 x
-      r.box(HULL_RED, 4.7, 0.42, 0.5, 0, 0.21, 0)
-      r.box(HULL_RED, 4.7, 0.8, 0.14, 0, 0.62, -0.3)
-      r.box(TRIM, 4.72, 0.06, 0.16, 0, 1.04, -0.3)
+      const r = k.at(sx * ROW_X[j], KEEL + ROW_FLOOR[j], 0, face > 0 ? Math.PI / 2 : -Math.PI / 2)
+      // 局部：乘客朝 +z，座排沿 x；凳面高 0.42、靠背前沿 z −0.23、压杠 0.95 / 0.32（rides/pirate.ship/rider.ts 同值）
+      r.box(WOOD_D, 4.7, 0.3, 0.44, 0, 0.15, -0.02)
+      r.box(WOOD_D, 4.7, 0.92, 0.1, 0, 0.67, -0.36)
+      r.box(TRIM, 4.76, 0.06, 0.18, 0, 1.15, -0.35)
+      for (const e of [-1, 1]) r.box(WOOD_D, 0.08, 1.0, 0.64, e * 2.39, 0.5, -0.06)
+      for (const z of SEAT_Z) {
+        r.box(HULL_RED, 0.84, 0.12, 0.46, z, 0.36, 0)
+        r.box(HULL_RED, 0.8, 0.58, 0.08, z, 0.76, -0.27)
+      }
       if (desk) {
-        r.box(BAR_Y, 4.5, 0.1, 0.1, 0, 0.95, 0.32)
-        for (const z of SEAT_Z) r.box(BAR_Y, 0.08, 0.5, 0.08, z, 0.7, 0.32)
-      } else r.box(BAR_Y, 4.5, 0.1, 0.1, 0, 0.9, 0.3)
+        for (const z of SEAT_Z) {
+          r.box(NAVY, 0.7, 0.11, 0.12, z, 0.95, 0.32)
+          r.box(TRIM, 0.07, 0.5, 0.07, z, 0.66, 0.32)
+        }
+        for (let i = 1; i < SEAT_Z.length; i++) r.box(TRIM, 0.05, 0.2, 0.38, (SEAT_Z[i - 1] + SEAT_Z[i]) / 2, 0.52, -0.01)
+      } else {
+        r.box(NAVY, 4.5, 0.1, 0.1, 0, 0.9, 0.3)
+        for (const e of [-1, 1]) r.box(TRIM, 0.07, 0.48, 0.07, e * 1.38, 0.62, 0.3)
+      }
     }
   }
   if (!desk) return
-  const SH = [0xc62828, TRIM, 0x2e6b3a] as const
-  for (let i = 0; i < 7; i++) {
-    const x = -6 + i * 2
+  // 舷窗（剖面高比 0.36，红腰带下）：金框 + 黑芯 + 上挂红窗板半开
+  for (let i = 0; i < 6; i++) {
+    const x = -6.25 + i * 2.5
+    const yb = lerpCurve(BILGE_UP, x)
+    const y = KEEL + yb + (lerpCurve(GUNWALE, x) - yb) * 0.36
+    const hz = hullZ(x, y, W, KEEL)
+    for (const sd of [-1, 1]) {
+      const p = k.at(x, y, sd * hz, sd > 0 ? 0 : Math.PI)
+      p.box(TRIM, 0.62, 0.52, 0.05, 0, 0, 0.02)
+      p.box(0x1a1210, 0.44, 0.34, 0.05, 0, 0, 0.04)
+      p.at(0, 0.27, 0.06, 0, -0.62).box(HULL_RED, 0.5, 0.38, 0.04, 0, -0.19, 0)
+    }
+  }
+  // 舷外圆盾：红 / 藏青相间，金边 + 金钉 + 米白 / 金竖带；空出摆臂挂耳（x ±4.4）
+  const SHIELD_X = [-6.6, -5.5, -3.3, -2.2, -1.1, 0, 1.1, 2.2, 3.3, 5.5, 6.6]
+  for (let i = 0; i < SHIELD_X.length; i++) {
+    const x = SHIELD_X[i]
     const y = KEEL + lerpCurve(GUNWALE, x) - 0.5
-    for (const z of [-W - 0.08, W + 0.08]) {
-      k.cyl(SH[i % 3], 0.48, 0.48, 0.08, 10, x, y, z, 0, Math.PI / 2)
-      k.ball(TRIM, 0.13, x, y, z + Math.sign(z) * 0.06, 6, 4)
+    const hz = hullZ(x, y, W, KEEL)
+    const red = i % 2 === 0
+    for (const sd of [-1, 1]) {
+      const s = k.at(x, y, sd * hz, sd > 0 ? 0 : Math.PI)
+      s.cyl(TRIM, 0.5, 0.5, 0.05, 10, 0, 0, 0, 0, Math.PI / 2)
+      s.cyl(red ? HULL_RED : NAVY, 0.45, 0.45, 0.07, 10, 0, 0, 0.03, 0, Math.PI / 2)
+      s.box(red ? SAIL : TRIM, 0.16, 0.86, 0.02, 0, 0, 0.105)
+      s.ball(TRIM, 0.11, 0, 0, 0.11, 6, 4)
+    }
+  }
+  // 金栏杆：立柱 + 顶扶手沿折线走（步距约 0.5 m）
+  const rail = (pts: readonly THREE.Vector3[], h: number): void => {
+    let prev: THREE.Vector3 | null = null
+    for (let n = 1; n < pts.length; n++) {
+      const a = pts[n - 1]
+      const b = pts[n]
+      const m = Math.max(1, Math.round(a.distanceTo(b) / 0.5))
+      for (let i = n === 1 ? 0 : 1; i <= m; i++) {
+        const q = new THREE.Vector3().lerpVectors(a, b, i / m)
+        k.cyl(TRIM, 0.045, 0.045, h - 0.04, 5, q.x, q.y, q.z)
+        k.ball(TRIM, 0.07, q.x, q.y + h, q.z, 5, 3)
+        const top = new THREE.Vector3(q.x, q.y + h, q.z)
+        if (prev) k.beam(TRIM, prev, top, 0.07)
+        prev = top
+      }
+    }
+  }
+  const onRail = (x: number, sd: number): THREE.Vector3 =>
+    new THREE.Vector3(x, KEEL + lerpCurve(GUNWALE, x) + 0.09, sd * (halfBeam(x, W) * sectionF(1) - 0.07))
+  for (const [x0, x1] of [
+    [-11.9, -7.5],
+    [7.5, CASTLE.x0 - 0.15],
+  ] as const) {
+    for (const sd of [-1, 1]) {
+      const pts: THREE.Vector3[] = []
+      for (let i = 0; i <= 8; i++) pts.push(onRail(x0 + ((x1 - x0) * i) / 8, sd))
+      rail(pts, 0.56)
+    }
+  }
+  const ry = KEEL + CASTLE.y + CASTLE.h + 0.16
+  const rz = CASTLE.z + 0.06
+  const rx0 = CASTLE.x0 - 0.06
+  const rx1 = CASTLE.x1 + 0.06
+  rail(
+    [new THREE.Vector3(rx0, ry, -rz), new THREE.Vector3(rx1, ry, -rz), new THREE.Vector3(rx1, ry, rz), new THREE.Vector3(rx0, ry, rz), new THREE.Vector3(rx0, ry, -rz)],
+    0.5,
+  )
+  // 桅侧绳梯：每舷三根桅侧索（舷顶 → 瞭望台底）+ 横绳
+  const yg = KEEL + lerpCurve(GUNWALE, 0) + 0.09
+  for (const sd of [-1, 1]) {
+    const zo = sd * (W * sectionF(1) - 0.04)
+    const foot = [-0.8, 0, 0.8].map(x => new THREE.Vector3(x, yg, zo))
+    const head = [-0.2, 0, 0.2].map(x => new THREE.Vector3(x, KEEL + NEST_Y, sd * 0.62))
+    for (let i = 0; i < 3; i++) k.beam(ROPE, foot[i], head[i], 0.05)
+    for (let t = 0.07; t < 0.97; t += 0.075) {
+      k.beam(ROPE, new THREE.Vector3().lerpVectors(foot[0], head[0], t), new THREE.Vector3().lerpVectors(foot[2], head[2], t), 0.035)
     }
   }
 }
 
 // ── 惊涛骇浪 ──────────────────────────────────────────────────────────────
-
-const STORM_CYCLE = 48
-const STORM_ARMS = 6
-const STORM_HINGE = 3.2
-const STORM_HUB = 0.95
-const STORM_ARM = 3.3
-const STORM_LOAD = (-20 * Math.PI) / 180
-const DEG = Math.PI / 180
-/** 主盘转速（rpm）分段：0–10 上客 → 10–15 预热到 4.5 → 15–22 加到 8 → 22–38 峰值 9.5 → 38–44 Quint 减停 → 44–48 下客。 */
-function stormRpm(c: number): number {
-  if (c < 10) return 0
-  if (c < 15) return 4.5 * ((c - 10) / 5) ** 3
-  if (c < 22) return 4.5 + 3.5 * smooth((c - 15) / 7)
-  if (c < 24) return 8 + 1.5 * smooth((c - 22) / 2)
-  if (c < 38) return 9.5
-  if (c < 44) return 9.5 * (1 - (c - 38) / 6) ** 4
-  return 0
-}
-const STORM_DT = 0.02
-const STORM_N = Math.round(STORM_CYCLE / STORM_DT)
-const STORM_SPIN = new Float64Array(STORM_N + 1)
-for (let i = 1; i <= STORM_N; i++) STORM_SPIN[i] = STORM_SPIN[i - 1] + stormRpm((i - 0.5) * STORM_DT) * (TAU / 60) * STORM_DT
-export function stormSpin(t: number): number {
-  const n = Math.floor(t / STORM_CYCLE)
-  const f = mod(t, STORM_CYCLE) / STORM_DT
-  const i = Math.min(STORM_N - 1, Math.floor(f))
-  return mod(STORM_SPIN[STORM_N] * n + STORM_SPIN[i] + (STORM_SPIN[i + 1] - STORM_SPIN[i]) * (f - i), TAU)
-}
-/** 第 i 臂仰角（rad）：上客 −20° → 预热 −10° → 波浪 15→42°（相邻臂错相 60°）→ 峰值 38°↔52° → 降回 −35°。 */
-function stormArm(t: number, i: number): number {
-  const c = mod(t, STORM_CYCLE)
-  const ph = Math.sin(TAU * 0.25 * c + (i * TAU) / STORM_ARMS)
-  if (c < 10) return STORM_LOAD
-  if (c < 15) return STORM_LOAD + (-10 * DEG - STORM_LOAD) * smooth((c - 10) / 5)
-  if (c < 22) {
-    const u = smooth((c - 15) / 7)
-    return (-10 + 38.5 * u) * DEG + u * 13.5 * DEG * ph
-  }
-  if (c < 38) {
-    const u = smooth((c - 22) / 3)
-    return (28.5 + 16.5 * u) * DEG + (13.5 - 6.5 * u) * DEG * ph
-  }
-  if (c < 44) {
-    const u = smooth((c - 38) / 6)
-    return (45 * DEG + 7 * DEG * ph) * (1 - u) + STORM_LOAD * u
-  }
-  return STORM_LOAD
-}
-/** 座舱前后翻（rad）：波浪段 ±30°、峰值段 ±60°（0.2 Hz 错相），减速段弹簧回正。 */
-function stormTumble(t: number, i: number): number {
-  const c = mod(t, STORM_CYCLE)
-  const ph = Math.sin(TAU * 0.2 * c + i * 1.7)
-  if (c < 15 || c >= 44) return 0
-  if (c < 22) return 30 * DEG * smooth((c - 15) / 7) * ph
-  if (c < 38) return (30 + 30 * smooth((c - 22) / 4)) * DEG * ph
-  const u = (c - 38) / 6
-  return 60 * DEG * Math.exp(-3 * u) * Math.cos(9 * u) * (1 - u) * ph
-}
-
-interface StormGeo {
-  readonly x: number
-  readonly y: number
-  readonly z: number
-}
-
-function stormStatic(b: ParkBuild): StormGeo {
-  const s = MLD_SITES.stormWaves
-  const desk = b.toon.tier === 'desktop'
-  const p = place(b, 'pirate', s.x, s.z, 0)
-  const k = p.k
-  const R = 5.4
-  // 八角基台（石灰）+ 钴蓝裙边 + 金边
-  k.cyl(0xd8d6ce, R, R + 0.1, 0.6, 8, 0, 0, 0, Math.PI / 8)
-  k.cyl(0x0d47a1, R - 0.1, R - 0.1, 0.08, 8, 0, 0.6, 0, Math.PI / 8)
-  p.neon.cyl(0x29b6f6, R + 0.03, R + 0.03, 0.08, 8, 0, 0.42, 0, Math.PI / 8, 0, 0, true)
-  // 中心静柱 + 倾斜沉船 + 断桅破帆（≈ 11 m）
-  k.cyl(0x5d4037, 0.55, 0.45, 6.8, 8, 0, 0.6, 0)
-  const w = k.at(0, 7.4, 0, 0.5, 0, 22 * DEG)
-  w.box(0xe8b931, 3.6, 1.5, 1.7, 0, 0, 0)
-  w.box(0xc89a10, 4.0, 0.3, 1.9, 0, 0.78, 0)
-  w.box(0x6d4c2f, 3.8, 0.25, 0.4, 0, -0.85, 0)
-  w.at(1.8, 0, 0, 0, 0, -Math.PI / 2).cone(0xe8b931, 0.8, 1.0, 6, 0, 0, 0, 0, 1, 1.05)
-  for (let i = 0; i < 3; i++) w.box(0x1a1210, 0.32, 0.32, 0.05, -1.1 + i * 1.0, 0.1, 0.87)
-  w.cyl(0x5d4037, 0.14, 0.11, 4.2, 6, -0.6, 0.8, 0)
-  w.cyl(0x5d4037, 0.12, 0.09, 2.8, 6, 1.2, 0.8, 0, 0, 0, -0.3)
-  w.box(0xf2ead8, 0.05, 1.8, 1.6, -0.6, 3.2, 0, 0, 0.15, 0)
-  w.box(0xf2ead8, 0.05, 1.0, 1.1, 1.5, 2.6, 0, 0, -0.2, -0.3)
-  w.box(0x1c1c1c, 0.04, 0.6, 0.9, -0.6, 4.75, 0.5)
-  sign(p, 'storm', 2.2, 0.2, 7.0, 0.98, 0)
-  glow(p, 0, 9.4, 0, 0xffb300, 1.2)
-  // 安全围栏：基台外沿一圈，南侧入口 / 出口两道闸门
-  const fenceSeg = desk ? 20 : 10
-  const gapA = [28 * DEG, 40 * DEG]
-  const gapB = [-6 * DEG, 6 * DEG]
-  const arcs: [number, number][] = [[gapA[1], gapB[0] + TAU], [gapB[1], gapA[0]]]
-  for (const [a0, a1] of arcs) fenceArc(k, R - 0.15, a0, a1, Math.max(2, Math.round(((a1 - a0) / TAU) * fenceSeg)), 1.1, 0.6)
-  for (const a of [34 * DEG, 0]) {
-    gate(k, Math.sin(a) * (R - 0.15), Math.cos(a) * (R - 0.15), a, 1.0, 0.6)
-    k.at(Math.sin(a) * (R + 0.35), 0, Math.cos(a) * (R + 0.35), a).block(CONCRETE, 1.2, 0.3, 0.9, 0, 0, 0)
-  }
-  // 石堡操作亭（垛口女儿墙）+ 原名招牌
-  const bx = -5.1
-  const bz = 3.9
-  const ba = Math.atan2(-bx, -bz)
-  booth(p, bx, bz, ba, 2.2, 1.8, 2.6, 0xd8d6ce, 0x8f8a80)
-  const bk = k.at(bx, 2.6, bz, ba)
-  for (let i = 0; i < 4; i++) bk.block(0xd8d6ce, 0.35, 0.4, 0.35, -0.9 + i * 0.6, 0.22, 0.95)
-  litSign(p, 'storm', 2.6, bx - Math.sin(ba) * 0.2, 3.5, bz - Math.cos(ba) * 0.2, ba + Math.PI, 0x0d47a1, 0xffd54f)
-  // 船灯柱 2 根（东 / 西，避开园路；夜：金 / 蓝）
-  for (const [i, a] of [[0, 80 * DEG], [1, 270 * DEG]] as const) {
-    const lx = Math.sin(a) * (R + 0.05)
-    const lz = Math.cos(a) * (R + 0.05)
-    k.block(0x263238, 0.16, 4.2, 0.16, lx, 0, lz)
-    p.neon.ball(i ? 0x29b6f6 : 0xffb300, 0.24, lx, 4.35, lz, 7, 5)
-    glow(p, lx, 4.4, lz, i ? 0x29b6f6 : 0xffb300, 1.0)
-  }
-  shade(p, 12, 12)
-  return { x: p.x, y: p.y, z: p.z }
-}
-
-function drawStormPart(k: Kit, i: number, desk: boolean): void {
-  if (i === 0) {
-    // 转盘：钴蓝盘 + 24 片浪尖裙 + 中心铰环
-    k.cyl(0x1565c0, 4.55, 4.6, 0.45, desk ? 24 : 12, 0, 0, 0)
-    k.cyl(0xe3f2fd, 4.6, 4.6, 0.06, desk ? 24 : 12, 0, 0.45, 0)
-    const n = desk ? 24 : 12
-    for (let j = 0; j < n; j++) {
-      const a = (j / n) * TAU
-      const r = 4.35
-      k.at(Math.sin(a) * r, 0.4, Math.cos(a) * r, a).cone(j % 2 ? 0x1e88e5 : 0xe3f2fd, 0.55, j % 2 ? 0.9 : 1.2, 4, 0, 0, 0, 0, 1.4, 0.6)
-    }
-    k.cyl(0xb71c1c, 1.15, 1.15, 2.7, 10, 0, 0.45, 0)
-    k.cyl(0xd4a017, 1.2, 1.2, 0.25, 10, 0, 3.05, 0)
-    return
-  }
-  if (i <= STORM_ARMS) {
-    // 吊臂：局部 +x 沿臂（原点 = 铰点）；红箱梁 + 黄边 + 液压缸
-    k.box(0xb71c1c, STORM_ARM, 0.5, 0.42, STORM_ARM / 2, 0, 0)
-    k.box(0xd4a017, STORM_ARM, 0.1, 0.46, STORM_ARM / 2, 0.28, 0)
-    k.cyl(0x9aa0a6, 0.12, 0.12, 1.6, 6, 1.4, -0.3, 0, 0, 0, 1.2)
-    k.box(0x263238, 0.5, 0.6, 0.6, STORM_ARM, 0, 0)
-    return
-  }
-  // 座舱：局部 +x 朝外（乘客面朝外），2 × 2 座 + U 形压肩；舱心在铰点下 0.2
-  const sk = k.at(0, -0.2, 0)
-  sk.box(0x1a237e, 1.55, 0.25, 1.7, 0.05, -0.55, 0)
-  sk.box(0x1a237e, 0.2, 1.2, 1.7, -0.7, 0.05, 0)
-  sk.box(0xffb300, 0.24, 0.1, 1.74, -0.7, 0.68, 0)
-  for (const z of [-0.88, 0.88]) sk.box(0xffb300, 1.6, 0.6, 0.08, 0.05, -0.3, z)
-  sk.box(0xffb300, 0.12, 0.5, 1.7, 0.8, -0.4, 0)
-  for (const { x, y, z } of stormChair) {
-    if (desk) barSeat(sk, x, y, z, Math.PI / 2, 0x283593, BAR_Y, true, 0.62)
-    else sk.box(0x283593, 0.55, 0.14, 0.6, x, y + 0.07, z)
-  }
-}
-
-export function stormPose(g: StormGeo): (t: number, i: number, out: THREE.Matrix4) => void {
-  const base = new THREE.Matrix4()
-  const tmp = new THREE.Matrix4()
-  return (t, i, out) => {
-    const spin = stormSpin(t)
-    base.makeTranslation(g.x, g.y + 0.6, g.z)
-    if (i === 0) {
-      out.copy(base).multiply(tmp.makeRotationY(spin))
-      return
-    }
-    const a = (i - 1) % STORM_ARMS
-    const ang = stormArm(t, a)
-    out.copy(base).multiply(tmp.makeRotationY(spin + (a * TAU) / STORM_ARMS))
-    out.multiply(tmp.makeTranslation(STORM_HUB, STORM_HINGE - 0.6, 0)).multiply(tmp.makeRotationZ(ang))
-    if (i <= STORM_ARMS) return
-    out.multiply(tmp.makeTranslation(STORM_ARM, 0, 0)).multiply(tmp.makeRotationZ(-ang + stormTumble(t, a)))
-  }
-}
+// 12-10 重做：时钟 / 形状 / 姿态 / 座位都在 rides/pirate.storm/（clock.ts、body.ts、rig.ts、seat.ts），这里只调用。
 
 /** 片区入口调用：海盗船 + 惊涛骇浪（静态件 + 1 个 partRig + 2 个座位）。 */
 export function pirateRides(b: ParkBuild): void {
@@ -486,5 +700,5 @@ export function pirateRides(b: ParkBuild): void {
   // 海盗船：按 ctx.slot 分到空座（+x 观景排相机座第一），上座走西端台阶上高台（rides/pirate.ship/seat.ts）
   const plat = ship.rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
   registerSeat(b, 'pirate.ship', shipSeat(shipPose, plat, KEEL, desk, shipFlow.load ?? null))
-  registerSeat(b, 'pirate.storm', stormSeat(sPose, storm, stormSpin))
+  registerSeat(b, 'pirate.storm', stormSeat())
 }

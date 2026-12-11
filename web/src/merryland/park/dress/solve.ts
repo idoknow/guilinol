@@ -16,7 +16,7 @@
  * 离片区自带同类道具 ≥ twinGapM（不成对重复）；只落在簇可达圈或已有散件组的格子里（随现有组合批，不新开 DC）。
  */
 import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SHOTS_SAMPLE, returnDoorPoint, type MldObstacle } from '../../contract.ts'
-import { deckAt, insideObstacle, isWater, zoneAt } from '../../collision.ts'
+import { deckAt, insideObstacle, isWater, reliefWallAt, zoneAt } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import type { DressingItem, DressingKind, DressingRule, LandId, PathEdge, PathQuery } from '../core/types.ts'
 import { inGateSight } from '../lands/gate/spec.ts'
@@ -390,6 +390,9 @@ export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
     if (kept(x, z, r)) return false
     for (const p of placed) if (Math.hypot(x - p.x, z - p.z) < (p.clear + clear) / 2) return false
     if (isWater(x, z) || deckAt(x, z)) return false
+    // 挡土墙沿 / 坡道肩不落件：跨墙沿的件一半悬空、一半压进墙顶（中心 + 四向 r + 0.2 m 各验一次）
+    const rw = r + 0.2
+    if (reliefWallAt(x, z) || reliefWallAt(x + rw, z) || reliefWallAt(x - rw, z) || reliefWallAt(x, z + rw) || reliefWallAt(x, z - rw)) return false
     // 停车场沥青面内不放花坛 / 长椅 / 垃圾桶（只留路灯 / 旗沿外缘）
     if (!tall && insideRing(PLAN.parkingLot, x, z)) return false
     if (insideObstacle(x, z, r + 0.3, extra)) return false

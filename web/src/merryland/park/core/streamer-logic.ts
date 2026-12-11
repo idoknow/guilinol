@@ -2,7 +2,7 @@
  * 流式加载器纯逻辑模块（L0，零 THREE / DOM 依赖）：
  * 作业优先级、近圈 LRU 淘汰、互补 4×4 Bayer dither 阈值与 GLSL 片段注入、?verify 解析与预算汇总。
  */
-import type { BudgetCell, BudgetLayer, LodRing, MldTier, TierBudget } from './types.ts'
+import type { BudgetCell, BudgetLayer, LodRing, MldTier, Residency, TierBudget } from './types.ts'
 import type { XZ } from '../survey.ts'
 import { BUDGET_LAYERS } from './budget.ts'
 
@@ -127,6 +127,24 @@ export function computeJobPriority(input: JobPriorityInput): number {
   const safeDist = Number.isFinite(input.dist) ? Math.max(MIN_PRIORITY_DIST_M, input.dist) : 1e6
   const frontMult = isInFront(input.camX, input.camZ, input.yaw, input.center[0], input.center[1]) ? 2 : 1
   return (ringWeight * prefetchScale * frontMult) / safeDist
+}
+
+/**
+ * 预算降档优先级 = 圈权重 / max(1, 距离)：不含视线前方加权。
+ * 加权会让原地转身改写降档名单（前方簇抢走额度、身后簇被挤成碎片子集或 none），转头即闪；朝向只用于构建排队。
+ */
+export function budgetPriority(ring: LodRing, dist: number): number {
+  const safeDist = Number.isFinite(dist) ? Math.max(MIN_PRIORITY_DIST_M, dist) : 1e6
+  return RING_PRIORITY_WEIGHT[ring] / safeDist
+}
+
+/**
+ * 预算降档下限：近圈簇保持近圈（中 / 远圈子集按件大小截取，近看会剩悬空的梁、牌、灯），
+ * 其余最多降到该簇最粗的档，绝不因预算降成 none（整簇消失）。远圈件进全园远圈总表、逐帧视锥压缩，0 DC。
+ */
+export function budgetFloor(want: Residency, rings: readonly LodRing[]): Residency {
+  if (want === 'none' || want === 'near') return want
+  return rings.includes('far') ? 'far' : rings.includes('mid') ? 'mid' : want
 }
 
 /** 作业确定性排序：高优先级在前；同优先级按 key 升序、ring（near < mid < far）升序。 */

@@ -10,8 +10,8 @@
  *   上座点 → 退到底座鼓与内侧座之间 4.75 m 环形走道 → 沿环走到本座前方 → 走到座前 0.8 m → 坐下。每个 slot 各走各的。
  */
 import * as THREE from 'three'
-import type { SeatCtx, SeatFn } from '../../life/seats.ts'
-import type { UnseatPt } from '../../play/ride-flow.ts'
+import type {SeatCtx, SeatFn} from '../../life/seats.ts'
+import type {UnseatPt} from '../../play/ride-flow.ts'
 import flow from './flow.ts'
 
 /** 飞椅几何（rides.ts flyingTower 同名常量的镜像，改那边要同步这里）。 */
@@ -61,12 +61,12 @@ export function flySeatFor(base: number, slot: number): FlySeatRef {
   const s = ((slot % (FLY_N * 2)) + FLY_N * 2) % (FLY_N * 2)
   const k = s % FLY_N
   const i = (((base + flyOffset(k)) % FLY_N) + FLY_N) % FLY_N
-  return { i, side: s < FLY_N ? 1 : -1 }
+  return {i, side: s < FLY_N ? 1 : -1}
 }
 
 /** 挂点局部系下的眼位与视线。 */
-export function flySeatLocal(r: FlySeatRef): { eye: [number, number, number]; look: [number, number, number] } {
-  return { eye: [r.side * SEAT_X, -FLY_CH + EYE_DY, EYE_DZ], look: [LOOK[0], LOOK[1], LOOK[2]] }
+export function flySeatLocal(r: FlySeatRef): {eye: [number, number, number]; look: [number, number, number]} {
+  return {eye: [r.side * SEAT_X, -FLY_CH + EYE_DY, EYE_DZ], look: [LOOK[0], LOOK[1], LOOK[2]]}
 }
 
 /**
@@ -124,16 +124,25 @@ interface Walk {
 
 const smooth = (u: number) => u * u * (3 - 2 * u)
 
-interface FlyBound {
+export interface FlyBoundView {
   readonly P: THREE.Matrix4
   readonly inv: THREE.Matrix4
   readonly swing: SwingMatrix
   readonly refs: ReadonlyMap<number, FlySeatRef>
   readonly nearest: (t: number) => number
+  readonly lastT: number
+}
+
+interface FlyBound extends FlyBoundView {
   lastT: number
 }
 /** 最近一次片区登记（片区每档只登记一次）。 */
 let bound: FlyBound | null = null
+
+/** 只读读取最近一次高空飞翔塔身与飞椅矩阵绑定（供本目录 fx / state / index 精确贴合增强层）。 */
+export function getFlyBound(): FlyBoundView | null {
+  return bound
+}
 
 /**
  * 片区登记用。place = 塔 place 矩阵（p.k.m，塔局部 → 园区 root 局部）；swing = 挂点矩阵；load = 上座点世界 xz（null = 不走位，直接贴座）。
@@ -180,7 +189,8 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     const p = w.path
     if (s <= 0) return out.copy(p[0])
     for (let i = 1; i < p.length; i++) {
-      if (s <= w.cum[i]) return out.lerpVectors(p[i - 1], p[i], (s - w.cum[i - 1]) / Math.max(1e-6, w.cum[i] - w.cum[i - 1]))
+      if (s <= w.cum[i])
+        return out.lerpVectors(p[i - 1], p[i], (s - w.cum[i - 1]) / Math.max(1e-6, w.cum[i] - w.cum[i - 1]))
     }
     return out.copy(p[p.length - 1])
   }
@@ -189,16 +199,18 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     // 座前点：挂点局部 (±0.33, ·, −0.8) → 塔局部
     swing(t, r.i, m, tmp)
     const f = new THREE.Vector3(r.side * SEAT_X, -FLY_CH, -FRONT_M).applyMatrix4(m)
-    const path = flyBoardLocal(loadL.x, loadL.z, [f.x, f.z]).map(([x, y, z]) => new THREE.Vector3(x, y, z).applyMatrix4(P))
+    const path = flyBoardLocal(loadL.x, loadL.z, [f.x, f.z]).map(([x, y, z]) =>
+      new THREE.Vector3(x, y, z).applyMatrix4(P),
+    )
     path.push(live.clone())
     const cum = [0]
     for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]))
     const len = cum[cum.length - 1]
     const dur = THREE.MathUtils.clamp(len / WALK_MPS, MIN_DUR_S, MAX_DUR_S)
-    return { path, cum, len, t0: t, dur, lastT: t }
+    return {path, cum, len, t0: t, dur, lastT: t}
   }
 
-  const state: FlyBound = { P, inv, swing, refs, nearest, lastT: NaN }
+  const state: FlyBound = {P, inv, swing, refs, nearest, lastT: NaN}
   bound = state
   return (t, seat, fwd, ctx) => {
     state.lastT = t
@@ -237,7 +249,11 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     a.sub(b.copy(seat))
     const h = Math.hypot(a.x, a.z)
     const k = THREE.MathUtils.clamp((w.len - s) / 1.2, 0, 1)
-    if (h > 1e-4) fwd.set(a.x / h, -0.08, a.z / h).multiplyScalar(k).addScaledVector(liveF, 1 - k)
+    if (h > 1e-4)
+      fwd
+        .set(a.x / h, -0.08, a.z / h)
+        .multiplyScalar(k)
+        .addScaledVector(liveF, 1 - k)
     else fwd.copy(liveF)
     return true
   }
@@ -252,7 +268,7 @@ export function flyingUnseatPath(slot: number, t?: number): readonly UnseatPt[] 
   if (!bound) return null
   const tt = t ?? bound.lastT
   if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
-  const { P, inv, swing, refs, nearest } = bound
+  const {P, inv, swing, refs, nearest} = bound
   const ref = refs.get(slot) ?? flySeatFor(nearest(tt), slot)
   const sm = new THREE.Matrix4()
   const tmp = new THREE.Matrix4()

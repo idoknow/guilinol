@@ -113,10 +113,42 @@ interface CoasterBound {
   readonly list: readonly SeatRef[]
   readonly eye: V3
   lastT: number
+  /** 玩家上座走位的脚下点（借角色摆位用；没在走 / 已坐稳返回 false）。 */
+  foot?: (t: number, out: BoardFoot) => boolean
+}
+
+/**
+ * 玩家上座走位此刻的脚下点（root 局部系）：k < 0 = 还在站台 / 台阶上走（x, y, z = 脚底，face = 走向），
+ * 0 ≤ k < 1 = 从站台沿跨进车厢的进度（x, y, z = 站台沿脚底，借角色一侧自己插到座位）；speed = 沿线步速（m/s）。
+ */
+export interface BoardFoot {
+  x: number
+  y: number
+  z: number
+  face: number
+  speed: number
+  k: number
 }
 
 /** 最近一次 coasterSeat 登记的实例（片区每档只登记一次）。 */
 let bound: CoasterBound | null = null
+
+/** 已登记列车的只读姿态口（同目录特效 / 奇观采样部件矩阵用）；未登记返回 null。 */
+export function getCoasterBound(): { readonly pose: PoseFn; readonly cars: number } | null {
+  return bound ? { pose: bound.pose, cars: Math.round(bound.list.length / 2) } : null
+}
+
+/** 玩家上座走位脚下点（见 BoardFoot）；未登记 / 没在走返回 false。 */
+export function coasterBoardFoot(t: number, out: BoardFoot): boolean {
+  return bound?.foot ? bound.foot(t, out) : false
+}
+
+/** 采样列车部件姿态（0 = 机车，1… = 客车）；未登记返回 false 且不写 out。 */
+export function sampleTrainPose(t: number, partIndex: number, out: THREE.Matrix4): boolean {
+  if (!bound) return false
+  bound.pose(t, partIndex, out)
+  return true
+}
 
 /** 片区登记用：pose = 片区部件姿态（0 = 机车，1… = 客车），eye / look = 部件局部眼位与视线（外侧座，x 取绝对值按座翻号）。 */
 export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, look: V3): SeatFn {
@@ -129,6 +161,7 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   let path: THREE.Vector3[] | null = null
+  let edgeOuter = false
   let cum: number[] = []
   let len = 0
   let t0 = 0
@@ -157,6 +190,7 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     at(ref, t, end0)
     at({ car: ref.car, e: 1 }, t, rLive)
     path = boardPath(end0, rLive, ref.e < 0)
+    edgeOuter = ref.e < 0
     cum = [0]
     for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]))
     len = cum[cum.length - 1]
@@ -167,6 +201,33 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
 
   const state: CoasterBound = { pose, list, eye: [eye[0], eye[1], eye[2]], lastT: NaN }
   bound = state
+  const fa = new THREE.Vector3()
+  const fb = new THREE.Vector3()
+  state.foot = (t, o) => {
+    if (!path) return false
+    const tau = (t - t0) / dur
+    if (!(tau < 1)) return false
+    const tc = Math.max(0, tau)
+    const s = (0.5 * tc + 0.5 * smooth(tc)) * len
+    o.speed = (len * (0.5 + 3 * tc * (1 - tc))) / dur
+    // 站台沿 = 末段（外侧座多一段跨过站台侧座）之前的最后一个折线点
+    const iEdge = Math.max(0, path.length - (edgeOuter ? 3 : 2))
+    const sEdge = cum[iEdge]
+    if (s < sEdge) {
+      pointAt(s, fa)
+      pointAt(Math.min(sEdge, s + 0.3), fb)
+      o.k = -1
+    } else {
+      pointAt(sEdge, fa)
+      fb.copy(fa).sub(path[Math.max(0, iEdge - 1)]).add(fa)
+      o.k = Math.min(0.999, (s - sEdge) / Math.max(1e-3, len - sEdge))
+    }
+    o.x = fa.x
+    o.y = fa.y - EYE_M
+    o.z = fa.z
+    if (Math.hypot(fb.x - fa.x, fb.z - fa.z) > 1e-4) o.face = Math.atan2(fb.x - fa.x, fb.z - fa.z)
+    return true
+  }
 
   return (t, seat, fwd, ctx) => {
     state.lastT = t
@@ -184,7 +245,7 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     lastStage = stage
     lastT = t
     const tau = path ? (t - t0) / dur : 1
-    if (!path || tau >= 1 || stage === 'landed') {
+    if (!path || tau >= 1 || stage === 'landed' || (stage === 'ride' && live.distanceTo(end0) > 8)) {
       path = stage === 'seating' ? path : null
       seat.copy(live)
       fwd.copy(liveF)

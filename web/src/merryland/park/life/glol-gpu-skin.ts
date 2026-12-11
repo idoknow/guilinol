@@ -15,7 +15,8 @@ import * as THREE from 'three'
 import type { DisposeCounts } from '../../kit.ts'
 import type { MldTier } from '../core/types.ts'
 import type { ToonSet } from '../style/toon.ts'
-import { FINGER_BONE, PARK_MOBILE_COUNT, PARK_TEMPLATE_SPECS, buildParkTemplates, type ParkTemplate } from './glol-merge.ts'
+import { FINGER_BONE, buildParkTemplates, parkTemplateIndex, type ParkTemplate } from './glol-merge.ts'
+import { parkSeason } from './looks.ts'
 import { isBrowserRuntime, waitWithTimeout, claimCrowdTemplates, bakedTemplatesOfPark, type GlolBakedTemplate } from './glol-people.ts'
 import { HAIR_TONES, SKIN_TONES, TONE_STRIDE, paletteFn } from './mesh.ts'
 import { SEAT_BACK_M, SEAT_BUTT_M, SEAT_EYE_M, SEAT_LOOK_DEAD } from './seated.ts'
@@ -23,9 +24,13 @@ import { SEAT_BACK_M, SEAT_BUTT_M, SEAT_EYE_M, SEAT_LOOK_DEAD } from './seated.t
 export const ANIM_IDLE_FRAMES = 20
 export const ANIM_WALK_FRAMES = 24
 export const ANIM_SIT_FRAMES = 2
+export const ANIM_PHOTO_FRAMES = 2
+export const ANIM_WAVE_FRAMES = 4
 export const ANIM_WALK_START = ANIM_IDLE_FRAMES
 export const ANIM_SIT_START = ANIM_IDLE_FRAMES + ANIM_WALK_FRAMES
-export const FRAMES_PER_BODY = ANIM_IDLE_FRAMES + ANIM_WALK_FRAMES + ANIM_SIT_FRAMES
+export const ANIM_PHOTO_START = ANIM_SIT_START + ANIM_SIT_FRAMES
+export const ANIM_WAVE_START = ANIM_PHOTO_START + ANIM_PHOTO_FRAMES
+export const FRAMES_PER_BODY = ANIM_IDLE_FRAMES + ANIM_WALK_FRAMES + ANIM_SIT_FRAMES + ANIM_PHOTO_FRAMES + ANIM_WAVE_FRAMES
 export const CORE_BONE_COUNT = 26
 export const ANIM_TEX_WIDTH = CORE_BONE_COUNT * 3
 export const ANIM_TEX_HEIGHT = FRAMES_PER_BODY * 2
@@ -129,6 +134,37 @@ async function bakeBody(
   rig.joints.Torso?.rotation.set(-0.045, 0, 0)
   rig.syncPose()
   writeFrame(ANIM_SIT_START + 1)
+
+  // 举机拍照姿（2 帧微呼吸）：双手自然前抬屈肘捧手机于胸前，真骨骼蒙皮零肩部撕裂。
+  rig.clearPose()
+  rig.joints.Torso?.rotation.set(0.04, 0, 0)
+  rig.joints.Head?.rotation.set(0.05, 0, 0)
+  rig.joints.ArmR?.rotation.set(0.76, -0.22, 0.22)
+  rig.joints.ForearmR?.rotation.set(1.12, -0.24, 0)
+  rig.joints.ArmL?.rotation.set(0.72, 0.22, -0.22)
+  rig.joints.ForearmL?.rotation.set(1.08, 0.24, 0)
+  rig.syncPose()
+  writeFrame(ANIM_PHOTO_START)
+  rig.joints.Torso?.rotation.set(0.025, 0, 0)
+  rig.joints.ArmR?.rotation.set(0.8, -0.22, 0.22)
+  rig.joints.ArmL?.rotation.set(0.76, 0.22, -0.22)
+  rig.syncPose()
+  writeFrame(ANIM_PHOTO_START + 1)
+
+  // 合影挥手 / 比耶姿（4 帧自然摆动）：左臂斜外上方举起 + 肘部自然微弯，头微倾，零穿脑、零脱臼。
+  for (let wf = 0; wf < ANIM_WAVE_FRAMES; wf++) {
+    const sway = Math.sin((wf / ANIM_WAVE_FRAMES) * Math.PI * 2) * 0.14
+    rig.clearPose()
+    rig.joints.Torso?.rotation.set(-0.03, 0.05, 0.03)
+    rig.joints.Head?.rotation.set(-0.04, -0.05, -0.08)
+    rig.joints.ArmR?.rotation.set(0.08, 0, 0.12)
+    rig.joints.ForearmR?.rotation.set(0.24, 0, 0)
+    rig.joints.ArmL?.rotation.set(0.26, 0.08, -2.02 + sway)
+    rig.joints.ForearmL?.rotation.set(0.46, 0, -0.16 + sway * 1.2)
+    rig.syncPose()
+    writeFrame(ANIM_WAVE_START + wf)
+  }
+
   rig.clearPose()
   scene.rotation.set(0, 0, 0)
   scene.updateMatrixWorld(true)
@@ -160,15 +196,35 @@ export async function bakeAnimTexture(
 }
 
 /**
- * gait（x 步相 / y 摆幅）→ aAnim（row0 / row1 / frac）：amp < 0 坐姿呼吸、amp ≈ 0 待机、其余走路。
- * bodyOffset = 0（男）/ 46（女）。crowd.ts flush 每帧对每个近景实例调用。
+ * gait（x 步相 / y 摆幅 / z 举机 / w 挥手）→ aAnim（row0 / row1 / frac）：
+ * amp < 0 坐姿呼吸；站立且 rZ > 0.5 挥手/比耶真骨骼行；站立且 rX < -0.5 举机拍照真骨骼行；
+ * amp ≈ 0 待机；其余走路。bodyOffset = 0（男）/ FRAMES_PER_BODY（女）。
  */
-export function writeAnimRow(attr: THREE.InstancedBufferAttribute, i: number, phase: number, amp: number, clock: number, bodyOffset: number): void {
+export function writeAnimRow(
+  attr: THREE.InstancedBufferAttribute,
+  i: number,
+  phase: number,
+  amp: number,
+  clock: number,
+  bodyOffset: number,
+  rX = 0,
+  rZ = 0,
+): void {
   let row0: number, row1: number, frac: number
   if (amp < -0.5) {
     row0 = ANIM_SIT_START
     row1 = ANIM_SIT_START + 1
     frac = 0.5 + 0.5 * Math.sin(clock * 1.3 + i * 1.7)
+  } else if (amp <= 0.08 && rZ > 0.5) {
+    const t = (((clock * 1.15 + i * 0.37) % 1) + 1) % 1 * ANIM_WAVE_FRAMES
+    const r = Math.floor(t)
+    row0 = ANIM_WAVE_START + r
+    row1 = ANIM_WAVE_START + ((r + 1) % ANIM_WAVE_FRAMES)
+    frac = t - r
+  } else if (amp <= 0.08 && rX < -0.5) {
+    row0 = ANIM_PHOTO_START
+    row1 = ANIM_PHOTO_START + 1
+    frac = 0.5 + 0.5 * Math.sin(clock * 0.9 + i * 1.3)
   } else if (amp <= 0.02) {
     const t = (((clock * 0.32 + i * 0.618) % 1) + 1) % 1 * ANIM_IDLE_FRAMES
     row0 = Math.floor(t)
@@ -290,14 +346,15 @@ const GPU_VERT_NORMAL = /* glsl */ `
   objectNormal = normalize( transpose( mat3( r0.xyz, r1.xyz, r2.xyz ) ) * objectNormal );
 }
 {
-  // 寻宝握铲 / 举机抬臂（同基线 mldLimbRot 语义）：蒙皮后绕肩枢轴补旋。走路摆臂已在动画纹理里，
-  // 只有握铲把步相锁 π/2 时才叠加摆幅；烘焙绕 Y 转正 π 的模板枢轴 / 角同翻（aAnim.w = −1）。
+  // 寻宝握铲等小幅显式肢旋：蒙皮后顶点已处于园区转正 (+Z) 空间，
+  // 枢轴 aLimb.xyz 需按 mldFlip 翻正到 +Z 空间，但旋转角本身直接作用于 +Z 空间，严禁再乘 mldFlip（否则挥手穿脑、举机后扳）。
+  // 日常拍照 / 挥手已走 uMldAnimTex 真骨骼动画行（零肩部撕裂），此处仅在 aGait.z/w 非零或握铲锁步相时叠加。
   int mldLimbI = int( aLimb.w + 0.5 ) / 10;
   float mldFlip = aAnim.w < -0.5 ? -1.0 : 1.0;
   float mldSw = max( aGait.y, 0.0 ) * sin( aGait.x );
   float mldArmSw = abs( aGait.x - 1.5707963 ) < 1e-5 ? mldSw : 0.0;
-  mldGripR = mldLimbI == 3 ? mldRotX( mldFlip * -0.8 * mldArmSw )
-    : mldLimbI == 4 ? mldRotZ( mldFlip * aGait.w ) * mldRotX( mldFlip * ( 0.8 * mldArmSw + aGait.z ) )
+  mldGripR = mldLimbI == 3 ? mldRotX( -0.8 * mldArmSw )
+    : mldLimbI == 4 ? mldRotZ( aGait.w ) * mldRotX( 0.8 * mldArmSw + aGait.z )
     : mat3( 1.0 );
   mldGripP = vec3( aLimb.x * mldFlip, aLimb.y, aLimb.z * mldFlip );
   objectNormal = mldGripR * objectNormal;
@@ -366,11 +423,11 @@ export interface ProtoALoader {
   dispose(): DisposeCounts
 }
 
-/** 方案 A 异步加载器：12 / 8 套合并模板 + 共享动画纹理（缺省 / ?mldNpcMode=a；Node / 失败时永远未就绪）。
+/** 方案 A 异步加载器：16 / 10 套合并模板（穿本季衣橱） + 共享动画纹理（缺省 / ?mldNpcMode=a；Node / 失败时永远未就绪）。
  *  同时认领 glolCrowdTemplates 共享期约：就绪后公布合并模板转出的全量烘焙体（城堡 / 碰碰车 / 丢沙包 / 节庆小贩用），
  *  dispose 时释放认领并回收转出几何。 */
 export function createProtoALoader(tier: MldTier): ProtoALoader {
-  const count = tier === 'desktop' ? PARK_TEMPLATE_SPECS.length : PARK_MOBILE_COUNT
+  const index = parkTemplateIndex(tier)
   let ready = false
   let disposed = false
   let loading: Promise<boolean> | null = null
@@ -396,7 +453,7 @@ export function createProtoALoader(tier: MldTier): ProtoALoader {
         try {
           const charMod = await import('../../../walk/character.ts')
           disposePartsFn = charMod.disposeCharacterParts
-          const built = await buildParkTemplates(count)
+          const built = await buildParkTemplates(index, parkSeason())
           if (disposed) {
             for (const t of built) {
               t.merged.geometry.dispose()

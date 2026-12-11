@@ -1,12 +1,13 @@
 /**
- * 乐满地营业氛围总装：普通玩家进园默认 realtime（跟随真实北京时间 UTC+8，park-clock.ts），
+ * 笑满天营业氛围总装：普通玩家进园默认 realtime（跟随真实北京时间 UTC+8，park-clock.ts），
  * ?mldMood=golden|bluehour|vintage|off 调试覆盖；?verify 无参保持 off 零回归。
  *
  * 1) 克制光照的电影滤镜 + 建筑夜景亮化（防人物发白 / 招牌色差）：
  *    - day：自然清新日光（sunPower ≤ 1.62 / hemi ≤ 0.90 / 零洗墙）；
  *    - dusk：柔和黄金晚霞（archWash ≤ 0.24）；
  *    - evening / fireworks / bluehour：蓝调夜色（sunUp = 0 + dome 太阳盘压净、archWash ≤ 0.58、
- *      6 道夜空追光束 alpha 0.84、42 盏祈愿天灯、7 朵丝带烟花 + 灵湖镜面倒影）；
+ *      6 道夜空追光束 alpha 0.84、42 盏祈愿天灯、灵湖烟花大秀 fireworks-show.ts + 整屏烟花色闪光）；
+ *    预设与日轨见 mood-presets.ts，天穹园区补丁（大日轮 / 天色饱和 / 烟花天光）见 sky-patch.ts；
  *    - vintage：2005 胶片分色 + 纯 CSS 轻光学暗角；
  * 2) M5 灵湖水岸轻薄流动水雾（1 DC Shader 雾带）+ 路灯暖金萤火微粒（合进灯珠 Points，0 额外 DC）；
  * 3) 10 秒夜场预览（startPreview10s / onPreviewEnd）与 22:30 闭园返程（onForceExit）；
@@ -18,283 +19,22 @@ import { REFLECT_LAYER, REFLECT_LEAN_LAYER } from '../build.ts'
 import type { MldTier } from '../core/types.ts'
 import { WATER_Y } from '../terrain.ts'
 import type { ParkWater } from '../water.ts'
-import { parkClockAt, parseBjTimeOverride, type ParkClockView, type ParkPhase } from './park-clock.ts'
+import { createFireworksShow } from './fireworks-show.ts'
+import { createSunGlare } from './sun-glare.ts'
+import {
+  NIGHT_MOON_DIR, PHASE_PRESETS, PRESETS, blendPreset, clonePreset, dayPresetAtMinute, realtimePresetAt,
+  type FestivalMoodId, type MoodPreset, type MutableMoodPreset,
+} from './mood-presets.ts'
+import { DEFAULT_LOCAL_TIME_MIN, PARK_OPEN_MIN, parkClockAt, parseBjTimeOverride, type ParkClockView } from './park-clock.ts'
+import { applyParkSky, patchParkSky, resetParkSky, type ParkSkyUniforms } from './sky-patch.ts'
 import type { ToonSet } from './toon.ts'
 
-export type FestivalMoodId = 'off' | 'golden' | 'bluehour' | 'vintage'
+export type { FestivalMoodId } from './mood-presets.ts'
 /** 玩家默认 realtime：跟随北京时间；其余为 URL / 调试固定滤镜。 */
 export type FestivalMoodSetting = FestivalMoodId | 'realtime'
 
 /** 灵湖无遮挡 120 m 开阔亲水观景机位（中国城西墙以西 11 m 纯开阔水岸，零左右墙体遮挡，正对烟花与全彩湖面倒影！）。 */
 export const WATERFRONT_VANTAGE = { x: 117.0, z: 176.2, yaw: 0.02 } as const
-
-interface MoodPreset {
-  readonly night: number
-  readonly sunDir: readonly [number, number, number]
-  readonly sunColor: number
-  readonly sunPower: number
-  readonly hemiSky: number
-  readonly hemiGround: number
-  readonly hemiPower: number
-  readonly skyZenith: number
-  readonly skyHorizon: number
-  readonly skyGlow: number
-  readonly cloudLit: number
-  readonly cloudShade: number
-  readonly sunUp: number
-  readonly cloudCover: number
-  readonly skyNight: number
-  readonly hazeNear: number
-  readonly hazeFar: number
-  readonly hazeHorizon: number
-  readonly fogDist: number
-  readonly gradeSat: number
-  readonly gradeContrast: number
-  readonly waterSky: number
-  readonly waterShallow: number
-  readonly waterDeep: number
-  readonly waterGlint: number
-  readonly waterLampGlow: number
-  readonly waterFireworkRefl: number
-  readonly bulbBoost: number
-  readonly beamStrength: number
-  readonly lanternStrength: number
-  readonly fireworksStrength: number
-  readonly fountainTint: readonly [number, number]
-  readonly bubblesOn: boolean
-  /** 建筑洗墙暖光 [r, g, b, strength] */
-  readonly archWash: readonly [number, number, number, number]
-  /** 2005 胶片分色 [amber, teal, lift, strength] */
-  readonly filmGrade: readonly [number, number, number, number]
-  /** M5 灵湖水面薄雾强度 0..1 */
-  readonly mistStrength: number
-  /** 路灯暖金萤火微粒强度 0..1 */
-  readonly fireflyStrength: number
-}
-
-/** 蓝调夜场基底（evening / fireworks / clearing / closed 共用骨架，sunUp = 0 压净太阳盘）。 */
-const NIGHT_BASE = {
-  night: 0.90,
-  sunDir: [-0.52, 0.21, -0.82] as const,
-  sunColor: 0xffa06e,
-  sunPower: 0.62,
-  hemiSky: 0x5c72a4,
-  hemiGround: 0xc08a5c,
-  hemiPower: 0.88,
-  skyZenith: 0x0b1844,
-  skyHorizon: 0xd8767e,
-  skyGlow: 0xffa470,
-  cloudLit: 0xe08a84,
-  cloudShade: 0x34305c,
-  sunUp: 0.0,
-  cloudCover: 0.44,
-  skyNight: 0.92,
-  hazeNear: 0x565078,
-  hazeFar: 0x705886,
-  hazeHorizon: 0xd0767e,
-  fogDist: 700,
-  gradeSat: 1.08,
-  gradeContrast: 1.05,
-  waterSky: 0xc87682,
-  waterShallow: 0x1e385e,
-  waterDeep: 0x0b1838,
-  waterGlint: 0.22,
-  waterLampGlow: 2.0,
-  waterFireworkRefl: 0.6,
-  bulbBoost: 1.30,
-  beamStrength: 1.0,
-  lanternStrength: 1.30,
-  fireworksStrength: 0.0,
-  fountainTint: [0xffc4dc, 0x82e4ff] as const,
-  bubblesOn: true,
-  archWash: [1.0, 0.78, 0.44, 0.56] as const,
-  filmGrade: [0, 0, 0, 0] as const,
-  mistStrength: 0.8,
-  fireflyStrength: 1.0,
-}
-
-/** 北京时间各时段 preset（营业闭环）。 */
-const PHASE_PRESETS: Readonly<Record<ParkPhase, MoodPreset>> = {
-  // 自然清新日光：零发白零色偏，白天绝不给建筑 / 人叠暖白洗墙
-  day: {
-    night: 0.0,
-    sunDir: [-0.45, 0.82, -0.36],
-    sunColor: 0xfff2dc,
-    sunPower: 1.58,
-    hemiSky: 0xbfd9f2,
-    hemiGround: 0x9fae8c,
-    hemiPower: 0.88,
-    skyZenith: 0x2f7fd6,
-    skyHorizon: 0xcfe4ee,
-    skyGlow: 0xfff3d2,
-    cloudLit: 0xffffff,
-    cloudShade: 0xb9c6d2,
-    sunUp: 0.95,
-    cloudCover: 0.42,
-    skyNight: 0.0,
-    hazeNear: 0xd7e4ea,
-    hazeFar: 0xa9c4d4,
-    hazeHorizon: 0xcfe4ee,
-    fogDist: 820,
-    gradeSat: 1.02,
-    gradeContrast: 1.01,
-    waterSky: 0xbfd8e2,
-    waterShallow: 0x3f948c,
-    waterDeep: 0x1c4e5e,
-    waterGlint: 1.0,
-    waterLampGlow: 0.2,
-    waterFireworkRefl: 0.0,
-    bulbBoost: 0.4,
-    beamStrength: 0.0,
-    lanternStrength: 0.0,
-    fireworksStrength: 0.0,
-    fountainTint: [0xf4fbff, 0xcfe8f2],
-    bubblesOn: true,
-    archWash: [1.0, 0.90, 0.70, 0.0],
-    filmGrade: [0, 0, 0, 0],
-    mistStrength: 0.0,
-    fireflyStrength: 0.0,
-  },
-  // 柔和黄金晚霞：自然过渡，绝不过曝洗白人物和招牌
-  dusk: {
-    night: 0.30,
-    sunDir: [-0.72, 0.24, -0.62],
-    sunColor: 0xffcf8e,
-    sunPower: 1.64,
-    hemiSky: 0x9ab4d8,
-    hemiGround: 0xc89a70,
-    hemiPower: 0.90,
-    skyZenith: 0x2a5fae,
-    skyHorizon: 0xffc290,
-    skyGlow: 0xffdfa8,
-    cloudLit: 0xffe8c8,
-    cloudShade: 0xa88ba6,
-    sunUp: 0.85,
-    cloudCover: 0.50,
-    skyNight: 0.08,
-    hazeNear: 0xeecfae,
-    hazeFar: 0xc0a0b8,
-    hazeHorizon: 0xffc896,
-    fogDist: 780,
-    gradeSat: 1.05,
-    gradeContrast: 1.02,
-    waterSky: 0xf2b98e,
-    waterShallow: 0x3f8a86,
-    waterDeep: 0x1c4858,
-    waterGlint: 1.2,
-    waterLampGlow: 0.9,
-    waterFireworkRefl: 0.15,
-    bulbBoost: 0.95,
-    beamStrength: 0.12,
-    lanternStrength: 0.25,
-    fireworksStrength: 0.0,
-    fountainTint: [0xfff2dc, 0xffd0a0],
-    bubblesOn: true,
-    archWash: [1.0, 0.82, 0.55, 0.22],
-    filmGrade: [0, 0, 0, 0],
-    mistStrength: 0.5,
-    fireflyStrength: 0.5,
-  },
-  // 蓝调夜色亮灯 + 祈愿天灯，静候 20:00 烟花
-  evening: { ...NIGHT_BASE },
-  // 每晚 20:00–22:00 灵湖烟花大秀 + 清晰夜空追光束 + 水面镜面倒影
-  fireworks: {
-    ...NIGHT_BASE,
-    waterLampGlow: 1.35,
-    waterFireworkRefl: 1.32,
-    bulbBoost: 1.35,
-    fireworksStrength: 1.24,
-  },
-  // 22:00–22:30 烟花结束、清场：灯还亮着，光束收柔
-  clearing: {
-    ...NIGHT_BASE,
-    beamStrength: 0.55,
-    lanternStrength: 0.9,
-    bulbBoost: 1.1,
-    mistStrength: 0.6,
-    fireflyStrength: 0.8,
-  },
-  // 22:30 后闭园：灯光收暗，静园
-  closed: {
-    ...NIGHT_BASE,
-    night: 0.96,
-    sunPower: 0.35,
-    hemiPower: 0.55,
-    skyNight: 1.0,
-    waterLampGlow: 0.9,
-    waterFireworkRefl: 0.0,
-    bulbBoost: 0.5,
-    beamStrength: 0.0,
-    lanternStrength: 0.25,
-    archWash: [1.0, 0.78, 0.44, 0.25],
-    mistStrength: 0.4,
-    fireflyStrength: 0.3,
-  },
-}
-
-const PRESETS: Readonly<Record<Exclude<FestivalMoodId, 'off'>, MoodPreset>> = {
-  // 黄金梦境（调试滤镜）：暖金斜阳但克制光照，建筑只镶轻金边
-  golden: {
-    ...PHASE_PRESETS.dusk,
-    night: 0.40,
-    sunDir: [-0.68, 0.32, -0.66],
-    sunPower: 1.62,
-    hemiPower: 0.90,
-    skyZenith: 0x1c66d4,
-    gradeSat: 1.06,
-    gradeContrast: 1.03,
-    waterGlint: 1.3,
-    waterLampGlow: 1.2,
-    bulbBoost: 1.0,
-    beamStrength: 0.15,
-    lanternStrength: 0.35,
-    archWash: [1.0, 0.80, 0.50, 0.24],
-    mistStrength: 0.35,
-    fireflyStrength: 0.4,
-  },
-  // 蓝调烟花嘉年华（调试 / 10s 预览同款）
-  bluehour: PHASE_PRESETS.fireworks,
-  // 2005 胶片乐满地（广西童年秋游回忆杀：暖琥珀高光 + 复古胶片青阴影 + 抬黑位 + 柔和光学暗角）
-  vintage: {
-    night: 0.22,
-    sunDir: [-0.62, 0.38, -0.68],
-    sunColor: 0xffdfa0,
-    sunPower: 1.60,
-    hemiSky: 0x88cbd6,
-    hemiGround: 0xdca26c,
-    hemiPower: 0.90,
-    skyZenith: 0x186c9a,
-    skyHorizon: 0xf4cfa0,
-    skyGlow: 0xffecbc,
-    cloudLit: 0xfff2d6,
-    cloudShade: 0x94aeb6,
-    sunUp: 0.95,
-    cloudCover: 0.50,
-    skyNight: 0.0,
-    hazeNear: 0xf0d4aa,
-    hazeFar: 0xaac4ca,
-    hazeHorizon: 0xf4d29a,
-    fogDist: 780,
-    gradeSat: 1.06,
-    gradeContrast: 1.03,
-    waterSky: 0xedd09c,
-    waterShallow: 0x42948e,
-    waterDeep: 0x1a4e58,
-    waterGlint: 1.25,
-    waterLampGlow: 0.45,
-    waterFireworkRefl: 0.0,
-    bulbBoost: 0.72,
-    beamStrength: 0.0,
-    lanternStrength: 0.0,
-    fireworksStrength: 0.0,
-    fountainTint: [0xfff6de, 0xcce8de],
-    bubblesOn: false,
-    archWash: [1.0, 0.84, 0.58, 0.20],
-    filmGrade: [0.26, 0.19, 0.032, 1.0],
-    mistStrength: 0.0,
-    fireflyStrength: 0.0,
-  },
-}
 
 export function readMoodFromUrl(): FestivalMoodSetting {
   if (typeof location === 'undefined') return 'off'
@@ -1000,150 +740,6 @@ function buildHotAirBalloons(group: THREE.Group, mobile: boolean): {
   }
 }
 
-// ── 4. 灵湖盛典 7 朵丝带烟花大秀（双爱心 + 香槟金垂柳 + 双层菊花，同步映入灵湖！）──
-
-interface BurstSpec {
-  readonly x: number
-  readonly y: number
-  readonly z: number
-  readonly radius: number
-  readonly period: number
-  readonly offset: number
-  readonly shape: 'willow' | 'chrys' | 'heart'
-  readonly cCore: number
-  readonly cOuter: number
-}
-
-const GRAND_BURSTS: readonly BurstSpec[] = [
-  { x: 102, y: 40, z: 74,  radius: 21, period: 5.2, offset: 1.9, shape: 'willow', cCore: 0xffe482, cOuter: 0xff9c38 }, // 中湾巨型香槟金垂柳瀑
-  { x: 76,  y: 32, z: 98,  radius: 15, period: 4.8, offset: 1.4, shape: 'chrys',  cCore: 0xff5a9c, cOuter: 0x42d8ff }, // 西湾玫瑰粉 × 冰蓝双环菊花
-  { x: 124, y: 36, z: 54,  radius: 17, period: 5.0, offset: 1.7, shape: 'heart',  cCore: 0xff62a4, cOuter: 0xffcb5c }, // 中东湾浪漫桃金主爱心环
-  { x: 88,  y: 44, z: 10,  radius: 22, period: 5.4, offset: 2.1, shape: 'willow', cCore: 0xffe892, cOuter: 0xff7846 }, // 灵湖北心玫瑰金垂柳
-  { x: 118, y: 38, z: -26, radius: 19, period: 5.0, offset: 1.5, shape: 'chrys',  cCore: 0x56e4ff, cOuter: 0xff7ac4 }, // 北湾星河双环
-  { x: 144, y: 33, z: 88,  radius: 16, period: 5.2, offset: 1.8, shape: 'heart',  cCore: 0xff74b2, cOuter: 0xffd268 }, // 东湾浪漫爱心（亲水点右侧构图均衡！）
-  { x: 118, y: 27, z: 118, radius: 14, period: 4.6, offset: 1.6, shape: 'willow', cCore: 0xfff0a8, cOuter: 0xffae4a }, // 南湾亲水低空垂柳（正对水面倒影最震撼！）
-]
-
-function buildLinghuFireworks(group: THREE.Group, mobile: boolean): {
-  points: THREE.Points
-  mat: THREE.ShaderMaterial
-  update: (t: number, strength: number, finaleBoost: number) => void
-} {
-  const strands = mobile ? 42 : 76
-  const tailDots = mobile ? 5 : 8
-  const riseTrail = 10
-  const perBurst = strands * tailDots + riseTrail
-  const total = GRAND_BURSTS.length * perBurst
-  const pos = new Float32Array(total * 3)
-  const col = new Float32Array(total * 3)
-  const size = new Float32Array(total)
-  const phase = new Float32Array(total)
-  const kind = new Float32Array(total)
-
-  const fib: [number, number, number][] = []
-  const heart: [number, number, number][] = []
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
-  for (let i = 0; i < strands; i++) {
-    const y = 1 - (i / (strands - 1)) * 2
-    const r = Math.sqrt(Math.max(0, 1 - y * y))
-    const th = goldenAngle * i
-    fib.push([Math.cos(th) * r, y, Math.sin(th) * r])
-
-    const a = (i / strands) * Math.PI * 2
-    const hx = 16 * Math.pow(Math.sin(a), 3) / 16
-    const hy = (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16
-    heart.push([hx, hy, 0])
-  }
-  for (let i = 0; i < total; i++) {
-    phase[i] = (i * 0.6180339) % 1
-    kind[i] = 0
-  }
-
-  const geo = new THREE.BufferGeometry()
-  const posA = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)
-  const colA = new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage)
-  const sizeA = new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage)
-  geo.setAttribute('position', posA)
-  geo.setAttribute('aColor', colA)
-  geo.setAttribute('aSize', sizeA)
-  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
-  geo.setAttribute('aKind', new THREE.BufferAttribute(kind, 1))
-
-  const mat = createSparkMaterial({ additive: true, coreSharp: 5.5, maxPx: 21, name: 'mld-mood-fireworks' })
-  const points = new THREE.Points(geo, mat)
-  points.name = 'mld-mood-fireworks'
-  points.frustumCulled = false
-  points.renderOrder = 8
-  enableReflect(points)
-  group.add(points)
-
-  const cCore = new THREE.Color(), cOuter = new THREE.Color(), cMix = new THREE.Color()
-
-  const update = (t: number, strength: number, finaleBoost: number) => {
-    const gain = Math.max(strength, finaleBoost)
-    points.visible = gain > 0.01
-    if (!points.visible) return
-    mat.uniforms.uTime.value = t
-    mat.uniforms.uGain.value = gain
-    for (let b = 0; b < GRAND_BURSTS.length; b++) {
-      const sp = GRAND_BURSTS[b]
-      const base = b * perBurst
-      const localT = ((t + sp.offset) % sp.period + sp.period) % sp.period
-      const riseS = 0.68
-      const burstS = sp.period - riseS
-      cCore.setHex(sp.cCore)
-      cOuter.setHex(sp.cOuter)
-      if (localT < riseS) {
-        const u = localT / riseS
-        for (let k = 0; k < riseTrail; k++) {
-          const j = base + k
-          const uu = Math.max(0, u - k * 0.055)
-          const ease = 1 - Math.pow(1 - uu, 2)
-          pos[j * 3] = sp.x + Math.sin(uu * 9 + b) * 0.18
-          pos[j * 3 + 1] = WATER_Y + 1 + (sp.y - WATER_Y - 1) * ease
-          pos[j * 3 + 2] = sp.z
-          const a = (1 - k / riseTrail) * 1.0
-          col[j * 3] = 1.0 * a; col[j * 3 + 1] = 0.84 * a; col[j * 3 + 2] = 0.45 * a
-          size[j] = (k === 0 ? 2.1 : 1.35 * (1 - k / riseTrail))
-        }
-        for (let k = riseTrail; k < perBurst; k++) size[base + k] = 0
-        continue
-      }
-      for (let k = 0; k < riseTrail; k++) size[base + k] = 0
-      const tau = localT - riseS
-      const life = Math.min(1, tau / burstS)
-      const gravity = sp.shape === 'willow' ? 4.2 : sp.shape === 'heart' ? 0.72 : 2.0
-      const fade = Math.pow(1 - life, 1.15)
-      for (let s = 0; s < strands; s++) {
-        const dir = sp.shape === 'heart' ? heart[s] : fib[s]
-        const isInner = sp.shape === 'chrys' && s % 3 === 0
-        const layer = isInner ? 0.54 : (sp.shape === 'willow' ? 0.82 + (s % 4) * 0.07 : 1.0)
-        const baseColor = isInner ? cCore : (sp.shape === 'heart' ? (s % 2 === 0 ? cCore : cOuter) : cOuter)
-        const twinkle = life > 0.52 ? 0.62 + 0.38 * Math.sin(tau * 22 + s * 2.3) : 1.0
-        for (let td = 0; td < tailDots; td++) {
-          const j = base + riseTrail + s * tailDots + td
-          const tt = Math.max(0.01, tau - td * (sp.shape === 'willow' ? 0.10 : 0.055))
-          const expand = (1 - Math.exp(-2.1 * tt)) * sp.radius * layer
-          const drop = 0.5 * gravity * tt * tt
-          pos[j * 3] = sp.x + dir[0] * expand
-          pos[j * 3 + 1] = Math.max(WATER_Y + 1.5, sp.y + dir[1] * expand - drop)
-          pos[j * 3 + 2] = sp.z + dir[2] * expand
-          const tailDecay = Math.pow(1 - td / tailDots, 1.25)
-          cMix.copy(td === 0 ? cCore : baseColor).lerp(baseColor, td === 0 ? 0.25 : 0.92)
-          const a = fade * twinkle * tailDecay * (td === 0 ? 1.05 : 0.72)
-          col[j * 3] = cMix.r * a; col[j * 3 + 1] = cMix.g * a; col[j * 3 + 2] = cMix.b * a
-          size[j] = (td === 0 ? 2.4 : 1.68 * (1 - td / (tailDots + 1))) * (1 - 0.2 * life)
-        }
-      }
-    }
-    posA.needsUpdate = true
-    colA.needsUpdate = true
-    sizeA.needsUpdate = true
-  }
-
-  return { points, mat, update }
-}
-
 // ── 5. 灵湖三簇音乐喷泉水柱（登水面反射）──────────────────────────────────
 
 const FOUNTAINS: readonly { x: number; z: number; scale: number }[] = [
@@ -1352,9 +948,17 @@ export interface FestivalMoodController {
   readonly active: boolean
   readonly nightOverride: number | null
   readonly sunDirOverride: THREE.Vector3 | null
+  /** 本机试玩是否开启园区时间调控（生产为 false；DEV / 4180 本地测服为 true）。 */
+  readonly timeControlEnabled: boolean
   setMode(mode: FestivalMoodSetting): void
-  /** 当前北京时间营业视图（?mldBjTime 覆盖优先）。 */
+  /** 当前北京时间营业视图（?mldBjTime / 本机时间调控优先）。 */
   getClockView(): ParkClockView
+  /** 本机时间调控状态：当前分钟数 [0, 1440)、是否处于自定义调时、是否暂停流动。 */
+  getTimeControlState(): { readonly minutes: number; readonly custom: boolean; readonly paused: boolean }
+  /** 设置园内时间（分钟数 0..1439；传 null 回到真实北京时间 UTC+8）。 */
+  setTimeMinutes(minutes: number | null): void
+  /** 暂停或恢复自定义时间流动（回到实时时自动为 false）。 */
+  setTimePaused(paused: boolean): void
   /** 立即切到蓝调烟花盛典 10 秒；已在预览中 / 烟花正上演时返回 false。 */
   startPreview10s(): boolean
   /** 预览剩余秒数（向上取整；0 = 不在预览）。 */
@@ -1371,59 +975,13 @@ export interface FestivalMoodController {
   dispose(): void
 }
 
-// ── preset 平滑混合（时段切换 / 预览进出都是柔和过渡，不硬切） ──────────────
-
-type MutableMoodPreset = {
-  -readonly [K in keyof MoodPreset]: K extends 'sunDir'
-    ? [number, number, number]
-    : K extends 'fountainTint'
-      ? [number, number]
-      : K extends 'archWash' | 'filmGrade'
-        ? [number, number, number, number]
-        : MoodPreset[K]
-}
-
-const clonePreset = (p: MoodPreset): MutableMoodPreset => ({
-  ...p,
-  sunDir: [...p.sunDir],
-  fountainTint: [...p.fountainTint],
-  archWash: [...p.archWash],
-  filmGrade: [...p.filmGrade],
-})
-
-const BLEND_NUM = [
-  'night', 'sunPower', 'hemiPower', 'sunUp', 'cloudCover', 'skyNight', 'fogDist',
-  'gradeSat', 'gradeContrast', 'waterGlint', 'waterLampGlow', 'waterFireworkRefl',
-  'bulbBoost', 'beamStrength', 'lanternStrength', 'fireworksStrength', 'mistStrength', 'fireflyStrength',
-] as const
-const BLEND_HEX = [
-  'sunColor', 'hemiSky', 'hemiGround', 'skyZenith', 'skyHorizon', 'skyGlow', 'cloudLit', 'cloudShade',
-  'hazeNear', 'hazeFar', 'hazeHorizon', 'waterSky', 'waterShallow', 'waterDeep',
-] as const
-const blendA = new THREE.Color()
-const blendB = new THREE.Color()
-
-function blendPreset(cur: MutableMoodPreset, tgt: MoodPreset, k: number): void {
-  for (const key of BLEND_NUM) cur[key] += (tgt[key] - cur[key]) * k
-  for (const key of BLEND_HEX) {
-    blendA.setHex(cur[key])
-    blendB.setHex(tgt[key])
-    cur[key] = blendA.lerp(blendB, k).getHex()
-  }
-  for (let i = 0; i < 3; i++) cur.sunDir[i] += (tgt.sunDir[i] - cur.sunDir[i]) * k
-  for (let i = 0; i < 2; i++) {
-    blendA.setHex(cur.fountainTint[i])
-    blendB.setHex(tgt.fountainTint[i])
-    cur.fountainTint[i] = blendA.lerp(blendB, k).getHex()
-  }
-  for (let i = 0; i < 4; i++) {
-    cur.archWash[i] += (tgt.archWash[i] - cur.archWash[i]) * k
-    cur.filmGrade[i] += (tgt.filmGrade[i] - cur.filmGrade[i]) * k
-  }
-  if (k > 0.5) cur.bubblesOn = tgt.bubblesOn
-}
-
 export function createFestivalMood(host: FestivalMoodHost): FestivalMoodController {
+  /** 本机试玩时间调控：DEV 默认开启，guilinol-local-vite.ts 为 4180 置 true；生产构建固定 false。 */
+  const localTimeControl = Boolean(import.meta.env.DEV)
+  const searchStr = typeof location !== 'undefined' ? location.search : ''
+  const isVerify =
+    typeof location !== 'undefined' &&
+    (new URLSearchParams(searchStr).has('verify') || new URLSearchParams(searchStr).get('mldDiag') === '1')
   let setting: FestivalMoodSetting = readMoodFromUrl()
   const mobile = host.tier === 'mobile'
   const sunVec = new THREE.Vector3()
@@ -1433,9 +991,18 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
   let arrivalEndAt = typeof performance !== 'undefined' ? performance.now() + 3500 : 0
   let finaleEndAt = 0
 
-  // ── 北京时间营业闭环 + 10s 夜场预览 ───────────────────────────────────
-  const bjOverride = parseBjTimeOverride(typeof location !== 'undefined' ? location.search : '')
-  const clockView = () => parkClockAt(Date.now(), bjOverride)
+  // ── 北京时间营业闭环 + 本机默认 10:00 调时 + 10s 夜场预览 ──────────────
+  const urlBjOverride = parseBjTimeOverride(searchStr)
+  let customBaseMin: number | null =
+    urlBjOverride !== null ? urlBjOverride : localTimeControl && !isVerify ? DEFAULT_LOCAL_TIME_MIN : null
+  let customAnchorMs = Date.now()
+  let customPaused = urlBjOverride !== null
+  const activeOverrideMin = (): number | null => {
+    if (customBaseMin === null) return null
+    if (customPaused) return customBaseMin
+    return (((customBaseMin + Math.max(0, Date.now() - customAnchorMs) / 60_000) % 1440) + 1440) % 1440
+  }
+  const clockView = () => parkClockAt(Date.now(), activeOverrideMin())
   const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : 0)
   let previewEndAt = 0
   const previewActive = () => previewEndAt > nowMs()
@@ -1443,17 +1010,29 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
   const forceExitCbs: (() => void)[] = []
   let forceExitFired = false
 
+  // 时段过渡复用缓冲（零每帧分配）：白天日轨 / 日→黄昏 / 黄昏→夜 都写进这里（纯函数见 mood-presets.ts）。
+  const scratch = clonePreset(PHASE_PRESETS.day)
+
   const targetPreset = (): MoodPreset | null => {
     if (previewActive()) return PHASE_PRESETS.fireworks
     if (setting === 'off') return null
-    if (setting === 'realtime') return PHASE_PRESETS[clockView().phase]
+    if (setting === 'realtime') {
+      const cv = clockView()
+      const exactMin = cv.msOfDay / 60_000
+      // 本机调时拖到 06:00–09:59 晨光区时展示真实朝阳过渡，而非漆黑闭园夜色
+      if (localTimeControl && customBaseMin !== null && exactMin >= 360 && exactMin < PARK_OPEN_MIN) {
+        return dayPresetAtMinute(exactMin, scratch)
+      }
+      return realtimePresetAt(exactMin, cv.phase, scratch)
+    }
     return PRESETS[setting]
   }
   const effectiveId = (): FestivalMoodId => {
     if (previewActive()) return 'bluehour'
     if (setting !== 'realtime') return setting
-    const ph = clockView().phase
-    return ph === 'day' ? 'off' : ph === 'dusk' ? 'golden' : 'bluehour'
+    const cv = clockView()
+    if (localTimeControl && customBaseMin !== null && cv.minutes >= 360 && cv.minutes < PARK_OPEN_MIN) return 'off'
+    return cv.phase === 'day' ? 'off' : cv.phase === 'dusk' ? 'golden' : 'bluehour'
   }
 
   let cur: MutableMoodPreset | null = null
@@ -1467,6 +1046,94 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     glow: new THREE.Color(),
     cloudLit: new THREE.Color(),
     cloudShade: new THREE.Color(),
+  }
+  // 园区专属 sky-overhaul 参数：入园把天穹材质里共享的 uSkyMood / uSkyCloud / uDay* 等槽位换成本地对象
+  // （只换 uniforms 字典条目，不改 look/**、不重编译 shader），主城阴雾 / 蓝调 / 风暴不再漏进笑满天天空；出园换回。
+  const skyFx = {
+    uSkyMood: { value: new THREE.Vector4() },
+    uSkyCloud: { value: new THREE.Vector4() },
+    uSkyFx: { value: new THREE.Vector4() },
+    uDayZenith: { value: new THREE.Vector4() },
+    uDayHorizon: { value: new THREE.Vector4() },
+    uDayCloudLit: { value: new THREE.Vector4() },
+    uDayCloudMid: { value: new THREE.Vector4() },
+    uDayCloudShd: { value: new THREE.Vector4() },
+    uLunarParams: { value: new THREE.Vector4(0.64, 0, 0.55, 0.45) },
+    uMoonDir: { value: new THREE.Vector3(NIGHT_MOON_DIR[0], NIGHT_MOON_DIR[1], NIGHT_MOON_DIR[2]).normalize() },
+    uDayCloudFx: { value: new THREE.Vector4(0, 0, 1, 1) },
+  }
+  type SkyFxKey = keyof typeof skyFx
+  const SKY_FX_KEYS = Object.keys(skyFx) as SkyFxKey[]
+  const skyFxOrig: Partial<Record<SkyFxKey, THREE.IUniform>> = {}
+  let skyFxBound = false
+  const skyLin = new THREE.Color()
+  const skyLin2 = new THREE.Color()
+  const bindSkyFx = (du: Record<string, THREE.IUniform>) => {
+    if (skyFxBound) return
+    for (const k of SKY_FX_KEYS) {
+      if (!du[k]) continue
+      skyFxOrig[k] = du[k]
+      du[k] = skyFx[k]
+    }
+    skyFxBound = true
+  }
+  const unbindSkyFx = () => {
+    if (!skyFxBound) return
+    const du = (host.dome.material as THREE.ShaderMaterial).uniforms
+    if (du) for (const k of SKY_FX_KEYS) if (skyFxOrig[k]) du[k] = skyFxOrig[k]
+    skyFxBound = false
+  }
+  const updateSkyFx = (p: MoodPreset | MutableMoodPreset) => {
+    // 夜色权重：skyNight 0.3 → 0.9 渐入园区深蓝天顶 / 地平线覆盖（白天为 0，走干净瑞利蓝天）
+    const nk = Math.min(1, Math.max(0, (p.skyNight - 0.3) / 0.6))
+    const oCloud = skyFxOrig.uSkyCloud?.value as THREE.Vector4 | undefined
+    const oFx = skyFxOrig.uSkyFx?.value as THREE.Vector4 | undefined
+    const oDay = skyFxOrig.uDayCloudFx?.value as THREE.Vector4 | undefined
+    skyFx.uSkyMood.value.set(p.skyMood[0], p.skyMood[1], p.skyMood[2], p.skyMood[3])
+    skyFx.uSkyCloud.value.set(0, p.cloudCover, p.cirrus, oCloud ? oCloud.w : 0)
+    skyFx.uSkyFx.value.set(oFx ? oFx.x : 0, oFx ? oFx.y : 0, (p.skyMood[0] * 0.45 + p.skyMood[1]) * (1 - nk), 0)
+    skyFx.uDayCloudFx.value.set(oDay ? oDay.x : 0, oDay ? oDay.y : 0, 1, p.cloudThick)
+    skyFx.uLunarParams.value.w = p.starBoost
+    skyLin.setHex(p.skyZenith)
+    skyFx.uDayZenith.value.set(skyLin.r, skyLin.g, skyLin.b, nk * 0.85)
+    // 黄昏（twilight）同样借 uDay* 覆盖：蜜桃地平线 + 暖金云边，压掉内置晚霞的紫粉 venus 带
+    const tw = p.skyMood[0] * (1 - nk)
+    const horW = Math.max(nk * 0.7, tw * 0.6)
+    const cloudW = Math.max(nk * 0.75, tw * 0.35)
+    skyLin.setHex(p.skyHorizon)
+    skyFx.uDayHorizon.value.set(skyLin.r, skyLin.g, skyLin.b, horW)
+    skyLin.setHex(p.cloudLit)
+    skyLin2.setHex(p.cloudShade)
+    skyFx.uDayCloudLit.value.set(skyLin.r, skyLin.g, skyLin.b, cloudW)
+    skyFx.uDayCloudShd.value.set(skyLin2.r, skyLin2.g, skyLin2.b, cloudW)
+    skyLin.lerp(skyLin2, 0.5)
+    skyFx.uDayCloudMid.value.set(skyLin.r, skyLin.g, skyLin.b, cloudW)
+  }
+  // 夜间加色光池（build.ts 'mld-pools' 路灯光池 + 园门返程巴士 'mld-return-bus' 车头洗地光）叠在暖地面上易冲白：
+  // 园内运行时把这些 washMaterial 的 uGain 收到 0.55 倍，出园还原（只在找到时遍历一次，逐帧零分配）。
+  const washTargets: { u: THREE.IUniform; base: number }[] = []
+  let washFound = 0
+  let washTries = 0
+  const collectWash = (o: THREE.Object3D | undefined) => {
+    o?.traverse((c) => {
+      const u = ((c as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms
+      if (!u?.uGain || !u.uKind || u.uKind.value !== 0 || !('uMap' in u)) return
+      if (!washTargets.some((t) => t.u === u.uGain)) washTargets.push({ u: u.uGain, base: u.uGain.value as number })
+    })
+  }
+  const tameWash = (k: number) => {
+    if (washFound !== 3 && washTries <= 900 && washTries++ % 60 === 0) {
+      const top = host.root.parent ?? host.root
+      if (!(washFound & 1)) {
+        const o = top.getObjectByName('mld-pools')
+        if (o) { collectWash(o); washFound |= 1 }
+      }
+      if (!(washFound & 2)) {
+        const o = top.getObjectByName('mld-return-bus') ?? top.getObjectByName('merryland-bus')
+        if (o) { collectWash(o); washFound |= 2 }
+      }
+    }
+    for (const t of washTargets) t.u.value = t.base * k
   }
   const saved = {
     hazeNear: new THREE.Color(),
@@ -1484,23 +1151,10 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     }
   }
 
-  // dome 太阳盘 / 紧晕压净：给 sky() 片元补一枚 uDiscGain（夜场 → 0，白昼 → 1，随时段混合平滑消隐）。
-  let discPatched = false
+  // 天穹园区补丁（一次重编译）：夜场压净太阳盘、白昼大日轮 + 日冕、天色饱和、烟花天光；出园复位中性。
+  let skyU: ParkSkyUniforms | null = null
   const patchDomeDisc = () => {
-    if (discPatched) return
-    const dm = host.dome.material as THREE.ShaderMaterial
-    const src = dm.fragmentShader
-    const discLine = 'float disc = smoothstep(0.9993, 0.9997, toward);'
-    const haloLine = 'col += vec3(0.5, 0.56, 0.7) * pow(toward, 400.0) * uNight * 0.5;'
-    if (!src.includes(discLine) || !src.includes(haloLine)) return
-    dm.fragmentShader =
-      'uniform float uDiscGain;\n' +
-      src
-        .replace(discLine, 'float disc = smoothstep(0.9993, 0.9997, toward) * uDiscGain;')
-        .replace(haloLine, 'col += vec3(0.5, 0.56, 0.7) * pow(toward, 400.0) * uNight * 0.5 * uDiscGain;')
-    dm.uniforms.uDiscGain = { value: 1 }
-    dm.needsUpdate = true
-    discPatched = true
+    if (!skyU) skyU = patchParkSky(host.dome.material as THREE.ShaderMaterial)
   }
 
   const saveAtmo = () => {
@@ -1524,7 +1178,9 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     host.toon.setMoodGrade(0, 0, 0, 0, 0, 0, 0, 0)
     host.toon.setCraft(0, 0, 0, 0)
     syncBodyAttr('off')
-    if (discPatched) (host.dome.material as THREE.ShaderMaterial).uniforms.uDiscGain.value = 1
+    if (skyU) resetParkSky(skyU)
+    unbindSkyFx()
+    for (const t of washTargets) t.u.value = t.base
     if (!atmoSaved) return
     atmo.uHazeNear.value.copy(saved.hazeNear)
     atmo.uHazeFar.value.copy(saved.hazeFar)
@@ -1545,7 +1201,10 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
   let beams: ReturnType<typeof buildSkySearchlights> | null = null
   let bunting: ReturnType<typeof buildBuntingBulbsAndLanterns> | null = null
   let balloons: ReturnType<typeof buildHotAirBalloons> | null = null
-  let fireworks: ReturnType<typeof buildLinghuFireworks> | null = null
+  let fireworks: ReturnType<typeof createFireworksShow> | null = null
+  let sunGlare: ReturnType<typeof createSunGlare> | null = null
+  let camRef: THREE.Camera | null = null
+  const camLocal = new THREE.Vector3()
   let fountains: ReturnType<typeof buildLakeFountains> | null = null
   let air: ReturnType<typeof buildCelebrationAir> | null = null
   let mist: ReturnType<typeof buildLakeMist> | null = null
@@ -1557,7 +1216,8 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     beams = buildSkySearchlights(group, mobile)
     bunting = buildBuntingBulbsAndLanterns(group, mobile)
     balloons = buildHotAirBalloons(group, mobile)
-    fireworks = buildLinghuFireworks(group, mobile)
+    fireworks = createFireworksShow(group, mobile)
+    sunGlare = createSunGlare(group)
     fountains = buildLakeFountains(group, mobile)
     air = buildCelebrationAir(group, mobile)
     mist = buildLakeMist(group, mobile)
@@ -1574,12 +1234,19 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     saveAtmo()
     patchDomeDisc()
     syncBodyAttr(effectiveId())
-    sunVec.set(p.sunDir[0], p.sunDir[1], p.sunDir[2]).normalize()
+    // 烟花闪光（上一帧汇总的线性 RGB）：环境光 / 雾 / 天穹 / 水面整屏随烟花颜色闪
+    const fl = fireworks && cur ? fireworks.flash.rgb : null
+    const fr = fl ? fl.r : 0, fg = fl ? fl.g : 0, fb = fl ? fl.b : 0
     host.sun.color.setHex(p.sunColor)
     host.sun.intensity = p.sunPower
     host.hemi.color.setHex(p.hemiSky)
     host.hemi.groundColor.setHex(p.hemiGround)
     host.hemi.intensity = p.hemiPower
+    if (fl) {
+      const k = 1 / Math.max(0.4, p.hemiPower)
+      host.hemi.color.r += fr * 0.8 * k; host.hemi.color.g += fg * 0.8 * k; host.hemi.color.b += fb * 0.8 * k
+      host.hemi.groundColor.r += fr * 0.5 * k; host.hemi.groundColor.g += fg * 0.5 * k; host.hemi.groundColor.b += fb * 0.5 * k
+    }
 
     const du = (host.dome.material as THREE.ShaderMaterial).uniforms
     if (du) {
@@ -1596,15 +1263,27 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       if (du.sunUp) du.sunUp.value = p.sunUp
       if (du.cover) du.cover.value = p.cloudCover
       if (du.uNight) du.uNight.value = p.skyNight
-      if (discPatched && du.uDiscGain) du.uDiscGain.value = Math.min(1, Math.max(0, 1 - p.skyNight * 1.6))
+      if (skyU) applyParkSky(skyU, p, fr, fg, fb, fireworks ? fireworks.flash.dir : null)
+      bindSkyFx(du)
+      if (skyFxBound) updateSkyFx(p)
     }
+    tameWash(0.55)
 
-    atmo.uSun.value.copy(sunVec)
+    // 天穹 / 云 / 水面高光用 skySunDir（黄昏贴地红日），场景受光仍按 sunDir（防低角度平地发灰）
+    atmo.uSun.value.set(p.skySunDir[0], p.skySunDir[1], p.skySunDir[2]).normalize()
     atmo.uNight.value = p.skyNight
-    atmo.uHazeNear.value.setHex(p.hazeNear)
-    atmo.uHazeFar.value.setHex(p.hazeFar)
-    atmo.uHorizon.value.setHex(p.hazeHorizon)
+    // 雾在色彩编码之后混合（look/atmosphere fog_fragment），雾色须是显示空间值：按 Linear 口径直存 hex，
+    // 避免 sRGB→linear 二次压暗成灰雾；谷底雾增益 uFog.y 由园区接管，主城阴 / 雾天增益不再漏进园内。
+    atmo.uHazeNear.value.setHex(p.hazeNear, THREE.LinearSRGBColorSpace)
+    atmo.uHazeFar.value.setHex(p.hazeFar, THREE.LinearSRGBColorSpace)
+    atmo.uHorizon.value.setHex(p.hazeHorizon, THREE.LinearSRGBColorSpace)
+    if (fl) {
+      atmo.uHazeNear.value.r += fr * 0.08; atmo.uHazeNear.value.g += fg * 0.08; atmo.uHazeNear.value.b += fb * 0.08
+      atmo.uHazeFar.value.r += fr * 0.14; atmo.uHazeFar.value.g += fg * 0.14; atmo.uHazeFar.value.b += fb * 0.14
+      atmo.uHorizon.value.r += fr * 0.2; atmo.uHorizon.value.g += fg * 0.2; atmo.uHorizon.value.b += fb * 0.2
+    }
     atmo.uFog.value.x = p.fogDist
+    atmo.uFog.value.y = p.fogBoost
     atmo.uGrade.value.set(p.gradeSat, p.gradeContrast)
 
     host.toon.setMoodGrade(
@@ -1615,6 +1294,7 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
     host.toon.setCraft(1.0, 0.92, nightK * 0.92, nightK * 0.85)
 
     tmpColor.setHex(p.waterSky)
+    tmpColor.r += fr * 0.55; tmpColor.g += fg * 0.55; tmpColor.b += fb * 0.55
     tmpShallow.setHex(p.waterShallow)
     tmpDeep.setHex(p.waterDeep)
     host.water.setMoodTint?.(tmpColor, p.waterGlint, p.waterLampGlow, tmpShallow, tmpDeep, p.waterFireworkRefl)
@@ -1639,6 +1319,9 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       if (!p) return null
       return sunVec.set(p.sunDir[0], p.sunDir[1], p.sunDir[2]).normalize()
     },
+    get timeControlEnabled() {
+      return localTimeControl
+    },
     setMode(next) {
       setting = next
       if (next !== 'off' || previewActive()) {
@@ -1652,6 +1335,42 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       }
     },
     getClockView: clockView,
+    getTimeControlState() {
+      const cv = clockView()
+      return { minutes: cv.minutes, custom: customBaseMin !== null, paused: customBaseMin !== null && customPaused }
+    },
+    setTimeMinutes(minutes) {
+      previewEndAt = 0
+      if (minutes === null || !Number.isFinite(minutes)) {
+        customBaseMin = null
+        customPaused = false
+      } else {
+        customBaseMin = (((minutes % 1440) + 1440) % 1440)
+        customAnchorMs = Date.now()
+      }
+      if (setting === 'off') {
+        setting = 'realtime'
+        ensureProps()
+        if (group) group.visible = true
+      }
+      syncBodyAttr(effectiveId())
+    },
+    setTimePaused(paused) {
+      if (customBaseMin === null) {
+        if (!paused) return
+        customBaseMin = clockView().msOfDay / 60_000
+        customAnchorMs = Date.now()
+        customPaused = true
+        return
+      }
+      if (paused && !customPaused) {
+        customBaseMin = activeOverrideMin() ?? customBaseMin
+        customPaused = true
+      } else if (!paused && customPaused) {
+        customAnchorMs = Date.now()
+        customPaused = false
+      }
+    },
     startPreview10s() {
       if (previewActive() || clockView().fireworksLive) return false
       previewEndAt = nowMs() + 10_000
@@ -1686,7 +1405,7 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       }
       const cv = clockView()
       if (cv.phase !== 'closed') forceExitFired = false
-      else if (!forceExitFired && !previewActive()) {
+      else if (!forceExitFired && !previewActive() && !localTimeControl) {
         forceExitFired = true
         for (const cb of forceExitCbs) cb()
       }
@@ -1701,12 +1420,16 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
         bunting.bulbsMat.uniforms.uGain.value = cur.bulbBoost
       }
       balloons?.update(t, cur.night)
-      fireworks?.update(t, cur.fireworksStrength, finaleBoost)
+      if (fireworks) {
+        const cam = camRef ? host.root.worldToLocal(camLocal.copy(camRef.position)) : null
+        fireworks.update(t, cv.msOfDay, cur.fireworksStrength, previewActive() ? 1 : Math.min(1, finaleBoost), cam)
+      }
       fountains?.update(t, cur.fountainTint[0], cur.fountainTint[1], cur.night)
       air?.update(t, cur.night, cur.bubblesOn, arrivalBoost)
       mist?.update(t, cur.mistStrength)
     },
     applyFrame(t, renderer, camera) {
+      camRef = camera
       const tgt = targetPreset()
       if (tgt) {
         if (!cur) cur = clonePreset(tgt)
@@ -1715,10 +1438,11 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
           blendPreset(cur, tgt, 1 - Math.exp(-dt / 0.85))
         }
         applyEnv(cur)
+        sunGlare?.sync(cur, camera, t)
         const h = renderer.domElement.height || 720
         const scale = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)))
         if (bunting) bunting.bulbsMat.uniforms.uScale.value = scale
-        if (fireworks) fireworks.mat.uniforms.uScale.value = scale
+        if (fireworks) fireworks.setViewport(scale, h)
         if (fountains) fountains.mat.uniforms.uScale.value = scale
         if (air) air.mat.uniforms.uScale.value = scale
       } else if (cur) {
@@ -1741,6 +1465,8 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       bunting = null
       balloons = null
       fireworks = null
+      sunGlare = null
+      camRef = null
       fountains = null
       air = null
       mist = null
@@ -1755,6 +1481,16 @@ export function createFestivalMood(host: FestivalMoodHost): FestivalMoodControll
       finale: () => ctrl.triggerFinale(),
       clock: () => ctrl.getClockView(),
       preview: () => ctrl.startPreview10s(),
+      timeState: () => ctrl.getTimeControlState(),
+      setTime: (v: number | string | null) => {
+        if (typeof v === 'string') {
+          const parsed = parseBjTimeOverride(`mldBjTime=${v}`)
+          ctrl.setTimeMinutes(parsed)
+        } else {
+          ctrl.setTimeMinutes(v)
+        }
+      },
+      setPaused: (on: boolean) => ctrl.setTimePaused(Boolean(on)),
     }
   }
   return ctrl

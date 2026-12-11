@@ -20,6 +20,8 @@ import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect
 import { laserDock, dockPoint } from '../../rides/pacific.laser/flow.ts'
 import { berthAngle, LASER_CAPACITY, LASER_FLEET, LASER_RADIUS, LASER_RUN, laserHelm } from '../../rides/pacific.laser/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import { drawSurfBoat as drawBoat } from '../../rides/pacific.surf/boat.ts'
+import { SURF_CYCLE, SURF_GAP, surfTimeline, type SurfTimeline } from '../../rides/pacific.surf/timing.ts'
 
 const TAU = Math.PI * 2
 const THATCH = MLD_LAND_TONES.pacific.thatch.light
@@ -29,17 +31,17 @@ const footY = (x: number, z: number): number => (isWater(x, z) ? BED_Y : groundH
 
 // ── 飞艇冲浪 ──────────────────────────────────────────────────────────────
 
-export const SURF_CYCLE = 60
-export const SURF_BOATS = 3
+// 12-10 重做：节奏（timing.ts）与船体（boat.ts）归项目目录 rides/pacific.surf，这里只留水道 / 布景。
+export { SURF_BOATS, SURF_CYCLE } from '../../rides/pacific.surf/timing.ts'
 /** 槽截面（逆时针，U 形开口朝上，外宽 2.6、内宽 2.16、壁高 0.85）。 */
 const TROUGH: Prof = [[-1.3, 0.85], [-1.3, -0.22], [1.3, -0.22], [1.3, 0.85], [1.08, 0.85], [1.08, 0.02], [-1.08, 0.02], [-1.08, 0.85]]
-const SURF_HULL = 0xe2482a
-const SURF_SEAT = 0x24468a
-const SURF_ROWS = 4
 
 export interface Surf {
   readonly tr: Track
+  /** 乘坐时钟 t（单船相位口径：0 = 停进码头）→ 水道弧长。 */
   s(t: number): number
+  /** 同一时间轴（速度 / 落水速度，给音效与水花用）。 */
+  readonly tl: SurfTimeline
 }
 
 /** 水道：码头（南行）→ 链条坡 → 火山顶右弯 → 西向俯冲 → 池心击水 → 池东北口出 → 湖面绕回码头（闭环，园区坐标）。 */
@@ -103,25 +105,8 @@ export function surfRide(b: ParkBuild, desk: boolean): Surf {
   surfRock(b, desk, top)
   surfPool(b, desk, tr)
   surfStation(b, desk)
-  const T0 = 10
-  const T1 = 13
-  const T2 = 25
-  const T3 = 28
-  const T4 = 30.4
-  const T5 = 33.4
-  return {
-    tr,
-    s(t) {
-      const u = mod(t, SURF_CYCLE)
-      if (u < T0) return K[1]
-      if (u < T1) return lerp(K[1], K[2], smooth((u - T0) / (T1 - T0)))
-      if (u < T2) return lerp(K[2], K[4], (u - T1) / (T2 - T1))
-      if (u < T3) return lerp(K[4], K[6], smooth((u - T2) / (T3 - T2)))
-      if (u < T4) return lerp(K[6], K[9], ((u - T3) / (T4 - T3)) ** 2)
-      if (u < T5) return lerp(K[9], K[10], 1 - (1 - (u - T4) / (T5 - T4)) ** 2)
-      return lerp(K[10], tr.len + K[1], smooth((u - T5) / (SURF_CYCLE - T5)))
-    },
-  }
+  const tl = surfTimeline(K, tr.len)
+  return { tr, tl, s: t => tl.s(mod(t, SURF_CYCLE)) }
 }
 
 /** 灰岩火山：滑槽脚下的大岩丘（U 弯落在丘顶）+ 后侧尖峰 + 火山口暖橙熔岩光。 */
@@ -210,27 +195,20 @@ function surfStation(b: ParkBuild, desk: boolean): void {
   booth(p, s.hw + 1.2, -s.hd + 2.0, -Math.PI / 2, 1.6, 1.6, 2.2, 0xf2e6c8, 0xc8402a)
   // 原名招牌：正面朝东（主路 30）
   litSign(p, 'surf', 3.6, s.hw - 0.1, deckY + 3.0, -0.2, Math.PI / 2, 0x3a2414, 0xffd08a)
+  // 招牌两端木立柱（栈台面 → 下檐，压在竹栏线上）：牌不只挂檐口，中 / 远圈也有落地支撑
+  for (const dz of [-2.25, 2.25]) k.block(WOOD_D, 0.24, 3.6, 0.24, s.hw - 0.2, deckY, -0.2 + dz)
   glow(p, 0, deckY + 3.3, 0, 0xffd08a, 1.4)
   shade(p, s.hw * 2 + 1, s.hd * 2 + 1)
   b.clear.push({ x: s.x, z: s.z, r: 7 })
 }
 
-/** 冲浪船（部件局部：原点 = 槽心，+z 前进）：4 排 × 4 座橘红大船 + 黄色防撞边 + 船头翘起。 */
-export function drawSurfBoat(k: Kit): void {
-  const L = 5.4
-  k.box(SURF_HULL, 2.0, 0.6, L, 0, 0.35, 0)
-  k.box(0xf2c81e, 2.06, 0.14, L + 0.06, 0, 0.62, 0)
-  k.box(SURF_HULL, 2.0, 0.5, 0.9, 0, 0.75, L / 2 - 0.2, 0, -0.35)
-  for (let r = 0; r < SURF_ROWS; r++) {
-    const z = L / 2 - 1.3 - r * 1.05
-    k.box(SURF_SEAT, 1.8, 0.5, 0.18, 0, 0.85, z - 0.35)
-  }
+/** 冲浪船：画法在 rides/pacific.surf/boat.ts（num = 船号 1..3，画在船头牌上）。 */
+export function drawSurfBoat(k: Kit, num = 1, desk = true): void {
+  drawBoat(k, num, desk)
 }
-/** 冲浪相机座位（0 号船前排左二座）。 */
-export const SURF_SEAT_EYE = { eye: [-0.22, 0.62 + 0.75, 5.4 / 2 - 1.3] as const, look: [0, -0.18, 1] as const }
 
 export function surfPose(sf: Surf, t: number, i: number, out: THREE.Matrix4): THREE.Matrix4 {
-  return trackPose(sf.tr, sf.s(t - (i * SURF_CYCLE) / SURF_BOATS), out, 0.05, 0, 1.6)
+  return trackPose(sf.tr, sf.s(t - i * SURF_GAP), out, 0.05, 0, 1.6)
 }
 
 // ── 镭射战船 ──────────────────────────────────────────────────────────────
@@ -262,16 +240,11 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
   }
   // 墨绿池水（压在湖面上 1 cm）
   k.cyl(0x1f5a48, s.r - 0.4, s.r - 0.4, 0.02, desk ? 28 : 16, s.x, WATER_Y + 0.01, s.z)
-  // 靶岛：火山岩 + 三色激光靶（夜亮）
-  const pal = [0x3a3836, 0x5c5956, 0x7a2a1a] as const
+  // 靶岛岩基：火山岩（火山锥、口内熔岩与夜光在 rides/pacific.laser/arena-mesh.ts）
+  const pal = [0x3a3836, 0x4a3f3a, 0x6a2c1c] as const
   k.geo(0xffffff, rockGeo(desk ? 2 : 1, 53, LASER_ISLAND_R, 3.2, LASER_ISLAND_R, { pal, band: 1.1 }), s.x, WATER_Y - 0.6, s.z)
   const ip = place(b, 'pacific', s.x, s.z, 0, WATER_Y)
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU
-    const c = [0xff2a2a, 0x2aff6a, 0xffe14a][i % 3]
-    ip.neon.ball(c, 0.22, Math.sin(a) * (LASER_ISLAND_R - 0.4), 1.6 + (i % 2) * 0.9, Math.cos(a) * (LASER_ISLAND_R - 0.4), 6, 4)
-  }
-  glow(ip, 0, 3.6, 0, 0xff4a2a, 2.2)
+  glow(ip, 0, 4.9, 0, 0xff4a2a, 2.2)
   // 木台顶面与可走甲板同高。北端是有顶站台，折返队列占用南段。
   const { x, z, hw, hd, rot, deckY } = laserDock
   const dock = place(b, 'pacific', x, z, rot, deckY)
@@ -293,22 +266,14 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
   return { x: s.x, z: s.z, boats: LASER_FLEET[desk ? 'desktop' : 'mobile'], departedAt: -Infinity }
 }
 
-/** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌（驾驶位留给人流真人）。 */
-export function drawLaserBoat(k: Kit, i: number, desk: boolean): void {
+/**
+ * 碰碰船远景兜底（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体两件。
+ * 近处由 rides/pacific.laser/fleet-mesh.ts 的充气战船整船盖住（胶圈外径 1.07、船斗 r 0.74 顶 0.54 都包住这两件）。
+ */
+export function drawLaserBoat(k: Kit, _i: number, desk: boolean): void {
   const seg = desk ? 12 : 8
-  k.cyl(0x1b1b1d, 1.05, 1.05, 0.45, seg, 0, -0.05, 0)
-  k.cyl(0xf2c81e, 0.86, 0.75, 0.5, seg, 0, 0.3, 0)
-  k.box(0xf2c81e, 0.7, 0.35, 0.6, 0, 0.75, 0.35)
-  k.box(0x2a2a2e, 0.5, 0.45, 0.4, 0, 0.6, -0.35)
-  k.cyl(0xd0d0d0, 0.035, 0.035, 1.25, 4, 0, 0.75, -0.65)
-  k.cyl(0xf2c81e, 0.75, 0.6, 0.12, seg, 0, 1.95, -0.25)
-  if (desk) {
-    k.ball(0xff2a2a, 0.06, -0.18, 1.95, 0.48, 4, 3)
-    k.ball(0xff2a2a, 0.06, 0.18, 1.95, 0.48, 4, 3)
-    k.cyl(0x2a6ad8, 0.16, 0.16, 0.02, 8, 0, 0.42, 0.98, 0, Math.PI / 2, 0)
-    // 水枪（激光炮）
-    k.cyl(0x2aff6a, 0.06, 0.04, 0.5, 5, 0.25, 0.95, 0.55, 0, Math.PI / 2.4, 0)
-  }
+  k.cyl(0x1b1b1d, 0.98, 0.98, 0.3, seg, 0, -0.05, 0)
+  k.cyl(0xf2c81e, 0.7, 0.7, 0.42, seg, 0, 0.1, 0)
 }
 /** 镭射相机座位（0 号船驾驶位）。 */
 export const LASER_SEAT_EYE = { eye: [0, 0.55 + 0.75, -0.3] as const, look: [0, -0.15, 1] as const }

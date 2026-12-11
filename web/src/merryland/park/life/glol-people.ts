@@ -226,11 +226,24 @@ export interface GlolMove {
 export interface GlolPlayerHandle {
   readonly root: THREE.Group
   step(dt: number, speed: number, running: boolean, move?: GlolMove): void
+  /** 坐姿（公交过场坐上座位）：放主城同款 sit 片段、撤掉步态层；没有该片段时站着。 */
+  sit(dt: number): void
   snapIdle(): void
   dispose(): { geometries: number; materials: number }
 }
 
-export async function loadGlolPlayer(tier: MldTier = 'desktop'): Promise<GlolPlayerHandle | null> {
+/** 笑满天默认主角（没捏过脸时用）：鹅蛋脸 + 微分碎盖（m_crop）+ 第二档肤色 + 深棕黑发。 */
+export const MLD_DEFAULT_HERO = { skin: 1, face: 0, brows: 0, eyes: 0, hair: 'm_crop', hairColor: 1, look: 'basic' } as const
+
+/** 是否仍是出厂默认（与同 createdAt 的 defaultAvatar 逐字段相同，即从没捏过脸）。 */
+export function isFactoryAvatar(a: object, factory: object): boolean {
+  const o = a as Record<string, unknown>
+  const f = factory as Record<string, unknown>
+  return Object.keys(f).every(k => JSON.stringify(f[k]) === JSON.stringify(o[k]))
+}
+
+/** cityLook：主城一侧的公交过场，按主城步行同口径取形象（不换笑满天默认主角），与刚才走路的人一致。 */
+export async function loadGlolPlayer(tier: MldTier = 'desktop', opts: { cityLook?: boolean } = {}): Promise<GlolPlayerHandle | null> {
   if (!GLOL_PEOPLE_BUDGET[tier].player || !isBrowserRuntime()) return null
   try {
     const [charMod, stateMod, rigMod, lookAvatarMod, avatarLib, locoMod] = await Promise.all([
@@ -241,8 +254,11 @@ export async function loadGlolPlayer(tier: MldTier = 'desktop'): Promise<GlolPla
       import('../../../../../lib/avatar'),
       import('../../../walk/locomotion-anim.ts'),
     ])
-    // 与主城 walk 同口径：没捏过脸（游客 / 未登录）也用主城默认角色，不退回方块小人。
-    const av = charMod.currentAvatar() ?? avatarLib.defaultAvatar()
+    // 没捏过脸（游客 / 未登录 / 存的仍是出厂寸头）→ 笑满天默认主角：鹅蛋脸 + 微分碎盖 + 第二档肤色 + 深棕黑发（12-10 老板定）；捏过的照旧。
+    const cur = charMod.currentAvatar()
+    const av = opts.cityLook
+      ? cur ?? avatarLib.defaultAvatar()
+      : cur && !isFactoryAvatar(cur, avatarLib.defaultAvatar(cur.createdAt)) ? cur : { ...avatarLib.defaultAvatar(cur?.createdAt), ...MLD_DEFAULT_HERO }
 
     const equipped = stateMod.getState?.()?.wardrobe?.equipped
     const model = equipped
@@ -265,9 +281,9 @@ export async function loadGlolPlayer(tier: MldTier = 'desktop'): Promise<GlolPla
     const mixer = new THREE.AnimationMixer(root)
     const clips = model.animations ?? []
     const names = lookAvatarMod.avatar.clips
-    type Key = 'idle' | 'walk' | 'run' | 'sprint'
+    type Key = 'idle' | 'walk' | 'run' | 'sprint' | 'sit'
     const actions = new Map<Key, THREE.AnimationAction>()
-    for (const key of ['idle', 'walk', 'run', 'sprint'] as const) {
+    for (const key of ['idle', 'walk', 'run', 'sprint', 'sit'] as const) {
       const clip = clips.find(c => c.name === names[key]) ?? clips.find(c => c.name === key)
       if (clip) actions.set(key, mixer.clipAction(clip))
     }
@@ -346,6 +362,19 @@ export async function loadGlolPlayer(tier: MldTier = 'desktop'): Promise<GlolPla
         lf.facing = move?.facing ?? 0
         lf.jumped = false
         locomotion.update(d)
+      },
+      sit(dt) {
+        if (disposed) return
+        locomotion.halt()
+        if (traveller) {
+          traveller.rotation.z = 0
+          traveller.rotation.x = 0
+        }
+        bankLean = strideLean = prevSpeed = 0
+        play(resolve('sit'), dt > 0 ? 0.35 : 0)
+        if (current) current.timeScale = 1
+        mixer.update(Math.max(0, dt))
+        rig.syncPose()
       },
       snapIdle() {
         if (disposed) return

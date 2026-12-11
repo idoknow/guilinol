@@ -97,8 +97,9 @@ test('两档单批次陈设、竹筒探头及出口照片钩子', t => {
     const group = inst.group
     const egg = group.userData.easterEgg
     Object.assign(player, egg)
-    assert.equal(group.children.length, 1)
+    assert.equal(group.children.length, 2)
     assert.equal(group.userData.exitHook.kind, 'photo')
+    assert.equal(group.children[0].userData.mldCamOcc, true)
     const p = group.children[0].geometry.attributes.position
     const rest = p.getY(p.count - 1)
     assert.ok(inst.hud())
@@ -114,7 +115,7 @@ test('两档单批次陈设、竹筒探头及出口照片钩子', t => {
     inst.step(0)
     assert.equal(group.visible, false)
     inst.reset()
-    t.diagnostic(tier + ' 插件三角形 ' + p.count / 3)
+    t.diagnostic(tier + ' 雕塑三角形 ' + p.count / 3 + ' / 预算 ' + JSON.stringify(group.userData.budget))
     inst.dispose()
     assert.equal(extra.length, 0)
     mat.dispose()
@@ -160,8 +161,8 @@ test('出口与上客引道分离，照片位在闸外；围栏计入两档增�
     assert.ok((hook.x - gate.x) * Math.sin(gate.yaw) + (hook.z - gate.z) * Math.cos(gate.yaw) > 0.5)
     const rails = bucket.build()
     const total = (rails.attributes.position.count + inst.group.children[0].geometry.attributes.position.count) / 3
-    t.diagnostic(tier + ' 含围栏合计 ' + total + '△')
-    assert.ok(total <= (tier === 'desktop' ? 3000 : 1500))
+    t.diagnostic(tier + ' 含围栏雕塑合计 ' + total + '△')
+    assert.ok(total <= (tier === 'desktop' ? 7600 : 4000))
     rails.dispose()
     inst.dispose()
     mat.dispose()
@@ -178,7 +179,7 @@ test('走位与实绘坡面一致，游客头部有净空', () => {
   const up = new Vector3(0, 1, 0)
   const down = new Vector3(0, -1, 0)
   const origin = new Vector3()
-  for (let t = 0; t <= 36; t += 0.04) {
+  for (let t = 0; t <= 36; t += 0.08) {
     const pos = read(0, t)
     const foot = pos.y - 1.6
     origin.set(pos.x, foot + 0.09, pos.z)

@@ -1,5 +1,5 @@
 /**
- * 乐满地旅游专线运行时：主城站台（常驻轻量）+ 时刻表 + UI + 园区懒加载与换场状态机。
+ * 笑满天旅游专线运行时：主城站台（常驻轻量）+ 时刻表 + UI + 园区懒加载与换场状态机。
  *
  *   city ──上车──▶ aboard（票根盖幕、构建园区、预编译着色器）──▶ entering（园区接管画面、撕票揭幕）──▶ park
  *   park ──返程──▶ exiting（盖幕、园区整体释放、主城站台落地）──▶ city
@@ -7,19 +7,46 @@
  * 全程幕布是宣纸色，园区就绪前宿主照常画主城，就绪后园区同帧接管，不出现黑场。
  */
 import * as THREE from 'three'
-import { env } from '../look/time'
+import { env, setWeatherShelter } from '../look/time'
 import { worldNow } from '../global-time'
 import { isModalOrOverlayOpen } from '../walk/input-guard'
 import { MLD_BUDGET, MLD_INTERACT_ID, MLD_LINE, MLD_PLAYER, MLD_STOP, MLD_ZONE_LABEL, stopLanding } from './contract.ts'
 import { MLD_SCHEDULE, departHour, formatCountdown, rehearsalOffsetMs, scheduleAt, statusLine, type MldBusPhase, type MldScheduleSnapshot } from './schedule.ts'
+import { parseBjTimeOverride } from './park/style/park-clock.ts'
 import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
-import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
+import {
+  DEPART,
+  DOCKED_OPEN,
+  LINGER_S,
+  alightBusPose,
+  boardBusPose,
+  cityAlightEye,
+  cityAlightLanding,
+  cityBoardCamera,
+  cityCamera,
+  departBusPose,
+  platformG,
+  prefersCalm,
+  stepBackFromEye,
+  type CityCutKind,
+} from './transit.ts'
+import { ALIGHT, BOARD, mountBoardActor, type BoardActor } from './boarding.ts'
+import { createCityFigure } from './city-figure.ts'
 import { createMerrylandUi, type CardView, type ClockBarView, type TimelineItem } from './ui.ts'
 import { renderTicketPostcard } from './park/play/ticket-postcard.ts'
+import { takeTicketPhoto, ticketBusy } from './photo/ticket.ts'
+import { normalizeRequest, onTicketRequest, type TicketRequestClean } from './photo/ticket-api.ts'
+import { createTicketBook, type TicketRecord } from './photo/ticket-book.ts'
+import { browserStampStorage } from './park/play/stamps.ts'
+import { startPhotoWarm } from './photo/warm.ts'
 import { WATERFRONT_VANTAGE } from './park/style/festival-mood.ts'
 import { createSteerInput } from './park/mods/steer.ts'
 import { createNpcDiag, mountNpcDiag } from './park/life/npc-diag.ts'
 import { createToastGate } from './park/mods/host.ts'
+import { touchSay } from './touch/say.ts'
+import { createGroundReport } from './ground-report.ts'
+import { barKeys, mldKeys } from './keys.ts'
+import { setParkBgmDuck } from './park/audio/park-out.ts'
 import type { ParkScene } from './park/index.ts'
 import type {
   MldEnterOptions,
@@ -40,6 +67,9 @@ const STOP_VOLUME = 'merryland-stop'
 const BUS_VOLUME = 'merryland-bus'
 /** 正式上车 / 返程的票根仪式最短时长（ms），instant 模式不等。 */
 const BOARD_CEREMONY_MS = 2600
+/** 12-10 手机进园提示（每个页面一次）：画质随负载自动调、拍票根满血（park/core/adapt.ts）。 */
+export const MOBILE_FLUID_HINT = '流畅优先：画质随负载自动调节，拍票根满血画质'
+let fluidHinted = false
 const RETURN_CEREMONY_MS = 1700
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
@@ -84,12 +114,15 @@ function timeline(snap: MldScheduleSnapshot): TimelineItem[] {
 
 export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOptions = {}): MldRuntime {
   const debug = Boolean(opts.debug)
+  /** `?merryland=direct` 直达（direct.ts 宿主，没有主城）：不放上车驶离运镜，返程入口全关，失败不回主城。 */
+  const direct = opts.autostart === 'direct'
   /** ?verify / ?mldDiag 自动化：不弹闭园强制返程，免得打断验收流程。 */
   const automated =
     typeof location !== 'undefined' &&
     (new URLSearchParams(location.search).has('verify') || new URLSearchParams(location.search).get('mldDiag') === '1')
-  /** 本地 dev 试玩允许不限时段随时在站台上车（生产构建自动关闭，严格走每日 16:00 定点一班）。 */
+  /** 本地 dev 试玩允许不限时段随时在站台上车（生产构建自动关闭，严格要求北京时间 >= 10:00 开园后再匹配游戏 10:00 发车）。 */
   const localAnytime = Boolean(import.meta.env.DEV)
+  const bjTimeOverride = parseBjTimeOverride(typeof location !== 'undefined' ? location.search : '')
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
 
   let state: MldState = 'city'
@@ -98,7 +131,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   if (opts.autostart === 'rehearsal' || opts.rehearsalLeadS !== undefined) {
     offsetMs = rehearsalOffsetMs(worldNow(), opts.rehearsalLeadS ?? MLD_SCHEDULE.rehearsalLeadS)
   }
-  let snap = scheduleAt(worldNow(), offsetMs)
+  const busSnapNow = () => scheduleAt(worldNow(), offsetMs, Date.now(), bjTimeOverride)
+  let snap = busSnapNow()
   let lastPhase: MldBusPhase = snap.phase
 
   // ── 主城站台 ─────────────────────────────────────────────────────────
@@ -167,24 +201,32 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   let cardPinned = false
 
   // ── 公交连续过渡（主城一侧，transit.ts）：上车驶离 / 返程进站的大巴姿态与运镜 ──
-  // 乐满地接管期间（state ≠ city）宿主不跑步行 tick、不写相机，这里每帧直接摆 worldCamera，宿主照常画主城。
-  let cityCut: { kind: CityCutKind; t: number; until: number; reached: (() => void) | null } | null = null
+  // 笑满天接管期间（state ≠ city）宿主不跑步行 tick、不写相机，这里每帧直接摆 worldCamera，宿主照常画主城。
+  /** held：车窗遮罩还盖着，时间不走（返程下车等揭幕才开门）。 */
+  let cityCut: { kind: CityCutKind; t: number; until: number; reached: (() => void) | null; actor: BoardActor | null; busY: number; held: boolean } | null = null
+  /** 上车过场用的桂林 OL 角色（主城形象）：走近站台时预载，过场完释放。 */
+  const cityFigure = createCityFigure()
   /** 返程落地后大巴停站计时（秒，−1 = 不在停）；时刻表此刻没车时先停一会儿再关门驶离，不凭空消失。 */
   let linger = -1
-  function playCity(kind: CityCutKind, until: number): Promise<void> {
+  function playCity(kind: CityCutKind, until: number, actor: BoardActor | null = null, held = false): Promise<void> {
     return new Promise(resolve => {
-      cityCut = { kind, t: 0, until, reached: resolve }
+      cityCut = { kind, t: 0, until, reached: resolve, actor, busY: station.bus.group.position.y, held }
       stepCityCut(0)
     })
   }
   function stepCityCut(dt: number): void {
     const c = cityCut
     if (!c) return
-    c.t += Math.min(0.05, Math.max(0, dt))
-    const pose = c.kind === 'depart' ? departBusPose(c.t) : arriveBusPose(c.t)
+    const h = c.held ? 0 : Math.min(0.05, Math.max(0, dt))
+    c.t += h
+    const pose = c.kind === 'board' ? boardBusPose(c.t) : c.kind === 'alight' ? alightBusPose(c.t) : departBusPose(c.t)
     station.override(pose)
     station.update(snap, { camera: ctx.worldCamera, renderer: ctx.renderer, night: env.night, dt })
-    cityCamera(c.kind, c.t, pose.s, station.group, station.laneY, ctx.worldCamera)
+    if (c.kind === 'board') {
+      c.actor?.update(c.t, h, platformG(c.busY))
+      cityBoardCamera(c.t, pose.s, c.actor?.pose ?? null, c.busY, station.group, ctx.worldCamera)
+    } else if (c.kind === 'alight') cityAlightEye(c.t, station.bus, prefersCalm(), ctx.worldCamera)
+    else cityCamera(c.t, pose.s, station.group, station.laneY, ctx.worldCamera)
     if (c.reached && c.t >= c.until) {
       const done = c.reached
       c.reached = null
@@ -194,7 +236,19 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   const endCityCut = () => {
     const c = cityCut
     cityCut = null
+    if (c?.actor) {
+      c.actor.detach()
+      cityFigure.drop()
+    }
     c?.reached?.()
+  }
+  /** 公交过场（上车 → 载入 → 园区下车 / 离园上车 → 主城下车）：body 打标，主城 HUD 残留（钱包角标）随之淡出，只留画面。 */
+  let cutMarked = false
+  const markCut = (on: boolean) => {
+    if (on === cutMarked) return
+    cutMarked = on
+    if (on) document.body.dataset.merrylandCut = '1'
+    else delete document.body.dataset.merrylandCut
   }
   /** 返程运镜 → 步行跟拍的交接（秒，−1 = 无）：步行 tick 先写相机，这里再从运镜终点缓过去，不硬切。 */
   const HANDOFF_S = 0.9
@@ -218,10 +272,96 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (u >= 1) handoff = -1
   }
   let busy = false
+  let photoSpaceDown = false
+  let photoSnapDown = false
   // V2 乘坐中操控：WASD / 方向键 + 触屏摇杆一直记着；插件要轴（park.mods.steer() 给词）时轴归插件，不再驱动玩家。
   const steerIn = createSteerInput()
 
-  const ui = createMerrylandUi({
+  // 票根簿（photo/ticket-book.ts）：每位玩家一本，本机 = 'local'（园内联机接入后换玩家 id）。
+  const ticketBook = createTicketBook(browserStampStorage())
+  const SNAP_REQ = normalizeRequest({ source: 'snap' })
+  let pendingTicket = 0
+
+  /** 拍一张票根：拍票根键 / 按钮走 SNAP_REQ，别的玩法经 photo/ticket-api.ts requestTicket 进来。返回是否受理。 */
+  function captureTicket(req: TicketRequestClean = SNAP_REQ, onDone?: (rec: TicketRecord | null) => void): boolean {
+    if (!park || state !== 'park' || ticketBusy() || pendingTicket || !ticketBook.canAdd()) return false
+    const shotPark = park
+    const alive = () => !disposed && park === shotPark && state === 'park'
+    const fire = () => {
+      pendingTicket = 0
+      if (!alive() || ticketBusy()) return onDone?.(null)
+      // 皮索同框定格只给拍票根键；玩法自带印记时不抢戏
+      const mascotBonus = req.source === 'snap' ? shotPark.prepareTicketSnap() : null
+      const z = shotPark.zone()
+      const p = shotPark.pose()
+      const st = shotPark.play.count()
+      const nearWaterfront = Math.hypot(p.x - WATERFRONT_VANTAGE.x, p.z - WATERFRONT_VANTAGE.z) < 5.5 && p.z < 181
+      const nearEmeraldBridge = Math.hypot(p.x - 105.5, p.z - 174) < 15
+      const zoneName = nearWaterfront ? '灵湖亲水观景台' : nearEmeraldBridge ? '翡翠湾廊桥' : MLD_ZONE_LABEL[z].name
+      const mood = shotPark.mood.mode
+      const meta = {
+        mood,
+        zoneName,
+        zoneEn: MLD_ZONE_LABEL[z].en,
+        land: z,
+        stampsGot: st?.got,
+        stampsTotal: st?.total,
+        mascotBonus,
+        title: req.title ?? null,
+        line: req.line ?? null,
+        stamp: req.stamp ?? null,
+      }
+      let rec: TicketRecord | null = null
+      // 12-09 超清出片（photo/ticket.ts）：离屏 2.25× 渲染、快门白闪 +「冲洗中…」；失败回落截实时画布
+      void takeTicketPhoto({
+        renderer: ctx.renderer,
+        park: shotPark,
+        meta,
+        frame: req.frame,
+        alive,
+        record: () => {
+          rec = ticketBook.add({
+            source: req.source,
+            land: z,
+            spot: zoneName.split(' · ')[0],
+            mood,
+            title: req.title,
+            line: req.line,
+            stamp: req.stamp,
+            mascot: mascotBonus?.poseLabel,
+            stamps: st ? [st.got, st.total] : undefined,
+            tag: req.tag,
+          })
+          return rec ? { no: rec.no, at: rec.at } : null
+        },
+        fallback: m => {
+          shotPark.render(ctx.renderer)
+          return renderTicketPostcard(ctx.renderer.domElement, m)
+        },
+      }).then(res => {
+        const ok = !!res && alive()
+        if (res && ok && req.open) ui.openPostcard?.(res)
+        else if (res) {
+          if (res.dataUrl.startsWith('blob:')) URL.revokeObjectURL(res.dataUrl)
+          if (ok) toast(`票根已收进票根册 · ${res.serial}`, 2200)
+        }
+        onDone?.(ok ? rec : null)
+      })
+    }
+    if (req.delayMs > 0) pendingTicket = window.setTimeout(fire, req.delayMs)
+    else fire()
+    return true
+  }
+
+  // 通用「记一张票根」（photo/ticket-api.ts）；旧气球事件 mld:wish-snap 照旧可用（= source 'balloon'）。
+  const offTicketReq = onTicketRequest(raw => captureTicket(normalizeRequest(raw), typeof raw.onDone === 'function' ? raw.onDone : undefined))
+  const onWishSnap = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ wishText?: string; balloonStamp?: string }>).detail
+    captureTicket(normalizeRequest({ source: 'balloon', line: detail?.wishText, stamp: detail?.balloonStamp ?? '灵湖许愿放飞' }))
+  }
+  window.addEventListener('mld:wish-snap', onWishSnap)
+
+  const ui = (opts.createUi ?? createMerrylandUi)({
     goToStop: () => {
       void teleportToStop()
     },
@@ -239,6 +379,29 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (park.inTransit) {
         if (state === 'exiting') return true
         if (down) park.skipTransit()
+      }
+      if (code === 'Space') {
+        if (!down) {
+          photoSpaceDown = false
+        } else if (state === 'park' && park.play.photo && !photoSpaceDown) {
+          photoSpaceDown = true
+          const msg = park.cyclePhotoPose()
+          if (msg) toast(msg, 1800)
+          return true
+        }
+      }
+      if (code === 'KeyP') {
+        if (!down) {
+          photoSnapDown = false
+        } else if (state === 'park' && park.play.photo && !photoSnapDown) {
+          photoSnapDown = true
+          captureTicket()
+          return true
+        } else if (state === 'park' && !photoSnapDown && groundReport.send()) {
+          // 拍照模式外：P = 地基问题单（只在本机服务应答时启用，见 ground-report.ts）
+          photoSnapDown = true
+          return true
+        }
       }
       if (steerIn.key(code, down) && park.mods.steer()) {
         // 松键照样告诉玩家，免得要轴前按住的键粘在玩家身上
@@ -264,7 +427,14 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       park?.player.stick(x, y)
     },
     run: on => park?.player.setRun(on),
+    zoom: dy => {
+      park?.player.zoom(dy)
+      return park?.player.boomWant ?? 0
+    },
+    spaceAct: () => (!park || state !== 'park' ? null : park.play.photo ? 'pose' : park.player.canFloat ? 'float' : null),
     release: () => {
+      photoSpaceDown = false
+      photoSnapDown = false
       steerIn.release()
       park?.player.release()
     },
@@ -284,23 +454,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (cv.phase === 'day' || cv.phase === 'dusk' || cv.phase === 'evening') park.mood.startPreview10s()
     },
     captureTicket: () => {
-      if (!park || state !== 'park') return
-      // 同步渲染一帧干净 WebGL 画布后立刻取像素合成 9:16 票根（preserveDrawingBuffer=false 同样 100% 出图）
-      park.render(ctx.renderer)
-      const z = park.zone()
-      const p = park.pose()
-      const st = park.play.count()
-      const nearWaterfront = Math.hypot(p.x - WATERFRONT_VANTAGE.x, p.z - WATERFRONT_VANTAGE.z) < 10
-      const nearEmeraldBridge = Math.hypot(p.x - 105.5, p.z - 174) < 15
-      const zoneName = nearWaterfront ? '灵湖亲水观景台' : nearEmeraldBridge ? '翡翠湾廊桥' : MLD_ZONE_LABEL[z].name
-      const res = renderTicketPostcard(ctx.renderer.domElement, {
-        mood: park.mood.mode,
-        zoneName,
-        zoneEn: MLD_ZONE_LABEL[z].en,
-        stampsGot: st?.got,
-        stampsTotal: st?.total,
-      })
-      ui.openPostcard?.(res)
+      captureTicket()
     },
     goWaterfront: () => {
       if (!park || state !== 'park') return
@@ -313,11 +467,26 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       park.mood.goWaterfront()
       park.mood.triggerFinale()
     },
+    setTimeMinutes: minutes => {
+      if (!park || state !== 'park') return
+      park.mood.setTimeMinutes(minutes)
+    },
+    setTimePaused: paused => {
+      if (!park || state !== 'park') return
+      park.mood.setTimePaused(paused)
+    },
   })
 
-  const toast = (text: string, ms = 2600) => ctx.toast?.(text, ms)
+  // 触屏改写层（touch/say.ts）：触屏时把吐司里的「按 F / 按 G / 空格」等桌面键名换成触屏说法，桌面原样。
+  const toast = (text: string, ms = 2600) => ctx.toast?.(touchSay(text), ms)
   /** 园内提示优先级门控：玩家反馈立即显示，NPC / 环境播报让路。 */
   const toastGate = createToastGate()
+  const groundReport = createGroundReport({
+    park: () => park,
+    renderer: ctx.renderer,
+    active: () => state === 'park' && !!park && !park.inTransit && !park.play.photo,
+    toast,
+  })
   let toastPark: ParkScene | null = null
   /** 22:30 闭园：控制器回调置位，等换场空闲再真正返程。 */
   let forceExitPending = false
@@ -342,9 +511,10 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (!near) hint = '走到站台即可候车上车'
     else if (snap.boardable) hint = coarse ? '点按右侧按钮或「上车」' : '按 F 或点「上车」'
     else if (localAnytime) hint = coarse ? '本地试玩不限时 · 点「上车」随时发车' : '本地试玩不限时 · 按 F 或点「上车」'
+    else if (snap.parkClosed) hint = snap.bjBeforeOpen ? `北京时间 10:00 开园 · ${formatCountdown(snap.msToOpen)} 后开放` : '今日已闭园 · 明日北京时间 10:00 开园'
     else if (snap.phase === 'idle') hint = `${formatCountdown(snap.msToArrive)} 后专线进站`
     else if (snap.phase === 'arriving') hint = '专线正在进站，请在黄线内候车'
-    else hint = `本班已发车 · 明日 ${pad2(departHour)}:00`
+    else hint = `本班已发车 · 下一班游戏 ${pad2(departHour)}:00`
     return {
       title: st.title,
       detail: st.detail,
@@ -369,7 +539,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       toastGate.reset()
       toastPark = null
     }
-    snap = scheduleAt(worldNow(), offsetMs)
+    snap = busSnapNow()
     // 本地 dev 非彩排模式下，非发车时段也让大巴常驻站台开门候客，随时可体验登车。
     const stationSnap: MldScheduleSnapshot =
       localAnytime && offsetMs === 0 && !snap.busPresent
@@ -388,6 +558,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     hadWalker = !!walkerNow
     syncObstacles(appeared)
     nearStop = walkerNow ? Math.hypot(walkerNow.position.x - S.world.x, walkerNow.position.z - S.world.z) : null
+    if (!prefersCalm()) cityFigure.near(nearStop)
     // 执勤中 / 室内 / 拍照：小签、时刻卡、进站播报一律不出（世界未就绪即视为不在主城可交互态）。
     const worldReady = ctx.isWorldReady() && document.body.dataset.photo !== 'on'
     if (worldReady) phaseToasts(lastPhase, snap.phase)
@@ -423,7 +594,12 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       toastPark = park
       lastClearingStage = -1
     }
-    snap = scheduleAt(worldNow(), offsetMs)
+    // 揭幕后（遮罩盖着时 entering 也在步进）再提示，免得手机玩家看不到
+    if (!fluidHinted && state === 'park' && park.tier === 'mobile' && !park.inTransit) {
+      fluidHinted = true
+      toastGate.push(MOBILE_FLUID_HINT, performance.now())
+    }
+    snap = busSnapNow()
     // 乘坐中操控：轴在 step 之前交给要轴的插件（没人要就不给，乘坐照旧）
     if (state === 'park' && !park.inTransit && park.mods.steer()) {
       const a = steerIn.axis()
@@ -449,6 +625,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (!t) break
       toastGate.push(t, now)
     }
+    for (let n = 0; n < 4; n++) {
+      const t = park.takeMascotToast()
+      if (!t) break
+      toastGate.push(t, now)
+    }
     // 北京时间营业闭环：清场广播分级播报 + 22:30 闭园自动返程
     const cv = park.mood.getClockView()
     if (cv.phase === 'clearing') {
@@ -459,15 +640,17 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     } else lastClearingStage = -1
     if (forceExitPending && state === 'park' && !busy) {
       forceExitPending = false
-      toast('乐满地已于 22:30 闭园，专车送您返回桂林市区', 4200)
+      toast('笑满天已于 22:30 闭园，专车送您返回桂林市区', 4200)
       void exitPark(false)
     }
-    const show = toastGate.pull(now)
+    // 公交过场（下车第一人称 / 上车）只留画面：提示排队到过场结束再出
+    const show = park.inTransit ? null : toastGate.pull(now)
     if (show) toast(show.text, show.ms)
     const dist = park.returnDistance()
-    if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
+    if (!direct && !returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
     const near = returnArmed && dist <= MLD_PLAYER.returnRadius
     const zone = park.zone()
+    setParkBgmDuck(state === 'park' && !park.inTransit && (park.ride.state().phase === 'ride' || park.games.busy || park.mods.busy))
     // F 提示优先级与 interactInPark 一致：合影中 → 排队 / 乘坐 → 返程站 → 项目入口 → 合影点。
     let prompt: string | null = null
     let act: string | null = null
@@ -483,18 +666,27 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         act = game?.act ?? null
       } else if (park.ride.busy || !near) {
         prompt = park.ride.hud()
+        // 流程项目排队口（idle 时 F = 排队）：触屏互动键写「排队」（缺省「乘车」）
+        if (prompt && !park.ride.busy) act = park.flow.touch().act
         if (!prompt && game) {
           prompt = game.prompt
           act = game.act
         } else if (!prompt) {
-          prompt = play.hud()
-          if (prompt) act = '合影'
+          const masc = park.mascotHud()
+          if (masc) {
+            prompt = masc.prompt
+            act = masc.act
+          } else {
+            prompt = play.hud()
+            if (prompt) act = '合影'
+          }
         }
       } else prompt = '乘返程专线回桂林'
     }
     // V1 乘坐流程：触屏互动键按阶段换字 / 藏起，乘坐中给视角匾
     const flow = state === 'park' && !park.inTransit && park.flow.busy ? park.flow.touch() : null
     if (flow && !play.photo && !park.games.busy && !park.mods.busy) act = flow.act
+    const steer = flow ? park.mods.steer() : null
     ui.setHud({
       zone: MLD_ZONE_LABEL[zone].name,
       zoneEn: MLD_ZONE_LABEL[zone].en,
@@ -503,23 +695,39 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       prompt,
       stamps: play.count(),
       photo: play.photo,
+      cut: park.inTransit,
       act,
       flow,
-      steer: flow ? park.mods.steer() : null,
-      // 插件占用中（如水枪上炮台）可换底栏按键提示；乘坐流程 / 合影 / 别的小游戏照旧
-      keys: state === 'park' && !park.inTransit && park.mods.busy && !park.games.busy && !play.photo && !flow ? park.mods.keys() : null,
+      steer,
+      // 底栏按键提示按状态切：行走默认段 / 插件占用（水枪上炮台等）/ 排队（F 有事才放）/ 乘坐中（项目登记的操作 + 视角）
+      keys: barKeys({
+        flow: flow && !play.photo && !park.games.busy ? { act, cam: flow.cam } : null,
+        steer,
+        ride: flow ? mldKeys.rideHints(park.flow.state().id) : null,
+        // 插件占用（水枪上炮台 / 乘坐内互动）给的整段提示：乘坐中也认（各项目 RIDE_KEYS 含视角 / 回正）
+        mod: state === 'park' && !park.inTransit && park.mods.busy && !park.games.busy && !play.photo ? park.mods.keys() : null,
+      }),
     })
     const remaining = park.mood.getPreviewRemainingS()
+    const timeControl = park.mood.timeControlEnabled ? park.mood.getTimeControlState() : null
     let action: ClockBarView['action']
     if (remaining > 0) action = { label: `预览中 ${remaining}s…`, kind: 'preview', disabled: true }
     else if (cv.fireworksLive) action = { label: '灵湖烟花位', kind: 'live', disabled: false }
     else if (cv.phase === 'clearing') {
       const mins = Math.max(1, Math.ceil((cv.secondsToClose ?? 60) / 60))
       action = { label: `清场 · ${mins}分后返城`, kind: 'info', disabled: true }
-    } else if (cv.phase === 'closed') action = { label: '22:30 已闭园', kind: 'info', disabled: true }
-    else action = { label: '夜场预览 10s', kind: 'preview', disabled: false }
-    const shortStatus = cv.phase === 'clearing' || cv.phase === 'closed' ? '' : cv.statusLabel
-    ui.setClockBar({ clock: cv.clockLabel, status: shortStatus, night: cv.night, action })
+    } else if (cv.phase === 'closed' && !(timeControl?.custom && cv.beforeOpen)) {
+      action = { label: cv.beforeOpen ? '10:00 开园' : '22:30 已闭园', kind: 'info', disabled: true }
+    } else action = { label: '夜场预览 10s', kind: 'preview', disabled: false }
+    const shortStatus =
+      cv.phase === 'clearing'
+        ? ''
+        : cv.phase === 'closed'
+          ? timeControl?.custom && cv.beforeOpen
+            ? '晨光'
+            : ''
+          : cv.statusLabel
+    ui.setClockBar({ clock: cv.clockLabel, status: shortStatus, night: cv.night && !(timeControl?.custom && cv.beforeOpen), action, timeControl })
     const p = park.pose()
     mapPose.x = p.x
     mapPose.z = p.z
@@ -529,7 +737,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   }
 
   function interactInPark(): boolean {
-    if (state !== 'park' || !park || ui.sheetOpen || ui.mapOpen || ui.postcardOpen) return false
+    // 项目面板开着（keys.ts 仲裁）：F / 触屏互动键不做世界互动
+    if (state !== 'park' || !park || ui.sheetOpen || ui.mapOpen || ui.postcardOpen || mldKeys.panelOpen()) return false
     if (park.inTransit) {
       park.skipTransit()
       return true
@@ -544,7 +753,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       void exitPark(false)
       return true
     }
-    return park.ride.interact() || park.games.interact() || park.mods.interact() || park.play.interact()
+    return park.ride.interact() || park.games.interact() || park.mods.interact() || park.mascotInteract() || park.play.interact()
   }
 
   // ── 换场 ─────────────────────────────────────────────────────────────
@@ -565,7 +774,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       }
       const d = stopDistance()
       if (d === null || d > S.interactRadius) {
-        toast('请先走到乐满地旅游专线站台')
+        toast('请先走到笑满天旅游专线站台')
         return false
       }
     }
@@ -580,12 +789,25 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     const modulePromise = loadParkModule()
     // 驶离运镜期间模块可能先失败：先挂空 catch 免得报未处理拒绝，真正的错误在下面 await 时照常走 catch。
     modulePromise.catch(() => {})
-    if (!instant && !prefersCalm()) {
-      // 上车：玩家已进车厢（停步行、藏人物），车门关上、大巴驶出站台；车窗遮罩在驶离途中接上。
+    if (!instant && !prefersCalm() && !direct) {
+      // 上车：桂林 OL 同款角色走进车门、坐到靠窗座位，关门起步，车窗遮罩在驶离途中接上；
+      // 角色 1.2 s 内没加载出来就退回旧段（人已在车里，车门关上驶出站台）。
       linger = -1
+      const w = ctx.getWalker()
+      const figure = await cityFigure.take(1200)
+      if (disposed) {
+        figure?.dispose()
+        busy = false
+        return false
+      }
       ctx.suspendWorld()
       setBodyFlag(true)
-      await playCity('depart', DEPART.veilAtS)
+      if (figure) {
+        station.group.updateMatrixWorld(true)
+        const at = w ? station.bus.group.worldToLocal(new THREE.Vector3(w.position.x, w.position.y, w.position.z)) : null
+        const start = at && Math.hypot(at.x - 3.3, at.z + 4) < 2.5 ? { x: at.x, z: at.z } : undefined
+        await playCity('board', BOARD.veilAt, mountBoardActor(figure, station.bus, start))
+      } else await playCity('depart', DEPART.veilAtS)
       if (disposed) {
         busy = false
         return false
@@ -597,6 +819,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       endCityCut()
       station.override(null)
       if (disposed) return false
+      // 盖幕之下切到中性晴朗基线：园内不带城市天气，日夜交给 park/style。
+      setWeatherShelter(true)
       ctx.suspendWorld()
       setBodyFlag(true)
       veil.status('专线驶出桂林，前往兴安灵湖…')
@@ -614,15 +838,18 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         toast('烟花预览结束 · 每晚 20:00–22:00（北京时间）灵湖准点上演，欢迎今晚 8 点再来玩！', 5200)
       })
       built.mood.onForceExit(() => {
-        if (!automated) forceExitPending = true
+        if (!automated && !direct && !built.mood.timeControlEnabled) forceExitPending = true
       })
       // IDOK-644 阶段1 只读诊断：仅 ?mldDiag=1 / ?verify 挂 window.__mldDiag（阶段1 验收后还原本挂载）。
       mountNpcDiag(createNpcDiag({ scene: built.scene, renderer: ctx.renderer, crowdStats: () => built.crowdStats(), frameStats: () => built.frameStats(), crowdPositions: () => built.crowdPositions() }))
       await built.warm(ctx.renderer)
       if (disposed) return false
+      // 拍票根出片用的着色器变体（移动档的投影 / 倒影）趁幕还盖着一并发起编译，首拍不现编
+      startPhotoWarm(ctx.renderer, built)
       if (!instant) {
-        veil.status('前方到站：兴安灵湖乐满地')
-        await sleepUntil(t0 + BOARD_CEREMONY_MS)
+        veil.status('前方到站：兴安灵湖笑满天')
+        // 直达：幕从开页就挂着，最短仪式按开页起算（performance 时间原点）。
+        await sleepUntil((direct ? 0 : t0) + BOARD_CEREMONY_MS)
       }
       state = 'entering'
       fpsFrames = 0
@@ -633,7 +860,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       returnArmed = false
       let roll = (): void => {}
       const rolling = new Promise<void>(r => (roll = r))
-      if (!instant && !prefersCalm() && !o.at) void built.arrive(rolling)
+      // 直达：不演大巴驶入下车，揭幕即站在下车点（正门广场）可走，只留可跳过的望天际线开场镜头。
+      if (!instant && !prefersCalm() && !o.at && !direct) void built.arrive(rolling)
       stepPark(0)
       await nextFrame()
       await nextFrame()
@@ -653,16 +881,18 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       }
       toastGate.reset()
       toastPark = null
+      setWeatherShelter(false)
       ui.showPark(false)
       ui.setMap(null)
       setBodyFlag(false)
       endCityCut()
       station.override(null)
       state = 'city'
-      if (!disposed) {
+      // 直达：没有主城可落，幕留着，由 direct.ts 提示轻点重试。
+      if (!disposed && !direct) {
         await ctx.resumeWorldAt(returnPose()).catch(() => false)
         await veil.reveal()
-        toast('乐满地暂时无法进入，请稍后再试')
+        toast('笑满天暂时无法进入，请稍后再试')
       }
       return false
     } finally {
@@ -671,7 +901,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   }
 
   async function exitPark(instant: boolean): Promise<boolean> {
-    if (disposed || busy || (state !== 'park' && state !== 'entering')) return false
+    if (direct || disposed || busy || (state !== 'park' && state !== 'entering')) return false
     busy = true
     state = 'exiting'
     toastGate.reset()
@@ -699,27 +929,41 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         parkDisposes++
         park = null
       }
+      // 园区已释放：盖幕之下把城市的时辰、天气和后处理原样交还。
+      setWeatherShelter(false)
       lastCalls = lastTris = 0
       veil.status('返程专线到站：桂林中心广场')
       if (!instant && !prefersCalm()) {
-        // 返程：遮罩揭开时大巴正从街口驶来，刹停开门，玩家在车门外落地后交还步行。
+        // 返程：遮罩揭开时人已在停稳的大巴车门里，开门、第一人称走下踏步落到站台，再交还步行。
         if (!disposed) await sleepUntil(t0 + RETURN_CEREMONY_MS)
         if (disposed) return false
-        const arrived = playCity('arrive', ARRIVE.doneS)
+        const arrived = playCity('alight', ALIGHT.handAt, null, true)
         await nextFrame()
         await nextFrame()
-        await veil.reveal()
+        const revealed = veil.reveal()
+        if (cityCut) cityCut.held = false
+        await revealed
         await arrived
         if (disposed) return false
         endCityCut()
         station.override(DOCKED_OPEN)
         linger = 0
         setBodyFlag(false)
+        stepBackFromEye(ctx.worldCamera)
         beginHandoff()
-        const ok = await ctx.resumeWorldAt(returnPose()).catch(err => {
+        const landing = { ...cityAlightLanding(station.bus), footY: station.grade + 0.12 }
+        let ok = await ctx.resumeWorldAt(landing).catch(err => {
           console.warn('Merryland return landing failed', err)
           return false
         })
+        // 宿主原地续步失败（站台一带物理还没就绪，重负载偶发）会退回出生选点，可能被挪出几十米：
+        // 等两帧物理就绪后按车门落点再放一次，不让下车第一人称接到别处。
+        const off = (w = ctx.getWalker()) => (w ? Math.hypot(w.position.x - landing.x, w.position.z - landing.z) : 0)
+        if (!disposed && off() > 4) {
+          await nextFrame()
+          await nextFrame()
+          if (!disposed && off() > 4) ok = await ctx.resumeWorldAt(landing).catch(() => ok)
+        }
         if (disposed) return ok
         state = 'city'
         hadWalker = false
@@ -777,6 +1021,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     const mode = pendingAutostart
     pendingAutostart = null
     if (mode === 'park') void board({ force: true, instant: true })
+    else if (mode === 'direct') void board({ force: true })
     else void teleportToStop()
   }
 
@@ -849,7 +1094,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     async setRehearsalOffset(sec?: number | null): Promise<MldScheduleSnapshot> {
       if (sec === null) offsetMs = 0
       else offsetMs = rehearsalOffsetMs(worldNow(), sec ?? MLD_SCHEDULE.rehearsalLeadS)
-      snap = scheduleAt(worldNow(), offsetMs)
+      snap = busSnapNow()
       lastPhase = snap.phase
       return snap
     },
@@ -870,7 +1115,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
           stepHandoff(dt)
           break
         case 'aboard':
-          snap = scheduleAt(worldNow(), offsetMs)
+          snap = busSnapNow()
           stepCityCut(dt)
           break
         case 'entering':
@@ -882,6 +1127,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         default:
           break
       }
+      markCut(state === 'aboard' || state === 'entering' || state === 'exiting' || (state === 'park' && !!park?.inTransit))
     },
     render(): boolean {
       if (disposed || !park) return false
@@ -932,7 +1178,14 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       const wasAway = state !== 'city'
       disposed = true
       state = 'disposed'
+      setWeatherShelter(false)
+      window.removeEventListener('mld:wish-snap', onWishSnap)
+      offTicketReq()
+      groundReport.dispose()
+      clearTimeout(pendingTicket)
       endCityCut()
+      markCut(false)
+      cityFigure.dispose()
       if (park) {
         park.dispose()
         park = null

@@ -86,7 +86,8 @@ test('flow：stationBox 罩住压缩后真实占地，上座 / 下客 / 出口�
   assert.ok(!inside(flow.exit), '出口点应在北墙外')
   // 上座 / 下客点落在维修道北沿（局部 z ≈ -9.7…-9.85），离候发车 ≥ 0.2 m
   for (const q of [flow.load, flow.unload]) assert.ok(q[1] - k.z < KART_PIT_Z - 0.6, '点压到候发车位')
-  assert.equal(flow.camera?.mode, 'first')
+  // 12-10 自查：默认车后跟拍（第一人称一漂移就满屏护墙），C 键仍可切第一人称
+  assert.equal(flow.camera?.mode, 'orbit')
 })
 
 test('起跑灯：亮灯逐盏、保持、灭灯、成绩窗口；抢跑闪灯有界；保持秒数 0.8–2.2', () => {

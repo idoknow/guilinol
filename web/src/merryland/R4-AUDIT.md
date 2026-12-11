@@ -1,4 +1,4 @@
-# 乐满地 R4 片区缺口审计（2026-12-03）
+# 笑满天 R4 片区缺口审计（2026-12-03）
 
 > 范围：`park/lands/` 下 gate、china、west、dream、pirate、pacific、europe、mantuoluo 八区。
 > 对照：`ARCHITECTURE.md` §F R3 / R4 验收清单 + §D10 体验层。

@@ -27,7 +27,7 @@ function shuffle(arr, rnd) {
   return out
 }
 
-function makeSign(key, w, h, text = '桂林乐满地') {
+function makeSign(key, w, h, text = '桂林笑满天') {
   return {
     key,
     lines: [{ text, script: 'sc' }],
@@ -67,7 +67,7 @@ test('atlas: 确定性 shelf 装箱不重叠、按高降序同高按 key 排序�
   const signs = [
     makeSign('china.plaque-b', 256, 128, '欢乐中国城'),
     makeSign('china.plaque-a', 256, 128, '风味楼'),
-    makeSign('gate.main', 512, 256, '乐满地主题乐园'),
+    makeSign('gate.main', 512, 256, '笑满天主题乐园'),
     makeSign('west.saloon', 320, 192, 'SALOON'),
     makeSign('dream.castle', 384, 256, '梦幻世界'),
     makeSign('pirate.tavern', 192, 160, '海盗村'),
@@ -187,8 +187,8 @@ test('atlas: validateSignText 拒绝自造文案且不误杀正常原型文案',
   }
 
   const valid = [
-    '桂林乐满地',
-    '乐满地主题乐园',
+    '桂林笑满天',
+    '笑满天主题乐园',
     '欢乐中国城',
     'GUILIN MERRYLAND',
     'BIG LOLLIPOP',

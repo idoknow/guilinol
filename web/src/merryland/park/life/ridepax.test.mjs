@@ -34,13 +34,14 @@ const { rideDuration } = await import('../play/ride-flow.ts')
 const fuman = await import('../rides/mantuoluo.fuman/seat.ts')
 
 const wcastle = await import('../rides/west.castle/seat.ts')
+const wcastleShow = await import('../rides/west.castle/program.ts')
 
 // standY：NPC 站姿眼位不低于局部地面 + 1.6（水世界落水后镜头蹲在水里，人照站在池岸面），只比 x / z、y 只许抬高
 const RIDEPAX = [
   { id: 'dream.castle', make: () => castleSeat(new THREE.Matrix4()), capacity: CAPACITY, duration: DURATION, walk: true },
   { id: 'dream.water', make: () => water.waterSeat(new THREE.Matrix4(), false), capacity: water.WATER_CAPACITY, duration: water.RIDE_SECONDS, walk: true, standY: true },
   { id: 'mantuoluo.fuman', make: () => fuman.tourSeat, capacity: fuman.CAPACITY, duration: rideDuration(60), walk: true },
-  { id: 'west.castle', make: () => wcastle.castleSeat, capacity: wcastle.rows * wcastle.columns, duration: 40, walk: false },
+  { id: 'west.castle', make: () => wcastle.castleSeat, capacity: wcastle.rows * wcastle.columns, duration: wcastleShow.showSeconds, walk: false },
 ]
 
 const near = (a, b, msg, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${msg}: ${a} ≠ ${b}`)
@@ -290,13 +291,11 @@ test('dream.water NPC 滑槽里坐着滑、落水起身后站在池岸面走出'
   assert.ok(sitN > 0)
 })
 
-test('west.castle NPC 演出中坐在本座、走进走出画走姿；请上台只接管玩家', async () => {
+test('west.castle NPC 演出中坐在本座、走进走出画走姿', async () => {
   const wc = await import('../rides/west.castle/seat.ts')
   const resolve = riderSeats(new Map(), new Map([['west.castle', wc.castleSeat]]))
   const eye = new THREE.Vector3()
   const fwd = new THREE.Vector3()
-  const pEye = new THREE.Vector3()
-  const pFwd = new THREE.Vector3()
   for (let slot = 0; slot < wc.rows * wc.columns; slot++) {
     const ctx = { stage: 'ride', rideT: 20, slot, npc: true, pose: 'sit' }
     assert.equal(resolve('west.castle', 20, eye, fwd, ctx), true)
@@ -322,17 +321,5 @@ test('west.castle NPC 演出中坐在本座、走进走出画走姿；请上台�
       assert.ok(eye.y >= Math.min(1.6, c.y - 0.35 + 1.6) - 1e-3, `slot ${slot} t=${t.toFixed(2)} 走姿眼位低于站姿`)
     }
     assert.ok(sat, `slot ${slot} 走进后坐下`)
-  }
-  // 请上台：插件写的是玩家座号；NPC 同号读座仍在本座，玩家读座被接管
-  const keep = { ...wc.volunteer }
-  try {
-    Object.assign(wc.volunteer, { slot: 3, d: 1.2, look: -1, back: false })
-    assert.equal(resolve('west.castle', 20, eye, fwd, { stage: 'ride', rideT: 20, slot: 3, npc: true, pose: 'sit' }), true)
-    const c = wc.chair(Math.floor(3 / wc.columns), 3 % wc.columns)
-    near(eye.y, c.y + 0.82, 'NPC 不上台')
-    assert.equal(wc.castleSeat(20, pEye, pFwd, { stage: 'ride', rideT: 20, slot: 3 }), true)
-    assert.ok(pEye.distanceTo(eye) > 0.05, '玩家被请上台接管')
-  } finally {
-    Object.assign(wc.volunteer, keep)
   }
 })

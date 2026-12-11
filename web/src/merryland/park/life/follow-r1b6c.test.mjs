@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MLD_SITES } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
-import { createCrowdSim } from './sim.ts'
+import { CROWD_TIER, createCrowdSim } from './sim.ts'
 
 const paths = getPathQuery()
 /** 全部地标各一个驻足点（权重相同），覆盖全园。 */
@@ -20,7 +20,7 @@ test('人群跟随：瞬移到园区边角，一步之内把身边 90 m 补到 �
   const after = near(sim, f, 90)
   assert.ok(after >= 30, `跟随后 90 m 内 ${after} 人（跟随前 ${before}）`)
   assert.equal(near(plain, f, 90), before, '不给朝向 = 旧行为，不跟随')
-  assert.equal(sim.agents.length, 200, '总人数不变')
+  assert.equal(sim.agents.length, CROWD_TIER.mobile.simulated, '总人数不变')
 })
 
 test('人群跟随：平时只往视野外挪人（相机朝向 ±72° 以内不凭空冒人）', () => {

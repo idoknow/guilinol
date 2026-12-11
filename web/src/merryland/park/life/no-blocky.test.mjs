@@ -27,20 +27,26 @@ const ALLOWLIST = {
   'play/games/freeze/view.ts': '一二三木头人的彩绘木牛仔雕像道具，不是游客',
   'extras/eggs/koi.ts': '锦鲤鱼皮参数名叫 skin，不是人',
   'life/mesh.ts': '中圈 28△ 远景色块 figureGeometry 的八面体头（只画在离相机 MID_CLEAR.m 外）；近景方块游客 guestGeometry 已删',
-  'life/festive.ts': '节庆泡泡用八面体',
   'extras/watergun/view.ts': '水枪水滴用八面体',
+  'lands/gate/mascot-blue.ts': '正门河马吉祥物群雕，SKIN 是河马皮色，不是人',
+  'lands/gate/mascot-pink.ts': '正门河马吉祥物群雕，SKIN 是河马皮色，不是人',
+  'lands/gate/mascot-parts.ts': '正门吉祥物群雕共享零件，o.skin 是动物皮色，不是人',
+  'rides/china.spin/body.ts': '大摆锤鳍缘灯泡用八面体，不是人',
 }
 const ALLOW_KINDS = {
   'life/mesh.ts': ['八面体头'],
-  'life/festive.ts': ['八面体头'],
   'extras/watergun/view.ts': ['八面体头'],
+  'lands/gate/mascot-blue.ts': ['肤色几何'],
+  'lands/gate/mascot-pink.ts': ['肤色几何'],
+  'lands/gate/mascot-parts.ts': ['肤色几何'],
+  'rides/china.spin/body.ts': ['八面体头'],
 }
 
 // 三处本单改造点
 const MIGRATED_TARGETS = [
   { rel: 'rides/west.castle/show.ts', label: '魔术城堡助手' },
   { rel: 'extras/bumper/view.ts', label: '碰碰车司机' },
-  { rel: 'play/games/dodge/view.ts', label: '丢沙包小孩' },
+  { rel: 'play/games/dodge/view.ts', label: '躲避球小孩' },
 ]
 
 const REQUIRED_DIRS = ['extras/', 'play/', 'rides/']

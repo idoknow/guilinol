@@ -1,4 +1,4 @@
-# 乐满地片区背景音乐 · 来源与署名
+# 笑满天片区背景音乐 · 来源与署名
 
 本目录 8 个 `.m4a` 均由下列原曲转码而来：已转码为 AAC-LC（立体声 80 kbps / 44.1 kHz）、响度归一至 -18 LUFS（真峰值上限 -1.5 dBTP，ffmpeg `loudnorm` 两遍）。除此之外未做任何剪辑或混音；文件名即片区 id（`park/core/types.ts` 的 `LandId`），由 `park/audio/ambience.ts` 按片区权重懒加载。
 

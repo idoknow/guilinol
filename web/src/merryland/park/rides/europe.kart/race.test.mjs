@@ -183,7 +183,8 @@ test('前车阻挡：同一横带后车减速跟住，任何两车（含背景�
 
 test('NPC 配速按种子固定：同种子同输入逐帧一致，换种子不同', () => {
   const fin = seed => {
-    const { race } = run({ pk: 2, style: 'cruise', seed, T1: 30 })
+    // 2 圈：光巡航 ≈ 35 s 冲线，跑到 48 s 都冲完了
+    const { race } = run({ pk: 2, style: 'cruise', seed, T1: 48 })
     return race.cars.map(c => (c ? +(c.finT - c.heat.go).toFixed(4) : null))
   }
   const a = fin(7)
@@ -202,7 +203,7 @@ test('好好开能赢、光巡航会输', () => {
 
 test('跑完回车位：全程位姿连续，停稳等于 V1 车位，玩家离开后在车位上交还 V1（不瞬移）', () => {
   for (const [pk, style] of [[3, 'good'], [5, 'cruise'], [1, 'good']]) {
-    const { frames, race } = run({ pk, style, T1: 60, armOff: 52 })
+    const { frames, race } = run({ pk, style, T1: 85, armOff: 75 })
     let maxJump = 0
     let maxYaw = 0
     for (let i = 1; i < frames.length; i++) {
@@ -215,11 +216,11 @@ test('跑完回车位：全程位姿连续，停稳等于 V1 车位，玩家离�
     }
     assert.ok(maxJump < 0.6, `${style} pk${pk} 单帧位移 ${maxJump.toFixed(3)}`)
     assert.ok(maxYaw < 0.4, `${style} pk${pk} 单帧转角 ${maxYaw.toFixed(3)}`)
-    // 50 s 前都停回自己的车位：要么停着（park），要么 V1 本趟结束后已在车位上交还
-    const at50 = frames.find(f => f.t >= 50)
+    // 70 s 前都停回自己的车位（2 圈：最晚 ≈ 65 s 停稳）：要么停着（park），要么 V1 本趟结束后已在车位上交还
+    const at50 = frames.find(f => f.t >= 70)
     for (let k = 0; k < 6; k++) {
       const c = at50.cars[k]
-      assert.ok(c ? c.ph === 'park' : at50.poses[k].v1, `${style} pk${pk} 车 ${k} 50 s 时应已停好或交还`)
+      assert.ok(c ? c.ph === 'park' : at50.poses[k].v1, `${style} pk${pk} 车 ${k} 70 s 时应已停好或交还`)
       const w = kartSlotWait(k)
       assert.ok(Math.hypot(at50.poses[k].x - w.x, at50.poses[k].z - w.z) < 1e-6, `车 ${k} 停在自己车位`)
     }

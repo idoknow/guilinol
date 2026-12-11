@@ -1,5 +1,5 @@
 /**
- * 主城「乐满地旅游专线」站台：石材站台 + 波浪顶候车亭（木质吊顶、玻璃背墙、灯箱海报与时刻表）、
+ * 主城「笑满天旅游专线」站台：石材站台 + 波浪顶候车亭（木质吊顶、玻璃背墙、灯箱海报与时刻表）、
  * 双面点阵电子站牌（线名 / 每日 16:00 / 实时状态与倒计时），以及按时刻表进站、停靠、开关门、驶离的大巴。
  *
  * 站台局部系见 contract.ts MLD_STOP：+x 沿广场 E 轴（大巴行进方向），+z 指向广场，落客道在 −z 一侧。
@@ -202,7 +202,7 @@ function drawPoster(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   ctx.fillRect(x, y + h - 98, w, 98)
   ctx.fillStyle = '#f4efe2'
   ctx.textBaseline = 'middle'
-  fitText(ctx, `${MLD_LINE.city} · 乐满地`, x + 22, y + h - 66, w - 110, px => `700 ${px}px ${SERIF}`, 40)
+  fitText(ctx, `${MLD_LINE.city} · 笑满天`, x + 22, y + h - 66, w - 110, px => `700 ${px}px ${SERIF}`, 40)
   ctx.fillStyle = '#e0b660'
   ctx.font = `500 19px ${SANS}`
   ctx.textAlign = 'left'
@@ -597,7 +597,7 @@ export function createStation(host: StationHost): StationHandle {
       ctx.fillStyle = '#ffb347'
       fitText(ctx, `${MLD_LINE.name} · ${MLD_LINE.city}`, w / 2, 38, w - 24, px => `700 ${px}px ${SANS}`, 42, 'center')
       ctx.fillStyle = '#9be8b4'
-      fitText(ctx, `每日 ${departHour}:00 发车  ${MLD_LINE.from} → ${MLD_LINE.city}乐满地`, w / 2, 98, w - 20, px => `600 ${px}px ${SANS}`, 26, 'center')
+      fitText(ctx, `每日 ${departHour}:00 发车  ${MLD_LINE.from} → ${MLD_LINE.city}笑满天`, w / 2, 98, w - 20, px => `600 ${px}px ${SANS}`, 26, 'center')
       ctx.fillStyle = '#ffb347'
       ctx.fillRect(14, 128, w - 28, 3)
       ctx.fillStyle = urgent ? '#ff5a3c' : '#ffcf6a'

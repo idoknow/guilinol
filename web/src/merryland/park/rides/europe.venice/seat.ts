@@ -8,6 +8,7 @@ import { type Frame, toLocal, toWorld, tourPose, TOUR_S, type XZ } from './layou
 
 const GAP_S = 0.5
 let lastCall = -Infinity
+let activeStart = -Infinity
 let approach: { x: number; z: number } | null = null
 
 /** 插件每帧报玩家位置；逛店进行中（座位函数刚被调用）不再覆盖，留作下次起步点。 */
@@ -15,8 +16,19 @@ export function noteApproach(x: number, z: number, t: number): void {
   if (t - lastCall > GAP_S) approach = { x, z }
 }
 
+/** 玩家是否正处于 ride-session 的威尼斯逛店中（座位函数仍在连续被调用）。 */
+export function isVeniceTourActive(t: number): boolean {
+  return t - lastCall <= GAP_S && t >= lastCall - 1e-4
+}
+
+/** 当前逛店已过秒数；不在逛店返回 -1。 */
+export function getVeniceTourElapsed(t: number): number {
+  return isVeniceTourActive(t) ? Math.max(0, t - activeStart) : -1
+}
+
 export function resetSeat(): void {
   lastCall = -Infinity
+  activeStart = -Infinity
   approach = null
 }
 
@@ -38,6 +50,7 @@ export function veniceSeat(f: Frame, ground: (x: number, z: number) => number): 
       from = approach ? toLocal(f, approach.x, approach.z) : null
     }
     lastCall = t
+    activeStart = start
     const u = Math.min(TOUR_S, t - start)
     const p = tourPose(u, ctx?.slot ?? 0, from)
     const [wx, wz] = toWorld(f, p.lx, p.lz)

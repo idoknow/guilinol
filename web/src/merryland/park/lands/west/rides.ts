@@ -1,181 +1,25 @@
 /**
  * 美国西部 · 乘坐设施（R4 B 组：自 legacy.ts 迁出，坐标 / 运转层骨 / 座位 / 碰撞零改动）。
- * - 轰天雷：图腾柱改走 kits/western.ts `totemPole`、淡粉紫八角雨棚改走 `octCanopy`（几何与 R1b 版逐件一致）。
+ * - 轰天雷：塔本体搬到 rides/west.htl/tower.ts（V4 橙钢塔 + 彩绘图腾，这里只留一行调用）。
  * - 梦幻旅程：阶梯山花改走 `steppedGable`（每级加米黄压顶）；室内暗乘、矿车骨与第一视角不动。
  * 机位建议见 west/landmarks.ts `WEST_SHOT_HINTS`。
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
-import { htlLift, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
+import { rideBone } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { arcPts, booth, fenceLine, harnessSeat, innerBox, palisade, steps } from '../../kits/ride-parts-west-dream.ts'
-import { octCanopy, steppedGable, totemPole, type TotemSeg } from '../../kits/western.ts'
-import { GOLD, bm, glow, place, shade, sign, win, world, type ParkBuild } from '../../kits/legacy.ts'
-import { HTL_YAW, WEST_SPEC } from './spec.ts'
-import htlFlow from '../../rides/west.htl/flow.ts'
-import { htlSeat } from '../../rides/west.htl/seat.ts'
+import { arcPts, innerBox } from '../../kits/ride-parts-west-dream.ts'
+import { steppedGable } from '../../kits/western.ts'
+import { GOLD, glow, place, shade, sign, win, type ParkBuild } from '../../kits/legacy.ts'
+import { WEST_SPEC } from './spec.ts'
+import { htlTower } from '../../rides/west.htl/tower.ts'
 import { bindJourney, drawCart } from '../../rides/west.journey/seat.ts'
-import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = WEST_SPEC.palette
-const TONE = MLD_LAND_TONES.west
 
-/**
- * 轰天雷（Power Tower 式弹射塔，报告第二章 + 第四章修正）：橙钢四柱桁架塔 + 下段四节雕刻图腾 + 雷鸟展翼塔冠 + 背后一对黑钢斜撑（夜景剪影）；
- * 座架挂运转层骨（U 形紫框：前 4 + 左右各 6 = 16 座朝外坐，黄色过肩护杠），htlLift 弹射 / 失重 / 回弹 / 缓降。
- * 正面对入口支路端 HTL_IN：八角站台 0.6 m（V2：左前进站台阶、正前出站台阶）+ 亮紫站台栏 + 淡粉紫八角环形雨棚（中间留塔洞）+ 招牌挂雨棚前檐；
- * 操作亭在站台左侧；背后尖头木栅。占地外 1.2 m 的项目护栏由 dress 统一画（站台外沿 5.2 m < 5.7 m）。
- * 高大件（塔柱 / 图腾体块 / 塔冠 / 斜撑弦杆）进常驻层；腹杆 / 雕刻五官 / 站台 / 栏 / 棚 / 亭 / 木栅进片区 solid（近处才画）。
- */
+/** 轰天雷：塔本体、座架、座表、站台与碰撞（V4）在 rides/west.htl/tower.ts。 */
 export function hongtianlei(b: ParkBuild): void {
-  const s = MLD_SITES.hongtianlei
-  const p = place(b, 'west', s.x, s.z, HTL_YAW)
-  const mob = b.toon.tier !== 'desktop'
-  const R = p.k.on(rideStatic(b))
-  const k = p.k
-  // R1b-5：锚点 k 1.5 → 塔高 45 m（SCALE-PLAN 视廊 lakeshore-htl）
-  const K = rideHeightK('hongtianlei')
-  const H = 30 * K
-  const TW = 1.5
-  const TT = 19.6
-  const ORANGE = TONE.htlSteel[0]
-  // C3 西部：亮紫栏杆 #8E3FC0、雨棚淡粉紫 #D9B8E0（片区色板 accent）
-  const PURP = PAL.accent[1]
-  const LILAC = PAL.accent[0]
-  const DECK = 0.6
-  const O8 = Math.PI / 8
-  // ── 八角站台（平边朝正面，边心距 4.8）+ 黄边；左前进站 / 正前出站各两级台阶（V2 互换）
-  k.cyl(0x7d746b, 5.2, 5.2, DECK, 8, 0, 0, 0, O8)
-  k.cyl(0xe0b030, 5.25, 5.25, 0.08, 8, 0, DECK - 0.08, 0, O8)
-  steps(k, 0, 4.95, 0, 2.4, DECK, 2, 0x9a8a76, 0.3)
-  steps(k, -3.5, 3.5, -Math.PI / 4, 1.8, DECK, 2, 0x9a8a76, 0.3)
-  // 站台栏（亮紫，r 5.0 八角弦）：正前（出站）与左前（进站）两条边留口
-  const V = (i: number): [number, number] => [Math.sin(O8 + (i * Math.PI) / 4) * 5.0, Math.cos(O8 + (i * Math.PI) / 4) * 5.0]
-  const kd = k.at(0, DECK, 0)
-  for (let i = 0; i < 6; i++) {
-    const [ax, az] = V(i)
-    const [bx, bz] = V(i + 1)
-    // mobile：每条边一块紫色栏板（1 件），桌面：立柱 + 两道横栏
-    if (mob) kd.block(PURP, Math.hypot(bx - ax, bz - az), 1.05, 0.08, (ax + bx) / 2, 0.1, (az + bz) / 2, Math.atan2(bx - ax, bz - az) + Math.PI / 2)
-    else fenceLine(kd, ax, az, bx, bz, PURP, PURP, 1.15, 2.6)
-  }
-  // 淡粉紫八角环形雨棚（kit octCanopy）：8 根深棕木柱 + 8 块外低内高的坡板（内沿边心距 3.55，留塔洞给座架穿过）+ 檐下暖白灯带
-  octCanopy(p, k, {
-    r: 5.0, deckY: DECK, postH: 3.2, post: 0x5c3a21, cloth: LILAC, lamp: 0xffe4b5,
-    panelR: 4.5, panelW: 3.9, panelD: 2.0, tilt: 0.4, panelY: 4.0,
-  }, O8, mob)
-  // ── 塔：四角橙钢立柱（常驻）+ 图腾段以上的桁架横杆 / 腹杆
-  const C: readonly (readonly [number, number])[] = [[-TW, -TW], [TW, -TW], [TW, TW], [-TW, TW]]
-  for (const [x, z] of C) R.block(ORANGE, 0.38, H - DECK, 0.38, x, DECK, z)
-  const bay = 3.05
-  let j = 0
-  for (let y = TT; y < H - 2; y += bay, j++) {
-    const res = j % 2 === 0
-    if (!res && mob) continue
-    for (let f = 0; f < 4; f++) {
-      const [ax, az] = C[f]
-      const [cx, cz] = C[(f + 1) % 4]
-      bm(res ? R : k, TONE.htlSteel[1], ax, y, az, cx, y, cz, 0.2)
-      // 腹杆：桌面隔节画（四面同向斜，远看仍是格构塔）
-      if (!mob && j % 2 === 0) bm(k, TONE.htlSteel[1], ax, y, az, cx, y + bay, cz, 0.14)
-    }
-  }
-  // ── 图腾柱（kit totemPole）：四个叠起的雕刻头像（体块 + 顶檐常驻；五官近处，前后两面；鼻尖 < 1.94 让开座架前框）
-  const TOT = TONE.totem
-  const BROW = TONE.totemBrow
-  const HS = [5.0, 4.4, 4.8, 4.8] as const
-  const segs: TotemSeg[] = HS.map((h, i) => ({ h, body: TOT[i], brow: BROW[i], eye: i % 2 ? 0xffd040 : 0x40e0ff, nose: BROW[(i + 1) % 4], wing: BROW[(i + 2) % 4] }))
-  totemPole(R, k, p.neon, segs, 3.3, DECK, true, mob)
-  // ── 塔冠：机房 + 雷鸟头（黄喙）+ 白色展翼（红尖、黑羽纹）+ 避雷针
-  R.block(0x3a3a44, 3.4, 2.2, 3.4, 0, H - 3.6, 0)
-  R.block(0xb9382c, 2.6, 2.4, 2.8, 0, H - 1.4, 0.2)
-  R.box(0xe8b22a, 0.9, 0.7, 1.6, 0, H - 0.4, 1.9, 0, 0.35)
-  for (const e of [-1, 1]) {
-    R.box(0xf2efe9, 6.4, 0.5, 2.0, e * 4.3, H - 1.2, 0, 0, 0, e * 0.32)
-    R.box(0xb9382c, 2.0, 0.52, 2.04, e * 7.4, H + 0.05, 0, 0, 0, e * 0.32)
-    if (!mob) for (let q = 0; q < 3; q++) R.box(0x1e1e1e, 0.5, 0.18, 1.4, e * (2.6 + q * 1.6), H - 1.75 + q * 0.5, 0.2, 0, 0, e * 0.32)
-  }
-  R.cyl(0xc8c8c8, 0.06, 0.06, 3.2, 4, 0, H + 1, 0)
-  // ── 背后斜撑桁架（夜景剪影：靠在塔背上的斜格构臂，座架背面敞口让它穿过）：弦杆常驻、腹杆近处
-  const FZ = -12.5
-  const TZ = -TW
-  const TY = 33
-  for (const e of [-1, 1]) {
-    bm(R, 0x2b2d30, e * 2.4, 0.4, FZ, e * 1.0, TY, TZ, 0.5)
-    k.block(0x8a8478, 1.6, 0.5, 1.6, e * 2.4, 0, FZ)
-    const foot = world(p, e * 2.4, FZ)
-    b.extra.push({ kind: 'circle', x: foot.x, z: foot.z, r: 1.0, label: 'htl-brace-foot' })
-  }
-  const SEG = 8
-  for (let q = 1; q < SEG; q++) {
-    const u = q / SEG
-    const x = 2.4 + (1.0 - 2.4) * u
-    const y = 0.4 + (TY - 0.4) * u
-    const z = FZ + (TZ - FZ) * u
-    bm(q % 2 ? R : k, 0x2b2d30, -x, y, z, x, y, z, 0.26)
-    if (!mob) {
-      const u1 = (q + 1) / SEG
-      bm(k, 0x2b2d30, -x, y, z, 2.4 + (1.0 - 2.4) * u1, 0.4 + (TY - 0.4) * u1, FZ + (TZ - FZ) * u1, 0.16)
-    }
-  }
-  // ── 座架（运转层骨）：U 形紫框套在图腾外（内净 1.95），前 4 座 + 左右各 6 座朝外；背面敞口
-  const lift = (t: number, m: THREE.Matrix4) => {
-    m.makeTranslation(0, htlLift(t) * (H - 9), 0)
-  }
-  const ck = rideBone(b, 'hongtianlei', R.m, lift)
-  const IN = 1.95
-  for (const y of [DECK + 0.5, DECK + 2.7]) {
-    ck.box(PURP, IN * 2 + 0.5, 0.26, 0.26, 0, y, IN + 0.12)
-    for (const e of [-1, 1]) ck.box(PURP, 0.26, 0.26, IN * 2 + 0.25, e * (IN + 0.12), y, 0)
-  }
-  for (const [x, z] of [[-IN, IN], [IN, IN], [-IN, -IN], [IN, -IN]] as const) ck.box(PURP, 0.24, 2.6, 0.24, x + Math.sign(x) * 0.12, DECK + 1.6, z + Math.sign(z) * 0.12)
-  // 顶框外沿黄饰条（远看座架轮廓）
-  ck.box(0xf4c430, IN * 2 + 0.7, 0.14, 0.1, 0, DECK + 2.9, IN + 0.3)
-  for (const e of [-1, 1]) ck.box(0xf4c430, 0.1, 0.14, IN * 2 + 0.5, e * (IN + 0.3), DECK + 2.9, 0)
-  const SEAT_Y = DECK + 0.47
-  const SEAT_D = IN + 0.42
-  const XS = [-1.3, -0.43, 0.43, 1.3] as const
-  const ZS = [-1.55, -0.93, -0.31, 0.31, 0.93, 1.55] as const
-  // 座上的人 = 坐进来的游客（V2-A），不画假人
-  const seat = (x: number, z: number, ry: number) => {
-    if (mob) return
-    harnessSeat(ck, x, SEAT_Y, z, ry, 0x3b4252, 0xf4c430, mob)
-  }
-  XS.forEach(x => seat(x, SEAT_D, 0))
-  for (const e of [-1, 1]) for (const z of ZS) seat(e * SEAT_D, -e * z, (e * Math.PI) / 2)
-  // mobile：前 / 左 / 右三条长椅（座 + 靠背一块）+ 一道黄护杠
-  if (mob) {
-    for (const [x, z, ry, w] of [[0, SEAT_D, 0, 3.5], [-SEAT_D, 0, -Math.PI / 2, 3.7], [SEAT_D, 0, Math.PI / 2, 3.7]] as const) {
-      const bk = ck.at(x, SEAT_Y, z, ry)
-      bk.block(0x3b4252, w, 1.0, 0.5, 0, -0.06, -0.12)
-      bk.box(0xf4c430, w - 0.1, 0.16, 0.18, 0, 0.62, 0.26)
-    }
-  }
-  // V1 分座 + 上台走位（rides/west.htl/seat.ts；座表与上面 seat() 的假人摆法同式）
-  registerSeat(b, 'west.htl', htlSeat(R.m, lift, !mob, htlFlow.load ?? null))
-  // ── 夜：塔前两角竖向跑马灯（图腾以上）+ 塔冠暖光 + 展翼尖红灯
-  for (let y = TT + 1; y < H - 3; y += 3.3) for (const x of [-TW, TW]) p.chase.box(0xffd166, 0.22, 0.22, 0.22, x, y, TW + 0.24)
-  glow(p, 0, H - 2.4, 2.0, 0xffc857, 2.6)
-  for (const e of [-1, 1]) glow(p, e * 8.2, H + 0.4, 0, 0xff4030, 1.2)
-  glow(p, 0, H + 2.4, 0, 0xff3020, 1.0)
-  // ── 招牌挂雨棚前檐（紫底板 + 原名灯箱）
-  k.box(0x4a2a5e, 3.9, 1.15, 0.12, 0, 4.15, 5.5)
-  sign(p, 'hongtianlei', 3.6, 0, 4.15, 5.58)
-  // ── 操作亭（站台左侧、窗朝站台）
-  booth(p, -7.4, -1.4, Math.PI / 2, 0x6e472b, 0x8a3a2a, 0xe0b030, mob)
-  const bw = world(p, -7.4, -1.4)
-  b.extra.push({ kind: 'circle', x: bw.x, z: bw.z, r: 1.4, label: 'htl-booth' })
-  // ── 背后尖头木栅
-  palisade(k, 7.6, Math.PI * 0.62, Math.PI * 1.38, 4.2, 1.6, 0x8a6a46, 0x6a4a2e, mob)
-  for (let a = Math.PI * 0.62; a <= Math.PI * 1.38 + 1e-6; a += (Math.PI * 0.76) / 6) {
-    const w = world(p, Math.sin(a) * 7.6, Math.cos(a) * 7.6)
-    b.extra.push({ kind: 'circle', x: w.x, z: w.z, r: 1.1, label: 'htl-palisade' })
-  }
-  // 站台碰撞：圆 r 4.7（入口点 HTL_IN 在 5.14，留 0.44 > 玩家半径）
-  b.extra.push({ kind: 'circle', x: s.x, z: s.z, r: 4.7, label: 'htl-deck' })
-  b.clear.push({ x: s.x, z: s.z, r: 9 })
-  const bc = world(p, 0, -8)
-  b.clear.push({ x: bc.x, z: bc.z, r: 5 })
+  htlTower(b)
 }
 
 /**

@@ -10,9 +10,9 @@
  * - 每个 slot 自带走位状态（同批多人各走各的）。
  */
 import * as THREE from 'three'
-import { PIRATE_CYCLE } from '../../life/ride-phase.ts'
-import type { SeatCtx, SeatFn } from '../../life/seats.ts'
-import type { UnseatPt } from '../../play/ride-flow.ts'
+import {PIRATE_CYCLE, pirateAngle} from '../../life/ride-phase.ts'
+import type {SeatCtx, SeatFn} from '../../life/seats.ts'
+import type {NpcWalk, UnseatPt} from '../../play/ride-flow.ts'
 
 /** 船体参数（rides.ts 同名常量的镜像）。 */
 export const SHIP_ROW_X = [1.5, 3.1, 4.7, 6.3] as const
@@ -53,7 +53,7 @@ export interface ShipSeatRef {
  * 玩家首座：+x 第 3 排（j = 2）南端靠平台那座，面朝船心——看得到对面几排乘客、桅帆与起落的天际线。
  * （+x 观景排面朝船尾甲板，甲板上翘高过眼睛，第一视角整屏是甲板与压腿杠，不当首座。）
  */
-const FIRST: ShipSeatRef = { j: 2, sx: 1, i: 4 }
+const FIRST: ShipSeatRef = {j: 2, sx: 1, i: 4}
 
 /** 座表（40 座，两档同）：首座第一，其余按排由外到内、+x 先、座号顺序。 */
 export function shipSeatList(): ShipSeatRef[] {
@@ -62,7 +62,7 @@ export function shipSeatList(): ShipSeatRef[] {
     for (const sx of [1, -1] as const) {
       for (let i = 0; i < 5; i++) {
         if (j === FIRST.j && sx === FIRST.sx && i === FIRST.i) continue
-        out.push({ j, sx, i })
+        out.push({j, sx, i})
       }
     }
   }
@@ -73,7 +73,10 @@ export const shipSeatFor = (list: readonly ShipSeatRef[], slot: number): ShipSea
   list[((Math.floor(slot) % list.length) + list.length) % list.length]
 
 /** 座位眼位与视线（船身局部，枢轴为原点）。 */
-export function shipSeatLocal(ref: ShipSeatRef, keel: number): { eye: [number, number, number]; look: [number, number, number] } {
+export function shipSeatLocal(
+  ref: ShipSeatRef,
+  keel: number,
+): {eye: [number, number, number]; look: [number, number, number]} {
   const face = ref.j === 3 ? ref.sx : -ref.sx
   const xr = ref.sx * SHIP_ROW_X[ref.j]
   return {
@@ -103,7 +106,9 @@ export function shipBoardLocal(lx: number, lz: number, seatX: number): [number, 
     [seatX, PLAT_Y, WALK_Z],
     [seatX, PLAT_Y, GATE_Z],
   ]
-  return pts.filter((p, k) => k === 0 || Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1], p[2] - pts[k - 1][2]) > 1e-3)
+  return pts.filter(
+    (p, k) => k === 0 || Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1], p[2] - pts[k - 1][2]) > 1e-3,
+  )
 }
 
 const smooth = (x: number) => x * x * (3 - 2 * x)
@@ -118,12 +123,20 @@ interface Walk {
   end0: THREE.Vector3
 }
 
+interface NpcPathCache {
+  n: number
+  path: readonly UnseatPt[]
+}
+
 interface ShipBound {
   readonly pose: (t: number, out: THREE.Matrix4) => void
   readonly plat: THREE.Matrix4
   readonly inv: THREE.Matrix4
   readonly keel: number
   readonly list: readonly ShipSeatRef[]
+  readonly load: readonly [number, number] | null
+  readonly boardCache: Map<number, NpcPathCache>
+  readonly unseatCache: Map<number, NpcPathCache>
   lastT: number
 }
 
@@ -161,7 +174,8 @@ export function shipSeat(
     const p = w.path
     if (s <= 0) return out.copy(p[0])
     for (let i = 1; i < p.length; i++) {
-      if (s <= w.cum[i]) return out.lerpVectors(p[i - 1], p[i], (s - w.cum[i - 1]) / Math.max(1e-6, w.cum[i] - w.cum[i - 1]))
+      if (s <= w.cum[i])
+        return out.lerpVectors(p[i - 1], p[i], (s - w.cum[i - 1]) / Math.max(1e-6, w.cum[i] - w.cum[i - 1]))
     }
     return out.copy(p[p.length - 1])
   }
@@ -171,16 +185,28 @@ export function shipSeat(
     at(ref, t, end0)
     const lp = new THREE.Vector3(load[0], 0, load[1]).applyMatrix4(inv)
     const se = end0.clone().applyMatrix4(inv)
-    const path = shipBoardLocal(lp.x, lp.z, se.x).map(([x, y, z]) => new THREE.Vector3(x, y + EYE_M, z).applyMatrix4(plat))
+    const path = shipBoardLocal(lp.x, lp.z, se.x).map(([x, y, z]) =>
+      new THREE.Vector3(x, y + EYE_M, z).applyMatrix4(plat),
+    )
     path.push(end0.clone())
     const cum = [0]
     for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]))
     const len = cum[cum.length - 1]
     const dur = Math.max(MIN_DUR_S, len / FAST_MPS, Math.min(len / WALK_MPS, shipStopLeft(t) - 0.5))
-    return { path, cum, len, t0: t, dur, lastT: t, end0 }
+    return {path, cum, len, t0: t, dur, lastT: t, end0}
   }
 
-  const state: ShipBound = { pose, plat: plat.clone(), inv, keel, list, lastT: NaN }
+  const state: ShipBound = {
+    pose,
+    plat: plat.clone(),
+    inv,
+    keel,
+    list,
+    load,
+    boardCache: new Map(),
+    unseatCache: new Map(),
+    lastT: NaN,
+  }
   bound = state
 
   return (t, seat, fwd, ctx) => {
@@ -213,9 +239,14 @@ export function shipSeat(
     pointAt(w, Math.min(w.len, s + LOOK_M), a)
     a.sub(pointAt(w, s, b))
     const h = Math.hypot(a.x, a.z)
-    const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5 - 0.08, a.z / h) : b.copy(liveF)
+    const dir =
+      h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5 - 0.08, a.z / h) : b.copy(liveF)
     const k = THREE.MathUtils.clamp((w.len - s) / LOOK_M, 0, 1)
-    fwd.copy(liveF).normalize().multiplyScalar(1 - k).addScaledVector(dir, k)
+    fwd
+      .copy(liveF)
+      .normalize()
+      .multiplyScalar(1 - k)
+      .addScaledVector(dir, k)
     return true
   }
 }
@@ -229,7 +260,7 @@ export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | 
   if (!bound) return null
   const tt = t ?? bound.lastT
   if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
-  const { pose, plat, inv, keel, list } = bound
+  const {pose, plat, inv, keel, list} = bound
   const ref = shipSeatFor(list, slot)
   const local = shipSeatLocal(ref, keel)
   const m = new THREE.Matrix4()
@@ -263,4 +294,88 @@ export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | 
   if (!prev || Math.hypot(end[0] - prev[0], end[1] - prev[1]) >= 1e-3) out.push(end)
   else if (out.length > 1) out[out.length - 1] = end
   return out
+}
+
+/** 停站窗编号：窗覆盖 [n·45 + 39, (n+1)·45 + 2)，跨周期连续编号（NPC 走线缓存键）。 */
+function shipStopWindow(t: number): number {
+  return Math.floor((t - 39) / PIRATE_CYCLE.cycle)
+}
+
+/**
+ * V2-A 线 NPC 上下座走线（HANDOFF §5.2 第 6 条）：按 (slot, 停站窗) 缓存同一数组引用。
+ * board = 上客点（flow.load）经西端南侧台阶上 2.9 m 高台 → 本排闸门 → 座位眼位水平坐标（h = 该排船底高）；
+ * unseat = 复用 shipUnseatPath（北台 → 西端北台阶 → SHIP_UNSEAT_EXIT）。
+ */
+export const shipNpcWalk: NpcWalk = {
+  board(slot, t) {
+    const b = bound
+    if (!b || !b.load || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+    const total = b.list.length
+    const s = ((Math.floor(slot) % total) + total) % total
+    const n = shipStopWindow(t)
+    const hit = b.boardCache.get(s)
+    if (hit && hit.n === n) return hit.path
+    const tw = n * PIRATE_CYCLE.cycle + 40
+    const ref = shipSeatFor(b.list, s)
+    const local = shipSeatLocal(ref, b.keel)
+    const m = new THREE.Matrix4()
+    b.pose(tw, m)
+    const eyeW = new THREE.Vector3(local.eye[0], local.eye[1], local.eye[2]).applyMatrix4(m)
+    const eyeL = eyeW.clone().applyMatrix4(b.inv)
+    const lp = new THREE.Vector3(b.load[0], 0, b.load[1]).applyMatrix4(b.inv)
+    const hj = Math.max(0, eyeL.y - SEAT_EYE_H)
+    const v = new THREE.Vector3()
+    const pts: [number, number, number][] = []
+    const push = (x: number, z: number, h: number) => {
+      const prev = pts[pts.length - 1]
+      if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+      pts.push([x, z, Math.max(0, h)])
+    }
+    for (const [x, y, z] of shipBoardLocal(lp.x, lp.z, eyeL.x)) {
+      v.set(x, 0, z).applyMatrix4(b.plat)
+      push(v.x, v.z, y)
+    }
+    push(eyeW.x, eyeW.z, hj)
+    pts[0][0] = b.load[0]
+    pts[0][1] = b.load[1]
+    b.boardCache.set(s, {n, path: pts})
+    return pts
+  },
+  unseat(slot, t) {
+    const b = bound
+    if (!b || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+    const total = b.list.length
+    const s = ((Math.floor(slot) % total) + total) % total
+    const n = shipStopWindow(t)
+    const hit = b.unseatCache.get(s)
+    if (hit && hit.n === n) return hit.path
+    const path = shipUnseatPath(s, t)
+    if (!path) return null
+    b.unseatCache.set(s, {n, path})
+    return path
+  },
+  left: shipStopLeft,
+}
+
+/** 环绕首选基准角：南偏西 38°（世界系 yaw 口径 (sin, cos)，南 = +z、西 = −x），避开 A 字支架与船体遮挡。 */
+const ORBIT_BASE_YAW = (-38 * Math.PI) / 180
+
+/**
+ * 电影级环绕视角首选吊臂角（HANDOFF §5.2 第 13 条）：黄金 3/4 斜侧方（南偏西约 38°），
+ * 随船体摆角平滑微摆 ±0.12 rad，让船首龙雕、战帆与船底湖面漩涡同框。未绑定 / 非有限输入返回 null。
+ */
+export function shipOrbitYaw(slot: number, t: number): number | null {
+  if (!bound || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+  return ORBIT_BASE_YAW + 0.12 * (pirateAngle(t) / PIRATE_CYCLE.amp)
+}
+
+/**
+ * 骑手（rider.ts）用：slot 座的排 / 边 / 座号 + t 时刻船体姿态（园区局部，枢轴为原点的船身系 → 园区）写进 out；
+ * keel = 龙骨 y。片区还没登记座位（单测 / 未挂片区）返回 null。
+ */
+export function shipSeatPose(slot: number, t: number, out: THREE.Matrix4): {readonly ref: ShipSeatRef; readonly keel: number} | null {
+  const b = bound
+  if (!b || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+  b.pose(t, out)
+  return {ref: shipSeatFor(b.list, slot), keel: b.keel}
 }

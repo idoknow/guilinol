@@ -119,7 +119,8 @@ export function pickShades(extra: readonly MldObstacle[], c: PlaceCtx, arch: Arc
         const x = r.c[0] + r.d[0] * f + v[0] * side * off
         const z = r.c[1] + r.d[1] * f + v[1] * side * off
         if (c.edgeDist(x, z) < 0.2 || c.water(x, z)) continue
-        const ry = Math.atan2(side * v[0], side * v[1])
+        // 棚顶坡面（局部 −z 方向伸 2.1 m）朝园外：只罩栏外看台，不压到车道上方挡镜头
+        const ry = Math.atan2(-side * v[0], -side * v[1])
         const ax = Math.cos(ry)
         const az = -Math.sin(ry)
         const posts: XZ[] = [[x + ax * 1.45, z + az * 1.45], [x - ax * 1.45, z - az * 1.45]]

@@ -29,8 +29,25 @@ export const YUELAO = PLAN_TERRAIN.yuelao
 
 /** 4 m 细网格（顶点数），覆盖全部园区陆地 + 曼佗罗园 + 停车场。 */
 export const GRID = PLAN_TERRAIN.grid
-/** 外圈 48 m 粗网格向外延伸的格数（与细网格边界对齐：624 / 48 = 13，768 / 48 = 16）。 */
-export const COARSE = { step: 48, pad: 28 } as const
+/** 外圈 48 m 粗网格（step）；pad 为外圈向外延伸的格数（远景地盘 r 1100 m 起接上）。 */
+export const COARSE = { step: 48, pad: 18 } as const
+
+/**
+ * 外圈粗网格单轴网格线：48 m 等距向外 pad 格，另插细网格远端边线（细网格 544 × 560 m 不是 48 的整数倍；
+ * 原按 round 留洞，北边 z 312–328 漏 16 m 缝透天、东边 x 340–356 粗细两层叠），留洞与细网格严丝合缝（12-10 塔顶看园外）。
+ */
+export function coarseLines(axis: 'x' | 'z'): number[] {
+  const o = axis === 'x' ? GRID.x0 : GRID.z0
+  const span = ((axis === 'x' ? GRID.nx : GRID.nz) - 1) * GRID.step
+  const out = new Set([o + span])
+  for (let k = -COARSE.pad; k <= Math.round(span / COARSE.step) + COARSE.pad; k++) out.add(o + k * COARSE.step)
+  return [...out].sort((a, b) => a - b)
+}
+
+/** 点落在细网格范围内（含边）：外圈粗网格两角都在内的格子留洞，由细网格画。 */
+export function inFineGrid(x: number, z: number): boolean {
+  return x >= GRID.x0 && z >= GRID.z0 && x <= GRID.x0 + (GRID.nx - 1) * GRID.step && z <= GRID.z0 + (GRID.nz - 1) * GRID.step
+}
 
 // ── 数学 / 噪声 ──────────────────────────────────────────────────────────
 

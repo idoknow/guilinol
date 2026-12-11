@@ -6,6 +6,7 @@ import {
   FADE_IN_CURVE,
   FADE_OUT_CURVE,
   bgmLoopPosition,
+  bgmLoopSpan,
   bgmResumeOffset,
   bgmXfadeS,
   pumpBgmLoop,
@@ -138,4 +139,37 @@ test('stopBgmLoop: 出口淡出 + 所有 source 带 stop 时间，随后断开�
   await new Promise((r) => setTimeout(r, 600))
   for (const n of ac.nodes) assert.equal(n.disconnected, true, '全部节点已断开')
   assert.equal(loop.out.disconnected, true)
+})
+
+test('bgmLoopSpan / 形状: 无缝曲 10 ms 交叠，裁首尾后续排从 head 起、到 end 止', () => {
+  assert.deepEqual(bgmLoopSpan(64, { xfadeS: 0.01 }), { head: 0, end: 64, xfade: 0.01 })
+  const s = bgmLoopSpan(138, { xfadeS: 1, headS: 1.1, tailS: 0.18 })
+  assert.equal(s.head, 1.1)
+  assert.ok(Math.abs(s.end - 137.82) < 1e-9)
+  assert.equal(s.xfade, 1)
+  // 裁剪上限：各最多 1/4 曲长；非法值按 0 / 默认
+  assert.deepEqual(bgmLoopSpan(8, { headS: 5, tailS: -1, xfadeS: NaN }), { head: 2, end: 8, xfade: 1.5 })
+  const ac = fakeCtx()
+  const loop = startBgmLoop(ac, { name: 'dest' }, { duration: 64 }, 0, 10, { xfadeS: 0.01 })
+  pumpBgmLoop(ac, loop, 10 + 64 - 4)
+  const [a, b] = srcs(ac)
+  assert.ok(b, '已排好下一路')
+  // 第二路在第一段结束前 10 ms 起，节拍只错 10 ms（不再错 1.5 s）
+  assert.ok(Math.abs(b.startArgs[0] - (a.startArgs[0] + 64 - 0.01)) < 1e-9)
+  assert.equal(loop.xfade, 0.01)
+  const ac2 = fakeCtx()
+  const loop2 = startBgmLoop(ac2, { name: 'dest' }, { duration: 138 }, 0, 0, { xfadeS: 1, headS: 1.1, tailS: 0.18 })
+  pumpBgmLoop(ac2, loop2, 133)
+  const [c, d] = srcs(ac2)
+  assert.equal(c.startArgs[1], 1.1, '首段跳过片头静音')
+  assert.equal(d.startArgs[1], 1.1, '续排同样从 head 起')
+  assert.ok(Math.abs(d.startArgs[0] - (c.startArgs[0] + (137.82 - 1.1) - 1)) < 1e-9)
+})
+
+test('bgmResumeOffset 带形状: 片头静音内 / 段末不足两段淡化回 head', () => {
+  const sh = { xfadeS: 1, headS: 1.1, tailS: 0.18 }
+  assert.equal(bgmResumeOffset(0.5, 138, sh), 1.1)
+  assert.equal(bgmResumeOffset(50, 138, sh), 50)
+  assert.equal(bgmResumeOffset(137, 138, sh), 1.1)
+  assert.equal(bgmResumeOffset(NaN, 138, sh), 1.1)
 })

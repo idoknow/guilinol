@@ -10,11 +10,11 @@
  * - 座位：片区 lands/china/rides.ts 登记 ./seat.ts 的 spinSeat（按 slot 分 24 座 + 上客梯走位 + 防晕视线），这里不覆盖；
  *   相机第一人称，环绕 8 m（车盘 Ø7.4 + 中心红柱，6 m 会钻进盘心）。
  */
-import type { RideFlowConfig } from '../../mods/host.ts'
+import type {RideFlowConfig} from '../../mods/host.ts'
 
 const flow: RideFlowConfig = {
   load: [216.37, 147.56],
-  camera: { mode: 'first', eyeY: 0, orbitM: 8 },
+  camera: {mode: 'first', eyeY: 0, orbitM: 10.8},
 }
 
 export default flow

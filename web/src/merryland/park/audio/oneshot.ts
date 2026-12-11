@@ -13,6 +13,7 @@
  */
 import { existingCityAudio } from '../../../city-audio.ts'
 import { distanceGain } from './mix.ts'
+import { parkSfxOut } from './park-out.ts'
 
 const MUTE_KEY = 'glol.rideSoundMuted'
 /** 端口总推子（与 extras/*\/audio.ts 的 0.4–0.42 同档）。 */
@@ -98,7 +99,7 @@ export function createOneShotPort(deps: OneShotDeps = {}): OneShotPort {
       ctx = ac
       out = ac.createGain()
       out.gain.value = master
-      out.connect(ac.destination)
+      out.connect(parkSfxOut(ac))
     }
     return ac
   }

@@ -230,8 +230,8 @@ export function pickKiosk(c: PlaceCtx, gate: XZ, avoid: readonly XZ[] = []): Spo
 
 // ── 飞鞋彩蛋 ───────────────────────────────────────────────────────────
 
-/** 满速满倾段（周期内 24–36 s，lands/china/spec SWING_SEGS）里甩鞋的时刻（周期内秒；单测守在段内）。 */
-export const SLIPPER_TAU = 35
+/** 浪摆幕满速满倾段（周期内 32–48 s，lands/china/spec SWING_SEGS）里甩鞋的时刻（周期内秒；单测守在段内）；玩法金履音符在其后 2 s（gameplay.ts SLIPPER_NOTE_TAU）。 */
+export const SLIPPER_TAU = 40
 /** 甩鞋的吊椅：外圈 5 号（乘客自己第一视角看得到前面几把）。 */
 export const SLIPPER_CHAIR = 5
 const G = 9.81

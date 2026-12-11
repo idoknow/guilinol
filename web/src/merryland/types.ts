@@ -1,9 +1,10 @@
 /**
- * 乐满地宿主桥与探针类型（仅类型，打包后为空；entry.ts 只从这里取类型，不把运行时拉进主城首屏 chunk）。
+ * 笑满天宿主桥与探针类型（仅类型，打包后为空；entry.ts 只从这里取类型，不把运行时拉进主城首屏 chunk）。
  */
 import type * as THREE from 'three'
 import type { MldZoneId } from './contract.ts'
 import type { MldScheduleSnapshot } from './schedule.ts'
+import type { MldUi, MldUiHandlers } from './ui.ts'
 
 export type { MldScheduleSnapshot }
 
@@ -56,7 +57,8 @@ export interface MldHostContext {
   readonly bodyFlag: 'merrylandActive'
 }
 
-export type MldAutostart = 'park' | 'stop' | 'rehearsal' | null
+/** 'direct'：`?merryland=direct` 直达模式（merryland/direct.ts 自带宿主，不启动主城；无主城可回，返程入口全部关闭）。 */
+export type MldAutostart = 'park' | 'stop' | 'rehearsal' | 'direct' | null
 
 export interface MldRuntimeOptions {
   /** `?merryland=1|park`：DEV / `?verify` 直达园区（'park'）；`?merryland=bus`：DEV / `?verify` 彩排（'rehearsal'）；线上一律 'stop'（只去站台，不绕过时刻表与站台距离）。 */
@@ -65,6 +67,8 @@ export interface MldRuntimeOptions {
   rehearsalLeadS?: number
   /** 调试探针是否暴露 enter() 直达（DEV / verify）。 */
   debug?: boolean
+  /** 直达模式：宿主先建好 UI、票根幕已挂上，runtime 接手这一套（不另建，幕不重播）。缺省 runtime 自建。 */
+  createUi?: (handlers: MldUiHandlers) => MldUi
 }
 
 export type MldState = 'unmounted' | 'city' | 'aboard' | 'entering' | 'park' | 'exiting' | 'disposed'

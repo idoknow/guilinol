@@ -67,8 +67,8 @@ test('R1b-5 尖叫挂相位：240 s 内每路尖叫都触发、只在设施运�
   }
   for (const id of ids) assert.ok(count.get(id) >= 4, `${id} 240 s 内只触发 ${count.get(id)} 次`)
   assert.ok(Math.abs(count.get(BIG_RIDE_SCREAM.bungee) - 8) <= 1, '蹦极 30 s 一轮')
-  assert.ok(Math.abs(count.get(BIG_RIDE_SCREAM.hongtianlei) - 8) <= 1, '轰天雷 30 s 一轮')
-  assert.ok(Math.abs(count.get(BIG_RIDE_SCREAM.coaster) - 10) <= 1, '过山车 24 s 一轮')
+  assert.ok(Math.abs(count.get(BIG_RIDE_SCREAM.hongtianlei) - 5.5) <= 1, '轰天雷 44 s 一轮')
+  assert.ok(Math.abs(count.get(BIG_RIDE_SCREAM.coaster) - 18) <= 1, '过山车 71 s 一班 3 圈 6 声（240 s = 3 班）')
   assert.deepEqual(bigRideCues(10, 12), [], '步长 > 1 s（切后台回来）不补发')
   assert.deepEqual(bigRideCues(12, 12), [])
   assert.deepEqual(bigRideCues(12, 11), [])

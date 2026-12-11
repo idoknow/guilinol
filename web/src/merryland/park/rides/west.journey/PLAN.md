@@ -163,3 +163,35 @@ kind = ride（室内暗乘矿车），capacity 24，cycleS 240，thrill 1。招�
 | 单测 | `unseat.test.mjs` | 未绑定 / 未读座返回 `null`；24 座全检过 `checkUnseat`，并验出口门洞（`lz ∈ (3.4, 4.0)` 只过 `lx ∈ [−9.1, −7.3]`）、馆侧墙（`lz ≤ 3.4` 内 `lx ∈ [−12.3, 11.7]`）、必经出口门内点及 `h` |
 
 新遗留：无（`E0` 在出口门外东南约 2.5 m，出门后顺势往南接出口通道，不折返）。
+
+## V3 史诗级视觉、互动玩法与商业化闭环重构（12-08，IDOK-644 独占项目）
+
+全部变更严格限定在 `web/src/merryland/park/rides/west.journey/**`，零越界、100% 兼容 V1/V2 既有单测、探针与契约。
+
+### 1. 模块清单（8 大引擎，独占目录内闭环）
+| 模块 | 文件 | 核心能力 |
+|---|---|---|
+| 馆内 4-DC 视觉引擎 | `scenery.ts` | 五幕全景视差穹壁（东墙 4 层深空星云虫洞 + 隐藏第⑥幕翡翠/熔金/朱砂流动极光天幕）+ 高精 PBR-Toon 雕塑套壳（包覆旧方块，含丹霞层理与锻打古金肌理）+ 体积丁达尔光束 & 车载实时探照光束（`onBeforeRender` 实时求含 `MLD_PARK_Y=152` 的 `matrixWorld` 逆矩阵 + premultiplied sRGB 防爆白）+ GPU 魔法与物理爆发粒子（桌面 1,400 / 手机 520）；`onAfterRender` 主 pass 抓拍高潮帧 |
+| 动态机械奇观 | `dynamic-props.ts` | 1 DC 合批：星渊三轴反向旋转鎏金浑天仪 + 蒸汽巨兽双侧飞转大铜轮 + 传奇宝箱升腾五尖圣冠与翠金宝珠 + 15 处交互秘宝靶标 |
+| 馆外西部黄金驿站 | `exterior.ts` | 静态 1 DC + 近距 fx 1 DC（远距 >42m/28m 及进馆自动隐藏为 0 DC）：雕花骑楼风灯、晶簇矿桶、黄铜剧场海报架、双层斜流淘金槽 + 0.42 m 多簇狗头金王 + 常驻金晕/3s 3D 金爆光柱、深酒红重檐八角钟塔维多利亚冲印馆（双面 4 幕橱窗 + 铜风箱相机） |
+| 维多利亚探险矿车 | `seat.ts` / `stamp-view.ts` | 中空深胡桃木围板 + 暗铁护柱 + 鎏金四边围栏 + 酒红丝绒座椅矿车；缩窄 32% 的黄铜星象罗盘仪表台 + 5 盏八角铸铁黄铜魔法提灯 |
+| 双核寻宝与奇遇玩法 | `hunt.ts` | 保留 5 站主打卡共鸣成就，叠加 A/D 探照瞄准 + F 捕获沿途 15 处动态秘宝（含 5 处鎏金/皇家专属隐藏金脉）、连击倍率、星辉过载 FEVER（8s 双倍）、4 种单局随机奇遇与第⑥幕龙脉觉醒 |
+| 票务与长线收藏经济 | `economy.ts` | 接入全园共享 `GlolPlayLink` 奖券钱包（统一 `merryland:journey.*` 记账键）与 `mld.journey.profile.v1` 持久化：三档升舱票（免费探险 / 3 币鎏金头等舱 / 10 币皇家龙脉专列）、三档淘金盘（含明确概率公示 + 龙脉盘 3 抽保底 + 碎片 3 合 1 皇家通票）、12 件传世藏品与 4/8/12 件套装永久特权、每日体验金、连乘 streak、2 币黑金烫金冲印 |
+| 电影合成音效 | `audio.ts` | 零外部资源的程序 WebAudio 多轨合成：轨道节拍、六幕切场和弦、三和弦蒸汽汽笛、五声音阶递增连击音、过载升调、分品级宝箱爆金、淘金晃盘、验票剪票与快门 |
+| 9:16 实拍票根与珐琅 UI | `postcard.ts` / `ui.ts` | 纯 2D Canvas 900×1600 复古铁道/黑金烫金典藏票根（`captureHighlightCanvas` + 主 pass `gl.readPixels` 双保险嵌入真 3D 暗馆高潮画面，无实拍优雅回落浑天仪石版画，自动产出小红书/朋友圈宣传文案与 PNG 一键下载）；严格复用 `--mld-*` 令牌、零 `backdrop-filter`、零 emoji、固定单屏三 Tab 铁道服务台（桌面非对称旗舰主推 / 手机 390×844 纵向三票条零截字） |
+
+### 2. 实测预算与双端验收（`/Users/pan-work/z-rubbish/mld-west-journey-v3/`）
+- **本插件自身几何/DC 实数**（节点挂载 + 实机探针）：
+  - 馆外（进馆即隐藏 0 DC，远距 >42m/28m 隐藏 fx）：静态 1 DC（desktop 4,850△ / mobile 1,380△）+ 近距 fx 1 DC（82△ / 54△）。
+  - 馆内（馆外 0 DC）：4 DC `scenery`（desktop 5,814△ + 1,400 粒子 / mobile 3,126△ + 520 粒子）+ 1 DC `dynamic-props`（desktop 3,728△ / mobile 2,074△）+ 1 DC 拖挂矿车与宝箱 + 1 DC `stamp-view`。
+- **4180 全流程实机验收（Round 6，桌面 1280×720 & 手机 CDP 真 390×844）**：
+  - 桌面全流程：`queue → load → seating → ride（40s 六幕）→ landed → unseating → exit → idle`，`visible: true`，暗馆内 `dc: 80–90 ≤ 95`，连击 `×15`、命中 `12/15`、`dragon: 0.954`、`lid: 1.0`、`hasRealSnapshot: true`，产出 1.98 MB 真 3D 实拍 9:16 票根 `MJ-2026-118885`，`ERRS=[]`。
+  - 手机真 390×844 实乘：暗馆 ③星渊 & ⑥龙脉 `dc: 60 ≤ 60`、`tri: 141,860–142,142 ≤ 160k`、`dragon: 0.928`、`hasRealSnapshot: true`，乘后手机冲印弹窗真 3D 实拍单屏完整无裁切，`ERRS=[]`。
+  - 自动化单测：`west.journey/*.test.mjs` + `darklift.test.mjs` + `ridenpc-seat.test.mjs` 共 **85/85 通过**；`no-blocky.test.mjs` 在 `west.journey/**` 下 **0 违规**（零 `OctahedronGeometry`、零 `backdrop-filter`、零 emoji）。
+
+### 3. 共享底座联动清单（单列交 `IDOK-644` 主窗统一改，本专窗严守越界红线未触碰）
+1. **`web/src/merryland/park/play/glol-link.ts` & `lib/economy.ts`**：`west.journey/economy.ts` 已全量走 `GlolPlayLink.spendTickets / grantTickets`（记账键均已对齐 `merryland:journey.*` 规范）且界面已内置盲盒概率公示；主窗接通主城真币余额/充值页前，需在 `lib/economy.ts` 的 `REWARD_RULES` 登记 `merryland:journey.*` 并将每日体验金/淘金发放改为服务端权威防刷校验。
+2. **`web/src/merryland/park/ui.ts`**：390×844 手机竖屏实乘时，园区共享顶栏（「美国西 / 星辉礼遇 / 夜场预览 / 返程回桂林」）在窄屏存在局部重叠截字，建议主窗在 `ride` 阶段自动折叠非必要顶栏胶囊。
+3. **`web/src/merryland/park/life/sim.ts` & `seated.ts`**：旧遗留 #21（移动端自然排队不触发 `fastFlow` 时可能久等不发车）已核实 `west.journey/seat.ts` 零 `tier`/`mobile` 分支，根因在共享调度层。
+4. **`web/src/merryland/park/lands/west/rides.ts`（L241–271）**：原室内简易占位方块/圆锥已被 V3 `scenery.ts` 完整套壳包覆，主窗后续可选清理节省约 600△；另入口前广场外围大球树与紫栏杆材质由片区与 `queue-maze.ts` 控制，主窗可按需微调避让「梦幻旅程」主招牌。
+5. **`web/src/merryland/park/audio/mix.ts`**：可选在 `inHall` 为真时将馆外 BGM 压低 `-6 dB`，进一步突出馆内六幕专属交响与蒸汽汽笛。

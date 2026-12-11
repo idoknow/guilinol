@@ -15,7 +15,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { roofGeo, hipShape } from './chinese.ts'
-import { glow, win, type Kit, type Place } from './legacy.ts'
+import { glow, sinkUnder, win, type Kit, type Place } from './legacy.ts'
 import { WINDOW_GLASS } from '../style/night.ts'
 
 const PI = Math.PI
@@ -236,8 +236,9 @@ export interface FountainOpts {
 export function tieredFountain(p: Place, o: FountainOpts): number {
   const k = p.k
   const seg = 20
-  // 池沿（外圈石沿）+ 水面（略高于池沿内口，看得见水）
-  k.cyl(o.stone, o.r + 0.4, o.r + 0.4, 0.5, seg, 0, 0.2, 0)
+  // 池沿（外圈石沿，下探到池底占地最低地面再埋 5 cm：不悬空露缝）+ 水面（略高于池沿内口，看得见水）
+  const sink = sinkUnder(p, o.r + 0.4, o.r + 0.4) + 0.05
+  k.cyl(o.stone, o.r + 0.4, o.r + 0.4, 0.7 + sink, seg, 0, -sink, 0)
   k.cyl(o.water, o.r, o.r, 0.52, seg, 0, 0.2, 0)
   if (o.near) k.cyl(o.stone, o.r + 0.55, o.r + 0.55, 0.14, seg, 0, 0.62, 0, 0, 0, 0, true)
   k.cyl(o.stone, 0.5, 0.36, 2.4, 10, 0, 0.3, 0)

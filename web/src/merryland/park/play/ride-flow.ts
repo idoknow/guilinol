@@ -84,6 +84,8 @@ export function advanceStage(stage: RideStage, ev: FlowEvent): RideStage | null 
 export const PLAYER_RIDER = -1
 /** 队位间距（与 sim 同口径）。 */
 export const QUEUE_SPACING_M = 0.7
+/** 围合项目 queue[0] = 闸杆中心：队头退到杆前这么多米等放行（杆半厚 0.08 + 人身半径），不站进杆里。 */
+export const GATE_HEAD_BACK_M = 0.45
 /** 脚本走路速度上限（= MLD_PLAYER.walk）。 */
 export const FLOW_WALK_MPS = 1.65
 /** 上下座位姿过渡的平均速度；时长夹在 [0.8, 5] s。 */
@@ -97,6 +99,8 @@ export const AUTO_SEAT_S = 10
 export const AUTO_UNSEAT_S = 20
 /** NPC 上下座前的停顿。 */
 const NPC_PAUSE_S = 0.6
+/** 自由走（free）放行后，走到离队首闸这么近才自动过闸（之前人自己走，被前面的人挡着就慢）。 */
+export const GATE_TAKE_M = 1.2
 /** 牌坊外这么远起步 / 收尾（离队走到这里交还操控）。 */
 export const ARCH_OUT_M = 1.0
 /** V2 离座 ① 起身时长上下限（秒）；离走线首点水平太远就在半路站起，余下照走速走过去（起身段水平速度峰值也不超走速）。 */
@@ -237,6 +241,26 @@ export function trackAt(t: Track, s: number, out: TrackPoint = { x: 0, z: 0, dx:
   if (Lj > 1e-9) {
     out.dx = (t.pts[j + 1][0] - t.pts[j][0]) / Lj
     out.dz = (t.pts[j + 1][1] - t.pts[j][1]) / Lj
+  }
+  return out
+}
+
+/** 折线上离 (x, z) 最近点的弧长与距离写进 out（零分配；每帧调用的自由排队用）。 */
+export function projectInto(t: Track, x: number, z: number, out: { s: number; d: number }): { s: number; d: number } {
+  out.s = 0
+  out.d = t.pts.length ? Math.hypot(t.pts[0][0] - x, t.pts[0][1] - z) : Infinity
+  for (let i = 0; i + 1 < t.pts.length; i++) {
+    const ax = t.pts[i][0]
+    const az = t.pts[i][1]
+    const dx = t.pts[i + 1][0] - ax
+    const dz = t.pts[i + 1][1] - az
+    const L2 = dx * dx + dz * dz
+    const u = L2 > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1) : 0
+    const d = Math.hypot(x - (ax + dx * u), z - (az + dz * u))
+    if (d < out.d) {
+      out.s = t.cum[i] + u * Math.sqrt(L2)
+      out.d = d
+    }
   }
   return out
 }
@@ -488,6 +512,16 @@ export interface RiderGeo {
   readonly loadY?: number
   /** ③ 排队区旋转矩形盒（迷宫盒 / 进口窄道 / 牌坊盒 / 引道带；yaw = 盒朝向）：区内任意位置按 F 就地入队。 */
   readonly queueZones?: readonly { readonly x: number; readonly z: number; readonly yaw: number; readonly hw: number; readonly hd: number }[]
+  /** 站台围栏 + 引道侧栏 + 闸杆（玩家从站台跟前按 F 时判隔栏、找绕行点；不参与状态机）。 */
+  readonly walls?: readonly { readonly a: XZ; readonly b: XZ }[]
+  /** 队头离 queue[0] 的退让（米，可选）：queue[0] 是闸杆中心时设 GATE_HEAD_BACK_M。缺省 0 = 旧行为。 */
+  readonly headBackM?: number
+}
+
+/** 入队走法（玩家在牌坊 / 排队区以外按 F）：via = 当前位置之后的绕行折线；head = true 时 via 之后直接接队首（已在站台围合里），否则接牌坊外点走全程迷宫。 */
+export interface JoinApproach {
+  readonly via: readonly XZ[]
+  readonly head?: boolean
 }
 
 /** 项目登记的 V2 几何扩展（attraction id → RideFlowConfig 同名字段）；flow-session 建会话时按配置登记，玩家与 NPC 读同一份。 */
@@ -515,6 +549,7 @@ export function withFlowGeo(geo: RiderGeo, id: string): RiderGeo {
       exitPath: geo.exitPath,
       exitGate: geo.exitGate,
       queueZones: geo.queueZones,
+      headBackM: geo.headBackM,
       get unseatPath() {
         return geo.unseatPath ?? flowGeoExtra.get(id)?.unseatPath
       },
@@ -566,6 +601,16 @@ export interface RiderOptions {
   /** true = NPC：到上座点 / 到点自动上下座（停顿 0.6 s）；玩家按 F（超时自动）。 */
   readonly auto?: boolean
   readonly walkMps?: number
+  /**
+   * 玩家自由走（flow-session，12-10 取消 F 入队）：排队段 / 上座点位姿跟玩家身体（follow），不按队位脚本走、不受 setCap；
+   * 离队 = 直接回 idle；过闸 / 离座走线 / 甲板坡按 setPace 的步速走；离座走完（甲板坡下完）就在站台 released 交还控制，不走出口通道。
+   * 上座点不自动上座（宿主按离上座点远近自己判）。
+   */
+  readonly free?: boolean
+  /** 玩家 F 排队（12-10 晚，配 free）：排队段改脚本走（队位 + setCap 跟前人，步速 setPace），放行直接自动过闸（不 gateHold）；离队同 free；离座后不在站台交还，跟离场单列（setExitCap）走完出口通道才 released。 */
+  readonly queueWalk?: boolean
+  /** 离场单列（12-10 晚；queueWalk 自带）：离座走线没配或接不上时按走速直线起身走到出口口（能被 setExitCap 停在前人身后）；缺省 = 旧直线滑过去，逐帧同改前。 */
+  readonly exitLine?: boolean
   readonly onEvent?: (ev: FlowEvent, stage: RideStage, pose: Readonly<Pose>, anim: AnimSlot) => void
 }
 
@@ -584,13 +629,25 @@ export interface Rider {
   readonly qArc: number
   /** ② queue 段离队首的最小剩余弧长下限（前人身后不穿模）；NaN / ≤ 0 视为无限制，+Infinity = 停在轨道起点。 */
   setCap(capLeft: number): void
-  /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位；inQueueArea = true 时强制就地上轨（不连回牌坊），横偏平滑归中。 */
-  join(from: Readonly<Pose>, slot: number, inQueueArea?: boolean): boolean
+  /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位；inQueueArea = true 时强制就地上轨（不连回牌坊），横偏平滑归中；approach = 牌坊外的绕行走法（缺省直线走到牌坊外点）。 */
+  join(from: Readonly<Pose>, slot: number, inQueueArea?: boolean, approach?: JoinApproach): boolean
   /** 队位变了（前面有人上车 / 离队）。 */
   setSlot(slot: number): void
   leave(): boolean
   /** 放行进站；slot = 本批第几个座（传给 env.seat 的 ctx.slot）。 */
   admit(slot?: number): boolean
+  /** 自由走（free）：排队段按身体位置投影到迷宫取弧长（qArc = 真实剩余弧长）、上座点跟身体；其余阶段不理。零分配。 */
+  follow(x: number, y: number, z: number, yaw: number): void
+  /** 自由走：过闸 / 离座走线 / 甲板坡步速（m/s，宿主每帧可改，前面有人就降）；缺省 = walkMps。 */
+  setPace(mps: number): void
+  /** 过闸段离队首闸（queue[0]）还剩多少米（已过队首闸 / 不在过闸 = NaN）：宿主报给 sim，队里身后的人照它保持间距。 */
+  readonly headLeft: number
+  /** 自由走放行后还没走到队首闸前 GATE_TAKE_M：位姿仍跟身体（follow），宿主不接管；走到了才按步速自动过闸。 */
+  readonly gateHold: boolean
+  /** 离场单列（12-10 晚）：离座走线 + 出口通道上离出口通道终点还剩多少米（不在离座 / 出口段 = NaN）。宿主按它排成一列（life/platform.ts）。 */
+  readonly exitLeft: number
+  /** 离场单列下限：exitLeft 不走到它以下（前人身后停住、不后退）；-Infinity / NaN = 无限制。 */
+  setExitCap(minLeft: number): void
   /** 本批座位号。 */
   readonly slot: number
   /** 本次落座过渡时长（seating 段 stageT 满它 = 坐稳；上座那一刻定）。 */
@@ -611,6 +668,16 @@ export interface Rider {
 
 export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   const walk = o.walkMps ?? FLOW_WALK_MPS
+  const free = o.free === true
+  const qWalk = free && o.queueWalk === true
+  const exitLine = qWalk || o.exitLine === true
+  /** 自由走的过闸 / 离座步速（setPace）。 */
+  let pace = walk
+  /** 过闸轨道上队首闸的弧长（admit 时定）。 */
+  let headAt = 0
+  /** 自由走：放行了但人还在迷宫里，自己走到队首闸前（follow 投到过闸轨道）。 */
+  let gateHold = false
+  const proj = { s: 0, d: 0 }
   const pose: Pose = { x: 0, y: 0, z: 0, yaw: 0 }
   const tp: TrackPoint = { x: 0, z: 0, dx: 0, dz: -1 }
   const seatP: Pose = { x: 0, y: 0, z: 0, yaw: 0 }
@@ -629,8 +696,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let track: Track = qOnly
   let s = 0
   let target = 0
-  /** 队列轨道上牌坊外起点的弧长偏移（[from, archOut, …] 时 = |from − archOut|）。 */
+  /** 队列轨道上牌坊外起点的弧长偏移（[from, …via, archOut, …] 时 = 走到牌坊外点的折线长；站台里直接接队首时可为负）。 */
   let qOff = 0
+  /** 站台里按 F：轨道 = [from, …via, 队首]，队位下限退到 from（不回牌坊）。 */
+  let headJoin = false
   /** ② queue 段剩余弧长下限（-Infinity = 无限制；只在 queue 段生效）。 */
   let capLeft = -Infinity
   /** ③ 就地入队时的初始横偏（车道边缘 / 拐角），每帧按走速收拢到 0。 */
@@ -654,6 +723,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let upWalk = false
   /** 出口通道起点的脚高（> 0 时开头同坡走下来）。 */
   let exitH = 0
+  /** 离场单列下限（setExitCap；-Infinity = 无限制）。 */
+  let exitCap = -Infinity
+  /** NPC 离座走线（unL）上已走的米数。 */
+  let unS = 0
   /** V2-A NPC 走线：上座走线 / 步速、离座走线及复用采样点（只对 auto rider 生效）。 */
   let walkL: WalkLine | null = null
   let walkV = NPC_WALK_MPS
@@ -677,8 +750,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     return true
   }
 
-  /** 队位 k 的弧长：队头在轨道末端，k 人之后往牌坊方向退 k × 0.7 m（溢出的停在牌坊）。 */
-  const slotS = (k: number) => clamp(qOff + qOnly.len - (Number.isFinite(k) ? k : 0) * QUEUE_SPACING_M, qOff + ARCH_OUT_M, track.len)
+  /** 队位 k 的弧长：队头在轨道末端（闸杆中心时再退 headBack 停杆前），k 人之后往牌坊方向退 k × 0.7 m（溢出的停在牌坊）。 */
+  const headBack = Math.min(Math.max(0, geo.headBackM ?? 0), QUEUE_SPACING_M)
+  const slotS = (k: number) =>
+    clamp(qOff + qOnly.len - headBack - (Number.isFinite(k) ? k : 0) * QUEUE_SPACING_M, headJoin ? 0 : qOff + ARCH_OUT_M, track.len)
 
   /** 甲板坡：过闸段末尾抬到甲板、出口段开头从 exitH 走下来（smoothstep，峰值坡度 1:3；轨道比坡短就整条当坡）。 */
   function lift(): number {
@@ -697,11 +772,11 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   function walkStep(dt: number, env: RiderEnv): void {
     const s0 = s
     let eff = target
-    let v = walk
+    let v = free ? pace : walk
     if (stage === 'queue' && capLeft !== -Infinity) {
       eff = Math.min(target, Math.max(0, track.len - capLeft))
       if (eff < s) v = walk * 0.6
-    }
+    } else if (stage === 'exit' && exitCap !== -Infinity) eff = Math.max(Math.min(s, target), Math.min(target, track.len - exitCap))
     s = stepToward(s, eff, v, dt)
     trackAt(track, s, tp)
     pose.x = tp.x
@@ -775,6 +850,25 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     const L = t.cum[i + 1] - t.cum[i]
     const u = L > 1e-9 ? (ss - t.cum[i]) / L : 1
     return upH[i] + (upH[i + 1] - upH[i]) * u
+  }
+
+  /**
+   * 离座走线没配或接不上（12-10 晚，离场单列；只对 exitLine rider）：座位朝 exitPath[0] 迈出 standReach 处起身，再按走速直线走到出口口（台面高同出口）；
+   * 改前是一口气滑到出口口（全班同时到、挤成一团，也没法在前人身后停）。离出口口不到 standReach / 直线也接不上 = false（照旧直线过渡）。
+   */
+  function startStraightUnseat(env: RiderEnv): boolean {
+    const [ex, ez] = geo.exitPath[0]
+    const d = Math.hypot(ex - pose.x, ez - pose.z)
+    if (!(d > standReach + 1e-3)) return false
+    const h = deckOf(geo.loadY)
+    const k = standReach / d
+    return startUnseatPath(
+      [
+        [pose.x + (ex - pose.x) * k, pose.z + (ez - pose.z) * k, h],
+        [ex, ez, h],
+      ],
+      env,
+    )
   }
 
   /**
@@ -897,6 +991,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       const ul = walkLine(nw.unseat(seatSlot, env.now))
       if (ul) {
         unL = ul
+        unS = 0
+        exitCap = -Infinity
         upT = null
         upH.length = 0
         upWalk = false
@@ -910,9 +1006,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     }
     unL = null
     walkL = null
+    exitCap = -Infinity
     startBlend()
     const path = geo.unseatPath?.(seatSlot, env.now) ?? null
-    if (!(path && path.length && startUnseatPath(path, env))) {
+    if (!(path?.length && startUnseatPath(path, env)) && !(exitLine && startStraightUnseat(env))) {
       upT = null
       upH.length = 0
       const [ux, uz] = geo.exitPath[0]
@@ -965,20 +1062,66 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     get qArc() {
       return stage === 'queue' ? Math.max(0, track.len - s) : Infinity
     },
+    get headLeft() {
+      return stage === 'gate' && headAt - s > 1e-6 ? headAt - s : NaN
+    },
+    get gateHold() {
+      return stage === 'gate' && gateHold
+    },
+    get exitLeft() {
+      if (stage === 'exit') return exitT.len - s
+      if (stage !== 'unseating') return Number.NaN
+      if (unL) return exitT.len + unL.len - unS
+      if (upT) return exitT.len + upT.len - (upWalk ? s : 0)
+      return exitT.len + Math.hypot(pose.x - geo.exitPath[0][0], pose.z - geo.exitPath[0][1])
+    },
+    setExitCap(c) {
+      exitCap = Number.isNaN(c) ? -Infinity : c
+    },
+    follow(x, y, z, yaw) {
+      if (!free || qWalk || (stage !== 'queue' && stage !== 'load' && !(stage === 'gate' && gateHold))) return
+      if (stage === 'gate') {
+        // 放行后自己往队首走：只投到队首闸前这段，走到闸前 GATE_TAKE_M 就交给自动过闸
+        s = Math.min(headAt, projectInto(track, x, z, proj).s)
+        if (headAt - s <= GATE_TAKE_M) gateHold = false
+      } else if (stage === 'queue') {
+        projectInto(qOnly, x, z, proj)
+        track = qOnly
+        qOff = 0
+        s = proj.s
+        target = s
+      }
+      pose.x = x
+      pose.y = y
+      pose.z = z
+      pose.yaw = yaw
+    },
+    setPace(mps) {
+      if (Number.isFinite(mps) && mps >= 0) pace = mps
+    },
     setCap(cap) {
       capLeft = Number.isNaN(cap) || cap <= 0 ? -Infinity : cap
     },
-    join(p, slot, inQueueArea) {
+    join(p, slot, inQueueArea, approach) {
       if (stage !== 'idle') return false
       walkL = null
       unL = null
       capLeft = -Infinity
       joinOffX = 0
       joinOffZ = 0
+      headJoin = false
       pose.x = p.x
       pose.y = p.y
       pose.z = p.z
       pose.yaw = p.yaw
+      if (free && !qWalk) {
+        // 自由走：就地上轨（弧长 = 身体投影），之后每帧 follow，不走队位
+        track = qOnly
+        qOff = 0
+        s = projectInto(qOnly, p.x, p.z, proj).s
+        target = s
+        return emit('enter-queue')
+      }
       const inside = projectOn(qOnly, p.x, p.z)
       if (inQueueArea ?? (inside.d < 0.9 && inside.s > ARCH_OUT_M * 0.5)) {
         // 已在迷宫里 / 排队区内按 F：就地上轨，绝不连回牌坊（显式传 false 时严禁隔栏上轨）
@@ -990,21 +1133,30 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           joinOffX = p.x - tp.x
           joinOffZ = p.z - tp.z
         }
+      } else if (approach?.head) {
+        // 已在站台围合里（栏内、离队首近）：沿绕行折线直接走到队首，不回牌坊走迷宫
+        headJoin = true
+        track = makeTrack([[p.x, p.z], ...approach.via, qOnly.pts[qOnly.pts.length - 1]])
+        qOff = track.len - qOnly.len
+        s = 0
       } else {
-        track = makeTrack([[p.x, p.z], ...qOnly.pts])
-        qOff = Math.hypot(p.x - archOut[0], p.z - archOut[1])
+        // 牌坊外：（沿园路绕行折线）走到牌坊外点，再走全程迷宫
+        track = makeTrack([[p.x, p.z], ...(approach?.via ?? []), ...qOnly.pts])
+        qOff = track.len - qOnly.len
         s = 0
       }
       target = slotS(slot)
       return emit('enter-queue')
     },
     setSlot(slot) {
-      if (stage === 'queue') target = slotS(slot)
+      if (stage === 'queue' && (!free || qWalk)) target = slotS(slot)
     },
     leave() {
       if (stage !== 'queue') return false
       target = 0
-      return emit('leave-queue')
+      if (!emit('leave-queue')) return false
+      // 自由走：人自己走开的，不再脚本走回牌坊
+      return free ? emit('released') : true
     },
     admit(slot = 0) {
       if (stage !== 'queue') return false
@@ -1014,12 +1166,16 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       seatSlot = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0
       deck = deckOf(geo.loadY)
       const tail = trackTail(track, s)
+      // 自由走 / 就地入队有横偏：从身体所在处直连下一个折点（同车道，不穿栏）
       const rest =
-        joinOffX !== 0 || joinOffZ !== 0
+        free || joinOffX !== 0 || joinOffZ !== 0
           ? ([[pose.x, pose.z], ...(tail.length > 1 ? tail.slice(1) : tail)] as XZ[])
           : tail
       joinOffX = 0
       joinOffZ = 0
+      headAt = 0
+      for (let i = 1; i < rest.length; i++) headAt += Math.hypot(rest[i][0] - rest[i - 1][0], rest[i][1] - rest[i - 1][1])
+      gateHold = free && !qWalk && headAt > GATE_TAKE_M
       track = makeTrack([...rest, ...geo.board.slice(1)])
       s = 0
       target = track.len
@@ -1045,6 +1201,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           if (!rider.admit(0)) return false
         // fall through: 直接到上客点 load
         case 'gate':
+          gateHold = false
           s = track.len
           trackAt(track, s, tp)
           pose.x = tp.x
@@ -1121,18 +1278,20 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
         case 'idle':
           return
         case 'queue':
-          walkStep(dt, env)
+          // 自由走：位姿由 follow 给
+          if (!free || qWalk) walkStep(dt, env)
           return
         case 'leaving':
           walkStep(dt, env)
           if (s <= 1e-6) emit('released')
           return
         case 'gate':
+          if (gateHold) return
           walkStep(dt, env)
           if (s >= track.len - 1e-6) emit('reach-load')
           return
         case 'load':
-          if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_SEAT_S) rider.seat(env)
+          if (o.auto ? stageT >= NPC_PAUSE_S : !free && stageT >= AUTO_SEAT_S) rider.seat(env)
           return
         case 'seating': {
           if (walkL) {
@@ -1186,7 +1345,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           if (unL) {
             // ① 原地起身期停首点；② 沿离座走线走到 exitPath[0]
             if (stageT < NPC_STAND_S) return
-            const sv = Math.min(unL.len, (stageT - NPC_STAND_S) * NPC_WALK_MPS)
+            // 离场单列：走到前人身后（exitCap 折成走线上的位置）就停，不后退
+            unS = Math.max(unS, Math.min(unS + NPC_WALK_MPS * dt, unL.len - Math.max(0, exitCap - exitT.len)))
+            const sv = Math.min(unL.len, unS)
             walkLineAt(unL, sv, wat)
             pose.x = wat.x
             pose.z = wat.z
@@ -1196,8 +1357,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
             unL = null
             walkL = null
           } else if (upT && upWalk) {
-            // ② 沿走线按走速走到 exitPath[0]
-            s = stepToward(s, upT.len, walk, dt)
+            // ② 沿走线按走速（自由走 = 宿主给的跑速）走到 exitPath[0]
+            s = Math.max(s, Math.min(stepToward(s, upT.len, free ? pace : walk, dt), upT.len - Math.max(0, exitCap - exitT.len)))
             trackAt(upT, s, tp)
             pose.x = tp.x
             pose.z = tp.z
@@ -1216,9 +1377,15 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           target = exitT.len
           gatePassed = false
           emit('platform')
+          // 自由走：地面站台起身走完就交还控制（自己跑出单向出口闸）；甲板站台先按步速走完下坡
+          if (free && !qWalk && !(exitH > 0)) emit('released')
           return
         case 'exit':
           walkStep(dt, env)
+          if (free && !qWalk && s >= Math.min(exitH * DECK_RAMP_K, track.len) - 1e-6) {
+            emit('released')
+            return
+          }
           if (!gatePassed && s >= exitGateS) {
             gatePassed = true
             emit('exit-gate')

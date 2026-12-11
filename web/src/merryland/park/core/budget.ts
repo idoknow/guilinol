@@ -1,6 +1,7 @@
 /**
  * 预算规划器与压力调节（L0 纯逻辑，零 THREE / DOM，ARCHITECTURE D5）：
  * - planBudget 实现 types.ts 的 BudgetPlanner：超额时按优先级从低到高将近→中、中→远（必要时→none）降档；
+ *   需求带 floor 时绝不降到比 floor 更粗的档（园区流式：近圈簇不降、其余最多降到最粗档，不降成 none）；
  * - stepFramePressure 按外部实测帧统计（连续 30 帧超总额）抬升压力系数，并在回落后缓慢释放；
  * - scaledLimits 随压力收缩植被近圈半径（桌面 90→70 m、移动 60→45 m）与人群近景上限。
  */
@@ -115,10 +116,14 @@ function costOf(demand: RingDemand, res: Residency): BudgetCell {
   return demand.cost[res] ?? ZERO_CELL
 }
 
-/** 在降档链中寻找下一个真实可用的驻留档（兜底为 'none'）。 */
-function nextDowngrade(demand: RingDemand, cur: Residency): Residency | null {
+const RES_RANK: Readonly<Record<Residency, number>> = { near: 0, mid: 1, far: 2, none: 3 }
+
+/** 在降档链中寻找下一个真实可用的驻留档（兜底为 'none'；respectFloor 时不越过 demand.floor）。 */
+function nextDowngrade(demand: RingDemand, cur: Residency, respectFloor = true): Residency | null {
   const candidates = DOWNGRADE_CHAIN[cur]
+  const floor = respectFloor ? demand.floor : undefined
   for (const next of candidates) {
+    if (floor !== undefined && RES_RANK[next] > RES_RANK[floor]) return null
     if (next === 'none') return 'none'
     if (demand.cost[next] !== undefined) return next
   }
@@ -221,7 +226,7 @@ function planInternal(
   for (const d of demands) {
     let initRes: Residency = d.want
     if (initRes !== 'none' && d.cost[initRes] === undefined) {
-      initRes = nextDowngrade(d, initRes) ?? 'none'
+      initRes = nextDowngrade(d, initRes, false) ?? 'none'
     }
     const layer = effectiveLayer(d, initRes)
     const c = costOf(d, initRes)

@@ -1,5 +1,5 @@
 /**
- * 乐满地旅游专线大巴（12 m 旅游客车）：珍珠白车身 + 青玉绿裙边 + 朱砂/赭金飘带，侧身「桂林 ⇄ 乐满地 MERRYLAND」，
+ * 笑满天旅游专线大巴（12 m 旅游客车）：珍珠白车身 + 青玉绿裙边 + 朱砂/赭金飘带，侧身「桂林 ⇄ 笑满天 MERRYLAND」，
  * 透光车窗与暖光车厢，车头点阵路牌，入夜点亮前大灯 / 示廓灯 / 尾灯与地面光池；外摆移门、滚动车轮。
  *
  * 大巴局部系：原点在车身中心正下方地面，车头朝 −z，+x 为右侧（车门侧），长 12、宽 2.55、高约 3.4。
@@ -22,6 +22,18 @@ export const BUS = {
 } as const
 
 const HW = BUS.width / 2
+
+/**
+ * 车厢（大巴局部）：地板面 1.0 m、顶棚底 2.8 m，1.7 m 的人能站直、坐下不顶棚；
+ * 车门井三级踏步（由外到内）面高 steps、内沿 x = stepEdge[i + 1]；坐垫面 seatTop。上下车编排（boarding.ts）按它走位。
+ */
+export const BUS_CABIN = {
+  floor: 1.0,
+  steps: [0.3, 0.55, 0.78],
+  stepEdge: [HW - 0.04, 0.92, 0.74, 0.55],
+  seatTop: 1.5,
+  ceil: 2.8,
+} as const
 
 /** 车门正前方的站立点（大巴局部）。 */
 export function busDoorLocal(out = 0.65): { x: number; z: number } {
@@ -207,22 +219,28 @@ export function createBus(): BusModel {
   slab(k, JADE, 0.55, HW, 0.32, 1.15, d1, fa0)
   slab(k, JADE, -HW, HW, 0.32, 1.15, fa1, ra0)
   slab(k, JADE, -HW, HW, 0.32, 1.15, ra1, 6)
-  // 轮拱内衬
+  // 轮拱内衬；车厢地板以上的轮罩只占座椅下方，过道平整（上车走位要过前轮）。
+  const FL = BUS_CABIN.floor
   for (const [z0, z1] of [[fa0, fa1], [ra0, ra1]] as const) {
-    slab(k, TRIM_DK, -0.92, 0.92, 0.32, 1.15, z0, z1)
-    for (const sx of [-1, 1]) slab(k, TRIM, sx > 0 ? HW - 0.04 : -HW - 0.02, sx > 0 ? HW + 0.02 : -HW + 0.04, 1.1, 1.19, z0 - 0.06, z1 + 0.06)
+    slab(k, TRIM_DK, -0.92, 0.92, 0.32, FL, z0, z1)
+    for (const sx of [-1, 1]) {
+      slab(k, TRIM_DK, sx > 0 ? 0.55 : -HW + 0.02, sx > 0 ? HW - 0.02 : -0.55, FL, 1.15, z0, z1)
+      slab(k, TRIM, sx > 0 ? HW - 0.04 : -HW - 0.02, sx > 0 ? HW + 0.02 : -HW + 0.04, 1.1, 1.19, z0 - 0.06, z1 + 0.06)
+    }
   }
   // 腰线带（珍珠白）
   slab(k, PEARL, -HW, 0.55, 1.15, 1.55, -6, 6)
   slab(k, PEARL, 0.55, HW, 1.15, 1.55, -6, d0)
   slab(k, PEARL, 0.55, HW, 1.15, 1.55, d1, 6)
-  // 车门井三级踏步 + 黄色防滑边
-  slab(k, TRIM, 0.92, HW - 0.04, 0.32, 0.6, d0, d1)
-  slab(k, TRIM, 0.74, 0.92, 0.32, 0.93, d0, d1)
-  slab(k, TRIM, 0.55, 0.74, 0.32, 1.26, d0, d1)
-  slab(k, OCHRE, 0.9, 0.95, 0.6, 0.625, d0, d1)
-  slab(k, OCHRE, 0.72, 0.77, 0.93, 0.955, d0, d1)
-  slab(k, OCHRE, 0.53, 0.58, 1.26, 1.285, d0, d1)
+  // 车门井三级踏步 + 黄色防滑边 + 地板前沿踢面
+  const [st1, st2, st3] = BUS_CABIN.steps
+  slab(k, TRIM, 0.92, HW - 0.04, 0.12, st1, d0, d1)
+  slab(k, TRIM, 0.74, 0.92, 0.12, st2, d0, d1)
+  slab(k, TRIM, 0.55, 0.74, 0.12, st3, d0, d1)
+  slab(k, TRIM, 0.5, 0.55, 0.12, FL - 0.1, d0, d1)
+  slab(k, OCHRE, 0.9, 0.95, st1, st1 + 0.025, d0, d1)
+  slab(k, OCHRE, 0.72, 0.77, st2, st2 + 0.025, d0, d1)
+  slab(k, OCHRE, 0.53, 0.58, st3, st3 + 0.025, d0, d1)
   // 行李舱门缝、侧面示廓灯
   for (const sx of [-1, 1]) {
     const x0 = sx > 0 ? HW : -HW - 0.016
@@ -254,30 +272,32 @@ export function createBus(): BusModel {
   slab(k, TRIM, HW - 0.1, HW, 2.78, top, d0, d1)
 
   // ── 车厢内饰（暖光，透过车窗可见） ────────────────────────────────────
-  slab(cab, FLOOR, -HW + 0.08, 0.55, 1.5, 1.56, -5.5, 5.85)
-  slab(cab, FLOOR, 0.55, HW - 0.08, 1.5, 1.56, d1, 5.85)
-  slab(cab, CEIL, -HW + 0.08, HW - 0.08, 2.76, 2.8, -5.85, 5.85)
+  const CE = BUS_CABIN.ceil
+  slab(cab, FLOOR, -HW + 0.08, 0.55, FL - 0.1, FL, -5.5, 5.85)
+  slab(cab, FLOOR, 0.55, HW - 0.08, FL - 0.1, FL, d1, 5.85)
+  slab(cab, CEIL, -HW + 0.08, HW - 0.08, CE, CE + 0.04, -5.85, 5.85)
   for (const sx of [-1, 1]) {
-    slab(cab, TRIM, sx > 0 ? 0.78 : -HW + 0.1, sx > 0 ? HW - 0.1 : -0.78, 2.56, 2.6, -4.6, 5.6)
-    slab(cab, CEIL, sx > 0 ? 0.74 : -0.8, sx > 0 ? 0.8 : -0.74, 2.48, 2.6, -4.6, 5.6)
+    slab(cab, TRIM, sx > 0 ? 0.78 : -HW + 0.1, sx > 0 ? HW - 0.1 : -0.78, 2.68, 2.72, -4.6, 5.6)
+    slab(cab, CEIL, sx > 0 ? 0.74 : -0.8, sx > 0 ? 0.8 : -0.74, 2.62, 2.72, -4.6, 5.6)
   }
   // 座椅：坐垫 + 靠背 + 头枕（座椅腿藏在腰线下，省掉）。
+  const sy = BUS_CABIN.seatTop - 0.06
   for (let z = -3.6; z <= 5.3; z += 0.82) {
     for (const x of [-0.98, -0.53, 0.53, 0.98]) {
-      cab.box(SEAT, 0.42, 0.12, 0.44, x, 2.0, z)
-      cab.box(SEAT, 0.42, 0.64, 0.1, x, 2.3, z + 0.24, 0, 0.12)
-      cab.box(SEAT_HEAD, 0.36, 0.16, 0.115, x, 2.52, z + 0.27, 0, 0.12)
+      cab.box(SEAT, 0.42, 0.12, 0.44, x, sy, z)
+      cab.box(SEAT, 0.42, 0.64, 0.1, x, sy + 0.3, z + 0.24, 0, 0.12)
+      cab.box(SEAT_HEAD, 0.36, 0.16, 0.115, x, sy + 0.52, z + 0.27, 0, 0.12)
     }
   }
-  // 司机位与仪表台（右侧车门前留出通道）
-  slab(cab, TRIM, -HW + 0.1, 0.5, 1.55, 2.02, -5.92, -5.48)
-  slab(cab, TRIM, 0.55, HW - 0.06, 1.55, 1.9, -5.95, d0 + 0.02)
-  cab.box(TRIM_DK, 0.48, 0.1, 0.48, -0.72, 2.0, -4.85)
-  cab.box(TRIM_DK, 0.48, 0.62, 0.1, -0.72, 2.3, -4.6, 0, 0.12)
-  cab.geo(TRIM, new THREE.TorusGeometry(0.21, 0.025, 6, 16), -0.72, 2.2, -5.38, 0, -1.05)
+  // 司机位与仪表台（右侧车门前留出通道）：台面略高出风挡下沿。
+  slab(cab, TRIM, -HW + 0.1, 0.5, FL, 1.66, -5.92, -5.48)
+  slab(cab, TRIM, 0.55, HW - 0.06, FL, 1.6, -5.95, d0 + 0.02)
+  cab.box(TRIM_DK, 0.48, 0.1, 0.48, -0.72, sy, -4.85)
+  cab.box(TRIM_DK, 0.48, 0.62, 0.1, -0.72, sy + 0.3, -4.6, 0, 0.12)
+  cab.geo(TRIM, new THREE.TorusGeometry(0.21, 0.025, 6, 16), -0.72, 1.84, -5.3, 0, -1.05)
   // 顶棚暖光灯带
-  for (const sx of [-1, 1]) slab(lit, 0xffd9a6, sx * 0.55 - 0.03, sx * 0.55 + 0.03, 2.745, 2.762, -5.2, 5.6)
-  for (let z = -4.2; z <= 5.2; z += 2.35) glows.add(0, 2.66, z, 0xffcf96, 0.55)
+  for (const sx of [-1, 1]) slab(lit, 0xffd9a6, sx * 0.55 - 0.03, sx * 0.55 + 0.03, CE - 0.017, CE, -5.2, 5.6)
+  for (let z = -4.2; z <= 5.2; z += 2.35) glows.add(0, CE - 0.1, z, 0xffcf96, 0.55)
 
   // ── 车头：风挡、前脸、大灯、路牌眉、后视镜 ─────────────────────────────
   g.plane(0x22343a, HW * 2 - 0.12, top - 1.55, 0, (top + 1.55) / 2, -6.02, Math.PI)
@@ -350,7 +370,7 @@ export function createBus(): BusModel {
   for (const sx of [-1, 1]) wk.plane(0xffc890, 2.4, 10.5, sx * (HW + 1.15), 0.035, 0.4, 0, -Math.PI / 2)
   wk.plane(0xff3a24, 2.6, 2.2, 0, 0.035, 7.2, 0, -Math.PI / 2)
   // 顶棚柔光：三块朝下的柔边光斑贴在顶棚下，车厢亮度集中在顶上、往下自然衰减（取代整体橙色自发光）。
-  for (const z of [-3.4, 0.6, 4.4]) wk.plane(0xffe6c4, 2.3, 4.4, 0, 2.735, z, 0, Math.PI / 2)
+  for (const z of [-3.4, 0.6, 4.4]) wk.plane(0xffe6c4, 2.3, 4.4, 0, BUS_CABIN.ceil - 0.025, z, 0, Math.PI / 2)
 
   // ── 材质与网格 ───────────────────────────────────────────────────────
   const solidMat = solidMaterial({ roughness: 0.42, metalness: 0.1 })
@@ -525,6 +545,8 @@ export function createBus(): BusModel {
       glowMat.uniforms.uAlpha.value = a
       washMat.uniforms.uAlpha.value = a
       group.visible = a > 0.002
+      // 进出站淡到 0 是「车走了」不是「车远了」：far-keep 别在原地补体素大巴代理
+      group.userData.mldHideAll = a <= 0.002
     },
     setGlowScale(scale: number) {
       glowMat.uniforms.uScale.value = scale

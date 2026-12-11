@@ -583,19 +583,14 @@ export function buildPerimeter(b: ParkBuild, tier: MldTier): PerimeterLayer {
     if (mesh) mesh.castShadow = false
   })
   const sign = staffSign(b, plan.staffDoor)
-  sign.visible = false
   group.add(sign)
   b.root.add(group)
 
-  const show2 = cfg.signShowM * cfg.signShowM
   return {
     group,
     chunkTris,
     trees,
-    step(px, pz) {
-      const dx = px - sign.position.x
-      const dz = pz - sign.position.z
-      sign.visible = dx * dx + dz * dz <= show2
-    },
+    // 12-09 主体不消失：员工通道招牌是静态招牌，任何距离都画（原 signShowM 外不画）
+    step() {},
   }
 }

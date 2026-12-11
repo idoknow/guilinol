@@ -1,5 +1,5 @@
 /**
- * 乐满地园区核心接口（IDOK-644 重构 R1 拍板，零实现）。设计说明见 ../../ARCHITECTURE.md。
+ * 笑满天园区核心接口（IDOK-644 重构 R1 拍板，零实现）。设计说明见 ../../ARCHITECTURE.md。
  *
  * 分层：L0 纯数据（零 THREE / DOM，Node 单测）→ L1 生成（THREE）→ L2 运行时（THREE + DOM + WebAudio）。
  * 本文件只有类型 + 极少量纯常量；所有导入都是 `import type`，打包与 Node 剥类型后为空依赖，任何层都可引用。
@@ -111,6 +111,8 @@ export interface RingDemand {
   readonly cost: Readonly<Partial<Record<LodRing, BudgetCell>>>
   /** 越大越晚被降档（视线前方、地标、集印点加权）。 */
   readonly priority: number
+  /** 预算降档下限（含）：规划器不会把该单元降到比它更粗的档；缺省 = 可一路降到 'none'。 */
+  readonly floor?: Residency
 }
 
 export interface RingPlan {

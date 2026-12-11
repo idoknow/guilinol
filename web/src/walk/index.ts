@@ -540,7 +540,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let trafficVolunteerActive=false
   let fittingStage: FittingStageHandle | undefined
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
-  // IDOK-644：乐满地旅游专线站台（候选与交互全部由 merryland 运行时提供，这里只转发 F）。
+  // IDOK-644：笑满天旅游专线站台（候选与交互全部由 merryland 运行时提供，这里只转发 F）。
   let merrylandBridge:{getCandidate():MldInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
   function syncWalkOutfit(w=getGameState().wardrobe){return appearance.syncWalkOutfit(ctx,w)}
