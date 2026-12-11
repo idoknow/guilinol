@@ -128,7 +128,6 @@ def plan(world, p, grade, entries, origin):
         streets = sections[1]
         pinned = None
         gidx, gw = grade.mesh(tile)
-        stride = SIZE // tile.step + 1
         for n, part in enumerate(sections[0]):
             base, _, rings = part[:3]
             if n in hidden or (len(part) > 9 and part[9]) or (len(part) > 10 and part[10]) or not rings or len(rings[0]) < 3:
@@ -151,23 +150,86 @@ def plan(world, p, grade, entries, origin):
             target = base + math.ceil(p['clear'] * 10 - 1e-9)  # whole decimetres: 0.05 m is 1 dm over the base
             asked = False
             for vertex in np.unique(ids[buried]):
-                vertex = int(vertex)
-                a, b = gidx[vertex]
-                line, column = divmod(vertex, stride)
-                vx, vz = column * tile.step, line * tile.step
-                if (a != b or vertex in pinned or not free[a] or line in (0, stride - 1) or column in (0, stride - 1)
-                        or not (lo[0] <= vx <= hi[0] and lo[1] <= vz <= hi[1])):
-                    continue
+                a = int(gidx[vertex][0])
                 if flat_g[a] <= target or origin[a] - target > round(p['maxCut'] * 10):
                     continue  # deeper than maxCut: a building sunk that far is a data error to look at, not a cut
-                if footprint.distance(Point(vx, vz)) > p['reach']:
-                    continue  # inside the box but past a corner of a turned footprint
-                if near_landmark(tile.x + vx, tile.z + vz, p['landmarkReach'] + tile.step * math.sqrt(2)):
-                    continue  # a landmark model meets the ground there; its edge would stand over the cut
-                want[int(a)] = min(want.get(int(a), target), target)
+                if not cuttable(p, tile, gidx, int(vertex), pinned, free, (lo, hi, footprint)):
+                    continue
+                want[a] = min(want.get(a, target), target)
                 asked = True
             parts += asked
     return want, parts
+
+
+def cuttable(p, tile, gidx, vertex, pinned, free, near):
+    """Whether mesh vertex `vertex` of `tile` may come down at all (plan's rules that do not depend on the base):
+    a grid sample of its own (not an edge node), off the tile border, not by a street, dry and not frozen, within
+    `reach` m of the footprint (`near`: box low, box high, footprint) and clear of landmark models."""
+    a, b = gidx[vertex]
+    stride = SIZE // tile.step + 1
+    line, column = divmod(vertex, stride)
+    vx, vz = column * tile.step, line * tile.step
+    lo, hi, footprint = near
+    if (a != b or vertex in pinned or not free[a] or line in (0, stride - 1) or column in (0, stride - 1)
+            or not (lo[0] <= vx <= hi[0] and lo[1] <= vz <= hi[1])):
+        return False
+    if footprint.distance(Point(vx, vz)) > p['reach']:
+        return False  # inside the box but past a corner of a turned footprint
+    # a landmark model meets the ground there; its edge would stand over the cut
+    return not near_landmark(tile.x + vx, tile.z + vz, p['landmarkReach'] + tile.step * math.sqrt(2))
+
+
+class Reach:
+    """What this step will cut under a building's wall foot, for zzzz-1-building-seat to seat by (building_seat
+    target_shift): plan()'s vertex rules on the ground as it stands before the seat. The clearance step between the
+    two does not change the ground; it only trims outlines, so the cut it plans for can be a little off there."""
+
+    def __init__(self, world, params=None):
+        from fixes import load
+        self.p = {**DEFAULTS, **((load('zzzz-2b-wall-foot').get('params') or {}) if params is None else params)}
+        self.grade = rtg.Grade(world, load('z-road-terrain-grade').get('params') or {}, restore=True)
+        ab.init_landmarks(ab.landmark_coverage(Path(world), ROOT / 'public/landmarks'))
+        self.free = (self.grade.dry & ~self.grade.frozen).reshape(-1)
+        self.flat = self.grade.g.reshape(-1)
+        self.sections, self.pinned = {}, {}
+
+    def part(self, entry, n):
+        """Under part `n` of the tile `entry`, per wall-foot sample in the audit's order: (grid sample ids (k, 3),
+        weights (k, 3), ground dm (k, 3) where the vertex may be cut and -32768 where not), or None."""
+        key = (entry['x'], entry['z'])
+        tile = self.grade.tiles.get(key)
+        if tile is None:
+            return None
+        if key not in self.sections:
+            self.sections[key] = tile_json.read(tile.path)[3]
+        sections = self.sections[key]
+        part = sections[0][n]
+        rings = part[2]
+        fx, fz = wall_samples(rings, self.p['edgeStep'])
+        if not len(fx):
+            return None
+        if key not in self.pinned:
+            self.pinned[key] = pinned_vertices(tile, sections[1], self.p['streetReach'])
+        gidx, _ = self.grade.mesh(tile)
+        ids, bary = rtg.triangles_at(tile.step, np.clip(fx, 0, SIZE - 1e-3), np.clip(fz, 0, SIZE - 1e-3))
+        outline = np.asarray(rings[0], dtype=np.float64) / 100
+        near = (outline.min(0) - self.p['reach'], outline.max(0) + self.p['reach'], Polygon(outline))
+        ok = {int(v): cuttable(self.p, tile, gidx, int(v), self.pinned[key], self.free, near) for v in np.unique(ids)}
+        grid = gidx[ids][..., 0]
+        g = np.where(np.vectorize(ok.get)(ids), self.flat[grid], rtg.DRY)
+        return grid, bary, g
+
+    def relief(self, cuts, fg, base, dm):
+        """Metres the cut takes off the ground at each wall-foot sample (`fg`, m over `base` dm, the `part` results
+        `cuts` stacked in the same order) once the building is moved by `dm` decimetres: plan()'s rule for one
+        building - every cuttable vertex of a buried sample's triangle comes down to the new base + `clear`, unless
+        that is more than `maxCut` down."""
+        grid, bary, g = cuts
+        target = base + dm + math.ceil(self.p['clear'] * 10 - 1e-9)
+        can = (g > target) & (g - target <= round(self.p['maxCut'] * 10))
+        buried = fg - dm / 10 > self.p['cutAbove']
+        hit = np.isin(grid, np.unique(grid[buried[:, None] & can])) & can
+        return (bary * np.where(hit, g - target, 0)).sum(1) / 10
 
 
 def run(world, params=None, dry_run=False):

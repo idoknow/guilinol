@@ -164,9 +164,12 @@ export function parseBusStops(data: unknown): {stops: BusStop[], excluded: strin
 /** Stops binned on a 64 m grid. */
 export class StopIndex {
   readonly stops: readonly BusStop[]
+  readonly cell: number
   private bins = new Map<number, BusStop[]>()
-  constructor(stops: readonly BusStop[], readonly cell = INDEX_CELL) {
+  // a plain field, not a parameter property: Node's type stripping (pipeline audits import this file) rejects those
+  constructor(stops: readonly BusStop[], cell = INDEX_CELL) {
     this.stops = stops
+    this.cell = cell
     for (const stop of stops) {
       const key = this.keyOf(Math.floor(stop.x / cell), Math.floor(stop.z / cell)), bin = this.bins.get(key)
       if (bin) bin.push(stop)

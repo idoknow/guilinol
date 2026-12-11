@@ -56,6 +56,7 @@ from shapely.validation import make_valid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_buildings as ab
 import road_terrain_grade as rtg
+import wall_foot
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 256
@@ -98,7 +99,7 @@ def lowest_unburied(fg, fl, p):
     return max(floor, deep, weighted_quantile(fg, fl, 0.5))
 
 
-def target_shift(group, p, shop=False):
+def target_shift(group, p, shop=False, relief=None):
     """Decimetres to move one building (merged audit parts) by, or None when it has no wall foot.
 
     `top` is the lowest unburied base (lowest_unburied, rounded up); with a frontage the door is held between the
@@ -107,7 +108,14 @@ def target_shift(group, p, shop=False):
     wall wins (a floating base is drawn down to the ground by the 3 m skirt and hangingFoundations, a buried wall is
     not). A building on a ledge above a sunken road is not dropped to the road with its uphill side buried metres deep.
     A shop (`shop`, a city-upgrade override with a shopfront) keeps its door at the street when the rule only buries
-    the back, at most `shopBury` m on average along the wall foot: a shop cut into the slope behind it, as built."""
+    the back, at most `shopBury` m on average along the wall foot: a shop cut into the slope behind it, as built.
+
+    `relief(fg, dm)`, when given, is the ground (m per wall-foot sample) the later wall-foot cut (zzzz-2b-wall-foot,
+    wall_foot.Reach) takes away around a building moved by `dm`: every choice is judged on the wall foot as it will
+    stand after that cut, so a building whose uphill side the cut can clear keeps its door at the street instead of
+    floating above it on `top`. That choice is taken only when it leaves no finding at all and the wall foot after
+    the cut within lowest_unburied's limits (`buryShare`, `buryDepth`, `deepLength`); otherwise the choice is made as
+    without the cut."""
     fg = np.concatenate([np.asarray(part['foot'][0], dtype=np.float64) for part in group])
     fl = np.concatenate([np.asarray(part['foot'][1], dtype=np.float64) for part in group])
     front = np.concatenate([np.asarray(part['front'], dtype=np.float64) for part in group])
@@ -125,13 +133,28 @@ def target_shift(group, p, shop=False):
         street_ok = front.size >= p['frontMin'] and -ab.THRESHOLDS['floating'] <= float(np.median(front)) - rule / 10 <= ab.THRESHOLDS['streetAbove']
         if street_ok and buried <= p['shopBury'] * fl.sum():
             return rule
-    best = None
-    for rank, dm in enumerate(dict.fromkeys((rule, top, 0))):
-        found, buried = flags(fg, fl, front, dm)
-        key = (found, round(buried, 1) if found else 0, rank)
-        if best is None or key < best[0]:
-            best = (key, dm)
-    return best[1]
+
+    def choose(foot):
+        best = None
+        for rank, dm in enumerate(dict.fromkeys((rule, top, 0))):
+            found, buried = flags(foot(dm), fl, front, dm)
+            key = (found, round(buried, 1) if found else 0, rank)
+            if best is None or key < best[0]:
+                best = (key, dm)
+        return best
+
+    if relief is not None and any((fg - dm / 10 > 0).any() for dm in (rule, top, 0)):
+        # the cut may only turn the choice to a building it leaves with no finding at all: where it cannot clear the
+        # wall foot (deeper than maxCut, by a street) the choice is the one without it, so a floating base is never
+        # traded for a buried wall
+        key, dm = choose(lambda dm: fg - relief(fg, dm))
+        over = fg - relief(fg, dm) - dm / 10
+        # with the margin lowest_unburied keeps under the audit's `sunk` limits: the clearance step between seat and
+        # cut can still trim the outline the cut is planned on
+        if (key[0] == 0 and fl[over > p['buryDepth']].sum() <= p['buryShare'] * fl.sum()
+                and fl[over > ab.THRESHOLDS['deep']].sum() <= p['deepLength']):
+            return dm
+    return choose(lambda dm: fg)[1]
 
 
 def vertex_ranges(parts, positions, normals):
@@ -234,6 +257,36 @@ def load_overrides(directory):
     return grounded, shops
 
 
+def frontage_relief(group, p, make):
+    """The relief target_shift judges a building with a frontage by, built by `make()` (group_relief) the first time
+    it is asked for: target_shift asks only when some choice buries part of the wall, so a building whose wall foot is
+    at or under its base now but would be buried once lowered to the street gets it too. None without a frontage
+    (the cut never changes the choice there: every choice is judged on the same wall foot)."""
+    if sum(len(part['front']) for part in group) < p['frontMin']:
+        return None
+    built = []
+
+    def relief(fg, dm):
+        if not built:
+            built.append(make())
+        return np.zeros_like(fg) if built[0] is None else built[0](fg, dm)
+    return relief
+
+
+def group_relief(reach, group, by_name):
+    """wall_foot.Reach.relief for one building (its parts in the audit's order), or None when a part's wall-foot
+    samples cannot be matched to the audit's."""
+    cuts = []
+    for part in group:
+        cut = reach.part(by_name[part['tile']], part['part'])
+        if cut is None or len(cut[0]) != len(part['foot'][0]):
+            return None
+        cuts.append(cut)
+    stacked = tuple(np.concatenate([cut[k] for cut in cuts]) for k in range(3))
+    base = group[0]['key'][1]
+    return lambda fg, dm: reach.relief(stacked, fg, base, dm)
+
+
 def measure(world, chunks, jobs):
     """Audit measurement of every part (audit_buildings._measure) and the landmark-covered parts it skipped."""
     by_xy = {(c['x'], c['z']): c for c in chunks}
@@ -278,6 +331,7 @@ def plan(world, manifest, p, jobs, city_upgrade):
             if index not in hidden:
                 keyed[(part[5], part[0], part[1], part[3], part[4])].add((name, index))
     moves, report = {}, defaultdict(int)
+    reach = None  # what zzzz-2b-wall-foot will cut, built the first time a building's relief is asked for
     for group in groups:
         members = sorted((part['tile'], part['part']) for part in group)
         key = tuple(group[0]['key'])
@@ -287,7 +341,13 @@ def plan(world, manifest, p, jobs, city_upgrade):
             report['skippedPartial'] += 1
             continue
         shop = any(f'{tiles_xy[name][0]},{tiles_xy[name][1]}:{index}' in shops for name, index in members)
-        dm = target_shift(group, p, shop)
+        def make(group=group):
+            nonlocal reach
+            if reach is None:
+                reach = wall_foot.Reach(world)
+            return group_relief(reach, group, by_name)
+
+        dm = target_shift(group, p, shop, frontage_relief(group, p, make))
         if dm is None:
             report['noFoot'] += 1
             continue
