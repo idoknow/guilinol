@@ -5,7 +5,7 @@ import {LAUNCH, confineLaunch, evaluateVehicleContact, startLaunch, stepLaunch} 
 import {createKnockdownState, evaluateKnockdownPose} from './knockdown.ts'
 
 const DT = 1 / 60, HALF = .85
-const vehicle = (kind, speed) => ({kind, x: 0, z: 0, fx: 0, fz: 1, speed, ...(kind === 'car' ? {halfWidth: .77, halfLength: 1.8} : {halfWidth: .35, halfLength: .85})})
+const vehicle = (kind, speed) => ({kind, x: 0, z: 0, fx: 0, fz: 1, speed, ...(kind === 'car' ? {halfWidth: .77, halfLength: 1.8} : kind === 'bus' ? {halfWidth: 1.25, halfLength: 5.25} : {halfWidth: .35, halfLength: .85})})
 /** A player touched by the front bumper, `side` m off its middle. */
 const ahead = (v, side = 0, over = {}) => ({x: side, z: v.halfLength + .2, vx: 0, vz: 0, radius: .29, ...over})
 const flat = {groundAt: () => 0, insideHouse: () => false, pathBlocked: () => false, withinBounds: () => true}
@@ -28,7 +28,7 @@ function fly(hit, world = flat, floor = () => 0) {
 const thrown = (kind, speed, side, over) => { const v = vehicle(kind, speed); return evaluateVehicleContact(v, ahead(v, side, over)) }
 
 test('IDOK-620 stays: parked, slow and passing vehicles, and players who walk into a side, are only blocked', () => {
-  for (const kind of ['car', 'scooter']) {
+  for (const kind of ['car', 'scooter', 'bus']) {
     assert.equal(thrown(kind, 0), null)
     assert.equal(thrown(kind, 5 / 3.6), null)
     assert.equal(thrown(kind, 4.1), null)
@@ -42,10 +42,23 @@ test('IDOK-620 stays: parked, slow and passing vehicles, and players who walk in
 })
 
 test('a front that went up to 0.2 s deep into the player between two frames still throws', () => {
-  for (const kind of ['car', 'scooter']) {
+  for (const kind of ['car', 'scooter', 'bus']) {
     const v = vehicle(kind, 7)
     for (const deep of [0, .35, .7, 1.2]) for (const side of [-.3, 0, .3])
       assert.ok(evaluateVehicleContact(v, {...ahead(v, side), z: v.halfLength + .29 - deep}), `${kind} ${deep} ${side}`)
+  }
+})
+
+test('IDOK-1104: a moving bus throws the player at least as far as a car; a dwelling one only blocks', () => {
+  assert.equal(thrown('bus', 0), null, 'dwelling')
+  assert.equal(thrown('bus', 4.1), null, 'crawling')
+  for (const speed of [6, 8, 10]) {
+    const hit = thrown('bus', speed)
+    assert.ok(hit, `bus ${speed}`)
+    const busFar = fly(hit).far, carFar = fly(thrown('car', speed)).far
+    assert.ok(busFar >= carFar - 1e-6, `bus ${speed}: ${busFar} vs car ${carFar}`)
+    assert.ok(busFar <= LAUNCH.maxTravelM + .2)
+    assert.ok(Math.hypot(hit.vx, hit.vz) <= LAUNCH.maxMs + 1e-9 && hit.vy <= LAUNCH.maxUpMs)
   }
 })
 
