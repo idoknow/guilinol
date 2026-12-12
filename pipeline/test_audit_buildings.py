@@ -45,6 +45,10 @@ class BuildingAuditTest(unittest.TestCase):
         # its severity counts the client's outline over deep ground, tile-edge edges included
         cliff = audit.assess([{**part([0.0, -30.0], [-30.0] * 20), 'tall': 4.0}])
         self.assertAlmostEqual(cliff['severity']['tall-footing'], 30.3 * 4.0)
+        # each part at its own depth: a 15 m wing does not count at the 30 m wing's depth
+        wings = audit.assess([{**part([0.0, -30.0], [-30.0] * 20), 'tall': 4.0},
+                              {**part([0.0, -15.0], [-15.0] * 20), 'tall': 2.0}])
+        self.assertAlmostEqual(wings['severity']['tall-footing'], 30.3 * 4.0 + 15.3 * 2.0)
 
     def test_each_part_is_judged_against_its_own_frontage(self):
         def part(n, foot, front):

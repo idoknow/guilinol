@@ -85,15 +85,30 @@ class BankTopsTest(unittest.TestCase):
         # tile A's drawn wall ends on its east edge at 150.5 m; tile B's retired wall starts there at 152 m
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             world = Path(tmp)
-            pack(world, 200, 206, banks=[[2400, 1000, 2560, 1000, 1505, 1450, 1505]])
-            pack(Path(other), 200, 206, banks=[[0, 1000, 160, 1000, 1520, 1450, 1520, 1]])
+            # a second pair 10 m south meets a drawn wall at 152 m on the same edge: that seam is raised
+            pack(world, 200, 206, banks=[[2400, 1000, 2560, 1000, 1505, 1450, 1505],
+                                         [2400, 1100, 2560, 1100, 1505, 1450, 1505]])
+            pack(Path(other), 200, 206, banks=[[0, 1000, 160, 1000, 1520, 1450, 1520, 1],
+                                               [0, 1100, 160, 1100, 1520, 1450, 1520]])
             (world / '105_39.glc').write_bytes((Path(other) / '104_39.glc').read_bytes())
             manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
             manifest['chunks'].append({'x': 256, 'z': 0, 'file': '105_39.glc', 'bytes': (world / '105_39.glc').stat().st_size})
             (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
             bank_tops.apply(world, {'params': P})
-            east = tile_json.read(world / '104_39.glc')[3][1][2][0]
-            self.assertEqual(east[6], 1505)
+            east = tile_json.read(world / '104_39.glc')[3][1][2]
+            self.assertEqual(east[0][6], 1505)
+            self.assertEqual(east[1][6], 1520)
+
+    def test_a_retired_segment_is_not_levelled_and_does_not_shape_its_run(self):
+        # a drawn wall at 149 m chained to a retired one at 149 m, on a 150 m bank: only the drawn one rises
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 200, 206, banks=[[1200, 1000, 1360, 1000, 1490, 1450, 1490],
+                                         [1360, 1000, 1520, 1000, 1490, 1450, 1490, 1]])
+            bank_tops.apply(world, {'params': P})
+            drawn, gone = tile_json.read(world / '104_39.glc')[3][1][2]
+            self.assertEqual((drawn[4], drawn[6]), (1500, 1500))
+            self.assertEqual(gone, [1360, 1000, 1520, 1000, 1490, 1450, 1490, 1])
 
     def test_a_run_levels_the_pack_once_and_keeps_extra_fields(self):
         # the quay test pack: river west of x = 96 m (water 145 m, bed 143 m), bank at 150 m; the archive wall on the
@@ -104,11 +119,12 @@ class BankTopsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
             pack(world, 200, 206, banks=shore)
-            self.assertIn('10 bank wall segments levelled', bank_tops.apply(world, {'params': P}))
+            self.assertIn('9 bank wall segments levelled', bank_tops.apply(world, {'params': P}))
             banks = tile_json.read(world / '104_39.glc')[3][1][2]
-            self.assertEqual({seg[4] for seg in banks} | {seg[6] for seg in banks}, {1500})  # the 150 m crest
+            drawn = banks[:3] + banks[4:]
+            self.assertEqual({seg[4] for seg in drawn} | {seg[6] for seg in drawn}, {1500})  # the 150 m crest
             self.assertEqual([seg[:4] + [seg[5]] for seg in banks], [seg[:4] + [seg[5]] for seg in shore])
-            self.assertEqual(banks[3][7:], [1])
+            self.assertEqual(banks[3], shore[3])  # the retired segment is left as it is
             before = (world / '104_39.glc').read_bytes()
             self.assertIn('0 bank wall segments levelled', bank_tops.apply(world, {'params': P}))
             self.assertEqual((world / '104_39.glc').read_bytes(), before)

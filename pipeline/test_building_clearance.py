@@ -135,9 +135,14 @@ class ClearanceTest(unittest.TestCase):
         level[11:, 44:] = 1520
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
-            world_with(world, [(box(150, 20, 170, 41), 150.0, 156.2)], [], ground, level)  # outline stays above 144 m
+            world_with(world, [(box(150, 20, 170, 41), 150.0, 156.2),   # outline stays above 144 m
+                               (box(100, 20, 120, 46), 150.0, 156.2)],  # the same river: walls reach into it
+                       [], ground, level)
+            before = clearance.ClearTile(world, {'x': 0, 'z': 0, 'file': '0_0.glc'})
             report = clearance.run(world, city_upgrade=world / 'none')
-            self.assertIn(' 0 parts cut back from water', report)
+            self.assertIn(' 1 parts cut back from water', report)
+            after = clearance.ClearTile(world, json.loads((world / 'manifest.json').read_text(encoding='utf-8'))['chunks'][0])
+            self.assertEqual(after.parts[0][2], before.parts[0][2])  # the building beside the 144 m reach is kept
 
     def test_a_sunken_road_is_measured_at_its_drawn_height(self):
         from types import SimpleNamespace

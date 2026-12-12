@@ -408,7 +408,7 @@ def assess(group):
     if gaps:
         sev['floating'] = sum(gap * n for gap, n in gaps)
     if row['drawn'] < -T['tallFooting']:
-        sev['tall-footing'] = -row['drawn'] * sum(p.get('tall', 0.0) for p in group)
+        sev['tall-footing'] = sum(-p.get('drawn', -PACKED_SKIRT) * p.get('tall', 0.0) for p in group)
     if overlap.get('0', 0) >= T['onRoad']:
         sev['on-road'] = float(overlap['0'])
     if overlap.get('1', 0) >= T['onSidewalk']:

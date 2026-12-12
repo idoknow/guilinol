@@ -27,7 +27,8 @@ Rules:
 - Where two segments meet, both take the vertex's new top, so the wall has no step at the joint; that holds across a
   tile edge too, where both tiles' drawn segments end on one point and take the higher of their tops (a retired
   segment, not drawn, neither raises nor follows that point).
-- Only the top and endTop of the bank segments change (a retired flag, field 8, is kept); the bottom, the ground and
+- Only the top and endTop of drawn bank segments change; a retired segment (field 8 set: a quay stands in front of
+  it, the client does not draw it) is left as it is and does not shape the runs. The bottom, the ground and
   everything else stay.
 
 params (pipeline/fixes/zzz-water-bank-tops.json; the defaults below apply to a missing key):
@@ -205,7 +206,9 @@ def run(world, params=None, dry_run=False):
         if not segments:
             continue
         original = [(s[4], end_top(s)) for s in segments]
-        for i, (top, end) in level(segments, p, crest_of(ground, chunk, p['reach'])).items():
+        drawn = [i for i, s in enumerate(segments) if not retired(s)]  # a retired segment is not drawn: left as it is
+        for k, (top, end) in level([segments[i] for i in drawn], p, crest_of(ground, chunk, p['reach'])).items():
+            i = drawn[k]
             segments[i] = [*segments[i][:4], top, segments[i][5], end, *segments[i][7:]]
         loaded.append((chunk, segments, original))
     # a tile edge: both tiles' drawn segments end on the same world point; both take the higher top. A retired segment
