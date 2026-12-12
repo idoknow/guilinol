@@ -667,7 +667,7 @@ class Grade:
             lifted_vertices += int(want.sum())
         return lifted_vertices
 
-    def press(self, passes=4, only=None):
+    def press(self, passes=4, only=None, base=None):
         """Hold the ground `pressDepth` m under sunken walkable paths (an underpass approach drawn below the ground
         around it, street section 11): their pixels where the drawn ground covers the drawn path lower the interior
         vertices of the ground triangle by the overlap (foundation repair P2-5; audit C `terrain-through`, F
@@ -676,8 +676,10 @@ class Grade:
         samples; tile-edge samples, drawn from 32 m nodes, and the `skip` places stay. Repeated because a path drawn from `max(ctrl, ground)` follows the ground down.
 
         `only` ({manifest file: edge bits}, zzz-seam-sunken) restricts the press to the vertices of those tile edges
-        (bits as `fineEdges`; the edges must be marked), leaving every other vertex as it is."""
+        (bits as `fineEdges`; the edges must be marked), leaving every other vertex as it is.
+        `base` (shaped as g) replaces g0 as the height no sample sinks more than `pressMax` m under."""
         flat = self.g.reshape(-1)
+        start = (self.g0 if base is None else base).reshape(-1)
         free = (self.dry & ~self.frozen).reshape(-1)
         pressed = set()
         depth, floor = self.p['pressDepth'], round(self.p['pressMax'] * 10)
@@ -715,7 +717,7 @@ class Grade:
                                 or border and not fine_border(tile, line, column)
                                 or only is not None and not (border and fine_border(tile, line, column, only.get(tile.entry['file'], 0)))):
                             continue
-                        target = max(flat[a] - math.ceil(over * 10 - 1e-6), self.g0.reshape(-1)[a] - floor)
+                        target = max(flat[a] - math.ceil(over * 10 - 1e-6), start[a] - floor)
                         if target < flat[a]:
                             flat[a] = target
                             pressed.add(int(a))

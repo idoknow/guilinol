@@ -22,7 +22,8 @@ Rule:
   draw that edge per sample, as they draw an edge with water on it.
 - When an edge is first marked, its samples between the 32 m nodes take the height the interpolation drew there
   (they were never drawn, and may hold anything), so the edge looks the same as before; that height is also the
-  baseline the press floor and the tree / grass moves measure from. An edge one of the two tiles already draws per
+  baseline the tree / grass moves measure from, and the press sinks no sample more than `pressMax` under the lower
+  of it and the stored sample. An edge one of the two tiles already draws per
   sample (water on it) keeps its samples: they are what that side shows.
 - Then z-road-terrain-grade's press runs again on the vertices of the newly marked edges only (tile corners stay:
   they are nodes of the perpendicular edge too). Interior vertices were pressed by z-road-terrain-grade already; a
@@ -119,6 +120,7 @@ def run(world, params=None, dry_run=False):
     flat = grade.g.reshape(-1)
     before = flat.copy()
     base = grade.g0.reshape(-1)
+    stored = base.copy()
     new_edges = 0
     fresh_edges = {}
     drawn_before = {key: tile.wet_edges for key, tile in grade.tiles.items()}
@@ -145,7 +147,11 @@ def run(world, params=None, dry_run=False):
         tile.fine_bits |= bits
         tile.wet_edges = tuple(w or bool(tile.fine_bits >> k & 1) for k, w in enumerate(tile.wet_edges))
     grade.lattices.clear()
-    pressed = grade.press(only=fresh_edges) if fresh_edges else 0
+    # the press may sink a sample pressMax under the lower of the line drawn there and the sample stored there: a
+    # stale high sample does not hold it up, and a stored sample under the line (the ground the interior beside it
+    # was pressed from) does not stop it short
+    floor_base = np.minimum(base, stored).reshape(grade.g.shape)
+    pressed = grade.press(only=fresh_edges, base=floor_base) if fresh_edges else 0
     moved = flat != before
     stats = dict(edges=new_edges // 2, tiles=len(marks), skipped=skipped, pressed=pressed, moved=int(moved.sum()),
                  lowered=int((flat < before).sum()), maxDropDm=int((before - flat).max()) if moved.any() else 0,

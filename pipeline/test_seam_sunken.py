@@ -50,12 +50,12 @@ class SeamSunkenTest(unittest.TestCase):
             manifest['chunks'][0].update(mesh=4, fineEdges=1)
             (path / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
 
-            def pressed(only):
+            def pressed(only, lift=None):
                 grade = rtg.Grade(path, {})
                 tile = next(iter(grade.tiles.values()))
                 index = grade.flat(tile).reshape(CELLS, CELLS)
                 before = grade.g.reshape(-1)[index].copy()
-                grade.press(only=only)
+                grade.press(only=only, base=None if lift is None else grade.g0 + lift)
                 return grade.g.reshape(-1)[index] < before
 
             everywhere = pressed(None)
@@ -65,6 +65,9 @@ class SeamSunkenTest(unittest.TestCase):
             self.assertFalse(left[:, 1:].any())  # only the edge it was given: the interior was pressed before
             self.assertFalse(pressed({'104_39.glc': 2}).any())  # an edge the path does not reach
             self.assertFalse(pressed({}).any())
+            # `base` sets the floor: from a base 2 m over the ground, pressMax (1.5 m) under it is still above it
+            self.assertFalse(pressed({'104_39.glc': 1}, lift=20).any())
+            self.assertTrue(pressed({'104_39.glc': 1}, lift=0)[:, 0].any())
 
     def two_tiles(self, path, water_right=False):
         """Tiles 104_39 (x 0) and 105_39 (x 256) on the 4 m mesh, ground 150 m; a sunken path 1 m under it along the
