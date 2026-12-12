@@ -162,6 +162,7 @@ function flushPointerLock(): void {
 }
 
 const PORTRAIT_WARMUP_DELAY_MS = 30_000
+const PORTRAIT_WARMUP_DISABLED = true
 
 export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): DutyStoryDirectorHandle {
   let active = false
@@ -487,6 +488,9 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
   let warmupTimer: ReturnType<typeof setTimeout> | null = null
   let warmupIdle: number | null = null
   function schedulePortraitWarmup(): void {
+    // perf: the warmup built a second WebGL context mid-game, compiled its shaders synchronously and PNG-encoded
+    // 512×576 frames: 100–450 ms hitches each. Portraits now render when a duty story actually opens.
+    if (PORTRAIT_WARMUP_DISABLED) return
     if (warmupTimer || warmupIdle !== null) return
     warmupTimer = setTimeout(() => {
       warmupTimer = null
