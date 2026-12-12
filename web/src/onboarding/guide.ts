@@ -1,5 +1,6 @@
 import './guide.css'
 import {hits} from '../input/keymap'
+import {touchUi} from '../ui/input-mode'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from '../walk/input-guard'
 import type {HallXZ} from '../airport-hall/frame'
 import {ROUTE_TO_COUNTER, ROUTE_TO_DOOR, TAXI_DOOR} from './routes'
@@ -37,7 +38,7 @@ export interface NewcomerHost {
 const LOOP = import.meta.env.BASE_URL + 'audio/intro/loop.'
 const QUIET = 0.32
 const FADE_S = 2.2
-const touch = () => matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches || innerWidth <= 560
+const touch = () => touchUi() || innerWidth <= 560
 
 function musicVolume() {
   try {

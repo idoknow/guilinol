@@ -15,6 +15,7 @@ const {values: args} = parseArgs({
     drinks: {type: 'boolean', default: false},
     ride: {type: 'string'},
     strict: {type: 'boolean', default: false},
+    only: {type: 'string'},
   },
   strict: false,
 })
@@ -31,6 +32,8 @@ const drinks = Boolean(args.drinks)
 const ride = typeof args.ride === 'string' && args.ride ? args.ride : undefined
 const suffix = `${ride ? `-${ride}` : ''}${duty ? '-duty' : ''}${menu ? '-menu' : ''}${drinks ? '-drinks' : ''}`
 const strict = Boolean(args.strict)
+// --only stylus,desktop：只跑名字含这些片段的视口
+const only = typeof args.only === 'string' && args.only ? args.only.split(',').map((x) => x.trim()).filter(Boolean) : null
 
 const portrait = (width, height) => ({
   name: `phone-${width}x${height}`,
@@ -56,6 +59,20 @@ const VIEWPORTS = [
       deviceScaleFactor: 3,
       isMobile: true,
       hasTouch: true,
+    },
+  },
+  // 带手写笔 / 接过蓝牙鼠标的安卓手机：媒体查询报 any-pointer: fine、pointer: fine，但 UA 是手机，界面必须走手机布局。
+  // Playwright 只能靠 hasTouch:false 复现这组媒体值，所以手势改用合成 touchstart，不能点鼠标。
+  {
+    name: 'stylus-phone-873x403',
+    stylus: true,
+    contextOptions: {
+      viewport: {width: 873, height: 403},
+      deviceScaleFactor: 2.2,
+      isMobile: true,
+      hasTouch: false,
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; SM-S9180) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
     },
   },
   // 触屏电脑 / 平板（只有触摸指针，走手机拇指键布局）：载具匾和「下车」不得浮在屏幕中央（IDOK-739）
@@ -317,7 +334,11 @@ try {
 
   const results = []
 
-  for (const vp of ride ? VIEWPORTS.filter((v) => v.contextOptions.hasTouch) : VIEWPORTS) {
+  const picked = only ? VIEWPORTS.filter((v) => only.some((part) => v.name.includes(part))) : VIEWPORTS
+  for (const vp of ride ? picked.filter((v) => v.contextOptions.hasTouch || v.stylus) : picked) {
+    const touchVp = Boolean(vp.contextOptions.hasTouch || vp.stylus)
+    // 鼠标点击会把输入模式切成桌面（input-mode.ts）；触屏视口量之前切回触屏，量的才是玩家手里的界面。
+    const forceTouch = (page) => page.evaluate(() => window.dispatchEvent(new Event('touchstart')))
     const context = await browser.newContext(vp.contextOptions)
     try {
       const page = await context.newPage()
@@ -362,11 +383,22 @@ try {
         .catch(() => {})
       const {width, height} = vp.contextOptions.viewport
       const center = {x: Math.round(width / 2), y: Math.round(height / 2)}
-      await page
-        .locator('canvas')
-        .first()
-        .click({position: center, timeout: 10000})
-        .catch(() => page.locator('canvas').first().click({position: center, force: true}))
+      if (vp.stylus) {
+        await forceTouch(page)
+        await page.evaluate(() => document.querySelector('canvas')?.click())
+      } else if (touchVp) {
+        await page
+          .locator('canvas')
+          .first()
+          .tap({position: center, timeout: 10000})
+          .catch(() => page.locator('canvas').first().tap({position: center, force: true}))
+      } else {
+        await page
+          .locator('canvas')
+          .first()
+          .click({position: center, timeout: 10000})
+          .catch(() => page.locator('canvas').first().click({position: center, force: true}))
+      }
 
       const hasCoachSkip = await page
         .waitForSelector('.coach.in .coach-skip', {state: 'attached', timeout: 3000})
@@ -510,8 +542,10 @@ try {
         }
       }
 
+      if (touchVp) await forceTouch(page)
       if (menu) {
-        await page.locator('.dock-more').click({timeout: 10000})
+        if (touchVp) await page.evaluate(() => document.querySelector('.dock-more')?.click())
+        else await page.locator('.dock-more').click({timeout: 10000})
         await page.waitForSelector('#dock-menu:not([hidden])', {timeout: 5000})
         await page.waitForTimeout(300)
       }
@@ -520,8 +554,20 @@ try {
       await page.screenshot({path: screenshotPath, fullPage: false, timeout: 120000})
 
       const metrics = await page.evaluate(measureHudLayout)
+      // 手机布局三件事：输入模式、小地图尺寸、摇杆在不在（IDOK-1271：带笔手机曾是桌面小地图 + 无摇杆）
+      const layoutProbe = await page.evaluate(() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel)
+          if (!el?.checkVisibility()) return null
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 ? Math.round(r.width) : null
+        }
+        return {inputMode: document.documentElement.dataset.inputMode, minimap: box('.minimap'), joystick: box('.joystick')}
+      })
       results.push({
         name: vp.name,
+        touchVp,
+        layoutProbe,
         duty,
         menu,
         drinks,
@@ -547,6 +593,9 @@ try {
     console.log(
       `${r.name.padEnd(17)} visible=${r.controlsVisible} clickable=${r.controlsClickable} overlaps=${r.overlaps.length} offscreen=${r.offscreen.length} errors=${r.consoleErrors.length}`,
     )
+    const {inputMode, minimap, joystick} = r.layoutProbe
+    console.log(`  input=${inputMode} minimap=${minimap ?? '-'}px joystick=${joystick ?? '-'}px`)
+    if (r.touchVp && inputMode !== 'touch') console.log('  wrong input mode: touch viewport measured as desktop')
     if (r.dutyError) {
       console.log(`  dutyError: ${r.dutyError}`)
     }
@@ -582,7 +631,7 @@ try {
   if (
     strict &&
     results.some(
-      (r) => r.rideError || r.rideClipped.length > 0 || r.overlaps.length > 0 || r.offscreen.length > 0 || r.consoleErrors.length > 0,
+      (r) => r.rideError || r.rideClipped.length > 0 || (r.touchVp && r.layoutProbe.inputMode !== 'touch') || r.overlaps.length > 0 || r.offscreen.length > 0 || r.consoleErrors.length > 0,
     )
   ) {
     process.exitCode = 1

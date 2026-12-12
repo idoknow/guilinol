@@ -1290,7 +1290,7 @@ export function droneMode(host:Host, deps:{
     const title = document.createElement('b')
     title.textContent = `${detail.name || '一位玩家'} 想用无人机挂载你`
     const note = document.createElement('span')
-    note.textContent = matchMedia('(pointer:fine)').matches ? '同意后才会挂上 · 按 Alt 显示鼠标' : '同意后才会挂上'
+    note.textContent = document.documentElement.dataset.inputMode !== 'touch' ? '同意后才会挂上 · 按 Alt 显示鼠标' : '同意后才会挂上'
     const row = document.createElement('div')
     const close = () => { clearTimeout(timer); box.remove() }
     const choice = (ok:boolean) => {

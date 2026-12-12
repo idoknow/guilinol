@@ -104,9 +104,7 @@ body[data-shop-open='1'] .td-fine-terminal { display: none !important; }
 .td-ft-warn { font-size: 11.5px; color: #e69d8d; margin: 5px 0 0; }
 .td-ft-input-layout { display: contents; }
 .td-ft-col-left, .td-ft-col-right { display: contents; }
-@media (hover: none) and (pointer: coarse) and (not (any-pointer: fine)) {
-  .td-ft-kbd { display: none; }
-}
+html[data-input-mode="touch"] .td-ft-kbd { display: none; }
 @media (max-height: 520px) {
   .td-fine-terminal {
     left: calc(10px + env(safe-area-inset-left, 0px));

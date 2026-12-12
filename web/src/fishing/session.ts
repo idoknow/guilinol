@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {hotbarSlot,selectSlot} from '../ui/hotbar'
+import {touchUi} from '../ui/input-mode'
 import {FishingEngine,type Catch} from './engine'
 import {castRules,chargePower,resolveCast,type Point,nearestFishingShore,nearby,species,waters,type Method} from './config'
 import {certification,collect,consume,inventory,journal,refundFullCast} from './inventory'
@@ -17,7 +18,7 @@ type Host={canUse:()=>boolean,position:()=>Point,heading:()=>number,onLand:(x:nu
   teleport:(x:number,z:number,angle:number)=>Promise<boolean>,hand:()=>THREE.Object3D|undefined,scene:THREE.Scene}
 const textFocus=()=>document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
 const terminal=['equip','land','snap','escape','miss','junk','empty-hook']
-const coarse=()=>matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches
+const coarse=touchUi
 /** 钓鱼时一键开关「渔利」的电脑键（B = bag）。B 平时只给骑车 / 开车的双闪和无人机悬停用，钓鱼时都不在用；空中垂钓留给无人机。 */
 export const FISHING_MENU_KEY='KeyB'
 const BAG_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3-4.5 8.5-6 13-3l4-3v12l-4-3c-4.5 3-10 1.5-13-3z"/><circle cx="7.5" cy="11.2" r=".9"/></svg>'

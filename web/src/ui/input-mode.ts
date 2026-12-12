@@ -4,6 +4,10 @@
 //    - 按下键盘按键、鼠标点击/移动或滚轮操作 → 立即切为 desktop（过滤触屏后 650ms 内的模拟鼠标事件防误切）；
 //    - 手指触摸屏幕（pointerType === 'touch' / touchstart）→ 立即切为 touch；
 // 3. 同步写入 <html data-input-mode="desktop|touch">（触屏时额外带 data-touch="1" 兼容旧样式）并广播 glol:input-mode。
+// 4. CSS 里写的 `@media (pointer:coarse) and (not (any-pointer:fine))` 等指针查询在构建时改写成这里的作用域
+//    （input-mode-media.ts）：带手写笔 / 接过鼠标的手机报 any-pointer: fine，界面不能再跟着媒体查询走。
+
+import {isMobileDevice} from '../lib/gpu-probe'
 
 export const TOUCH_UI_QUERY = '(pointer:coarse) and (not (any-pointer:fine))'
 export type InputMode = 'desktop' | 'touch'
@@ -13,7 +17,9 @@ const TOUCH_MOUSE_GRACE_MS = 650
 function detectInitialMode(): InputMode {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'desktop'
   const ua = navigator.userAgent || ''
-  const isMobileUa = /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(ua)
+  const uaData = (navigator as Navigator & {userAgentData?: {mobile?: boolean}}).userAgentData
+  // 手机 UA、userAgentData.mobile，或报 Mac UA 的 iPad（有多点触控）
+  const isMobileUa = isMobileDevice(ua, uaData, false, navigator.maxTouchPoints ?? 0)
   const isDesktopOs = /Windows NT|Macintosh|CrOS|Linux/i.test(ua) && !isMobileUa
   if (isMobileUa) return 'touch'
   if (isDesktopOs) return 'desktop'
@@ -48,6 +54,14 @@ export function setInputMode(next: InputMode) {
 }
 
 syncDom(mode)
+
+function editableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el || typeof el.closest !== 'function') return false
+  return Boolean(
+    el.isContentEditable || el.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'),
+  )
+}
 
 if (typeof window !== 'undefined') {
   const fromTouch = () => {
@@ -93,8 +107,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'keydown',
     event => {
-      // 任意真实按键（排除纯音量/媒体键与 IME 过程键）立刻切回桌面键鼠 UI
+      // 任意真实按键（排除纯音量/媒体键与 IME 过程键）立刻切回桌面键鼠 UI。
+      // 输入框里的按键不算：iOS 软键盘打字也发真实 keydown，手机上一打聊天就会被切成电脑界面（摇杆消失、聊天跳位）
       if (event.isComposing || event.key === 'Unidentified' || event.key === 'Process') return
+      if (editableTarget(event.target)) return
       if (/^(AudioVolume|Media|Browser|Launch)/.test(event.code)) return
       fromDesktop(true)
     },

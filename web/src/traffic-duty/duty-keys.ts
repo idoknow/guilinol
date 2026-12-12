@@ -1029,6 +1029,9 @@ export interface DutyTouchDockHandle {
 
 function detectCoarseTouch(doc: Document): boolean {
   if (doc.body?.dataset?.input === 'touch') return true
+  // 手机 / 电脑界面以 input-mode.ts 写的 <html data-input-mode> 为准；带笔的手机报 any-pointer: fine，媒体查询只作兜底
+  const mode = doc.documentElement?.dataset?.inputMode
+  if (mode) return mode === 'touch'
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     return window.matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
   }
