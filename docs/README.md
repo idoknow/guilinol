@@ -28,6 +28,9 @@
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
+| [authority-motion-channel.md](authority-motion-channel.md) | 权威运动通道：可靠状态 + 关键帧 + 可丢样本 | 草案 |
+| [input-v5.md](input-v5.md) | 权威联机输入协议 v5（12B 步行 / 19B 车载） | 现行 |
+| [snapshot-v5.md](snapshot-v5.md) | 权威联机快照协议 v5（full/delta/ack） | 现行 |
 | [vehicle-models.md](vehicle-models.md) | 汽车 / 国标电动自行车 / 宽体电摩程序化车模、车辆分层材质、车流夜间地面光池 | 现行 |
 | [mount-anim.md](mount-anim.md) | 上下车动画（汽车开门入座、两轮跨上跨下）、下车速度门槛、远端重演 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |

@@ -1,9 +1,11 @@
 import {createDutyConnection} from './traffic-duty/slot'
 import {config as combatConfig,type CombatPacket} from './combat/net'
 import type {AnimationClip,Scene,Camera} from 'three'
-import type {Avatar} from '../../lib/avatar'
+import {defaultAvatar,type Avatar} from '../../lib/avatar'
+import {createAuthorityClient,type WalkerAuthorityAdapter} from './net-authority-client'
+import type {AuthorityPose} from './net-authority'
 import {bindChat,receiveChat,setChatSelf} from './chat-store'
-import {players,type Pose} from './net-players'
+import {players,type Pose,type Player} from './net-players'
 import {onUser} from './ui/account'
 import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
@@ -49,8 +51,30 @@ export function requestRescueNow(minutes:number):Promise<RescueReply>{
   return rescueRequester?rescueRequester(minutes):Promise.resolve({ok:false,error:'offline'})
 }
 
-export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
+export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>,walkerAuthority?:WalkerAuthorityAdapter|Promise<WalkerAuthorityAdapter>) {
   const peers=players(scene,clips,camera)
+  let authorityClient:ReturnType<typeof createAuthorityClient>|undefined
+  let authorityUnsupported=false,authorityDeclared=false,authorityOnlineCount=0
+  const authorityMetadata=new Map<string,Player>(),authorityPoses=new Set<string>()
+  function noteAuthorityPlayer(player:Player){if(player&&typeof player.id==='string'&&player.id)authorityMetadata.set(player.id,{...player})}
+  function syncAuthorityPeers(poses:AuthorityPose[]){
+    const next=new Set<string>()
+    for(const pose of poses){
+      if(authorityPoses.has(pose.id))next.add(pose.id);else if(authorityMetadata.has(pose.id)||pose.id)next.add(pose.id)
+      const base=authorityMetadata.get(pose.id)
+      const player:Player={
+        ...base,...pose,
+        name:base?.name??`市民 ${pose.id}`,
+        avatar:base?.avatar??defaultAvatar(1),
+        bx:pose.x,bz:pose.z,byaw:pose.yaw,
+        sc:base?.sc??0,sb:base?.sb??0,sp:base?.sp??0,br:base?.br??0,
+        authority:true,
+      }
+      if(authorityPoses.has(pose.id))peers.moveAuthority(pose.id,player)
+      else{peers.add(player);authorityPoses.add(pose.id)}
+    }
+    for(const id of [...authorityPoses])if(!next.has(id)){authorityPoses.delete(id);peers.remove(id)}
+  }
   // 位置快照的二进制通道。Worker 解不出来（老浏览器、Worker 被禁用、解包异常）
   // 就永久降级回 JSON，不能让一次失败把整局联机打掉。
   // guiling.pose.json=1 可用于线上临时排查。
@@ -134,11 +158,22 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   function status(){return {state,online}}
   function update(next:State,count=0,halted=false){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online,joining:!!account&&arrival==='restore'&&!released,halted})}
   /** 发出去了返回 true；连接不在（静默续连中、刚断开）返回 false，调用方据此立即提示而不是空等。 */
-  function send(packet:object){if(socket?.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify(packet));return true}
+  function send(packet:object){
+    if(authorityClient)return authorityClient.send(packet)
+    if(socket?.readyState!==WebSocket.OPEN)return false
+    socket.send(JSON.stringify(packet));return true
+  }
   const dutySlot=createDutyConnection(send,()=>welcomed && socket?.readyState===WebSocket.OPEN)
   function replacePlayers(msg:{players:Parameters<typeof peers.add>[0][];online:number}){
-    peers.clear();for(const player of msg.players)peers.add(player)
-    attempt=0;update('online',msg.online)}
+    if(authorityClient){
+      authorityOnlineCount=msg.online
+      for(const player of msg.players)noteAuthorityPlayer(player)
+      if(authorityClient.ready()){attempt=0;update('online',msg.online)}
+      return
+    }
+    peers.clear();authorityPoses.clear();for(const player of msg.players)peers.add(player)
+    attempt=0;update('online',msg.online)
+  }
   // 远距离名册订阅：只在打开大地图/玩家列表时开，关闭即退订；45s 续订防止被服务端按超时清理
   function applySub(){
     if(subCount>0){
@@ -174,17 +209,34 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       if(response.status===403){released=true;update('offline');return}
       if(!response.ok)throw Error('ticket unavailable')
       const {ticket}=await response.json();if(version!==generation)return
+      const authorityAdapter=walkerAuthority?await walkerAuthority:undefined
+      if(version!==generation)return
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
+      const useAuthority=!!authorityAdapter&&!authorityUnsupported&&authorityDeclared
       const previous=socket
+      if(authorityClient){authorityClient.disconnect();authorityClient=undefined}
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
+      authorityMetadata.clear();authorityOnlineCount=0
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false;channel?.invalidate()
+      if(useAuthority&&authorityAdapter){
+        authorityClient=createAuthorityClient({
+          socket:ws,ticket,adapter:authorityAdapter,
+          onReady(){if(version!==generation)return;welcomed=true;attempt=0;update('online',authorityOnlineCount)},
+          // transport 交下来的是已解析对象，而 handle 只认字符串（parseWsFrame）；
+          // 直接塞对象会被判 non-string-frame，累计 3 条就 close(4002) 并无限重连。
+          onMessage(message){pump(new MessageEvent('message',{data:JSON.stringify(message)}))},
+          onBinary(data){if(data instanceof ArrayBuffer&&rtTraffic.accepts(data))rtTraffic.receive(data)},
+          onClose(event){handleClose(event)},
+          onFatal(fault){console.warn('[net] authority protocol fault',fault)},
+        })
+      }
       // 必须在 onmessage 之前就把 binaryType 设成 arraybuffer，否则收到的
       // 二进制帧会是 Blob，永远进不了 ArrayBuffer 分支——而 channel 又只在
       // 那个分支里才会被创建，形成死锁：不设类型收不到 ArrayBuffer，
-      // 收不到就不建 channel。这里提前建好。
-      if(poseBinary)ensureChannel(ws)
+      // 收不到就不建 channel。这里提前建好。权威连接不创建旧位置 Worker。
+      if(!useAuthority&&poseBinary)ensureChannel(ws)
       let badFrames=0
-      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';joinClaim=arrival==='restore'?pendingCreatorClaim():undefined;if(joinClaim)joinClaim.sent=true
+      if(!useAuthority)ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';joinClaim=arrival==='restore'?pendingCreatorClaim():undefined;if(joinClaim)joinClaim.sent=true
         // IDOK-1075：新角色落在机场时，join 声明 creator 落点，服务端核对后放行或放回原处
         const joinArrival=joinClaim?'creator':arrival
         send({t:'join',ticket,fp:fingerprint(),lfp:legacyFingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':''),...(rtTraffic.capability?[rtTraffic.capability]:[])],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
@@ -202,9 +254,13 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           for(let next=queued.shift();next;next=queued.shift()){pump(next);const again=backlog as MessageEvent[]|undefined;if(again){again.push(...queued);break}}
         })
       }
-      ws.onmessage=pump
+      if(!useAuthority)ws.onmessage=pump
       const handle=(event:MessageEvent):Promise<void>|void=>{
         if(version!==generation)return
+        // 只有服务端明确下发 authority_welcome 才启用预测/回滚；旧服务器永远走 legacy。
+        if(!useAuthority&&!authorityClient&&authorityAdapter&&!authorityDeclared&&event.data&&typeof event.data==='string'&&event.data.includes('authority_welcome')){
+          try{const probe=JSON.parse(event.data);if(probe?.t==='authority_welcome'&&probe?.v===5){authorityDeclared=true;setTimeout(()=>{if(version===generation)void connect(true)},0);return}}catch{}
+        }
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
         // 解码放在 Worker 里，主线程只收解析好的结构。
         // IDOK-1164：0x54 开头的是服务端车流帧（rt-feed.ts），其余二进制仍是位置快照
@@ -220,6 +276,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         badFrames=0
         const msg=parsed.msg as any
         switch(msg.t){
+          case 'error':
+            // Only an explicit capability refusal may select the legacy protocol on the
+            // next socket. Ticket and malformed-protocol failures never take this path.
+            if(useAuthority&&msg.code==='authority_unavailable')authorityUnsupported=true
+            break
           case 'duty_state':dutySlot.receive(msg);break
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
           // 捞人申请的结果：只认与在途请求序号匹配的应答，迟到的旧应答直接丢弃
@@ -254,7 +315,20 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             if(msg.id===myId&&msg.by)peers.reveal(msg.by)
             peers.combat(msg);onCombat?.(msg,myId);break
           }
-          case 'welcome':{sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
+          case 'welcome':{
+            if(useAuthority){
+              sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'')
+              authorityOnlineCount=Number(msg.online)||0
+              setChatSelf(myUid);onCombat?.(msg.me,myId)
+              for(const player of (msg.players??[]) as Player[])noteAuthorityPlayer(player)
+              if(subCount>0)send({t:'roster_sub',since:lastRosterV})
+              if(!msg.me?.resumed)clearRide()
+              if(joinClaim){joinClaim=undefined;settleCreatorClaim(false)}
+              // Legacy welcome is only roster/auth metadata here. Online authority starts
+              // after authority_welcome plus the first full snapshot restores the Walker.
+              break
+            }
+            sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
             const claim=joinClaim,accepted=!!claim&&!!msg.relocated&&Math.hypot(msg.relocated.x-claim.x,msg.relocated.z-claim.z)<=5
             joinClaim=undefined
             const finish=(floor?:number)=>{
@@ -289,12 +363,14 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             const local=getMobility?.()
             if(msg.ok!==false || (msg.seq!=null && msg.seq!==mobilitySeq) || !local || `${local.mode}|${local.id??''}`!==lastMobKey)break
             onMountRejected?.(msg.reason)
-            if([msg.x,msg.y,msg.z].every(Number.isFinite))onSetback?.(msg.x,msg.y,msg.z)
+            // Authority corrections arrive in the next v5 self row and go through the
+            // same rollback path; never write a parallel client-physics setback here.
+            if(!useAuthority&&[msg.x,msg.y,msg.z].every(Number.isFinite))onSetback?.(msg.x,msg.y,msg.z)
             lastMobKey=msg.mode==='foot'?'foot|':''
             break}
           // 服务端判定这次移动不合法（超速/飞天/非法瞬移）：把自己拉回服务端认可的位置
           case 'setback':{
-            if(isPassenger())break
+            if(useAuthority||isPassenger())break
             if(typeof msg.x==='number'&&typeof msg.z==='number')onSetback?.(msg.x,typeof msg.y==='number'?msg.y:0,msg.z)
             break}
           // 按需名册：只在打开大地图/玩家列表时订阅；near 是附近快照，full 是全量，其余是增量
@@ -322,9 +398,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
               for(const [id,x,z] of (msg.up??[]) as [string,number,number][]){const p=far.get(id);if(p){p.x=x;p.z=z}}
             }
             lastRoster=-Infinity;break}
-          case 'join':peers.add(msg.player);break
-          case 'leave':peers.remove(msg.id);break
-          case 'pos':peers.move(msg.id,msg);break
+          case 'join':if(useAuthority)noteAuthorityPlayer(msg.player as Player);else peers.add(msg.player);break
+          case 'leave':if(!useAuthority)peers.remove(msg.id);break
+          case 'pos':if(!useAuthority)peers.move(msg.id,msg);break
           case 'emote':peers.emote(msg.from,msg.id,msg.s);break
           // IDOK-613: 无人机挂真人需要在场的本人确认；服务端只做定向转发。
           case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
@@ -335,15 +411,15 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'cards':window.dispatchEvent(new CustomEvent('glol:cards-net',{detail:msg}));break
           // IDOK-853：服务端运算的公交车队近况（bus/authority.ts 接收）
           case 'bus':window.dispatchEvent(new CustomEvent('glol:bus-net',{detail:msg}));break
-          case 'avatar':peers.avatar(msg.id,msg.avatar);break
+          case 'avatar':if(useAuthority){const base=authorityMetadata.get(msg.id);if(base)base.avatar=msg.avatar;peers.avatar(msg.id,msg.avatar)}else peers.avatar(msg.id,msg.avatar);break
         }
       }
-      ws.onclose=event=>{if(version!==generation)return;socket=undefined;rtTraffic.disconnect()
+      const handleClose=(event:CloseEvent)=>{if(version!==generation)return;socket=undefined;authorityClient=undefined;welcomed=false;rtTraffic.disconnect()
         dutySlot.interrupted()
-        // 续连快连路径：先别清场景。welcome 会整体替换 peers，
+        // 续连快连路径：先别清场景。下一张 v5 全量快照会对账，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
         const quietClose=event.code===1006||event.code===1005||event.code===1011
-        if(!quietClose)peers.clear()
+        if(!quietClose){peers.clear();authorityPoses.clear()}
         // 4001 = 同账号在别处在线（可能只是上次的旧连接还没被服务端回收）→ 等几秒再连
         // 另一台设备/标签页一直在线时会持续 4001，所以从 4s 起照常指数退避，不按固定间隔轮询
         // replaced = 另一台设备接管了同一个账号：这不是故障，别自动重连（否则两台设备会互相顶）
@@ -357,7 +433,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){dutySlot.disconnect();closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){authorityClient?.disconnect();authorityClient=undefined;dutySlot.disconnect();closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){
@@ -366,10 +442,29 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     const key=`${next.mode}|${next.id??''}`
     if(key===lastMobKey)return
     lastMobKey=key
-    send({t:'vstate',seq:++mobilitySeq,mode:next.mode,...(next.id?{id:next.id}:{}),x:pose.x,y:pose.y,z:pose.z})
+    send({t:'vstate',seq:++mobilitySeq,mode:next.mode,...(next.id?{id:next.id}:{}),...(authorityClient?{}:{x:pose.x,y:pose.y,z:pose.z})})
   }
   let lastParkingPacket:string|undefined, nextParkingAt=0
-  function tick(dt:number){if(state!=='online'||!welcomed){if(lastParkingPacket!==undefined){setParkingUid(0);lastParkingPacket=undefined}return}
+  function tick(dt:number){
+    if(authorityClient){
+      if(!welcomed)return
+      const now=performance.now()
+      authorityClient.tick(dt)
+      syncAuthorityPeers(authorityClient.remotes.tick(now))
+      flushEmote()
+      const pose=getPose()
+      syncMobility(pose)
+      if(getActivity&&now-lastActCheck>=500){
+        lastActCheck=now
+        const next=getActivity()
+        const key=`${next.act}|${next.detail??''}`
+        if(key!==lastActKey){lastActKey=key;send({t:'act',act:next.act,detail:next.detail??''})}
+      }
+      peers.tick(dt,pose)
+      if(now-lastRoster>=300){lastRoster=now;setRoster({me:{x:pose.x,z:pose.z,yaw:pose.yaw},at:now,players:mergeRoster()})}
+      return
+    }
+    if(state!=='online'||!welcomed){if(lastParkingPacket!==undefined){setParkingUid(0);lastParkingPacket=undefined}return}
     flushEmote();const pose=getPose(),now=performance.now()
     syncMobility(pose)
     if(now>=nextParkingAt){
@@ -394,6 +489,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   // 切后台/关页面时干净收尾：手机浏览器经常直接冻结 WebSocket，主动关掉能立刻把服务端名额还回去，
   // 不用等心跳超时——这也是「同一账号第二次连不上」的常见来源。
   const pageHide=()=>{
+    authorityClient?.disconnect();authorityClient=undefined
     dutySlot.disconnect()
     arrival='restore'
     bindChat()
