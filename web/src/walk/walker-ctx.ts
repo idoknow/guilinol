@@ -78,6 +78,7 @@ import type {createSpotSigns} from '../play/spot-signs'
 import type {createBranchStorefronts} from '../play/branch-storefronts'
 import type {ModGarageStorefront} from '../mod-garage/storefront'
 import type {StreetShowHandle} from '../mod-garage/street-show'
+import type {StallSystem} from '../stall'
 import type {createSmokeStorefront} from '../smoke/storefront'
 import type {emotePlayback} from '../emote/playback'
 import type {createTicketHandover} from '../emote/ticket-handover'
@@ -343,6 +344,8 @@ export interface WalkCtx {
   readonly modGarageStorefront: ModGarageStorefront | undefined
   /** 乐群路改装店「炸街」（mod-garage/street-show.ts）。 */
   readonly streetShow: StreetShowHandle | undefined
+  /** 三多路三轮车行与摆摊（docs/stall.md）。 */
+  readonly stall: StallSystem | undefined
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean
   readonly soleOffset: number

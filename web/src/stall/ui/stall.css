@@ -1,0 +1,621 @@
+/* 摆摊 / 三轮车行界面（docs/stall.md、docs/tricycle-rental.md）：深色圆角半透明 + 白字，令牌见 ui/theme.css。 */
+
+.stall-sheet {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: visible;
+}
+.stall-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.28);
+}
+.stall-sheet[open] .stall-sheet__card {
+  animation: stall-rise var(--ui-slow) var(--ui-ease) both;
+}
+@keyframes stall-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-rise));
+  }
+}
+.stall-sheet__card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--ui-shadow-2);
+  padding: var(--ui-s-4) var(--ui-s-4) var(--ui-s-3);
+  font-family: var(--ui-sans);
+  letter-spacing: var(--ui-track-body);
+}
+.stall-sheet__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-s-2);
+  margin-bottom: var(--ui-s-3);
+}
+.stall-sheet__head h2 {
+  margin: 0;
+  font-size: var(--ui-fs-lg);
+  font-weight: 700;
+  letter-spacing: var(--ui-track-title);
+}
+.stall-sheet__head span {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-3);
+}
+.stall-sheet__rows {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+.stall-sheet__rows > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 6px 0;
+  font-size: var(--ui-fs-md);
+  color: var(--ui-text-2);
+}
+.stall-sheet__rows dt,
+.stall-sheet__rows dd {
+  margin: 0;
+}
+.stall-sheet__rows dd {
+  font-family: var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text);
+  font-weight: 600;
+}
+.stall-sheet__rows > .is-sum {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+  color: var(--ui-text);
+}
+.stall-sheet__rows > .is-sum dd {
+  font-size: var(--ui-fs-xl);
+  font-weight: 800;
+  line-height: 1;
+}
+.stall-sheet__note {
+  margin: var(--ui-s-2) 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ui-text-3);
+}
+.stall-sheet__acts {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: var(--ui-s-2);
+  margin-top: var(--ui-s-4);
+}
+.stall-btn {
+  min-height: var(--ui-h-lg);
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-line-strong);
+  background: transparent;
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-s-2);
+  cursor: pointer;
+  transition:
+    transform var(--ui-press-t) var(--ui-ease-press),
+    background var(--ui-fast) var(--ui-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.stall-btn:hover {
+  background: var(--ui-fill);
+}
+.stall-btn:active {
+  transform: scale(var(--ui-press));
+}
+.stall-btn:focus-visible {
+  outline: var(--ui-focus-w) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+.stall-btn.is-primary {
+  background: var(--ui-seal);
+  border-color: transparent;
+}
+.stall-btn.is-primary:hover {
+  background: var(--ui-seal-hi);
+}
+.stall-btn kbd {
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 var(--ui-fs-key) / calc(var(--ui-key) - 2px) var(--ui-num);
+  text-align: center;
+}
+html[data-input-mode='touch'] .stall-btn kbd {
+  display: none;
+}
+
+/* 租约倒计时：区 2 右上，余额左边同一行（位置由 rental/desk.ts 量余额后写 --stall-lease-top / --stall-lease-right）。 */
+.stall-lease {
+  position: fixed;
+  top: var(--stall-lease-top, 18px);
+  right: var(--stall-lease-right, 18px);
+  z-index: 20;
+  pointer-events: none;
+  font: 700 15px / 1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  letter-spacing: var(--ui-track-body);
+  -webkit-text-stroke: 1.2px rgba(0, 0, 0, 0.55);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+.stall-lease b {
+  font-weight: 800;
+  margin-left: 6px;
+}
+.stall-lease.is-late {
+  color: var(--ui-warn);
+}
+.stall-lease[hidden] {
+  display: none;
+}
+
+/* ── 摊前顾客的头顶气泡（base/crowd.ts）：深色小签 + 左侧耐心圈，投影到人头顶。 ── */
+.stall-bubbles {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  overflow: hidden;
+}
+.stall-bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-shadow-1);
+  color: var(--ui-text);
+  font: 600 13px / 1.2 var(--ui-sans);
+  letter-spacing: var(--ui-track-body);
+  white-space: nowrap;
+  will-change: transform;
+}
+.stall-bubble[hidden] {
+  display: none;
+}
+.stall-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: inherit;
+  border-right: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-line);
+  transform: rotate(45deg);
+}
+.stall-bubble.has-mood::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ui-text) calc(var(--mood, 1) * 360deg), rgba(255, 255, 255, 0.16) 0);
+  -webkit-mask: radial-gradient(circle, transparent 3px, #000 3.5px);
+  mask: radial-gradient(circle, transparent 3px, #000 3.5px);
+}
+.stall-bubble.is-late::before {
+  background: conic-gradient(var(--ui-warn) calc(var(--mood, 1) * 360deg), rgba(255, 255, 255, 0.16) 0);
+}
+.stall-bubble.is-good {
+  color: #ffe08a;
+}
+.stall-bubble.is-bad {
+  color: var(--ui-text-2);
+}
+
+/* ── 做单视图（base/bench.ts）：全屏透明模态，指针层 + 左上状态条 + 底中工作台面板。 ── */
+.stall-bench {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  overflow: hidden;
+  outline: none;
+}
+.stall-bench::backdrop {
+  background: transparent;
+}
+.stall-bench-catch {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.stall-bench-top {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: var(--ui-s-2);
+  pointer-events: none;
+}
+.stall-bench-btn {
+  pointer-events: auto;
+  min-height: var(--ui-hit, 42px);
+  min-width: 42px;
+  padding: 0 14px;
+  border-radius: var(--ui-r-ctl, 12px);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-s-2);
+  cursor: pointer;
+  box-shadow: var(--ui-shadow-1);
+  transition: transform var(--ui-press-t) var(--ui-ease-press);
+  -webkit-tap-highlight-color: transparent;
+}
+.stall-bench-btn:active {
+  transform: scale(var(--ui-press));
+}
+.stall-bench-btn kbd {
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 var(--ui-fs-key) / calc(var(--ui-key) - 2px) var(--ui-num);
+  text-align: center;
+}
+html[data-input-mode='touch'] .stall-ui kbd {
+  display: none;
+}
+.stall-bench-stats {
+  padding: 0 4px;
+  font: 700 14px / 1 var(--ui-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--ui-track-body);
+  color: #fff;
+  -webkit-text-stroke: 1.1px rgba(0, 0, 0, 0.55);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+.stall-bench-panel {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-s-2);
+  max-width: calc(100vw - 24px);
+}
+.stall-bench-panel:empty {
+  display: none;
+}
+
+/* ── 摊种选择单（ui/picker.ts） ── */
+.stall-pick {
+  width: min(400px, calc(100vw - 24px));
+}
+.stall-pick__list {
+  display: grid;
+  gap: 6px;
+}
+.stall-pick__row {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: center;
+  gap: var(--ui-s-3);
+  min-height: 58px;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid transparent;
+  background: var(--ui-fill);
+  color: var(--ui-text);
+  font-family: var(--ui-sans);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    border-color var(--ui-fast) var(--ui-ease),
+    transform var(--ui-press-t) var(--ui-ease-press);
+  -webkit-tap-highlight-color: transparent;
+}
+.stall-pick__row:active {
+  transform: scale(var(--ui-press));
+}
+.stall-pick__row.is-on {
+  border-color: var(--accent, var(--ui-line-strong));
+  background: var(--ui-fill-2);
+}
+.stall-pick__row:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stall-pick__ico {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ui-r-sm);
+  display: grid;
+  place-items: center;
+  background: var(--accent, #555);
+  color: #fff;
+}
+.stall-pick__ico svg {
+  width: 24px;
+  height: 24px;
+}
+.stall-pick__txt {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.stall-pick__txt b {
+  font-size: var(--ui-fs-md);
+  font-weight: 700;
+  letter-spacing: var(--ui-track-title);
+}
+.stall-pick__txt small {
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stall-pick__cost {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-family: var(--ui-num);
+  font-variant-numeric: tabular-nums;
+}
+.stall-pick__cost b {
+  font-size: var(--ui-fs-md);
+  font-weight: 800;
+}
+.stall-pick__cost small,
+.stall-pick__rep {
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+.stall-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stall-bench-note {
+  position: absolute;
+  left: 50%;
+  top: 74px;
+  transform: translateX(-50%);
+  max-width: min(520px, 86vw);
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: rgb(14 16 20 / 0.72);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 做单视图里订单在底部卡片上，头顶气泡收起 */
+body[data-shop-open='1'] .stall-bubbles {
+  display: none;
+}
+
+/* ── 酸嘢摊做单面板（kinds/suanye/bench.ts） ── */
+.sy {
+  --sy-lime: #b6ec2a;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-s-2);
+  pointer-events: none;
+  font-family: var(--ui-sans);
+  color: var(--ui-text);
+}
+.sy-tix {
+  display: flex;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+.sy-tix::-webkit-scrollbar {
+  display: none;
+}
+.sy-tk {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  min-width: 132px;
+  max-width: 220px;
+  padding: 8px 10px 7px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface-float);
+  color: var(--ui-text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color var(--ui-fast) var(--ui-ease),
+    background var(--ui-fast) var(--ui-ease);
+}
+.sy-tk.is-sel {
+  border-color: var(--sy-lime);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.sy-tk__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-s-2);
+}
+.sy-tk__top b {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sy-tk__top em {
+  font: 700 14px / 1 var(--ui-num);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text);
+}
+.sy-tk__chips {
+  display: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sy-tk.is-sel .sy-tk__chips {
+  display: flex;
+}
+.sy-tk__chips i {
+  padding: 3px 6px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-fill-2);
+  font: 600 12px / 1.1 var(--ui-sans);
+  font-style: normal;
+  color: var(--ui-text-2);
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    color var(--ui-fast) var(--ui-ease);
+}
+.sy-tk__chips i.is-ok {
+  background: var(--sy-lime);
+  color: #1d2a05;
+}
+.sy-tk__bar {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ui-fill-2);
+  overflow: hidden;
+}
+.sy-tk__bar i {
+  display: block;
+  height: 100%;
+  background: var(--ui-text-2);
+  transform-origin: left;
+  transform: scaleX(var(--left, 1));
+  transition: transform 0.25s linear;
+}
+.sy-tk.is-late .sy-tk__bar i {
+  background: var(--ui-money-loss);
+}
+.sy-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+}
+.sy-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--ui-hit, 42px);
+  min-width: 0;
+  padding: 0 14px 0 12px;
+  border-radius: var(--ui-r-ctl, 12px);
+  background: var(--ui-surface-float);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sy-hint__n {
+  font: 800 18px / 1 var(--ui-num);
+  color: var(--sy-lime);
+}
+.sy-hint__t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sy-hint kbd,
+.sy-btn kbd {
+  flex: none;
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 5px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 var(--ui-fs-key) / calc(var(--ui-key) - 2px) var(--ui-num);
+  text-align: center;
+  white-space: nowrap;
+}
+.sy-btn {
+  flex: none;
+  pointer-events: auto;
+  min-height: var(--ui-hit, 42px);
+  min-width: 42px;
+  padding: 0 14px;
+  border-radius: var(--ui-r-ctl, 12px);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-s-2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--ui-press-t) var(--ui-ease-press);
+}
+.sy-btn:active {
+  transform: scale(var(--ui-press));
+}
+.sy-btn.is-main {
+  border-color: transparent;
+  background: var(--sy-lime);
+  color: #1d2a05;
+  font-weight: 800;
+}
+.sy-btn.is-main kbd {
+  border-color: rgba(29, 42, 5, 0.45);
+}
+.sy-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  transform: none;
+}
+html[data-input-mode='touch'] .sy-hint {
+  font-size: 14px;
+}

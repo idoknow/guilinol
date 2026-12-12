@@ -648,10 +648,7 @@ export async function vehicles(
 
   function despawnTestRideMesh() {
     if (!activeTestRideMesh) return
-    if (bike === activeTestRideMesh) {
-      bike = null
-      bikeCtrl.reset()
-    }
+    if (bike === activeTestRideMesh) { bike = null; bikeCtrl.reset() }
     if (lastBike === activeTestRideMesh) lastBike = null
     if (nearBike === activeTestRideMesh) nearBike = null
     if (nearDownedBike === activeTestRideMesh) nearDownedBike = null
@@ -1093,7 +1090,7 @@ export async function vehicles(
         distance,
         ...(tier ? {ebikeTier: tier} : {}),
         ...(ownership ? {ownership} : {}),
-        ...(mesh.userData.foreignBike ? {foreign: true} : {}),
+        ...(mesh.userData.foreignBike ? {foreign: true} : {}), ...(mesh.userData.trike ? {trike: true} : {}),
         ...(alreadyUnlocked !== undefined ? {alreadyUnlocked} : {}),
       }
     }
@@ -1214,7 +1211,7 @@ export async function vehicles(
         }
         if (isCar && visible) carRental.note(mesh, distance)
         const hintCap = isCar ? 28 : 24
-        if (!damaged && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
+        if (!damaged && !mesh.userData.noHint && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
           bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15, car: isCar}
         }
       }
@@ -1707,6 +1704,9 @@ export async function vehicles(
     startTestRide,
     endTestRide,
     applyPersonalCrashDamage,
+    /** 三轮车摆摊（docs/tricycle-rental.md）：调用方自建的车模当路边车放下 / 收走（骑着时不收）。 */
+    placeLooseBike(mesh: T.Mesh, state: BikeInstanceState) { const key = bikeCoordKey(mesh.position.x, mesh.position.z); mesh.userData.coordKey = key; bikeStates.set(mesh, state); bikeCoordStates.set(key, state); attachMeshToCell(mesh) },
+    removeLooseBike(mesh: T.Mesh) { if (bike === mesh) return false; if (lastBike === mesh) lastBike = null; if (nearBike === mesh) nearBike = null; if (nearDownedBike === mesh) nearDownedBike = null; detachMeshFromCells(mesh); return true },
     setEbikeVehicleType(nextType: EbikeVehicleType) {
       if (!bike || bikeCtrl.kind !== 'bike') return null
       const profile = bikeCtrl.setVehicleType(nextType)

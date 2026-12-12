@@ -23,6 +23,7 @@ import {createSpotSigns} from '../play/spot-signs'
 import {createBranchStorefronts} from '../play/branch-storefronts'
 import {createModGarageStorefront} from '../mod-garage/storefront'
 import {createStreetShow} from '../mod-garage/street-show'
+import {createStall} from '../stall'
 import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
@@ -317,7 +318,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get fishMarks(){return fishMarks};
     get steles(){return steles};
     get spotSigns(){return spotSigns};get branchStorefronts(){return branchStorefronts};
-    get smokeStorefront(){return smokeStorefront};get modGarageStorefront(){return modGarageStorefront};get streetShow(){return streetShow};
+    get smokeStorefront(){return smokeStorefront};get modGarageStorefront(){return modGarageStorefront};get streetShow(){return streetShow};get stall(){return stall};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
     get soleOffset(){return soleOffset};get footTmp(){return footTmp};
@@ -762,7 +763,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // 乐群路桂火改装（mod-garage/storefront.ts）：三开间改装店门面，同样用楼体射线贴楼面。
   const modGarageStorefront=createModGarageStorefront(scene,sim.syncObstacleVolume,(x,z,y)=>supportAt(x,z,y)?.y,branchWallProbe)
   const streetShow=createStreetShow(ctx)
-  if(verify)Object.assign(window,{modGarageStorefront,streetShow})
+  // 三多路三轮车行 + 摆摊（docs/stall.md）
+  const stall=createStall(ctx)
+  if(verify)Object.assign(window,{modGarageStorefront,streetShow,stall})
   fishingHooks.installFishingSlot(ctx)
   fishingHooks.installAirFish(ctx)
   if(verify)Object.assign(window,{fishing:{teleportToSpot:async(id:string)=>(await loadFishing()).teleportToSpot(id)}})
@@ -845,7 +848,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let resets=0,steps=0,physicsMs=0,elapsed=0,lastHits:string[]=[],wasLandmarkHit=false
   let wasCameraExternal=false,lastFollowFov=camera.fov
-  const isExternalCameraActive=()=>Boolean(trafficDutyRef?.isCameraLocked?.())
+  const isExternalCameraActive=()=>Boolean(trafficDutyRef?.isCameraLocked?.()||stall.cameraLocked())
   const input=walkInput(canvas,()=>active,(dx,dy)=>{if(isExternalCameraActive())return;yaw-=dx*cfg.sensitivity;pitch=THREE.MathUtils.clamp(pitch+dy*cfg.sensitivity,-.8,1.3)},
     delta=>{if(isExternalCameraActive())return;arm=THREE.MathUtils.clamp(arm+delta*.013,cfg.zoomMin,cfg.zoomMax);if(active)follow(0,true)},
     ()=>{if(isExternalCameraActive())return;arm=arm>(cfg.far+cfg.near)/2?cfg.near:cfg.far;if(active)follow(0,true)},

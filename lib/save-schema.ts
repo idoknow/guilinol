@@ -82,6 +82,7 @@ export const SAVE_V2_FIELDS: Readonly<Record<string, {since: string; optional?: 
   onboarding: {since: '2026-12-04 IDOK-903', optional: true},
   checkpoints: {since: '2026-12-05 IDOK-501', optional: true},
   streetShow: {since: '2026-12-10 emoto-mod', optional: true},
+  stall: {since: '2026-12-11 stall', optional: true},
 }
 
 /** 识别版本：非对象返回 null；缺省或 1 视为 v1；其余返回声明的整数版本（可能大于当前版本）。 */

@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import {hits} from '../input/keymap'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
 import {vehicleModel} from '../walk/vehicle-model'
+import {createTrikeMesh,isTrikePaint} from '../stall/trike/model'
 import {seatPoint,type VehiclePose} from './seats'
 import {createSeatUi} from './ui'
 import {REASONS,onRide,ride,rideOp,type RidePacket,type RideState} from './state'
@@ -97,7 +98,7 @@ export function createCarpool({scene,camera,walker}:{scene:THREE.Scene;camera:TH
     else{
       const driven=!!v.seats[0]
       if(!driven)Object.assign(pose,{x:v.x,y:v.y,z:v.z,yaw:v.yaw,pitch:0,lean:0,speed:0})
-      if(!spare){spare=vehicleModel(v.k==='sbike'?'bike':v.k,v.p,{shared:v.k==='sbike',kickstand:false}) as THREE.Mesh;scene.add(spare)}
+      if(!spare){spare=v.k==='bike'&&isTrikePaint(v.p)?createTrikeMesh({lid:true}).mesh:vehicleModel(v.k==='sbike'?'bike':v.k,v.p,{shared:v.k==='sbike',kickstand:false}) as THREE.Mesh;scene.add(spare)}
       spare.position.set(pose.x,pose.y,pose.z);spare.rotation.set(pose.pitch,pose.yaw,pose.lean,'YXZ')
     }
     seatPoint(v.k,state.seat,pose,actor)

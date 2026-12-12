@@ -48,6 +48,7 @@ export function progressKey(raw: LocalSaveV1): string {
     save.onboarding ?? null,
     save.cards,
     save.streetShow ?? null,
+    save.stall ?? null,
   ])
 }
 

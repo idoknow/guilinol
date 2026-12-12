@@ -21,6 +21,7 @@ import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
 import {mapLandmarks} from './map-landmarks'
 import {YOUCHA_DOOR, YOUCHA_SHOP_NAME} from '../youcha/site'
+import {COUNTER as TRIKE_COUNTER, toWorld as trikeRentalWorld} from '../stall/rental/site'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
 
@@ -28,6 +29,8 @@ export type GameplayCategoryId =
   | 'mifen'
   | 'drinks'
   | 'youcha'
+  | 'stall_suanye'
+  | 'trike_rental'
   | 'ebike_shop'
   | 'mod_garage'
   | 'clothing_shop'
@@ -202,6 +205,32 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/youcha',
     actionHint: '现捶油茶',
     keywords: '油茶 打油茶 恭城油茶 金龙寨 金龍寨 解放西路 捶茶 打工',
+  }),
+  cat({
+    id: 'stall_suanye',
+    family: 'food_work',
+    iconId: 'stall_suanye',
+    label: '三轮车酸嘢摊',
+    shortLabel: '酸嘢',
+    tier: 2,
+    placement: 'anywhere',
+    money: ['earn'], // 称重收钱 mission_errand:stall_suanye
+    modulePath: 'web/src/stall/kinds/suanye',
+    actionHint: '租车摆摊',
+    keywords: '酸嘢 酸野 腌果 青芒 菠萝 摆摊 三轮车 夜市',
+  }),
+  cat({
+    id: 'trike_rental',
+    family: 'food_work',
+    iconId: 'trike_rental',
+    label: '三多路三轮车行',
+    shortLabel: '三轮车行',
+    tier: 2,
+    placement: 'fixed',
+    money: ['spend'], // 租金 + 押金（按时还车押金退回 trike_deposit）
+    modulePath: 'web/src/stall',
+    actionHint: '租车摆摊',
+    keywords: '三轮车 租车 摆摊 出摊 押金 车行 三多路 夜市',
   }),
   cat({
     id: 'ebike_shop',
@@ -572,7 +601,7 @@ export interface GameplayPin {
 }
 
 export interface GameplayAnywhereEntry {
-  id: 'drone' | 'taxi_ride'
+  id: 'drone' | 'taxi_ride' | 'stall_suanye'
   category: GameplayCategoryId
   family: GameplayFamilyId
   iconId: GameplayIconId
@@ -739,6 +768,17 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       z: round(YOUCHA_DOOR.z),
     }),
   )
+  const trikeDesk = trikeRentalWorld(TRIKE_COUNTER.x, TRIKE_COUNTER.z)
+  out.push(
+    pin('trike_rental', {
+      id: 'trike_rental',
+      name: '三多路三轮车行',
+      shortName: '三轮车行',
+      sub: '田源米粉东边 · 租三轮出摊',
+      x: round(trikeDesk.x),
+      z: round(trikeDesk.z),
+    }),
+  )
   const portal = XXG_PORTAL_SPECS[0],
     xxg = indoorToWorld({x: portal.along, z: portal.across})
   out.push(
@@ -903,7 +943,9 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
 export const GAMEPLAY_FIXED_PINS: readonly GameplayPin[] = buildGameplayFixedPins()
 export const GAMEPLAY_PIN_BY_ID: ReadonlyMap<string, GameplayPin> = new Map(GAMEPLAY_FIXED_PINS.map(p => [p.id, p]))
 
-export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (['drone', 'taxi_ride'] as const).map(id => {
+export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
+  ['drone', 'taxi_ride', 'stall_suanye'] as const
+).map(id => {
   const c = GAMEPLAY_CATEGORY_BY_ID[id]
   return {
     id,

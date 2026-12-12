@@ -572,7 +572,7 @@ export function createBikeControl() {
   }
 
   function canAutoCrash(): boolean {
-    if (autoCrashOverride !== undefined) return autoCrashOverride
+    if (profile.upright || autoCrashOverride !== undefined) return !profile.upright && !!autoCrashOverride
     return !isVerifySilentMode()
   }
 
@@ -1687,7 +1687,7 @@ export function createBikeControl() {
       const curveScalar = Math.pow(T.MathUtils.clamp(speedRatio * gSpec.leanScale, 0, 1.12), 1.25)
       const baseLeanMag = T.MathUtils.lerp(s.leanTargetMinRad, s.leanMax, curveScalar)
       const leanEnvelope = tucking ? Math.max(baseLeanMag * 1.28, Math.min(s.tuckLeanMax, baseLeanMag + .18)) : baseLeanMag
-      const targetLean = absSpd > .45
+      const targetLean = absSpd > .45 && !profile.upright
         ? T.MathUtils.clamp(-steerInput * leanEnvelope, -maxLean, maxLean)
         : 0
       const activeRate = Math.abs(targetLean) > Math.abs(lean) ? leanRate : Math.max(leanRate, s.leanRecoverRate)
