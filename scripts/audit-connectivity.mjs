@@ -3,17 +3,21 @@
 //
 //   npm run audit:connectivity -- <world dir> [--out dir] [--baseline report.json] [--tiles 105_27,101_42]
 //                                 [--box x0,z0,x1,z1] [--jobs N] [--build <40-hex sha>] [--landmarks public/landmarks]
-//                                 [--edges file.json [--edges-min 2.5]] [--ends file.json]
+//                                 [--edges file.json [--edges-min 2.5]] [--ends file.json] [--paving file.json]
 //
 // Writes <out>/report.json (every finding, deterministic: same pack → same bytes) and <out>/report.md.
 // With --baseline it exits 1 when any category or cause has more findings than the baseline report.
 // With --edges it only writes the street edge samples that drop at least --edges-min m (default the `elevated`
-// threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1] (tile-local
-// metres, the sample's slice of its polygon edge last). pipeline/edge_structures.py builds structures on them.
+// threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1, open] (tile-local
+// metres, the sample's slice of its polygon edge, open = 1 where no vertical face closes the drop).
+// pipeline/edge_structures.py builds structures on them.
 // With --ends it only writes every bridge deck end sample category E measures, per tile:
 // [ax, ay, az, bx, by, bz, f, nx, nz, water, landings, side] (end edge in tile-local cm, the sample at fraction f along
 // it, outward normal, water level beyond or null, every walkable height 0.3 m beyond in m, the ground last; side = 1 for
 // a side edge category E skips). pipeline/deck_end_refit.py lands the ends, and sides lying just above a street, on them.
+// With --paving it only writes the landmark paving edge samples category L measures whose outside is bare ground (no
+// street, deck) and no vertical face closes, per tile: [x, z, paving, ox, oz, world] (paving cell, its height, the
+// point 1 m outside, the world surface there; tile-local m). pipeline/landmark_edges.py grades the ground to them.
 import {readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
@@ -32,7 +36,8 @@ const jobs = Number(opt('--jobs', Math.max(1, Math.min(8, availableParallelism()
 const landmarkDir = opt('--landmarks', 'public/landmarks')
 const edgesFile = opt('--edges'),
   edgesMin = opt('--edges-min') === undefined ? undefined : Number(opt('--edges-min')),
-  endsFile = opt('--ends')
+  endsFile = opt('--ends'),
+  pavingFile = opt('--paving')
 let build = opt('--build')
 if (!build)
   try {
@@ -72,7 +77,7 @@ export const THRESHOLDS = {
 
 const manifest = JSON.parse(readFileSync(`${worldDir}/manifest.json`, 'utf8'))
 const blockLifts = []
-if (!edgesFile && !endsFile) {
+if (!edgesFile && !endsFile && !pavingFile) {
   const fixesDir = new URL('../pipeline/fixes/', import.meta.url)
   for (const file of readdirSync(fixesDir)
     .filter(name => name.endsWith('.json'))
@@ -181,6 +186,7 @@ await new Promise((resolve, reject) => {
         edgesOnly: !!edgesFile,
         edgesMin,
         endsOnly: !!endsFile,
+        pavingOnly: !!pavingFile,
         blockLifts,
       },
       resourceLimits: {maxOldGenerationSizeMb: 640},
@@ -216,6 +222,18 @@ if (endsFile) {
   }
   writeFileSync(endsFile, JSON.stringify(out))
   console.error(`[audit] deck ends of ${Object.keys(out).length} tiles → ${endsFile}, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+if (pavingFile) {
+  const out = {}
+  let failed = 0
+  for (const c of chunks) {
+    const r = results.get(c.file)
+    if (r?.error) failed++
+    if (r?.paving?.length) out[c.file.replace('.glc', '')] = r.paving
+  }
+  writeFileSync(pavingFile, JSON.stringify(out))
+  console.error(`[audit] landmark paving edges of ${Object.keys(out).length} tiles → ${pavingFile}, ${failed} failed`)
   process.exit(failed ? 1 : 0)
 }
 if (edgesFile) {

@@ -48,7 +48,9 @@ def _origin(name):
 
 def apply(world, fix):
     world = Path(world)
-    baked = json.loads((world/'manifest.json').read_text(encoding='utf-8')).get('bakedFixes', [])
+    manifest = json.loads((world/'manifest.json').read_text(encoding='utf-8'))
+    baked = manifest.get('bakedFixes', [])
+    chunks = {c['file']: c for c in manifest['chunks']}
     payload, read = [], {}
     for path in sorted(world.glob('*.glc')):
         data, start, size, collision = tile_json.read(path)
@@ -62,13 +64,15 @@ def apply(world, fix):
         extra = len(data) - tail
         underlay_at = tail if extra else 24
         streets = collision[1]
+        entry = chunks.get(path.name, {})
         payload.append({'tile': path.stem, 'origin': _origin(path.stem), 'baked': baked,
                         'underlay': np.frombuffer(data, '<i2', 4225, underlay_at).tolist(),
                         'water': np.frombuffer(data, '<i2', 4225, 24 + FIELD).tolist(),
                         'deck': np.frombuffer(data, '<i2', deck*9, end).tolist(),
                         'thin': collision[2] if len(collision) > 2 else [],
                         'paths': streets[0], 'ctrl': streets[5] if len(streets) > 5 else None,
-                        'railCuts': collision[6] if len(collision) > 6 else []})
+                        'railCuts': collision[6] if len(collision) > 6 else [],
+                        'mesh': entry.get('mesh'), 'fineEdges': entry.get('fineEdges') or 0})
         read[path.stem] = (path, data, start, size, collision)
     lines = ''.join(json.dumps(p, separators=(',', ':')) + '\n' for p in payload)
     out = subprocess.run([_node(), str(RUNNER), str(world/'manifest.json')], input=lines, capture_output=True,

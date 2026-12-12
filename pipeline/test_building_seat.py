@@ -116,6 +116,20 @@ class TargetTest(unittest.TestCase):
         # without a frontage there is nothing to build
         self.assertIsNone(seat.frontage_relief([part([0.0] * 4)], self.P, make))
 
+    def test_a_shift_over_max_shift_is_taken_only_to_put_the_door_at_the_street(self):
+        # a kiosk 7.3 m below the street it fronts comes up to it; a hillside building with no frontage that would
+        # rise 6.7 m does not (its shopfronts face a lower street the audit does not see as its frontage)
+        kiosk = [part([7.3] * 10, front=[7.28] * 10)]
+        self.assertEqual(seat.target_shift(kiosk, self.P), 73)
+        self.assertTrue(seat.at_street(kiosk, self.P, 73))
+        self.assertFalse(seat.at_street([part([6.7] * 10)], self.P, 67))
+        self.assertFalse(seat.at_street(kiosk, self.P, 80))
+        # the rule the seat step applies to every move
+        self.assertTrue(seat.shift_allowed(kiosk, self.P, 73))
+        self.assertFalse(seat.shift_allowed([part([6.7] * 10)], self.P, 67))
+        self.assertTrue(seat.shift_allowed([part([3.0] * 10)], self.P, 30))  # under maxShift: no frontage needed
+        self.assertFalse(seat.shift_allowed([part([8.5] * 10, front=[8.5] * 10)], self.P, 85))  # over maxFrontShift
+
     def test_no_wall_foot_means_no_move(self):
         self.assertIsNone(seat.target_shift([part([])], self.P))
 

@@ -30,7 +30,7 @@ import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {grass?:string; flora?:string; mesh?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
+export interface Tile extends Asset {grass?:string; flora?:string; mesh?:number; fineEdges?:number; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -518,7 +518,10 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   // 4 m on tiles with water and on dry tiles the road grading refined (manifest `mesh: 4`, docs/chunk-format.md), else 8 m
   const step=groundStep(tile,water), segments=256/step, stride=segments+1
   const edgeWet=(vertical:boolean,edge:number)=>Array.from({length:65},(_,at)=>water[vertical?at*65+edge:edge*65+at]).some(value=>value!==-32768)
-  const wetEdges=[edgeWet(true,0),edgeWet(true,64),edgeWet(false,0),edgeWet(false,64)]
+  // an edge with water, or one the manifest marks `fineEdges` (bits 1/2/4/8: left/right/top/bottom; a sunken road
+  // crossing the seam, docs/chunk-format.md), is drawn per sample; any other dry edge between its 32 m nodes
+  const fine=tile.fineEdges??0
+  const wetEdges=[edgeWet(true,0)||!!(fine&1),edgeWet(true,64)||!!(fine&2),edgeWet(false,0)||!!(fine&4),edgeWet(false,64)||!!(fine&8)]
   const geometry = ground(256,256,step,(column,line)=>{
     const col=column*step/4,row=line*step/4
     let y:number

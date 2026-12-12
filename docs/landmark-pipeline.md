@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
 > 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/qixing_bridge_landings.py`、`pipeline/ground_nodata.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-12
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
@@ -57,17 +57,20 @@ npm run test:fixes                                             # check + 格式�
 
 `zzz-ground-nodata`（IDOK-1214、IDOK-1242）回填冻结归档残留的 DEM 无数据格点，当前判定低于 50 m，以周围有效样点做调和插值。被抬格步骤 nudged 到 50 m 以上的残留无数据格点（如 114_11 台地上一格 91.7 m 的 65 m 深坑）绝对阈值漏掉，故在已有无数据洞的块内再把比所有有效八邻格都低 20 m 的干格点一并回填（只抬不降，无洞的干净块不碰）。地形或底图任一有无数据格点的块都会回填。是否深坑一律按含邻块的窗口判断（跨接缝延续的山谷不算深坑）；接缝上的样点两块各存一份，判断时用本块自己那份（本块那份是无数据时用邻块的，回填后两份一致）。回填后在填好的窗口里再判一遍：块边格点原先有效邻格不足 3 个、旁边的洞填好后才成了孤立深坑的，下一轮一并抬起（最多 4 轮）；复核仍有低于 50 m 或深坑的格点就报错、不写盘。此步骤已烘入 `world-1b571597c4e0`，从锚点重放时也需执行。
 
-地基修复（[地基修复方案](foundation-repair.md) P2、P3、P4）在这些步骤上另有五处：
+地基修复（[地基修复方案](foundation-repair.md) P2、P3、P4、P5-L）在这些步骤上另有这些步骤：
 - `yy-street-seams`（`pipeline/street_seams.py`）排在 `z-road-terrain-grade` 之前，给旧归档里有路却没有道路控制网格（街道第 5 段）的块补一张，块边上与邻块同高同坡，消除块缝路面台阶；
 - `z-road-terrain-grade` 把有道路控制网格、没有铁路路堑的干地块改成 4 m 地面网格（manifest 块条目 `mesh: 4`，见[分块格式](chunk-format.md)），抬地只到路边约 5 m；随后把下沉路段（街道第 11 段）下面盖住路面的地面压到路面下 5 cm；
 - `zzz-regrade`（`pipeline/regrade.py`）给已按旧 8 m 规则抬过地的包（发布用的锚点包含 `z-road-terrain-grade`、`z-water-banks`）补上新规则：找出有 `grade`、没有 `mesh` 的干地路块，按 `.grade` 记录的抬高量减回原地面，再按当前规则重新抬地、压地和重抬岸坡；从头重放的包没有这类块，本步骤不改任何东西；
 - `zzz-shore-embank`（`pipeline/shore_embank.py`）把离水 12 m 内、离桥面 20 m 以外、比岸地高出 3–9 m 的路面下的地面填成堤岸：`z-road-terrain-grade` 把这类路当作没有桥墩的高架不抬地，江边的路其实站在 DEM 里没有的防洪堤上。它按 `z-road-terrain-grade` 的参数和 `skip` 地点只抬这些路旁的地面，其他路不重抬，抬高量累加进 `.grade`；临水一侧由 `zzz-water-quays` 立护岸；
+- `zzz-seam-sunken`（`pipeline/seam_sunken.py`）处理下沉路斜穿块缝：干地块的块边只按 32 m 节点插值画，`z-road-terrain-grade` 压不到它，块边地面会盖住下沉路。两侧都是 4 m 网格、离下沉路 4 m 内的块边在两块的块条目里标 `fineEdges`（见[分块格式](chunk-format.md)），首次标记时先把节点之间的格点设成原来画出的插值高度（树草跟随以它为基准，压地下限取它与原样本中较低的一个；任一侧有水、本来就逐点画的块边保持原样本），再按同一规则压下沉路下的地面（块角不动）；不记入 `.grade`。排在 `zzz-regrade` 之后、`zzz-settle-deck-ends` 之前；
 - `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端；
 - `zzz-water-quays`（`pipeline/water_quays.py`）在临街高岸（岸顶比水面高 ≥ 1.5 m、距路面 15 m 内）立石砌护岸，写碰撞 JSON 第 11 项，墙前河床加深（格式见[分块格式](chunk-format.md)）。阳桥河道（块 100_40、101_40）只在客户端挖开（C 类 `openYangqiaoChannel`），护岸步骤读 `pipeline/data/landmarks/yangqiao-channel.json` 把切口格点当作水面，照样立墙，但不写河道、不加深那里的河床。它排在所有改地面、改街道、改桥面的步骤之后、建筑落座之前；`zz-edge-structures` 重算第 10 项时保留第 11 项。
+- `zzz-x-landmark-edges`（`pipeline/landmark_edges.py`）把地标铺装边旁的裸地面接到铺装高度：用衔接审计 L 类同一套判定（`audit-connectivity.mjs --paving`）取边外 1 m 是裸地面、没有竖面收口的边样点，逐块对样点所在地面三角形的顶点解带阻尼的最小二乘（边外地面等于铺装高，铺装格内地面不高于铺装 0.1 m），落差超过 2.5 m 的边不动；离可走路面 1.5 m 内、离桥面顶点 4 m 内、块边界和 `skip` 地点的顶点不动。只改画出的地面（段 11，段 3 高出时一起降）、概览高度、树和草，抬高不记入 `.grade`。排在 `zzz-water-quays` 之后、建筑落座之前。
+- `zzz-y-rail-seams`（`pipeline/rail_seams.py`）合上铁路路堑过块缝的裂口：归档的路堑（碰撞第 6 项，网格顶点覆盖）按块烘焙，只有带铁轨的块压低了块边顶点。逐条比较相邻两块画出的块边，在裂开、且有路堑顶点的一段上取路堑顶点多的那块的边线，两块网格不同时这段取两端之间的直线，再给两块写路堑覆盖（块角改到所有共用它的块）。只改碰撞第 6 项；裂开处没有路堑的段只报告。排在 `zzz-x-landmark-edges` 之后、建筑落座之前。
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。选底面时计入后面墙脚下挖能挖掉的地面（`wall_foot.Reach`），挖后不留问题的坡地临街楼门口齐街，不再悬在街面上方。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
-- `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离地标 2 m 以外，单个顶点超过 2.5 m 的不压；离路面 1.5 m 内的最低压到该路的控制高程，路贴着地面画、会跟着下来，高度不跟地面走的路旁边不压），只改地面，排在店面重落地之前；
+- `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离地标 2 m 以外，单个顶点超过 3.2 m 的不压；离路面 1.5 m 内的最低压到该路的控制高程，路贴着地面画、会跟着下来；车站道路（街道第 14 段，下面没有路径也算）画在自身高度的，最低压到该高度，低于控制高程或块没有控制网格时也一样；没有高度的车站铺装段按普通路处理；其他高度不跟地面走的路旁边不压），只改地面，排在店面重落地之前；
 - `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
 
 这几步必须是最后改高程和建筑的步骤：以后新增改地面、路面、桥面的修补，文件名要排在 `zzzz-` 之前。`zzzz-2b-wall-foot` 是唯一例外：它在落座后只压墙脚外、离地标有距离的地面（路旁的只压到贴地路面的控制高程为止，路面跟着地面下来但不会悬空），不改建筑、街道和桥面数据，所以排在落座之后。算法、参数和验收数字见[地基修复方案](foundation-repair.md) P1、P1b、P1c、P1d、P1e。

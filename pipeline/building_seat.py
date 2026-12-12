@@ -25,7 +25,8 @@ so the seat and its acceptance use one definition of "ground" and "street"):
   to the decimetre): walls, roof, floors and collision keep their shape. The downhill side keeps its packed 3 m skirt,
   and the client still extends hanging walls to the ground (`hangingFoundations`).
 
-Left alone (reported): shifts under `minShift` m or over `maxShift` m (data errors to look at), buildings with a raised
+Left alone (reported): shifts under `minShift` m or over `maxShift` m (data errors to look at; up to `maxFrontShift`
+m when the move puts the door at the measured street: a building found metres below the street it fronts), buildings with a raised
 part or a walk plane, hidden parts or parts under a landmark model (the audit skips them too), buildings that continue
 into a tile missing from the pack, buildings over water that would move down, and buildings whose city-upgrade
 override grounds the shopfronts per bay (`g`, scripts/city-upgrade/ground-storefronts.ts already drew those at the
@@ -60,7 +61,7 @@ import wall_foot
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 256
-DEFAULTS = {'buryDepth': 0.2, 'buryShare': 0.15, 'deepLength': 2.0, 'stepUp': 0.5, 'shopBury': 0.6, 'minShift': 0.2, 'maxShift': 6.0, 'frontMin': 2, 'propReach': 1.0}
+DEFAULTS = {'buryDepth': 0.2, 'buryShare': 0.15, 'deepLength': 2.0, 'stepUp': 0.5, 'shopBury': 0.6, 'minShift': 0.2, 'maxShift': 6.0, 'maxFrontShift': 8.0, 'frontMin': 2, 'propReach': 1.0}
 # Parts the client draws with hand-tuned vertex handling (web/src/buildings.ts): never moved.
 SPECIAL = {(-1536, -256, 21599642), (-1280, 256, 3294284245)}
 PROP_Y = {'fascias': 1, 'acUnits': 1, 'blades': 1, 'eaves': 4}
@@ -155,6 +156,21 @@ def target_shift(group, p, shop=False, relief=None):
                 and fl[over > ab.THRESHOLDS['deep']].sum() <= p['deepLength']):
             return dm
     return choose(lambda dm: fg)[1]
+
+
+def shift_allowed(group, p, dm):
+    """A move of `dm` dm is taken up to `maxShift` m, and up to `maxFrontShift` m only when it puts the door at the
+    street it fronts (at_street)."""
+    return abs(dm) <= round(p['maxShift'] * 10) or (abs(dm) <= round(p['maxFrontShift'] * 10) and at_street(group, p, dm))
+
+
+def at_street(group, p, dm):
+    """Whether moving the building by `dm` dm puts its door at the measured street (target_shift's frontage band)."""
+    front = np.concatenate([np.asarray(part['front'], dtype=np.float64) for part in group])
+    if front.size < p['frontMin']:
+        return False
+    street = float(np.median(front))
+    return street - .05 - 1e-6 <= dm / 10 <= street + p['stepUp'] + 1e-6
 
 
 def vertex_ranges(parts, positions, normals):
@@ -354,7 +370,7 @@ def plan(world, manifest, p, jobs, city_upgrade):
         if abs(dm) < round(p['minShift'] * 10):
             report['level'] += 1
             continue
-        if abs(dm) > round(p['maxShift'] * 10):
+        if not shift_allowed(group, p, dm):
             report['skippedLarge'] += 1
             continue
         blocked = None

@@ -129,7 +129,8 @@ class Tile:
         self.step = mesh_step(entry, self.wet)
         self.fine = False  # switched to the 4 m mesh by this grading (Grade.refine)
         # left, right, top, bottom edges drawn per sample instead of interpolated between 32 m nodes
-        self.wet_edges = tuple(bool(line.any()) for line in (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))  # world.ts edgeWet
+        self.wet_edges = drawn_edges(entry, self.wet)  # world.ts edgeWet / fineEdges
+        self.fine_bits = int(entry.get('fineEdges') or 0)
 
     @staticmethod
     def _deck_floor(decks):
@@ -325,6 +326,26 @@ def station_height(segments, x, z, base):
     return base + (y - base) * blend * ((not paved) if precise else protection)
 
 
+def drawn_edges(entry, wet):
+    """Left, right, top and bottom tile edges world.ts detail() draws per sample: an edge with a wet sample, or one the
+    manifest chunk marks in `fineEdges` (bits 1, 2, 4, 8 in that order; zzz-seam-sunken). Any other edge is drawn
+    interpolated between its 32 m nodes, so it meets the 32 m overview of a neighbour not loaded yet."""
+    fine = int(entry.get('fineEdges') or 0)
+    return tuple(bool(line.any()) or bool(fine >> k & 1)
+                 for k, line in enumerate((wet[:, 0], wet[:, 64], wet[0, :], wet[64, :])))
+
+
+def fine_border(tile, line, column, bits=None):
+    """True when a border vertex of the tile's mesh lies on an edge the manifest marks `fineEdges` (drawn per sample on
+    both tiles; `bits` instead of the tile's own marks when given) and is not a tile corner (corners are nodes of the
+    perpendicular edge too)."""
+    last = SIZE // tile.step
+    if line in (0, last) and column in (0, last):
+        return False
+    bit = 0 if column == 0 else 1 if column == last else 2 if line == 0 else 3
+    return bool((getattr(tile, 'fine_bits', 0) if bits is None else bits) >> bit & 1)
+
+
 def mesh_step(entry, wet):
     """Ground mesh spacing (m) world.ts `detail()` draws a tile with: 4 on tiles with water or the manifest flag
     `mesh: 4` (dry tiles this grading refined, so the ground follows the street within 4 m), else 8."""
@@ -439,6 +460,10 @@ class Grade:
         # a step that cuts the drawn ground (wall_foot) lowers section 3 and the overview heights with it; grading only
         # raises, and there section 3 keeps the higher terrain where it already stood above the drawn ground
         self.lower_terrain = False
+        # dm per grid sample a step raised for its own reason (zzz-x-landmark-edges), kept out of the .grade lift
+        # record, which records the road grading only
+        self.unrecorded = None
+        self.fine_edges = {}  # chunk file -> `fineEdges` bits to add to the manifest (zzz-seam-sunken)
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
         # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
         # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
@@ -642,21 +667,26 @@ class Grade:
             lifted_vertices += int(want.sum())
         return lifted_vertices
 
-    def press(self, passes=4):
+    def press(self, passes=4, only=None, base=None):
         """Hold the ground `pressDepth` m under sunken walkable paths (an underpass approach drawn below the ground
         around it, street section 11): their pixels where the drawn ground covers the drawn path lower the interior
         vertices of the ground triangle by the overlap (foundation repair P2-5; audit C `terrain-through`, F
         `street-drawn-under-ground`). Only overlaps up to `pressMax` m count (street-worker.ts likewise reads ground more
         than 1.5 m over a path as a cut or a tunnel mouth), and no sample sinks more than that. Only lowers dry interior
-        samples; tile-edge samples, drawn from 32 m nodes, and the `skip` places stay. Repeated because a path drawn from `max(ctrl, ground)` follows the ground down."""
+        samples; tile-edge samples, drawn from 32 m nodes, and the `skip` places stay. Repeated because a path drawn from `max(ctrl, ground)` follows the ground down.
+
+        `only` ({manifest file: edge bits}, zzz-seam-sunken) restricts the press to the vertices of those tile edges
+        (bits as `fineEdges`; the edges must be marked), leaving every other vertex as it is.
+        `base` (shaped as g) replaces g0 as the height no sample sinks more than `pressMax` m under."""
         flat = self.g.reshape(-1)
+        start = (self.g0 if base is None else base).reshape(-1)
         free = (self.dry & ~self.frozen).reshape(-1)
         pressed = set()
         depth, floor = self.p['pressDepth'], round(self.p['pressMax'] * 10)
         for _ in range(passes):
             changed = False
             for tile in self.tiles.values():
-                if tile.lowered is None:
+                if tile.lowered is None or only is not None and not only.get(tile.entry['file']):
                     continue
                 zs, xs = np.nonzero(tile.lowered >= 0)
                 px, pz = xs + 0.5, zs + 0.5
@@ -680,11 +710,14 @@ class Grade:
                         a, b = gidx[vertex]
                         line, column = divmod(int(vertex), SIZE // tile.step + 1)
                         # tile-border vertices stay (a == b also at a dry tile corner, where the neighbour's 32 m
-                        # edge interpolation would spread the dip)
+                        # edge interpolation would spread the dip), except on an edge both tiles draw per sample
+                        # (`fineEdges`, zzz-seam-sunken)
+                        border = line in (0, SIZE // tile.step) or column in (0, SIZE // tile.step)
                         if (a != b or not free[a] or int(vertex) in pinned
-                                or line in (0, SIZE // tile.step) or column in (0, SIZE // tile.step)):
+                                or border and not fine_border(tile, line, column)
+                                or only is not None and not (border and fine_border(tile, line, column, only.get(tile.entry['file'], 0)))):
                             continue
-                        target = max(flat[a] - math.ceil(over * 10 - 1e-6), self.g0.reshape(-1)[a] - floor)
+                        target = max(flat[a] - math.ceil(over * 10 - 1e-6), start[a] - floor)
                         if target < flat[a]:
                             flat[a] = target
                             pressed.add(int(a))
@@ -857,6 +890,8 @@ class Grade:
             if (new == old).all():
                 continue
             lift = new - self.g0[window]
+            if self.unrecorded is not None:
+                lift = lift - self.unrecorded[window]
             if tile.fine:
                 self.refined.add(tile.entry['file'])
             stats['tiles'] += 1
@@ -996,6 +1031,11 @@ class Grade:
                 out += f',"grade":"{graded[file][0]}"'
             if file in self.refined:
                 out += f',"mesh":{FINE}'
+            bits = self.fine_edges.get(file, 0)
+            if bits & ~int(chunk.get('fineEdges') or 0):
+                if chunk.get('fineEdges'):
+                    raise ValueError(f'{file} already marks fineEdges {chunk["fineEdges"]}, cannot add {bits}')
+                out += f',"fineEdges":{bits}'
             return out
 
         # one pass over the text (a replace per chunk is quadratic in the manifest size)

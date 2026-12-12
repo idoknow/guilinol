@@ -168,14 +168,15 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
         # Exact groundMesh vertex heights for this chunk (matching web/src/world.ts)
         has_water = bool((w_arr != -32768).any())
-        step = 4 if has_water else 8
+        step = 4 if has_water or tile.get('mesh') == 4 else 8
         chunk_step[cj, ci] = step
         segs = 256 // step
+        fine = int(tile.get('fineEdges') or 0)  # zzz-seam-sunken: edges world.ts draws per sample
         wet_edges = (
-            bool((w_arr[:, 0] != -32768).any()),
-            bool((w_arr[:, 64] != -32768).any()),
-            bool((w_arr[0, :] != -32768).any()),
-            bool((w_arr[64, :] != -32768).any()),
+            bool((w_arr[:, 0] != -32768).any()) or bool(fine & 1),
+            bool((w_arr[:, 64] != -32768).any()) or bool(fine & 2),
+            bool((w_arr[0, :] != -32768).any()) or bool(fine & 4),
+            bool((w_arr[64, :] != -32768).any()) or bool(fine & 8),
         )
         ut = u_arr.astype(np.float64) / 10.0
         g_tile = ground_65[cj, ci]

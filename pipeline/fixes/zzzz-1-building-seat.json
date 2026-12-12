@@ -2,7 +2,7 @@
   "fix": "zzzz-1-building-seat",
   "class": "A",
   "step": "building_seat",
-  "summary": "建筑落座（地基修复 P1）：每栋楼（跨块的部件合成一栋）按审计同一套口径量墙脚一圈的画出地面和轮廓外 1–3 m 的门前街面，底面定在门前街面（后面地面更高时最多再高 stepUp 米，即门口几级台阶；有店面的楼只要背面平均被埋不超过 shopBury 米就保持门口齐街，像真实坡地上的临街铺面），没有临街面的取「不算被埋」的最低底面（被埋超过 buryDepth 米的墙脚不超过 buryShare，超过 1 m 的不超过 deepLength 米，且不低于墙脚地面中位数，下坡一侧尽量少悬空）；整栋平移（墙、屋顶、碰撞一起，取整到分米），下坡一侧照旧由 3 m 墙裙和客户端 hangingFoundations 接地。移动量小于 minShift 或大于 maxShift、含抬高部件/步行面、被隐藏的部件、跨出本包的楼、会往水里落的楼不动。城建升级的招牌、雨棚、空调随楼平移（按 propReach 米内最近的楼），已按开间接街（g）的楼开间地坪减去平移量、那几面墙上的招牌留在原高度；全部写进包里的 seat/<分片>.json，客户端加载分片时按记录的原高度核对后套用。排在所有改地面、路面、桥面的步骤之后。",
-  "params": {"buryDepth": 0.2, "buryShare": 0.15, "deepLength": 2.0, "stepUp": 0.5, "shopBury": 0.6, "minShift": 0.2, "maxShift": 6.0, "frontMin": 2, "propReach": 1.0},
+  "summary": "建筑落座（地基修复 P1）：每栋楼（跨块的部件合成一栋）按审计同一套口径量墙脚一圈的画出地面和轮廓外 1–3 m 的门前街面，底面定在门前街面（后面地面更高时最多再高 stepUp 米，即门口几级台阶；有店面的楼只要背面平均被埋不超过 shopBury 米就保持门口齐街，像真实坡地上的临街铺面），没有临街面的取「不算被埋」的最低底面（被埋超过 buryDepth 米的墙脚不超过 buryShare，超过 1 m 的不超过 deepLength 米，且不低于墙脚地面中位数，下坡一侧尽量少悬空）；整栋平移（墙、屋顶、碰撞一起，取整到分米），下坡一侧照旧由 3 m 墙裙和客户端 hangingFoundations 接地。移动量小于 minShift 或大于 maxShift（移动后门口正好对齐门前街面的放宽到 maxFrontShift）、含抬高部件/步行面、被隐藏的部件、跨出本包的楼、会往水里落的楼不动。城建升级的招牌、雨棚、空调随楼平移（按 propReach 米内最近的楼），已按开间接街（g）的楼开间地坪减去平移量、那几面墙上的招牌留在原高度；全部写进包里的 seat/<分片>.json，客户端加载分片时按记录的原高度核对后套用。排在所有改地面、路面、桥面的步骤之后。",
+  "params": {"buryDepth": 0.2, "buryShare": 0.15, "deepLength": 2.0, "stepUp": 0.5, "shopBury": 0.6, "minShift": 0.2, "maxShift": 6.0, "maxFrontShift": 8.0, "frontMin": 2, "propReach": 1.0},
   "places": []
 }

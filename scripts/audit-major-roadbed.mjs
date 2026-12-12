@@ -52,7 +52,8 @@ function decode(tile){
   const tail=end+raw.readUInt32LE(16)+raw.readUInt32LE(20)*18
   const base=raw.length===tail?24:tail, wet=(col,row)=>raw.readInt16LE(8474+2*(65*row+col))!==-32768
   const sample=(col,row)=>raw.readInt16LE(base+2*(65*row+col))/10
-  const edges=Array.from({length:4},(_,side)=>Array.from({length:65},(_,at)=>wet(...[[0,at],[64,at],[at,0],[at,64]][side])).some(Boolean))
+  // world.ts: an edge with water, or marked in the chunk's `fineEdges` (bits 1/2/4/8: left/right/top/bottom), is drawn per sample
+  const edges=Array.from({length:4},(_,side)=>!!((tile.fineEdges??0)&(1<<side))||Array.from({length:65},(_,at)=>wet(...[[0,at],[64,at],[at,0],[at,64]][side])).some(Boolean))
   const step=raw.subarray(8474,16924).every((value,index)=>value===(index%2?128:0))?8:4,stride=256/step+1
   const grid=Float32Array.from({length:stride*stride},(_,index)=>{
     const col=index%stride*step/4,row=Math.floor(index/stride)*step/4
