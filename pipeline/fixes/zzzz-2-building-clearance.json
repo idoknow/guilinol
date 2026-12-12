@@ -2,7 +2,7 @@
   "fix": "zzzz-2-building-clearance",
   "class": "A",
   "step": "building_clearance",
-  "summary": "建筑让出最终路面（地基修复 P1b）：全量烘焙后 20 多个街道修补又加了路面，冻结核心区来自旧归档，几百栋楼压在车行道或人行道上。部件压住车行道 ≥ roadMin 平方米或人行道 ≥ sidewalkMin 平方米、且那里的路面与楼底高差在 levelReach 米内（高架、隧道不算）时，轮廓减去车行道外扩 roadBuffer 米和人行道外扩 sidewalkBuffer 米，保留最大的一块并重新生成墙和屋面；剩下不到 keepShare 或不到 minKeep 平方米的整个部件隐藏（hiddenParts，序号不变）。挂在被裁掉的墙上、附近又没有别的墙的城建招牌、雨棚、空调写进包里 seat 表的 drop。在落座之后、店面重落地之前执行。",
-  "params": {"roadMin": 2.0, "sidewalkMin": 4.0, "roadBuffer": 0.2, "sidewalkBuffer": 0.0, "keepShare": 0.4, "minKeep": 12.0, "levelReach": 3.0, "propGone": 0.6, "propReach": 1.0},
+  "summary": "建筑让出最终路面（地基修复 P1b）：全量烘焙后 20 多个街道修补又加了路面，冻结核心区来自旧归档，几百栋楼压在车行道或人行道上。部件压住车行道 ≥ roadMin 平方米或人行道 ≥ sidewalkMin 平方米、且那里的路面与楼底高差在 levelReach 米内（高架、隧道不算）时，轮廓减去车行道外扩 roadBuffer 米和人行道外扩 sidewalkBuffer 米，保留最大的一块并重新生成墙和屋面；剩下不到 keepShare 或不到 minKeep 平方米的整个部件隐藏（hiddenParts，序号不变）。挂在被裁掉的墙上、附近又没有别的墙的城建招牌、雨棚、空调写进包里 seat 表的 drop。在落座之后、店面重落地之前执行。轮廓伸到水面上、或压到岸坡上（轮廓沿线每 waterStep 米取的地面低于水面）的部件，客户端会把墙一直延伸到河床，画成站在水里的高塔：这样的部件减去水的范围（每个有水格点周围一个网格步长内的地面三角形），再按同样的 keepShare / minKeep 规则保留或隐藏。",
+  "params": {"roadMin": 2.0, "sidewalkMin": 4.0, "roadBuffer": 0.2, "sidewalkBuffer": 0.0, "keepShare": 0.4, "minKeep": 12.0, "levelReach": 3.0, "propGone": 0.6, "propReach": 1.0, "waterStep": 1.0},
   "places": []
 }

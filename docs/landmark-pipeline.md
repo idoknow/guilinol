@@ -70,7 +70,7 @@ npm run test:fixes                                             # check + 格式�
 - `zzz-y-rail-seams`（`pipeline/rail_seams.py`）合上铁路路堑过块缝的裂口：归档的路堑（碰撞第 6 项，网格顶点覆盖）按块烘焙，只有带铁轨的块压低了块边顶点。逐条比较相邻两块画出的块边，在裂开、且有路堑顶点的一段上取路堑顶点多的那块的边线，两块网格不同时这段取两端之间的直线，再给两块写路堑覆盖（块角改到所有共用它的块）。只改碰撞第 6 项；裂开处没有路堑的段只报告。排在 `zzz-x-landmark-edges` 之后、建筑落座之前。
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。选底面时计入后面墙脚下挖能挖掉的地面（`wall_foot.Reach`），挖后不留问题的坡地临街楼门口齐街，不再悬在街面上方。紧接着：
-- `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；
+- `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；轮廓伸到水上或压到岸坡上（轮廓沿线地面低于水面）的部件也减去水的范围（每个有水格点周围一个网格步长），否则客户端会把墙延伸到河床、画成站在水里的高塔；
 - `zzzz-2b-wall-foot`（`pipeline/wall_foot.py`）把落座后仍埋住墙脚的地面压到楼底（离楼 6 m 内、离地标 2 m 以外，单个顶点超过 3.2 m 的不压；离路面 1.5 m 内的最低压到该路的控制高程，路贴着地面画、会跟着下来；车站道路（街道第 14 段，下面没有路径也算）画在自身高度的，最低压到该高度，低于控制高程或块没有控制网格时也一样；没有高度的车站铺装段按普通路处理；其他高度不跟地面走的路旁边不压），只改地面，排在店面重落地之前；
 - `zzzz-3-storefront-reground`（`pipeline/storefront_reground.py`，需要 node）在落座后的地面上重算店面开间地坪。
 
