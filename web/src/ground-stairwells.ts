@@ -46,6 +46,17 @@ export function blocksTree(x:number,z:number){
 const near=(s:GroundStairwell,tile:Tile)=>s.x+12>=tile.x&&s.x-12<=tile.x+256&&s.z+12>=tile.z&&s.z-12<=tile.z+256
 
 /** Tile-local convex volume of an opening, from the top nosing to the back of the hole (planes >= 0 inside). */
+/** Tile-local xz bounds of the rectangle `cut` opens, padded. */
+function cutBox(s:GroundStairwell,tile:Tile):[number,number,number,number]{
+  const cos=Math.cos(s.yaw),sin=Math.sin(s.yaw),cx=s.x-tile.x,cz=s.z-tile.z
+  const hw=s.halfWidth+.02,top=s.zTop+.02,back=s.zBack-.02
+  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity
+  for(const lx of [-hw,hw])for(const lz of [back,top]){
+    const x=cx+lx*cos+lz*sin,z=cz-lx*sin+lz*cos
+    if(x<x0)x0=x;if(x>x1)x1=x;if(z<z0)z0=z;if(z>z1)z1=z
+  }
+  return [x0-.1,z0-.1,x1+.1,z1+.1]
+}
 function cut(s:GroundStairwell,tile:Tile):Plane[]{
   const cos=Math.cos(s.yaw),sin=Math.sin(s.yaw),cx=s.x-tile.x,cz=s.z-tile.z
   const lx=(p:Point)=>(p[0]-cx)*cos-(p[2]-cz)*sin,lz=(p:Point)=>(p[0]-cx)*sin+(p[2]-cz)*cos
@@ -88,11 +99,19 @@ export function tileWells(tile:Tile){
 
 /** Open the street surface and the sidewalk/road walk soups over wells that sit on a street. */
 export function cutStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
-  const cuts=stairwells.filter(s=>near(s,tile)).map(s=>cut(s,tile))
+  const wells=stairwells.filter(s=>near(s,tile)),cuts=wells.map(s=>cut(s,tile))
   if(!cuts.length)return
+  // perf: only a triangle whose xz box touches a well's box can be carved; copy every other one straight through
+  // instead of allocating and clipping each triangle of the tile.
+  const boxes=wells.map(s=>cutBox(s,tile))
   const soup=(src:Float32Array,size:number)=>{
     const out:number[]=[]
     for(let at=0;at<src.length;at+=size*3){
+      let x0=src[at],x1=x0,z0=src[at+2],z1=z0
+      for(let k=1;k<3;k++){const x=src[at+k*size],z=src[at+k*size+2];if(x<x0)x0=x;if(x>x1)x1=x;if(z<z0)z0=z;if(z>z1)z1=z}
+      let touches=false
+      for(const b of boxes)if(x1>=b[0]&&x0<=b[2]&&z1>=b[1]&&z0<=b[3]){touches=true;break}
+      if(!touches){for(let i=at,end=at+size*3;i<end;i++)out.push(src[i]);continue}
       const tri=[0,1,2].map(k=>Array.from(src.subarray(at+k*size,at+k*size+size)) as Point),pieces=carve(tri,cuts)
       if(pieces)pieces.forEach(poly=>fan(poly,out));else for(const v of tri)out.push(...v)
     }
