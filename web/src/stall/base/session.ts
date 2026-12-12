@@ -29,6 +29,7 @@ import {BOX_EVERY_MS, flowScore, MAX_ORDERS, nextGap, patienceFor, serveOutcome}
 import {kindMeta} from './kinds'
 import {boxOf, recordSale, repOf, settleBox} from './money'
 import type {RigHandle} from './rig'
+import {tutorDone, tutorMark} from './tutor'
 
 export const UNFOLD_S = 2.4
 const FOLD_S = 1.6
@@ -83,6 +84,7 @@ export function openStallSession(deps: SessionDeps) {
   let score = 1
   let lastBoxAt = Date.now()
   let hinted = false
+  let calm = false
   let lingerOut = 0
   const orders: StallOrder[] = []
   const waited = new Map<string, number>()
@@ -159,6 +161,7 @@ export function openStallSession(deps: SessionDeps) {
     scene: deps.scene,
     camera: deps.camera,
     panel: bench.panel,
+    side: bench.side,
     rng,
     orders: () => orders,
     serve,
@@ -170,6 +173,19 @@ export function openStallSession(deps: SessionDeps) {
     sfx: playStallSfx,
     env: () => ({hour: env.hour, night: env.night, rain: raining()}),
     touch: touchUi,
+    marks: list => bench.marks(list),
+    hot: mid => bench.hot(mid),
+    guide: g => bench.guide(g),
+    get rookie() {
+      return !tutorDone(`kind:${id}`)
+    },
+    graduate: () => tutorMark(`kind:${id}`),
+    calm: on => {
+      calm = on
+    },
+    aim: p => bench.aim(p),
+    clicks: list => bench.clicks(list),
+    pads: p => bench.pads(p),
   }
   let wb: StallWorkbench | null = null
   try {
@@ -288,8 +304,8 @@ export function openStallSession(deps: SessionDeps) {
           deps.toast(touchUi() ? '有客人点单了，点「做单」' : '有客人点单了，按 F 做单', 3200)
         }
       }
-      // 耐心：排第一的按实际时间走，后面的排着队慢一半
-      for (let i = orders.length - 1; i >= 0; i--) {
+      // 耐心：排第一的按实际时间走，后面的排着队慢一半；教学单时不掉
+      for (let i = calm ? -1 : orders.length - 1; i >= 0; i--) {
         const o = orders[i]
         const w = (waited.get(o.id) ?? 0) + dt * (i === 0 ? 1 : 0.5)
         waited.set(o.id, w)

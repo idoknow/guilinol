@@ -309,7 +309,7 @@ html[data-input-mode='touch'] .stall-ui kbd {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   white-space: nowrap;
 }
-.stall-bench-panel {
+.stall-bench-bottom {
   position: absolute;
   left: 50%;
   bottom: max(16px, env(safe-area-inset-bottom));
@@ -317,11 +317,294 @@ html[data-input-mode='touch'] .stall-ui kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ui-s-2);
+  gap: 10px;
   max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+.stall-bench-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-s-2);
+  max-width: 100%;
 }
 .stall-bench-panel:empty {
   display: none;
+}
+.stall-bench.is-locked .stall-bench-catch {
+  cursor: none;
+}
+.stall-bench:not(.is-locked).is-over .stall-bench-catch {
+  cursor: pointer;
+}
+
+/* 准星（锁鼠标时在屏幕正中）：平时一个小点，对上能点的东西变成青柠圈 */
+.stall-aim {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    width 0.14s var(--ui-ease),
+    height 0.14s var(--ui-ease),
+    margin 0.14s var(--ui-ease),
+    background-color 0.14s var(--ui-ease);
+}
+.stall-bench.is-locked .stall-aim {
+  opacity: 1;
+}
+.stall-bench.is-locked.is-over .stall-aim {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  background: transparent;
+  box-shadow:
+    inset 0 0 0 2.5px var(--accent, #b6ec2a),
+    0 0 0 1.5px rgb(0 0 0 / 0.4);
+}
+.stall-aim__tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 10px;
+  background: rgb(14 16 20 / 0.78);
+  color: #fff;
+  font: 700 14px / 1.2 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform;
+}
+.stall-aim__tag kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 12px / 18px var(--ui-num);
+  text-align: center;
+}
+
+/* 屏幕按键（base/pads.ts）：底中主料一排、右侧调料一列、左下拇指位主操作。桌面当键位图，触屏放大成真按钮 */
+.stall-pads {
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+.stall-pads:empty {
+  display: none;
+}
+.stall-pads--right {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: 50%;
+  transform: translateY(-38%);
+  flex-direction: column;
+  gap: 14px;
+}
+.stall-pad {
+  pointer-events: auto;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px 0 6px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-line, rgb(255 255 255 / 0.14));
+  background: rgb(14 16 20 / 0.66);
+  color: #fff;
+  font: 700 14px / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+  user-select: none;
+  transition:
+    transform var(--ui-press-t, 0.08s) var(--ui-ease-press, ease-out),
+    background-color 0.18s var(--ui-ease),
+    opacity 0.18s var(--ui-ease);
+}
+.stall-pad__ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.1);
+}
+.stall-pad__ic svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+.stall-pad__ic.is-dot::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--dot, #fff);
+}
+.stall-pad kbd,
+.stall-thumb__btn kbd {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 12px / 18px var(--ui-num);
+  text-align: center;
+}
+.stall-pad.is-dim {
+  opacity: 0.55;
+}
+.stall-pad.is-hot {
+  opacity: 1;
+  border-color: var(--accent, #b6ec2a);
+  background: rgb(30 40 8 / 0.82);
+  box-shadow: 0 0 0 2px rgb(182 236 42 / 0.25);
+  animation: stall-pad-glow 1.1s var(--ui-ease) infinite;
+}
+.stall-pad.is-hot .stall-pad__ic {
+  background: rgb(182 236 42 / 0.22);
+}
+.stall-pad.is-down,
+.stall-thumb__btn.is-down {
+  transform: scale(0.94);
+}
+@keyframes stall-pad-glow {
+  50% {
+    box-shadow: 0 0 0 5px rgb(182 236 42 / 0.12);
+  }
+}
+
+.stall-thumb {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.stall-thumb:empty {
+  display: none;
+}
+.stall-thumb__btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 16px 0 8px;
+  border-radius: 14px;
+  border: 1px solid var(--ui-line, rgb(255 255 255 / 0.14));
+  background: rgb(14 16 20 / 0.72);
+  color: #fff;
+  font: 800 16px / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+  user-select: none;
+  transition: transform var(--ui-press-t, 0.08s) var(--ui-ease-press, ease-out);
+}
+.stall-thumb__btn .stall-pad__ic {
+  background: transparent;
+}
+/* 桌面：拇指键当提示用，键帽「空格」放前面 */
+.stall-thumb__btn kbd {
+  order: -1;
+  min-width: 44px;
+  height: 26px;
+  font-size: 13px;
+  line-height: 24px;
+}
+.stall-thumb__btn.is-hot {
+  border-color: transparent;
+  background: var(--accent, #b6ec2a);
+  color: #1d2a05;
+}
+.stall-thumb__btn.is-hot kbd {
+  border-color: rgb(29 42 5 / 0.45);
+}
+.stall-thumb__btn.is-dim {
+  opacity: 0.6;
+}
+
+/* 触屏：按键放大，拇指位是个大圆键 */
+html[data-input-mode='touch'] .stall-pad {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 58px;
+  min-height: 58px;
+  padding: 4px 2px;
+  border-radius: 16px;
+  font-size: 12px;
+}
+html[data-input-mode='touch'] .stall-pads--mid {
+  gap: 8px;
+}
+html[data-input-mode='touch'] .stall-pads--right {
+  gap: 16px;
+}
+html[data-input-mode='touch'] .stall-thumb__btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 92px;
+  height: 92px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 15px;
+  white-space: normal;
+  text-align: center;
+}
+html[data-input-mode='touch'] .stall-thumb__btn .stall-pad__ic svg {
+  width: 30px;
+  height: 30px;
+}
+html[data-input-mode='touch'] .stall-pad .stall-pad__ic {
+  width: 36px;
+  height: 36px;
+}
+html[data-input-mode='touch'] .stall-pad .stall-pad__ic svg {
+  width: 32px;
+  height: 32px;
+}
+html[data-input-mode='touch'] .stall-bench-side {
+  width: min(236px, 34vw);
+  max-height: calc(100dvh - 200px);
+}
+/* 手机横屏矮：引导卡收紧，订单票整张露出来 */
+html[data-input-mode='touch'] .stall-guide {
+  gap: 4px 8px;
+  padding: 8px 11px;
+}
+html[data-input-mode='touch'] .stall-guide b {
+  font-size: 15px;
+}
+html[data-input-mode='touch'] .stall-guide span {
+  font-size: 13px;
+  line-height: 1.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stall-pad.is-hot {
+    animation: none;
+  }
 }
 
 /* ── 摊种选择单（ui/picker.ts） ── */
@@ -430,7 +713,164 @@ html[data-input-mode='touch'] .stall-ui kbd {
   pointer-events: none;
 }
 
-/* 做单视图里订单在底部卡片上，头顶气泡收起 */
+/* 物件标注（base/bench.ts）：名字 + 键帽，挂在 3D 物件上方；高亮的那个是下一步要点的 */
+.stall-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.stall-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 10px;
+  background: rgb(14 16 20 / 0.74);
+  color: #fff;
+  font: 700 14px / 1.2 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  white-space: nowrap;
+  will-change: transform;
+}
+.stall-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  margin-left: -6px;
+  border: 6px solid transparent;
+  border-bottom: 0;
+  border-top-color: rgb(14 16 20 / 0.74);
+}
+.stall-mark kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 12px / 18px var(--ui-num);
+  text-align: center;
+}
+.stall-mark em {
+  display: none;
+  font-style: normal;
+  font-size: 12px;
+  color: #1d2a05;
+}
+.stall-mark.is-hot {
+  background: var(--accent, #b6ec2a);
+  color: #1d2a05;
+  animation: stall-mark-hop 1.1s var(--ui-ease) infinite;
+}
+.stall-mark.is-hot::after {
+  border-top-color: var(--accent, #b6ec2a);
+}
+.stall-mark.is-hot kbd {
+  border-color: rgba(29, 42, 5, 0.5);
+}
+.stall-mark.is-hot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -30px;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  border-radius: 50%;
+  border: 2px solid var(--accent, #b6ec2a);
+  animation: stall-mark-ring 1.1s var(--ui-ease) infinite;
+}
+@keyframes stall-mark-hop {
+  50% {
+    margin-top: -4px;
+  }
+}
+@keyframes stall-mark-ring {
+  from {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stall-mark.is-hot,
+  .stall-mark.is-hot::before {
+    animation: none;
+  }
+}
+
+/* 做单视图左列（base/bench.ts）：左上状态条下面，引导卡在上、摊种的订单列表在下 */
+.stall-bench-side {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 54px);
+  left: max(14px, env(safe-area-inset-left));
+  width: min(300px, calc(100vw - 28px));
+  max-height: calc(100dvh - 210px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.stall-bench-side__slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.stall-bench-side__slot:empty {
+  display: none;
+}
+
+/* 新手引导卡：逐步讲这一步做什么 */
+.stall-guide {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 12px 14px;
+  border-radius: var(--ui-r-md, 14px);
+  background: rgb(14 16 20 / 0.8);
+  border-left: 3px solid var(--accent, #b6ec2a);
+  color: #fff;
+  pointer-events: none;
+}
+.stall-guide i {
+  font: 800 12px / 1 var(--ui-num);
+  font-style: normal;
+  color: var(--accent, #b6ec2a);
+}
+.stall-guide b {
+  font: 800 17px / 1.2 var(--ui-sans);
+  letter-spacing: var(--ui-track-title);
+}
+.stall-guide kbd {
+  grid-row: 1;
+  grid-column: 3;
+  justify-self: end;
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 5px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  font: 700 var(--ui-fs-key) / calc(var(--ui-key) - 2px) var(--ui-num);
+  text-align: center;
+  white-space: nowrap;
+}
+.stall-guide span {
+  grid-column: 1 / -1;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ui-text-2, rgba(255, 255, 255, 0.82));
+}
+
+/* 做单视图里订单在左列卡片上，头顶气泡收起 */
 body[data-shop-open='1'] .stall-bubbles {
   display: none;
 }
@@ -446,11 +886,15 @@ body[data-shop-open='1'] .stall-bubbles {
   font-family: var(--ui-sans);
   color: var(--ui-text);
 }
+/* 订单：左列竖排（像油茶的桌单），台面中下部留给手上的活 */
 .sy-tix {
+  --sy-lime: #b6ec2a;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
-  max-width: calc(100vw - 24px);
-  overflow-x: auto;
+  min-height: 0;
+  overflow-y: auto;
   scrollbar-width: none;
   pointer-events: auto;
 }
@@ -461,8 +905,7 @@ body[data-shop-open='1'] .stall-bubbles {
   flex: none;
   display: grid;
   gap: 6px;
-  min-width: 132px;
-  max-width: 220px;
+  width: 220px;
   padding: 8px 10px 7px;
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-line);
@@ -541,6 +984,44 @@ body[data-shop-open='1'] .stall-bubbles {
 .sy-tk.is-late .sy-tk__bar i {
   background: var(--ui-money-loss);
 }
+/* 一单六步：当前一步亮青柠色，做过的打勾变暗 */
+.sy-steps {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  list-style: none;
+  border-radius: 999px;
+  background: rgb(14 16 20 / 0.62);
+  counter-reset: sy-step;
+}
+.sy-steps li {
+  counter-increment: sy-step;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 700 13px / 1 var(--ui-sans);
+  color: var(--ui-text-3, rgba(255, 255, 255, 0.55));
+  white-space: nowrap;
+}
+.sy-steps li::before {
+  content: counter(sy-step);
+  font: 800 11px / 1 var(--ui-num);
+  opacity: 0.8;
+}
+.sy-steps li.is-done {
+  color: var(--ui-text-2, rgba(255, 255, 255, 0.8));
+}
+.sy-steps li.is-done::before {
+  content: '✓';
+  color: var(--sy-lime);
+}
+.sy-steps li.is-now {
+  background: var(--sy-lime);
+  color: #1d2a05;
+}
 .sy-row {
   display: flex;
   align-items: stretch;
@@ -618,4 +1099,129 @@ body[data-shop-open='1'] .stall-bubbles {
 }
 html[data-input-mode='touch'] .sy-hint {
   font-size: 14px;
+}
+/* 手机横屏矮：底部让给果子键，步骤条收起（提示条和光圈已经说了这一步干什么） */
+html[data-input-mode='touch'] .sy-steps {
+  display: none;
+}
+
+/* 车行首访教学 CG（rental/intro.ts）：上下黑边、底部字幕、进度细线、右上跳过 */
+.stall-cg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  overflow: hidden;
+  font-family: var(--ui-sans);
+}
+.stall-cg::backdrop {
+  background: transparent;
+}
+.stall-cg__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(54px, 12dvh, 120px);
+  background: #08090b;
+}
+.stall-cg__bar.is-top {
+  top: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 16px;
+}
+.stall-cg__bar.is-bottom {
+  bottom: 0;
+  height: clamp(92px, 17dvh, 150px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px env(safe-area-inset-bottom);
+}
+.stall-cg__prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: #b6ec2a;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.stall-cg__cap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(760px, 100%);
+  text-align: center;
+  opacity: 0;
+}
+.stall-cg__cap.is-in {
+  animation: stall-cg-cap 0.42s var(--ui-ease) both;
+}
+.stall-cg__cap b {
+  font: 800 clamp(20px, 2.6vw, 28px) / 1.25 var(--ui-sans);
+  letter-spacing: 0.04em;
+}
+.stall-cg__cap span {
+  font-size: clamp(14px, 1.6vw, 17px);
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.78);
+}
+@keyframes stall-cg-cap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.stall-cg__skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font: 600 14px / 1 var(--ui-sans);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.stall-cg__skip kbd {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  font: 700 12px / 20px var(--ui-num);
+}
+.stall-cg__fade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-input-mode='touch'] .stall-cg__skip kbd {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stall-cg__cap.is-in {
+    animation: none;
+    opacity: 1;
+  }
 }

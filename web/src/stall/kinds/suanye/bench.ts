@@ -1,20 +1,36 @@
 /**
  * 酸嘢摊工作台（docs/stall.md「酸嘢摊」）：在三轮车台面上真做一袋。
  *
- *   点坛子      夹一大块果到砧板（键 1–5）
- *   点砧板      切一刀，三刀切成小块，自己滑进摇盒（空格）
- *   点粉瓶      往盒里撒粉：辣椒粉 / 酸梅粉 / 盐（Z X C）
- *   点盒盖      扣上 / 打开（Q）；扣上后左右拖动摇盒 = 甩，甩六下果块挂满粉变色（A D 交替）
- *   按住摇盒    盒盖开着时把盒端到秤上往袋里倒，按得越久倒得越快，看秤上的克数松手（按住 E）
+ *   点坛子      夹一只整果到菜墩（1–5，屏幕底中五个果子键）
+ *   点菜墩      切一刀，三刀切成小块，自己滑进摇盒
+ *   点粉碗      小勺舀一勺撒进盒里：辣椒粉 / 酸梅粉 / 盐（Q E R，屏幕右侧三个粉碗键）
+ *   点盒盖      扣上 / 打开；扣上后左右拖动摇盒 = 甩，甩六下果块挂满粉变色（A D 交替也行）
+ *   按住摇盒    盒盖开着时把盒端到秤上往袋里倒，按得越久倒得越快，看秤上的克数松手
  *   点袋子      扎口、插竹签、递给客人（Enter）；倒掉重来（Backspace）；换单（Tab）
  *
+ * 空格 = 这一步的主操作（屏幕左下拇指位的大键）：切、扣盖、甩（连按）、按住倒秤、打包，跟着步骤变。
  * 打分在 sim.ts：果子、粉、甩匀、斤两（±5% 算刚好，底座给小费）。
+ *
+ * 引导：底部步骤条（夹果 切块 撒粉 摇匀 称重 打包）+ 提示条；台面上能点的东西脚下都有光圈（`host.clicks`），
+ * 这一步要点的挂标注、光圈跳动，对应的屏幕键发光；镜头朝这一步的物件偏过去。这个摊种还没做完过一单时，
+ * 第一单是教学单：左上引导卡逐步讲、订单耐心不掉，做完记住不再教（`host.rookie` / `graduate`）。
  */
 import * as T from 'three'
-import type {StallHost, StallOrder, StallPointer, StallWorkbench} from '../../contract'
+import type {
+  StallClick,
+  StallGuide,
+  StallHost,
+  StallMark,
+  StallOrder,
+  StallPad,
+  StallPointer,
+  StallWorkbench,
+} from '../../contract'
 import type {BoothWork} from './booth'
-import {PIECE_CAP} from './booth'
-import {BAG_Y, SCREEN_X, SY} from './layout'
+import {JAR_WATER, PIECE_CAP} from './booth'
+import {ACT_ICONS, FRUIT_ICONS, SEASON_ICONS} from './icons'
+import {bowlAt} from './models'
+import {BAG_Y, FRUIT_SHAPE, PIECE_SHAPES, SCREEN_X, SHAPE_HALF, SY} from './layout'
 import {
   CHOPS,
   EXACT,
@@ -62,7 +78,8 @@ const POUR_SUB_S = 1 / 60
 /** 卡帧时一帧最多倒这么多秒的量（秒）。 */
 const POUR_FRAME_MAX_S = 1 / 20
 const BOX_POUR = new T.Vector3(SY.scale.x + 0.11, 0.2, SY.scale.z)
-const LID_REST = new T.Vector3(SY.lidRest.x, 0.012, SY.lidRest.z)
+// 盒盖翻过来口朝上搁着：拱顶 0.03 m 高，抬这么多才不穿进台面
+const LID_REST = new T.Vector3(SY.lidRest.x, 0.032, SY.lidRest.z)
 const BOARD_C = new T.Vector3(SY.board.x + 0.02, SY.board.t, SY.board.z + 0.01)
 const KNIFE_REST = new T.Vector3(SY.board.x + 0.13, SY.board.t + 0.004, SY.board.z - 0.075)
 const KNIFE_UP = new T.Vector3(SY.board.x + 0.08, SY.board.t + 0.1, SY.board.z + 0.01)
@@ -91,7 +108,28 @@ function seasonHex(s: ReadonlySet<SeasonId>): number {
 }
 
 const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3
+const SHAPE_INDEX = FRUIT_SHAPE.map(sh => PIECE_SHAPES.indexOf(sh))
+
+/** 一单六步（底部步骤条）。 */
+const STEPS = ['夹果', '切块', '撒粉', '摇匀', '称重', '打包'] as const
+type StepId = 'wait' | 'grab' | 'chop' | 'season' | 'lid' | 'shake' | 'pour' | 'top' | 'pack'
+interface Step {
+  id: StepId
+  /** 步骤条第几格（1–6），0 = 还没开始。 */
+  n: number
+  /** 提示条短句。 */
+  text: string
+  key: string
+  /** 这一步要点的标注（第一个高亮）。 */
+  marks: StallMark[]
+  /** 镜头偏向（台面局部）。 */
+  aim: readonly [number, number, number] | null
+  /** 教学单的引导卡。 */
+  guide: Omit<StallGuide, 'step' | 'of'> | null
+}
 const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
+/** 三样粉的键（顺序同 SEASONS）。 */
+const SEASON_KEYS = ['Q', 'E', 'R'] as const
 
 export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): StallWorkbench {
   const pieces: Piece[] = []
@@ -101,7 +139,7 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   const one = new T.Vector3(1, 1, 1)
   const col = new T.Color()
   const col2 = new T.Color()
-  const bottleHome = new T.Vector3()
+  const spoonHome = new T.Vector3()
 
   // ── 做单状态 ──
   let board: {fruit: number; chops: number; pieces: Piece[]; anim: number} | null = null
@@ -115,6 +153,7 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   let pourHeld = 0
   let pourTail = 0
   let pourLinger = 0 // 松手后盒子还在秤上停的秒数
+  let pourUpAt = 0 // 上一次松开倒的时刻：补秤连点刚好到斤两时，紧跟着的那一下不当打包
   let tilt = 0 // 盒子倾倒角度 0…1（停在秤上时半倾）
   let pourDebt = 0
   let shakeKick = 0
@@ -122,8 +161,8 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   let lastKeyDir = 0
   let knifeT = 1 // 一刀的动画 0..1
   let knifeUp = 0
-  const bottleT = [1, 1, 1]
-  const bottleDust = [0, 0, 0]
+  const spoonT = [1, 1, 1]
+  const spoonDust = [0, 0, 0]
   let packing: {t: number; orderId: string; served: boolean} | null = null
   let bagIn = 1 // 新袋子冒出来
 
@@ -198,7 +237,7 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
       pieces.push(p)
     }
     board = {fruit: i, chops: 0, pieces: list, anim: 0}
-    w.dust(jx, SY.jars.h + 0.02, SY.jars.z - 0.05, 0xd8361e, 6)
+    w.dust(jx, SY.jars.h + 0.02, SY.jars.z - 0.05, JAR_WATER[i], 6)
     host.sfx('pop')
   }
 
@@ -246,10 +285,10 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   function sprinkle(i: number) {
     if (packing && !packing.served) return
     if (box.grams <= 0) return toast('盒里还没果，先夹果切块')
-    if (bottleT[i] < 1) return
+    if (spoonT[i] < 1) return
     lidGoal = 0
-    bottleT[i] = 0
-    bottleDust[i] = 0
+    spoonT[i] = 0
+    spoonDust[i] = 0
     const id = SEASONS[i].id
     if (!box.season.has(id)) {
       box.season.add(id)
@@ -309,6 +348,7 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   function stopPour(by: 'key' | number) {
     if (pourBy !== by) return
     pourBy = null
+    pourUpAt = performance.now()
     if (carry >= 0.95) {
       pourTail = Math.min(box.grams, pourRate(pourHeld, pourLeft()) * POUR_TAIL_S)
       pourLinger = POUR_LINGER_S
@@ -416,6 +456,13 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     if (out) {
       const head = score.exact ? '刚刚好！' : ''
       toast(`${head}${score.remark} · 收 ¥${out.paid}${out.tip ? ` · 小费 ¥${out.tip}` : ''}`, 2800)
+      if (tutor) {
+        tutor = false
+        host.graduate?.()
+        host.guide?.(null)
+        host.calm?.(false)
+        gradIn = 2.9
+      }
     }
     waited.delete(o.id)
     if (sel === o.id) pickHead()
@@ -440,23 +487,23 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
   root.className = 'sy'
   root.innerHTML = `
     <div class="sy-tix"></div>
+    <ol class="sy-steps">${STEPS.map(t => `<li>${t}</li>`).join('')}</ol>
     <div class="sy-row">
       <div class="sy-hint"><b class="sy-hint__n"></b><span class="sy-hint__t"></span><kbd class="sy-hint__k"></kbd></div>
       <button type="button" class="sy-btn" data-act="dump">倒掉<kbd>⌫</kbd></button>
-      <button type="button" class="sy-btn is-main" data-act="pack"><span class="sy-btn__t">打包</span><kbd>Enter</kbd></button>
     </div>`
   host.panel.append(root)
   const tix = root.querySelector('.sy-tix') as HTMLElement
+  // 订单搬到左列（底座有的话），底部只留步骤条和提示
+  host.side?.append(tix)
+  const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.sy-steps li'))
   const hintN = root.querySelector('.sy-hint__n') as HTMLElement
   const hintT = root.querySelector('.sy-hint__t') as HTMLElement
   const hintK = root.querySelector('.sy-hint__k') as HTMLElement
-  const packBtn = root.querySelector('[data-act="pack"]') as HTMLButtonElement
-  const packT = root.querySelector('.sy-btn__t') as HTMLElement
   root.addEventListener('click', e => {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-id]')
     if (!t) return
     if (t.dataset.act === 'dump') dump()
-    else if (t.dataset.act === 'pack') pack()
     else if (t.dataset.id) {
       sel = t.dataset.id
       host.sfx('tap')
@@ -509,54 +556,347 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     }
   }
 
-  let hintKey = ''
-  function step(o: StallOrder<SuanyeSpec> | null): [string, string, string] {
-    if (packing && !packing.served) return ['5', '扎好口，递给客人', '']
-    if (board) return ['1', `切块 ${board.chops}/${CHOPS}${host.touch() ? '：点砧板' : ''}`, '空格']
-    if (!o) return ['', box.grams > 0 || bag.grams > 0 ? '等客人点单' : '等客人点单，可以先夹果切好', '']
+  // ── 引导：这一步做什么、点哪里、镜头看哪儿 ──
+  const boardAnchor = w.hits.find(h => h.userData.zone === 'board') ?? w.box
+  const fruitIndex = (id: FruitId) => FRUITS.findIndex(f => f.id === id)
+  const seasonIndex = (id: SeasonId) => SEASONS.findIndex(x => x.id === id)
+  const touch = () => host.touch()
+  /** 主操作键的叫法：桌面是空格，触屏是左下角那个大圆键。 */
+  const MAIN = () => (touch() ? '左下大键' : '空格')
+  const AIM = {
+    board: [SY.board.x, 0, SY.board.z],
+    // 粉碗在最右一列、摇盒在中间：看两者之间
+    season: [(SY.box.x + SY.bowls.x) / 2, 0.02, -0.1],
+    box: [SY.box.x, 0.04, SY.box.z],
+    scale: [SY.scale.x, 0.06, SY.scale.z],
+  } as const
+  // 坛子在两头：镜头只偏一半，整排坛子还留在画面里
+  const jarAim = (i: number) => [SY.jars.xs[i] * 0.6, 0.14, SY.jars.z] as const
+  const jarMark = (i: number): StallMark => ({
+    id: `jar:${i}`,
+    at: w.jars[i],
+    lift: SY.jars.h / 2 + 0.07,
+    text: FRUITS[i].name,
+    key: String(i + 1),
+  })
+
+  function stepOf(o: StallOrder<SuanyeSpec> | null): Step {
+    const none = {marks: [], aim: null, guide: null}
+    if (packing && !packing.served) return {id: 'pack', n: 6, text: '扎口，递给客人', key: '', ...none}
+    if (board) {
+      const f = FRUITS[board.fruit]
+      return {
+        id: 'chop',
+        n: 2,
+        text: `切块 ${board.chops}/${CHOPS}`,
+        key: '空格',
+        marks: [{id: 'board', at: boardAnchor, lift: 0.1, text: `切 ${board.chops}/${CHOPS}`, key: '空格'}],
+        aim: AIM.board,
+        guide: {
+          title: '切块',
+          text: `按${MAIN()}（或点菜墩）连切三刀，整只${f.name}切成小块，自己滑进摇盒。`,
+          target: 'board',
+          key: '空格',
+        },
+      }
+    }
+    if (!o) {
+      const ready = box.grams > 0 || bag.grams > 0
+      return {
+        id: 'wait',
+        n: 0,
+        text: ready ? '等客人点单' : '等客人点单，可以先夹果切好',
+        key: '',
+        marks: [],
+        aim: null,
+        guide: {
+          title: '等客人',
+          text: `有人走到摊前就会点单，单子出现在这里。${touch() ? '拖动空白处' : '动一动鼠标'}可以左右看看街上谁过来了。`,
+        },
+      }
+    }
     const s = o.spec
     const have = (f: FruitId) => box.fruits.has(f) || bag.fruits.has(f)
     const missing = s.fruits.filter(f => !have(f))
     const lo = s.grams * (1 - EXACT)
     if (missing.length || box.grams + bag.grams < lo) {
-      const names = (missing.length ? missing : s.fruits).map(fruitName).join('、')
-      return ['1', `点坛子夹${names}（${weightName(s.grams)}约夹 ${grabsFor(s.grams)} 块）`, '1–5']
+      const want = (missing.length ? missing : s.fruits).map(fruitIndex)
+      const names = want.map(i => FRUITS[i].name).join('、')
+      const grabs = grabsFor(s.grams)
+      return {
+        id: 'grab',
+        n: 1,
+        text: `夹${names}`,
+        key: want.map(i => String(i + 1)).join(' '),
+        marks: want.map(jarMark),
+        aim: jarAim(want[0]),
+        guide: {
+          title: '夹果',
+          text: `客人要${s.fruits.map(fruitName).join('、')}，${weightName(s.grams)}要夹 ${grabs} 只。${touch() ? '点下面发光的果子键' : `按 ${want[0] + 1}`}（或点坛盖上顶着${FRUITS[want[0]].name}的那坛），夹一只到菜墩上。`,
+          target: `jar:${want[0]}`,
+          key: String(want[0] + 1),
+        },
+      }
     }
     const needS = s.season.filter(x => !box.season.has(x) && !bag.season.has(x))
-    if (needS.length && box.grams > 0)
-      return ['2', `撒${needS.map(x => SEASONS.find(y => y.id === x)?.name).join('、')}`, 'Z X C']
+    if (needS.length && box.grams > 0) {
+      const idx = needS.map(seasonIndex)
+      const keyOf = (i: number) => SEASON_KEYS[i]
+      return {
+        id: 'season',
+        n: 3,
+        text: `撒${idx.map(i => SEASONS[i].name).join('、')}`,
+        key: idx.map(keyOf).join(' '),
+        marks: idx.map(i => ({id: `bowl:${i}`, at: w.bowls[i], lift: 0.07, text: SEASONS[i].name, key: keyOf(i)})),
+        aim: AIM.season,
+        guide: {
+          title: '撒粉',
+          text: `客人要${s.season.map(x => SEASONS[seasonIndex(x)].name).join('、')}。${touch() ? '点右边发光的粉碗键' : `按 ${keyOf(idx[0])}`}（或点那碗粉），小勺舀一勺撒进摇盒。`,
+          target: `bowl:${idx[0]}`,
+          key: keyOf(idx[0]),
+        },
+      }
+    }
     if (box.grams > 0 && box.shakes < SHAKES) {
-      if (lidGoal < 0.5) return ['3', '扣上盒盖，左右甩匀', 'Q']
-      return ['3', `左右拖动摇盒甩匀 ${box.shakes}/${SHAKES}`, 'A D']
+      if (lidGoal < 0.5)
+        return {
+          id: 'lid',
+          n: 4,
+          text: '扣上盒盖',
+          key: '空格',
+          marks: [{id: 'lid', at: w.lid, lift: 0.07, text: '盒盖', key: '空格'}],
+          aim: AIM.box,
+          guide: {title: '摇匀', text: `先按${MAIN()}把绿色盒盖扣上，不然一甩就洒。`, target: 'lid', key: '空格'},
+        }
+      return {
+        id: 'shake',
+        n: 4,
+        text: `甩匀 ${box.shakes}/${SHAKES}`,
+        key: '连按空格',
+        marks: [{id: 'box', at: w.box, lift: 0.16, text: `甩 ${box.shakes}/${SHAKES}`, key: '空格'}],
+        aim: AIM.box,
+        guide: {
+          title: '摇匀',
+          text: touch()
+            ? `连点左下大键甩 ${SHAKES} 下（或按住摇盒左右拖），粉就挂满果块了。`
+            : `连按空格甩 ${SHAKES} 下（A、D 交替也行），粉就挂满果块了。`,
+          target: 'box',
+          key: '空格',
+        },
+      }
     }
     if (bag.grams < lo && box.grams > 0) {
       const left = Math.round(s.grams - bag.grams)
-      if (bag.grams > 0 && left <= 40) return ['4', `还差 ${left} 克，点一下摇盒补一点`, '点 E']
-      return ['4', `按住摇盒往袋里倒，要 ${s.grams} 克`, '按住 E']
+      const top = bag.grams > 0 && left <= 40
+      return {
+        id: top ? 'top' : 'pour',
+        n: 5,
+        text: top ? `还差 ${left} 克，点一下补` : `倒秤，要 ${s.grams} 克`,
+        key: top ? '空格' : '按住空格',
+        marks: [{id: 'box', at: w.box, lift: 0.16, text: top ? '补一点' : '按住倒', key: '空格'}],
+        aim: AIM.scale,
+        guide: {
+          title: '称重',
+          text: top
+            ? `还差 ${left} 克。点一下${MAIN()}，补一小撮。`
+            : `按住${MAIN()}，往秤上的袋子里倒。盯着秤上的红字，快到 ${s.grams} 克就松手。`,
+          target: 'box',
+          key: top ? '空格' : '按住空格',
+        },
+      }
     }
     const e = (bag.grams - s.grams) / s.grams
-    if (Math.abs(e) <= EXACT) return ['5', '刚好！点袋子打包', 'Enter']
-    if (e > 0) return ['5', '称多了，打包算送的', 'Enter']
-    return ['4', `还差 ${Math.round(s.grams - bag.grams)} 克`, '按住 E']
+    const exact = Math.abs(e) <= EXACT
+    if (exact || e > 0)
+      return {
+        id: 'pack',
+        n: 6,
+        text: exact ? '刚好！打包' : '称多了，打包算送的',
+        key: '空格',
+        marks: [{id: 'bag', at: w.bag, lift: 0.22, text: '打包', key: '空格'}],
+        aim: AIM.scale,
+        guide: {
+          title: '打包',
+          text: `${exact ? '斤两刚好，有小费。' : '多了一点，算送的。'}按${MAIN()}扎口，递给客人。`,
+          target: 'bag',
+          key: '空格',
+        },
+      }
+    return {
+      id: 'pour',
+      n: 5,
+      text: `还差 ${Math.round(s.grams - bag.grams)} 克`,
+      key: '按住空格',
+      marks: [{id: 'box', at: w.box, lift: 0.16, text: '按住倒', key: '空格'}],
+      aim: AIM.scale,
+      guide: {title: '称重', text: '盒里不够了，再夹一只果补上。', target: 'box', key: '按住空格'},
+    }
   }
+
+  // ── 屏幕按键：底中五样果、右侧三样粉、左下拇指位主操作（空格） ──
+  const thumbOf = (st: Step, o: StallOrder<SuanyeSpec> | null): StallPad => {
+    const pad = (text: string, icon: string, hot = true): StallPad => ({
+      code: 'Space',
+      text,
+      key: '空格',
+      icon,
+      hot,
+      dim: !hot,
+    })
+    switch (st.id) {
+      case 'chop':
+        return pad(`切 ${board?.chops ?? 0}/${CHOPS}`, ACT_ICONS.chop)
+      case 'lid':
+        return pad('扣盖', ACT_ICONS.lid)
+      case 'shake':
+        return pad(`甩 ${box.shakes}/${SHAKES}`, ACT_ICONS.shake)
+      case 'pour':
+        return pad(box.grams > 0 ? '按住倒' : '先夹果', ACT_ICONS.pour, box.grams > 0)
+      case 'top':
+        return pad('补一点', ACT_ICONS.pour)
+      case 'pack':
+        return pad(o ? `打包 ¥${o.price}` : '打包', ACT_ICONS.pack, !packing)
+      case 'grab':
+        return pad('先夹果', ACT_ICONS.chop, false)
+      case 'season':
+        return pad('先撒粉', ACT_ICONS.shake, false)
+      default:
+        return pad('等客人', ACT_ICONS.wait, false)
+    }
+  }
+  function padsFor(st: Step, o: StallOrder<SuanyeSpec> | null) {
+    const hot = new Set(st.id === 'grab' || st.id === 'season' ? st.marks.map(m => m.id) : [])
+    return {
+      mid: FRUITS.map(
+        (f, i): StallPad => ({
+          code: `Digit${i + 1}`,
+          text: f.name,
+          key: String(i + 1),
+          icon: FRUIT_ICONS[i],
+          hot: hot.has(`jar:${i}`),
+        }),
+      ),
+      right: SEASONS.map(
+        (sn, i): StallPad => ({
+          code: `Key${SEASON_KEYS[i]}`,
+          text: sn.name,
+          key: SEASON_KEYS[i],
+          icon: SEASON_ICONS[i],
+          hot: hot.has(`bowl:${i}`),
+        }),
+      ),
+      thumb: thumbOf(st, o),
+    }
+  }
+
+  // 台面上能点的东西：底座给它们画脚下光圈、准星对上时显示名字
+  const hitOf = (zone: string) => w.hits.find(h => h.userData.zone === zone)
+  const clicks: StallClick[] = [
+    ...FRUITS.map(
+      (f, i): StallClick => ({
+        id: `jar:${i}`,
+        at: w.jars[i],
+        r: SY.jars.r * 1.3,
+        drop: SY.jars.h / 2 + 0.02,
+        text: `${f.name}坛`,
+        key: String(i + 1),
+      }),
+    ),
+    {id: 'board', at: boardAnchor, r: SY.board.r + 0.03, drop: 0.07, text: '菜墩 · 切', key: '空格'},
+    ...SEASONS.map(
+      (sn, i): StallClick => ({
+        id: `bowl:${i}`,
+        at: w.bowls[i],
+        r: SY.bowls.r * 1.35,
+        drop: SY.bowls.h / 2,
+        text: sn.name,
+        key: SEASON_KEYS[i],
+      }),
+    ),
+    {id: 'box', at: w.box, hit: hitOf('box'), r: SY.box.r * 1.35, text: '摇盒', key: '空格'},
+    {id: 'lid', at: w.lid, r: SY.box.r * 1.15, drop: 0.032, text: '盒盖', key: '空格'},
+    {id: 'bag', at: w.bag, hit: hitOf('bag'), r: 0.1, text: '袋子 · 打包', key: '空格'},
+  ]
+  host.clicks?.(clicks)
+
+  // 空格 = 这一步的主操作；按下时记住是哪一步，松手按那一步收尾（倒秤途中步骤会变）
+  let mainHeld = false
+  function mainDown() {
+    if (mainHeld) return
+    mainHeld = true
+    const st = stepOf(selected())
+    switch (st.id) {
+      case 'chop':
+        chop()
+        return
+      case 'lid':
+        toggleLid()
+        return
+      case 'shake':
+        shakeKey(lastKeyDir > 0 ? -1 : 1)
+        return
+      case 'pour':
+      case 'top':
+        if (pourBy !== 'key') startPour('key')
+        return
+      case 'pack':
+        if (performance.now() - pourUpAt > 350) pack()
+        return
+      case 'grab':
+        toast(touch() ? '先点下面发光的果子键夹果' : '先按 1–5 夹果')
+        return
+      case 'season':
+        toast(touch() ? '先点右边发光的粉碗键撒粉' : '先按 Q E R 撒粉')
+        return
+      default:
+        toast('等客人点单')
+    }
+  }
+  function mainUp() {
+    mainHeld = false
+    stopPour('key')
+  }
+
+  // 教学单：这个摊种还没做完过一单
+  let tutor = !!host.rookie
+  /** 出师提示等上一条收钱提示放完再出（秒）。 */
+  let gradIn = 0
+  let hintKey = ''
+  let markKey = ''
+  let lastN = -1
 
   function renderPanel() {
     renderTickets()
     const o = selected()
-    const [n, t, k] = step(o)
-    const hk = `${n}|${t}|${k}`
+    const st = stepOf(o)
+    const hk = `${st.n}|${st.text}|${st.key}`
     if (hk !== hintKey) {
       hintKey = hk
-      hintN.textContent = n
-      hintN.hidden = !n
-      hintT.textContent = t
-      hintK.textContent = k
-      hintK.hidden = !k
+      hintN.textContent = st.n ? String(st.n) : ''
+      hintN.hidden = !st.n
+      hintT.textContent = st.text
+      hintK.textContent = st.key
+      hintK.hidden = !st.key
     }
-    const can = bag.grams >= 1 && !!o && !packing
-    if (packBtn.disabled === can) packBtn.disabled = !can
-    const pt = o && bag.grams >= 1 ? `打包 ¥${o.price}` : '打包'
-    if (packT.textContent !== pt) packT.textContent = pt
+    if (st.n !== lastN) {
+      lastN = st.n
+      stepEls.forEach((el, i) => {
+        el.classList.toggle('is-done', i + 1 < st.n)
+        el.classList.toggle('is-now', i + 1 === st.n)
+      })
+    }
+    // 标注只挂这一步要点的；文字变了才重建
+    const mk = st.marks.map(m => `${m.id}:${m.text}:${m.key ?? ''}`).join('|')
+    if (mk !== markKey) {
+      markKey = mk
+      host.marks?.(st.marks)
+    }
+    host.hot?.(st.marks[0]?.id ?? null)
+    host.aim?.(st.aim)
+    if (tutor && st.guide) host.guide?.({step: st.n, of: STEPS.length, ...st.guide})
+    else host.guide?.(null)
+    host.calm?.(tutor && !!o)
+    host.pads?.(padsFor(st, o))
     for (const ord of orders()) {
       const r = rows.get(ord.id)
       if (!r) continue
@@ -616,33 +956,67 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     }
   }
 
+  const shapeCount = PIECE_SHAPES.map(() => 0)
   function writePieces() {
     w.box.updateMatrix()
     w.bag.updateMatrix()
     const boxHex = seasonHex(box.season)
     const boxMix = box.season.size ? 0.15 + 0.45 * (box.shakes / SHAKES) : 0
-    let n = 0
+    shapeCount.fill(0)
+    // 夹上来还没下刀：菜墩上是一只整果（跟着这一把果块的平均位置飞），第一刀后才是果块
+    const whole = board && board.chops === 0 ? board : null
+    w.wholes.forEach((m, i) => {
+      const on = !!whole && whole.fruit === i
+      if (m.visible !== on) m.visible = on
+    })
+    if (whole) {
+      const mesh = w.wholes[whole.fruit]
+      mesh.position.set(0, 0, 0)
+      let flying = 0
+      for (const p of whole.pieces) {
+        mesh.position.add(p.p).sub(p.home)
+        if (p.at === 'fly' && p.t < p.dur) flying++
+      }
+      mesh.position.divideScalar(whole.pieces.length)
+      const lead = whole.pieces[0]
+      const spin = flying ? Math.min(1, lead.t / lead.dur) : 1
+      mesh.rotation.set(
+        flying ? lead.rot.x * (1 - spin) : 0,
+        0.35 + (1 - spin) * 3,
+        flying ? lead.rot.z * (1 - spin) : 0,
+      )
+    }
     for (const p of pieces) {
-      if (n >= PIECE_CAP) break
+      if (whole?.pieces.includes(p)) continue
+      const si = SHAPE_INDEX[p.fruit]
+      const mesh = w.pieces[si]
+      const n = shapeCount[si]
+      if (n >= PIECE_CAP) continue
       v.copy(p.p)
       if (p.space === 'box') v.applyMatrix4(w.box.matrix)
       else if (p.space === 'bag') v.applyMatrix4(w.bag.matrix)
       q.setFromEuler(p.rot)
       const s = p.size
-      m4.compose(v, q, one.set(0.02 * s, 0.014 * s, 0.017 * s))
-      w.pieces.setMatrixAt(n, m4)
+      const [hx, hy, hz] = SHAPE_HALF[FRUIT_SHAPE[p.fruit]]
+      // 没下刀之前是一大块：按形状放大
+      const big = p.size > 0.99 && (p.at === 'fly' || p.at === 'board') ? 1.25 : 1
+      m4.compose(v, q, one.set(hx * s * big, hy * s * big, hz * s * big))
+      mesh.setMatrixAt(n, m4)
       const f = FRUITS[p.fruit]
       // 没下刀之前是整块带皮的，切开后露出果肉
-      col.setHex(p.size > 0.99 && (p.at === 'fly' || p.at === 'board') ? f.skin : f.flesh)
+      col.setHex(big > 1 ? f.skin : f.flesh)
       const hex = p.space === 'bag' ? p.mixHex : boxHex
       const mix = p.space === 'bag' ? p.mix : p.space === 'box' ? boxMix : 0
       if (mix > 0 && hex) col.lerp(col2.setHex(hex), mix)
-      w.pieces.setColorAt(n, col)
-      n++
+      mesh.setColorAt(n, col)
+      shapeCount[si] = n + 1
     }
-    w.pieces.count = n
-    w.pieces.instanceMatrix.needsUpdate = true
-    if (w.pieces.instanceColor) w.pieces.instanceColor.needsUpdate = true
+    w.pieces.forEach((mesh, i) => {
+      if (mesh.count === 0 && shapeCount[i] === 0) return
+      mesh.count = shapeCount[i]
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    })
   }
 
   function poseBox(dt: number) {
@@ -686,26 +1060,28 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     w.knife.rotation.set((Math.PI / 2) * u, Math.PI, 0)
   }
 
-  function poseBottles(dt: number) {
-    w.bottles.forEach((b, i) => {
-      const home = bottleHome.set(SY.bottles.xs[i], 0, SY.bottles.z)
-      if (bottleT[i] >= 1) {
+  function poseSpoons(dt: number) {
+    w.spoons.forEach((b, i) => {
+      const [bx, bz] = bowlAt(i)
+      const home = spoonHome.set(bx, SY.bowls.h, bz)
+      if (spoonT[i] >= 1) {
         b.position.copy(home)
         b.rotation.set(0, 0, 0)
         return
       }
-      bottleT[i] = Math.min(1, bottleT[i] + dt / 0.75)
-      const t = bottleT[i]
-      const over = v.set(SY.box.x + 0.02, 0.2, SY.box.z + 0.03)
+      spoonT[i] = Math.min(1, spoonT[i] + dt / 0.75)
+      const t = spoonT[i]
+      const over = v.set(SY.box.x + 0.01, 0.16, SY.box.z + 0.02)
       const go = t < 0.25 ? ease(t / 0.25) : t > 0.75 ? 1 - ease((t - 0.75) / 0.25) : 1
       b.position.lerpVectors(home, over, go)
-      const shake = t > 0.25 && t < 0.75 ? Math.sin((t - 0.25) * 40) * 0.025 : 0
-      b.position.y += shake
-      b.rotation.set(0, 0, 2.5 * go)
+      // 勺子翻过来，轻轻抖几下
+      const tap = t > 0.25 && t < 0.75 ? Math.sin((t - 0.25) * 40) * 0.012 : 0
+      b.position.y += tap
+      b.rotation.set(0, 0, 1.9 * go)
       if (t > 0.28 && t < 0.72) {
-        bottleDust[i] -= dt
-        if (bottleDust[i] <= 0) {
-          bottleDust[i] = 0.06
+        spoonDust[i] -= dt
+        if (spoonDust[i] <= 0) {
+          spoonDust[i] = 0.06
           w.dust(SY.box.x, 0.13, SY.box.z, SEASONS[i].color, 4)
           if (t < 0.4) host.sfx('pour')
         }
@@ -784,11 +1160,15 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
       })
     },
     update(dt) {
+      if (gradIn > 0) {
+        gradIn -= dt
+        if (gradIn <= 0) toast('第一单出师！傍晚和晚上客人最多，称得准有小费', 4200)
+      }
       animatePieces(dt)
       poseKnife(dt)
       pour(dt)
       poseBox(dt)
-      poseBottles(dt)
+      poseSpoons(dt)
       poseBag(dt)
       writePieces()
       if (host.focused) renderPanel()
@@ -803,8 +1183,12 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     onFocus(on) {
       if (!on) {
         pourBy = null
+        mainHeld = false
         ptr = null
         dragOffset = 0
+        markKey = ''
+        host.marks?.([])
+        host.guide?.(null)
       } else {
         if (!sel || !orders().some(x => x.id === sel)) pickHead()
         tixKey = ''
@@ -812,20 +1196,21 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     },
     onPointer(e: StallPointer) {
       if (e.type === 'down') {
-        if (ptr) return
+        if (ptr) return true
         const zone = zoneAt(e.ray)
-        if (!zone) return
+        // 没点到东西：交给底座环顾
+        if (!zone) return false
         ptr = {id: e.id, zone, x0: e.x, lastX: e.x, dir: 0, travel: 0, counted: false}
         if (zone.startsWith('jar:')) grab(Number(zone.slice(4)))
         else if (zone === 'board') chop()
         else if (zone === 'lid') toggleLid()
-        else if (zone.startsWith('bottle:')) sprinkle(Number(zone.slice(7)))
+        else if (zone.startsWith('bowl:')) sprinkle(Number(zone.slice(5)))
         else if (zone === 'bag') pack()
         else if (zone === 'box') {
           if (lidGoal > 0.5) ptr.zone = 'shake'
           else startPour(e.id)
         }
-        return
+        return true
       }
       if (!ptr || e.id !== ptr.id) return
       if (e.type === 'move') {
@@ -860,15 +1245,13 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
       }
       switch (code) {
         case 'Space':
-          if (down) chop()
-          return true
-        case 'KeyZ':
-        case 'KeyX':
-        case 'KeyC':
-          if (down) sprinkle('ZXC'.indexOf(code.slice(3)))
+          if (down) mainDown()
+          else mainUp()
           return true
         case 'KeyQ':
-          if (down) toggleLid()
+        case 'KeyE':
+        case 'KeyR':
+          if (down) sprinkle(SEASON_KEYS.indexOf(code.slice(3) as (typeof SEASON_KEYS)[number]))
           return true
         case 'KeyA':
         case 'ArrowLeft':
@@ -877,10 +1260,6 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
         case 'KeyD':
         case 'ArrowRight':
           if (down) shakeKey(1)
-          return true
-        case 'KeyE':
-          if (down && pourBy !== 'key') startPour('key')
-          else if (!down) stopPour('key')
           return true
         case 'Enter':
         case 'NumpadEnter':
@@ -904,9 +1283,14 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
       return false
     },
     dispose() {
+      host.pads?.({})
+      host.clicks?.([])
+      for (const m of w.wholes) m.visible = false
       root.remove()
+      tix.remove()
       pieces.length = 0
-      w.pieces.count = 0
+      for (const m of w.pieces) m.count = 0
+      host.calm?.(false)
     },
   }
 }

@@ -14,6 +14,7 @@
 - 还车：把车停进黄框（离交车位中心 ≤ 4.2 m），下车，到窗口 [F]「还车 · 退押金」。
 - 倒计时：租约进行中，右上余额左边显示「三轮 还剩 m:ss」，到点后变成「超时 m:ss」（警示色）。
 - 只在单机（有钱包）模式出现柜台互动；漫游模式不显示。
+- 新手教学 CG：第一次走到柜台 13 m 内（还没租过车、没骑车）自动播一段约 29 秒的镜头，上下黑边 + 字幕：车行全景 → 价目牌（租金、押金、超时没收）→ 门前演示车翻开后斗变酸嘢摊（下车按 F 出摊）→ 客人一侧近景看五只坛子（做单六步）→ 街上人流（傍晚和晚上客人最多、学校门口不能摆）→ 柜台「按 F 租车」。右上「跳过」或 Esc 随时结束；看过记在本机（`glol.stall.tutor.v1` 的 `rental-cg`），不再播。`?verify` / `?replay` 下不自动播。播放期间城市 HUD 让路（`data-shop-open`）。地址加 `?tutor=reset` 清掉本机新手记号，CG 和各摊种的教学单再来一遍（租着车也播）。
 
 | 项目 | 数值 |
 |---|---|
@@ -38,6 +39,7 @@
 - 联机：本地广播 `vp = 12`；远端（`web/src/net-players.ts`、`web/src/carpool/index.ts`）`bike` 且 `vp ≥ 12` 时画三轮模型，活动描述为「三轮车」。
 - F 键：`walk/interaction.ts` 把柜台候选 `ctx.stall.candidate()` 排在其他店铺候选之后，`rawLabel` 让仲裁器直接用「租三轮车」「还车 · 退押金」做标签；`onOpenShop('stall_trike_rental')` 交给 `ctx.stall.interact()`。
 - 弹层：`web/src/stall/ui/sheet.ts` 的 `confirmSheet()`，原生 `<dialog>` 模态（自动挡住步行输入和 Esc 菜单），F / 回车确认、Esc 取消，触屏按钮 ≥ 48 px。
+- 教学 CG（`web/src/stall/rental/intro.ts`）：一个 `PlayModule`（组 `stall-intro`），`update` 里按镜头表写相机，`stall.cameraLocked()` 为真时 follow 让路；模态 `<dialog>` 挡输入；开场和收尾各压 0.35 s 黑场，黑场里把镜头还给 follow。演示车是临时的 `createTrikeMesh` + `createStallRig` + 酸嘢 `buildProps({remote: true})`，没有碰撞，演完 dispose。验收口：`window.stall.debugIntro()` 马上播（不管看没看过），返回的对象 `seek(n, k)` 跳到第 n 镜第 k 秒、`skip()` 结束。
 - 场景：`web/src/stall/rental/shed.ts` 合并成 5 个网格（车身、玻璃、灯箱、字面、夜灯）+ 1 个地面光斑；字面用 1024² 画布图集（`atlas.ts`）。进入 320 m 才建，260 m 外整组隐藏并撤碰撞体。夜里灯泡和灯箱随 `env.night` 变亮。
 
 ## 约束
@@ -49,10 +51,10 @@
 ## 验收
 
 ```sh
-npx tsc --noEmit -p .
+npx tsc -p web --noEmit
 npm run test:save
 npm run test:unit
 npm run verify:ride
 ```
 
-实机：`/?play=solo&verify` 下 `window.stall.probe()` 返回 `{groundY, lease, trike}`；走到车行窗口按 F 租车、骑走、停回黄框还车，余额先 −120 再 +100。
+实机：`/?play=solo&verify` 下 `window.stall.probe()` 返回 `{groundY, lease, trike}`；走到车行窗口按 F 租车、骑走、停回黄框还车，余额先 −120 再 +100。教学 CG：`window.stall.debugIntro()` 播放，逐镜 `seek(n, k)` 截图看机位和字幕，`skip()` 后 `stall.cameraLocked()` 为 false、`dialog.stall-cg` 已移除。

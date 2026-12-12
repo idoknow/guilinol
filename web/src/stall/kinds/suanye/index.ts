@@ -31,7 +31,8 @@ const demand: StallDemand = {
 }
 
 /** 站摊主身后、略高，五只坛、砧板、摇盒、秤一眼看全。 */
-const benchView: StallBenchView = {eye: [0, 0.84, -0.76], at: [0, 0.01, -0.15], fov: 52}
+/** 摊主站在车后的人眼高度：台面在下半屏，隔着坛子和玻璃柜看得到排队的客人和街面。 */
+const benchView: StallBenchView = {eye: [0, 0.64, -0.86], at: [0, 0.06, 0.55], fov: 58, look: {yaw: 1.0, pitch: 0.4}}
 
 const booths = new WeakMap<StallRig, SuanyeBooth>()
 

@@ -1,16 +1,17 @@
 /**
- * 酸嘢摊道具（docs/stall.md「酸嘢摊」）：玻璃柜里两排鱼缸坛泡着红辣椒水、冷白灯条、柜外鲜果摆盘、
- * 车尾两筐菠萝；摊主一侧是砧板、摇盒、三瓶粉、电子秤和袋子。
+ * 酸嘢摊道具（docs/stall.md「酸嘢摊」）：玻璃柜里五只高坛各泡一样果（泡水颜色、果块形状都不同，漂着辣椒圈）、
+ * 矮坛、冷白灯条、柜外鲜果摆盘、车尾两筐菠萝；摊主一侧是砧板、摇盒（绿盖）、三碗粉带小勺、电子秤和袋子。
  *
- * 静态部分合成少数几件（车辆分层材质一件、玻璃一件、泡水一件、坛里果块一件实例）；
- * 本机工作台要动的东西（刀、摇盒、盒盖、粉瓶、秤显示、袋子、果块池、粉尘）单独成件，联机别人的摊不建。
+ * 静态部分合成少数几件（车辆分层材质一件、玻璃一件、泡水一件、坛里果块按形状几件实例）；
+ * 本机工作台要动的东西（刀、摇盒、盒盖、小勺、秤显示、袋子、果块池、粉尘）单独成件，联机别人的摊不建。
  * 不加场景灯：夜里灯条、泡水、台面光斑靠自发光和叠加混合，不让全城材质重编译。
  */
 import * as T from 'three'
 import {vehicleMaterial} from '../../../look/vehicle-material'
 import {STALL_UNFOLD, type StallBuildOpts, type StallProps, type StallRig} from '../../contract'
 import {kit, M, mergeAll, uvQuad} from '../../geo'
-import {BAG_Y, SY} from './layout'
+import {BAG_Y, FRUIT_SHAPE, PIECE_SHAPES, type PieceShape, SHAPE_HALF, SY} from './layout'
+import {addBagsAndPicks, addBoard, addCleaver, addFruit, addPayCard, addSeasonings, bowlAt} from './models'
 import {FRUITS, SEASONS} from './sim'
 
 /** 果块池容量（板上 + 盒里 + 袋里 + 飞着的）。 */
@@ -47,7 +48,33 @@ const DECO = [
   {water: 0xe6dbc0, chunk: 0xf1e9d3, long: false},
   {water: 0xe9a63a, chunk: 0xf3cb47, long: false},
 ]
-const CHILI_WATER = 0xd8361e
+/** 五只高坛的泡水色（同 FRUITS 顺序）：一眼分得出哪坛是哪样。 */
+export const JAR_WATER = [0xc9d34a, 0xf0b02c, 0xee7a2c, 0x9cd27c, 0x9a1f45]
+/** 漂在泡水里的辣椒圈。 */
+const CHILI_RING = 0xe0281a
+/** 摇盒盒盖（酸嘢摊的青柠绿）。 */
+const LID_GREEN = 0x9ad12e
+
+/** 单位尺寸（边长 / 直径 2）的果块几何体，按 `SHAPE_HALF` 缩放。 */
+function shapeGeo(shape: PieceShape): T.BufferGeometry {
+  switch (shape) {
+    case 'strip':
+    case 'cube':
+      return vertexTint(new T.BoxGeometry(2, 2, 2), 0xffffff)
+    case 'wedge':
+      return vertexTint(new T.CylinderGeometry(1, 1, 2, 3), 0xffffff)
+    case 'disc': {
+      // 黄瓜片：外圈一道深绿皮，两个切面是浅色果肉
+      const g = vertexTint(new T.CylinderGeometry(1, 1, 2, 12), 0xffffff)
+      const rim = (12 + 1) * 2
+      const c = g.attributes.color as T.BufferAttribute
+      for (let i = 0; i < rim; i++) c.setXYZ(i, 0.34, 0.58, 0.3)
+      return g
+    }
+    case 'ball':
+      return vertexTint(new T.IcosahedronGeometry(1, 1), 0xffffff)
+  }
+}
 /** 秤的显示屏：外壳立在秤前沿、朝摊主往上斜。 */
 const DISP = {y: 0.052, z: SY.scale.z - SY.scale.d / 2 - 0.026, tilt: 0.6, w: 0.2, h: 0.08, t: 0.03}
 
@@ -60,11 +87,21 @@ export interface BoothWork {
   counter: T.Object3D
   /** 可点的隐形碰撞盒，`userData.zone` 是区域名。 */
   hits: T.Object3D[]
-  pieces: T.InstancedMesh
+  /** 果块池，按 `PIECE_SHAPES` 顺序一种形状一件。 */
+  pieces: T.InstancedMesh[]
   knife: T.Group
+  /** 五只整果（顺序同 FRUITS）：夹到菜墩上、还没下刀时显示，第一刀后换成果块。 */
+  wholes: T.Object3D[]
   box: T.Group
   lid: T.Group
-  bottles: T.Group[]
+  /** 三碗粉里的小勺（撒粉时飞到摇盒上方倒）。 */
+  spoons: T.Group[]
+  /** 五只高坛（标注挂在这上面）。 */
+  jars: T.Object3D[]
+  /** 三碗粉（标注用）。 */
+  bowls: T.Object3D[]
+  /** 秤（标注用）。 */
+  scale: T.Object3D
   bag: T.Group
   bagOpen: T.Mesh
   bagTied: T.Mesh
@@ -109,28 +146,41 @@ function canvasTex(w: number, h: number) {
   return {cv, ctx, tex}
 }
 
-/** 坛子名牌 + 粉瓶标签的图集（512×128）：上排五个果名红签，下排三个粉名。 */
+/** 坛子名牌 + 粉碗名签的图集（512×256）：上排五张果名红纸（带键号），下排三张粉名白签。 */
+const JAR_LABEL = (i: number) => [i * 102 + 2, 4, 98, 120] as const
+const BOWL_LABEL = (i: number) => [i * 170 + 4, 140, 162, 72] as const
 function labelAtlas() {
-  const a = canvasTex(512, 128)
+  const a = canvasTex(512, 256)
   const {ctx} = a
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   FRUITS.forEach((f, i) => {
-    const x = i * 100 + 4
-    ctx.fillStyle = '#d8261c'
-    roundRect(ctx, x, 6, 92, 52, 10)
+    const [x, y, w, h] = JAR_LABEL(i)
+    // 红纸：四角略圆、下沿撕口
+    ctx.fillStyle = '#d42a1e'
+    roundRect(ctx, x, y, w, h, 8)
     ctx.fill()
-    ctx.fillStyle = '#fff8e6'
-    ctx.font = `900 36px ${FONT}`
-    ctx.fillText(f.name, x + 46, 33)
+    ctx.strokeStyle = 'rgba(255,230,170,0.85)'
+    ctx.lineWidth = 3
+    roundRect(ctx, x + 6, y + 6, w - 12, h - 12, 5)
+    ctx.stroke()
+    ctx.fillStyle = '#fff6dc'
+    ctx.font = `900 40px ${FONT}`
+    ctx.fillText(f.name, x + w / 2, y + 48)
+    ctx.fillStyle = '#ffd34a'
+    ctx.font = `800 30px ui-monospace,"SF Mono",Menlo,Consolas,monospace`
+    ctx.fillText(String(i + 1), x + w / 2, y + 92)
   })
   SEASONS.forEach((s, i) => {
-    const x = i * 120 + 8
-    ctx.fillStyle = '#fbf6ea'
-    ctx.fillRect(x, 68, 112, 52)
-    ctx.fillStyle = i === 2 ? '#3a3a3a' : '#b0241a'
-    ctx.font = `900 30px ${FONT}`
-    ctx.fillText(s.name.replace('粉', ''), x + 56, 95)
+    const [x, y, w, h] = BOWL_LABEL(i)
+    ctx.fillStyle = '#fbf3e0'
+    roundRect(ctx, x, y, w, h, 10)
+    ctx.fill()
+    ctx.fillStyle = `#${s.color.toString(16).padStart(6, '0')}`
+    ctx.fillRect(x + 10, y + 14, 14, h - 28)
+    ctx.fillStyle = i === 2 ? '#2f3a44' : '#9c1e14'
+    ctx.font = `900 40px ${FONT}`
+    ctx.fillText(s.name, x + w / 2 + 10, y + h / 2 + 2)
   })
   a.tex.needsUpdate = true
   return a
@@ -176,21 +226,16 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
   // ── 车辆材质的静态件：坛盖、砧板、秤身、袋摞、竹签筒、收款码、柜外鲜果、车尾菠萝筐 ──
   const k = kit()
   const {jars, deco} = SY
-  jars.xs.forEach(x => {
+  jars.xs.forEach((x, i) => {
     k.cyl(jars.r * 0.84, jars.r * 0.84, 0.03, x, jars.h + 0.012, jars.z, C.lidRed, M.PAINT, seg)
-    k.cyl(0.018, 0.022, 0.02, x, jars.h + 0.035, jars.z, C.lidRed, M.PAINT, 8)
+    // 坛盖上顶一只整果当招牌：隔着街也认得出哪坛是什么
+    addFruit(k, i, x, jars.h + 0.027, jars.z, 0.82, i === 3 ? 0.35 : 0)
   })
   deco.xs.forEach(x => {
     k.cyl(deco.r * 0.84, deco.r * 0.84, 0.024, x, deco.h + 0.01, deco.z, C.lidWhite, M.PLAIN, seg)
   })
-  {
-    const b = SY.board
-    k.box(b.w, b.t, b.d, b.x, b.t / 2, b.z, C.wood, M.PLAIN)
-    k.box(b.w, 0.006, 0.012, b.x, b.t, b.z + b.d / 2 - 0.006, C.woodDark, M.PLAIN)
-    // 夹子：两片不锈钢斜靠在砧板外侧
-    for (const s of [-1, 1])
-      k.boxY(0.012, 0.006, 0.2, b.x + b.w / 2 + 0.03 + s * 0.008, 0.008, b.z, -0.06, C.steel, M.METAL)
-  }
+  addSeasonings(k, seg)
+  addBoard(k, seg)
   {
     const s = SY.scale
     k.box(s.w, s.h - 0.01, s.d, s.x, (s.h - 0.01) / 2, s.z, C.white, M.PLAIN)
@@ -198,96 +243,34 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
     // 显示屏外壳：朝摊主往上斜
     k.add(new T.BoxGeometry(DISP.w, DISP.h, DISP.t).rotateX(DISP.tilt), C.dark, M.TRIM, s.x, DISP.y, DISP.z)
   }
-  k.box(0.13, 0.03, 0.17, SY.bags.x, 0.015, SY.bags.z, 0xf4f5f3, M.PLAIN)
-  k.box(0.13, 0.004, 0.17, SY.bags.x, 0.032, SY.bags.z, 0xd8261c, M.PLAIN)
-  k.cyl(0.032, 0.028, 0.08, SY.picks.x, 0.04, SY.picks.z, C.green, M.PLAIN, 10)
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2
-    const x = SY.picks.x + Math.cos(a) * 0.016
-    const z = SY.picks.z + Math.sin(a) * 0.016
-    k.tube(
-      0.0025,
-      [x, 0.04, z],
-      [x + Math.cos(a) * 0.02, 0.17 + jitter() * 0.02, z + Math.sin(a) * 0.02],
-      C.bamboo,
-      M.PLAIN,
-      4,
-    )
-  }
-  // 收款码立牌：白底黑格（不印任何平台的标）
-  k.boxY(0.1, 0.13, 0.012, SY.pay.x, 0.075, SY.pay.z, -0.25, C.white, M.PLAIN)
-  for (let i = 0; i < 5; i++)
-    for (let j = 0; j < 5; j++)
-      if ((i * 7 + j * 3 + i * j) % 3 !== 0 || (i % 4 === 0 && j % 4 === 0))
-        k.boxY(
-          0.012,
-          0.012,
-          0.004,
-          SY.pay.x - 0.024 + i * 0.012 + j * 0.003,
-          0.06 + j * 0.012,
-          SY.pay.z - 0.0075 + i * 0.003,
-          -0.25,
-          C.dark,
-          M.PLAIN,
-        )
+  addBagsAndPicks(k, jitter)
+  addPayCard(k)
 
-  // 柜外鲜果摆盘（搁板上）：两只整菠萝、一盘青芒、半边木瓜、一盘菠萝签、一碟李子
+  // 柜外鲜果摆盘（搁板上）：整菠萝、青芒、半边木瓜、黄瓜、一盘菠萝签、一碟李子（同坛盖上的整果）
   {
     const y = SY.shelf.y
     const z = SY.shelf.z
     const plate = (x: number, w: number) => {
       k.box(w, 0.012, 0.2, x, y + 0.006, z, C.steel, M.METAL)
     }
-    const pineapple = (x: number, zz: number, s: number) => {
-      k.add(new T.SphereGeometry(0.06 * s, 8, 6).scale(1, 1.5, 1), C.pineSkin, M.PLAIN, x, y + 0.09 * s, zz)
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2
-        const g = new T.ConeGeometry(0.014 * s, 0.09 * s, 4).rotateZ(0.35).rotateY(a)
-        k.add(g, C.pineLeaf, M.PLAIN, x + Math.cos(a) * 0.01, y + 0.2 * s, zz + Math.sin(a) * 0.01)
-      }
-    }
-    plate(-0.5, 0.36)
-    pineapple(-0.6, z, 1)
-    pineapple(-0.42, z + 0.02, 0.9)
-    plate(-0.1, 0.3)
-    for (let i = 0; i < 4; i++)
-      k.add(
-        new T.SphereGeometry(0.045, 8, 6).scale(0.8, 0.7, 1.4).rotateY(0.4 + i * 0.5),
-        C.mango,
-        M.PLAIN,
-        -0.18 + i * 0.055,
-        y + 0.04,
-        z + (i % 2 ? 0.04 : -0.03),
-      )
-    plate(0.25, 0.3)
-    // 半边木瓜：橙色半球、切面朝上一圈籽
-    k.add(
-      new T.SphereGeometry(0.07, 10, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1, 0.7, 1.6),
-      C.papaya,
-      M.PLAIN,
-      0.17,
-      y + 0.06,
-      z,
-    )
-    k.add(new T.CylinderGeometry(0.068, 0.068, 0.004, 10).scale(1, 1, 1.6), 0xf6a04a, M.PLAIN, 0.17, y + 0.06, z)
-    for (let i = 0; i < 7; i++)
-      k.add(new T.SphereGeometry(0.008, 5, 3), C.seed, M.PLAIN, 0.17 + jitter() * 0.03, y + 0.063, z + jitter() * 0.1)
+    plate(-0.52, 0.36)
+    addFruit(k, 1, -0.6, y + 0.012, z, 1.35)
+    addFruit(k, 1, -0.44, y + 0.012, z + 0.03, 1.2, 0.7)
+    plate(-0.12, 0.32)
+    addFruit(k, 0, -0.2, y + 0.012, z - 0.03, 1.1, 0.5)
+    addFruit(k, 0, -0.08, y + 0.012, z + 0.04, 1.1, -0.4)
+    addFruit(k, 3, -0.12, y + 0.012, z - 0.06, 1, 0.15)
+    plate(0.24, 0.3)
+    addFruit(k, 2, 0.19, y + 0.012, z, 1.25, 0.2)
     // 菠萝签：一排黄条插竹签
-    for (let i = 0; i < 6; i++) {
-      const x = 0.27 + i * 0.026
+    for (let i = 0; i < 5; i++) {
+      const x = 0.29 + i * 0.024
       k.box(0.018, 0.07, 0.018, x, y + 0.05, z + jitter() * 0.03, C.pineFlesh, M.PLAIN)
       k.tube(0.002, [x, y + 0.08, z], [x, y + 0.13, z], C.bamboo, M.PLAIN, 4)
     }
     plate(0.6, 0.22)
-    for (let i = 0; i < 9; i++)
-      k.add(
-        new T.SphereGeometry(0.022, 7, 5),
-        C.plum,
-        M.PLAIN,
-        0.6 + jitter() * 0.14,
-        y + 0.03 + (i > 5 ? 0.03 : 0),
-        z + jitter() * 0.12,
-      )
+    addFruit(k, 4, 0.57, y + 0.012, z - 0.03, 1.2)
+    addFruit(k, 4, 0.64, y + 0.012, z + 0.05, 1.1, 1.4)
   }
   const staticMesh = new T.Mesh(own(k.merge()), mat)
   staticMesh.castShadow = true
@@ -346,18 +329,30 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
   glass.renderOrder = 3
   root.add(glass)
 
-  // ── 泡水（红辣椒水；前排四色） ──
+  // ── 泡水：五坛五种水色（青芒黄绿、菠萝琥珀、木瓜橙、黄瓜青绿、李子紫红），夜里按各自水色透光 ──
   const waterMat = own(
     new T.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.18,
       transparent: true,
-      opacity: 0.6,
+      opacity: 0.66,
       depthWrite: false,
-      emissive: new T.Color(0xff4a2a),
+      emissive: new T.Color(0xffffff),
       emissiveIntensity: 0,
     }),
   )
+  {
+    // 自发光乘顶点色：灯箱透光时每坛还是自己的颜色，不被统一的红光糊成一片
+    const base = waterMat.onBeforeCompile.bind(waterMat)
+    waterMat.onBeforeCompile = (shader, renderer) => {
+      base(shader, renderer)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n\ttotalEmissiveRadiance *= vColor.rgb;\n#endif',
+      )
+    }
+    waterMat.customProgramCacheKey = () => 'sy-water-tint'
+  }
   const waterParts: T.BufferGeometry[] = []
   jars.xs.forEach(x => {
     waterParts.push(
@@ -367,7 +362,7 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
           0.01 + jars.h * 0.35,
           jars.z,
         ),
-        CHILI_WATER,
+        JAR_WATER[jars.xs.indexOf(x)],
       ),
     )
   })
@@ -388,37 +383,74 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
   water.renderOrder = 2
   root.add(water)
 
-  // ── 坛里的果块（一件实例）；泡在红水里还能看出各自的颜色 ──
-  const chunkGeo = own(new T.IcosahedronGeometry(1, 0))
-  const chunkMat = own(new T.MeshStandardMaterial({roughness: 0.45, flatShading: true}))
+  // ── 坛里的果块：按形状一种一件实例（青芒长条、菠萝三角块、木瓜方块、黄瓜圆片、李子整颗），每坛漂几个辣椒圈 ──
+  const shapeGeos = PIECE_SHAPES.map(sh => own(shapeGeo(sh)))
+  const chunkMat = own(new T.MeshStandardMaterial({roughness: 0.45, flatShading: true, vertexColors: true}))
   const perJar = opts.lite ? 8 : 12
   const perDeco = opts.lite ? 5 : 8
-  const jarChunks = new T.InstancedMesh(chunkGeo, chunkMat, jars.xs.length * perJar + deco.xs.length * perDeco)
+  const rings = opts.lite ? 2 : 4
+  const want = new Map<PieceShape, number>(PIECE_SHAPES.map(sh => [sh, 0]))
+  for (const sh of FRUIT_SHAPE) want.set(sh, (want.get(sh) ?? 0) + perJar)
+  want.set('disc', (want.get('disc') ?? 0) + rings * jars.xs.length)
+  want.set('cube', (want.get('cube') ?? 0) + deco.xs.length * perDeco)
+  const jarChunks = PIECE_SHAPES.map(
+    (sh, i) => new T.InstancedMesh(shapeGeos[i], chunkMat, Math.max(1, want.get(sh) ?? 1)),
+  )
   {
     const m4 = new T.Matrix4()
     const q = new T.Quaternion()
     const e = new T.Euler()
     const col = new T.Color()
-    let n = 0
-    const put = (x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: number) => {
+    const used = PIECE_SHAPES.map(() => 0)
+    const put = (sh: PieceShape, x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: number) => {
+      const si = PIECE_SHAPES.indexOf(sh)
+      const mesh = jarChunks[si]
       q.setFromEuler(e.set(jitter() * 3, jitter() * 3, jitter() * 3))
       m4.compose(new T.Vector3(x, y, z), q, new T.Vector3(sx, sy, sz))
-      jarChunks.setMatrixAt(n, m4)
-      jarChunks.setColorAt(n, col.setHex(hex))
-      n++
+      mesh.setMatrixAt(used[si], m4)
+      mesh.setColorAt(used[si], col.setHex(hex))
+      used[si]++
     }
     jars.xs.forEach((x, j) => {
+      const sh = FRUIT_SHAPE[j]
+      const [hx, hy, hz] = SHAPE_HALF[sh]
       for (let i = 0; i < perJar; i++) {
         const a = (i / perJar) * Math.PI * 2 * 2.3
-        const r = jars.r * (0.25 + 0.45 * ((i * 37) % 10) * 0.1)
+        const r = jars.r * (0.22 + 0.42 * ((i * 37) % 10) * 0.1)
+        const big = sh === 'ball' ? 1.15 : 1.3
         put(
+          sh,
           x + Math.cos(a) * r,
           0.03 + (i / perJar) * jars.h * 0.6,
           jars.z + Math.sin(a) * r,
-          0.024,
-          0.016,
-          0.02,
-          i % 4 === 0 ? FRUITS[j].skin : FRUITS[j].flesh,
+          hx * big,
+          hy * big,
+          hz * big,
+          // 整颗李子看到的是紫红果皮，黄瓜片一半带深绿皮；其余以果肉色为主
+          sh === 'ball'
+            ? i % 3 === 0
+              ? FRUITS[j].flesh
+              : FRUITS[j].skin
+            : sh === 'disc'
+              ? i % 2 === 0
+                ? FRUITS[j].skin
+                : FRUITS[j].flesh
+              : i % 4 === 0
+                ? FRUITS[j].skin
+                : FRUITS[j].flesh,
+        )
+      }
+      for (let i = 0; i < rings; i++) {
+        const a = i * 2.1 + j
+        put(
+          'disc',
+          x + Math.cos(a) * jars.r * 0.55,
+          jars.h * (0.3 + 0.12 * i),
+          jars.z + Math.sin(a) * jars.r * 0.55,
+          0.011,
+          0.003,
+          0.011,
+          CHILI_RING,
         )
       }
     })
@@ -428,33 +460,46 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
         const r = deco.r * 0.45
         const d = DECO[j]
         put(
+          'cube',
           x + Math.cos(a) * r,
           0.025 + (i / perDeco) * deco.h * 0.55,
           deco.z + Math.sin(a) * r,
-          d.long ? 0.006 : 0.018,
-          d.long ? 0.04 : 0.012,
-          d.long ? 0.006 : 0.016,
+          d.long ? 0.003 : 0.009,
+          d.long ? 0.02 : 0.006,
+          d.long ? 0.003 : 0.008,
           d.chunk,
         )
       }
     })
-    jarChunks.count = n
-    jarChunks.instanceMatrix.needsUpdate = true
-    if (jarChunks.instanceColor) jarChunks.instanceColor.needsUpdate = true
-    jarChunks.computeBoundingSphere()
+    jarChunks.forEach((mesh, i) => {
+      mesh.count = used[i]
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.computeBoundingSphere()
+      root.add(mesh)
+    })
   }
-  root.add(jarChunks)
 
-  // ── 名牌：五只高坛朝摊主一面贴红签（远处顾客看不清也无妨） ──
+  // ── 名牌：五只高坛朝摊主一面贴大红纸（果名 + 键号），三碗粉前立白签 ──
   const atlas = labelAtlas()
   const labelMat = own(new T.MeshStandardMaterial({map: atlas.tex, roughness: 0.8, transparent: true, alphaTest: 0.1}))
   own(atlas.tex)
   const labelParts: T.BufferGeometry[] = []
   jars.xs.forEach((x, i) => {
     labelParts.push(
-      uvQuad(0.1, 0.056, [i * 100 + 4, 6, 92, 52], 512)
+      uvQuad(0.1, 0.122, JAR_LABEL(i), 512, 256)
         .rotateY(Math.PI)
-        .translate(x, jars.h * 0.5, jars.z - jars.r - 0.003),
+        .translate(x, jars.h * 0.46, jars.z - jars.r - 0.004),
+    )
+  })
+  SEASONS.forEach((_, i) => {
+    const [x, z] = bowlAt(i)
+    // 白签立在碗朝摊主那边，略往里（+x）错开，不挡下一只碗
+    labelParts.push(
+      uvQuad(0.085, 0.038, BOWL_LABEL(i), 512, 256)
+        .rotateX(-0.5)
+        .rotateY(Math.PI)
+        .translate(x + 0.02, 0.02, z - SY.bowls.r - 0.012),
     )
   })
 
@@ -495,29 +540,37 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       hits.push(m)
       return m
     }
-    jars.xs.forEach((x, i) => {
+    const jarAnchors = jars.xs.map((x, i) =>
       hit(
         `jar:${i}`,
         new T.CylinderGeometry(jars.r * 1.15, jars.r * 1.15, jars.h + 0.06, 8),
         x,
         jars.h / 2 + 0.02,
         jars.z,
-      )
-    })
-    hit('board', new T.BoxGeometry(SY.board.w + 0.04, 0.14, SY.board.d + 0.04), SY.board.x, 0.05, SY.board.z)
+      ),
+    )
+    hit('board', new T.BoxGeometry(SY.board.w + 0.04, 0.16, SY.board.d + 0.04), SY.board.x, 0.07, SY.board.z)
 
     // 刀：刀柄一端为转轴，切的时候刀尖往下拍
     const knife = new T.Group()
     {
       const c = kit()
-      c.box(0.17, 0.004, 0.05, 0.1, 0, 0, 0xe3e8ec, M.METAL)
-      c.box(0.17, 0.006, 0.006, 0.1, 0.002, -0.024, C.steelDark, M.METAL)
-      c.add(new T.CylinderGeometry(0.011, 0.012, 0.09, 8).rotateZ(Math.PI / 2), C.dark, M.TRIM, -0.035, 0.004, -0.01)
+      addCleaver(c)
       knife.add(new T.Mesh(own(c.merge()), mat))
     }
     knife.position.set(SY.board.x + 0.14, SY.board.t + 0.02, SY.board.z - 0.08)
     knife.rotation.y = Math.PI
     root.add(knife)
+
+    const wholes = FRUITS.map((_, i) => {
+      const c = kit()
+      addFruit(c, i, 0, 0, 0, 1.15)
+      const m = new T.Mesh(own(c.merge()), mat)
+      m.visible = false
+      m.castShadow = true
+      root.add(m)
+      return m
+    })
 
     // 摇盒：透明塑料碗 + 扣盖
     const plastic = own(
@@ -552,18 +605,16 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       )
       bowl.renderOrder = 3
       box.add(bowl)
+      // 盒沿一圈白边：透明盒子也看得出轮廓
+      const rim = new T.Mesh(
+        own(vertexTint(new T.TorusGeometry(b.r * 1.02, 0.0035, 5, seg * 2).rotateX(Math.PI / 2), 0xf4f6f7)),
+        mat,
+      )
+      rim.position.y = b.h
+      box.add(rim)
       hit('box', new T.CylinderGeometry(b.r * 1.3, b.r * 1.2, b.h + 0.08, 8), 0, b.h / 2 + 0.02, 0, box)
     }
-    const lidMat = own(
-      new T.MeshStandardMaterial({
-        color: 0xbfe4ff,
-        roughness: 0.2,
-        transparent: true,
-        opacity: 0.5,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    )
+    const lidMat = own(new T.MeshStandardMaterial({color: LID_GREEN, roughness: 0.35, side: T.DoubleSide}))
     const lid = new T.Group()
     root.add(lid)
     {
@@ -582,28 +633,44 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
         ),
         lidMat,
       )
-      dome.renderOrder = 4
       lid.add(dome)
+      const knob = new T.Mesh(own(new T.CylinderGeometry(0.012, 0.014, 0.014, 8)), lidMat)
+      knob.position.y = 0.034
+      lid.add(knob)
       hit('lid', new T.CylinderGeometry(b.r * 1.25, b.r * 1.25, 0.07, 8), 0, 0.01, 0, lid)
     }
 
-    // 三瓶粉：瓶身是粉的颜色，白盖带孔，正面贴名签
-    const bottles: T.Group[] = []
-    SEASONS.forEach((s, i) => {
+    // 三把小勺：斜插在粉碗里，勺里盛着一勺粉；撒粉时勺子飞到摇盒上方翻过来
+    const spoons: T.Group[] = []
+    const bowls: T.Object3D[] = []
+    SEASONS.forEach((sn, i) => {
+      const b = SY.bowls
+      const [bx, bz] = bowlAt(i)
       const g = new T.Group()
-      g.position.set(SY.bottles.xs[i], 0, SY.bottles.z)
+      g.position.set(bx, b.h, bz)
       const c = kit()
-      const {r, h} = SY.bottles
-      c.cyl(r, r, h * 0.78, 0, h * 0.39, 0, s.color, M.PLAIN, 10)
-      c.cyl(r * 0.86, r, h * 0.08, 0, h * 0.82, 0, 0xf6f6f2, M.TRIM, 10)
-      c.cyl(r * 0.5, r * 0.86, h * 0.14, 0, h * 0.93, 0, 0xf6f6f2, M.TRIM, 10)
+      c.add(
+        new T.SphereGeometry(0.016, 8, 4, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1, 0.5, 1.3),
+        C.steel,
+        M.METAL,
+        0,
+        0.006,
+        0,
+      )
+      c.add(
+        new T.SphereGeometry(0.0135, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1.25),
+        sn.color,
+        M.PLAIN,
+        0,
+        0.004,
+        0,
+      )
+      c.tube(0.0028, [0, 0.008, -0.02], [0, 0.07, -0.085], C.steel, M.METAL, 5)
       g.add(new T.Mesh(own(c.merge()), mat))
-      const label = new T.Mesh(own(uvQuad(0.052, 0.024, [i * 120 + 8, 68, 112, 52], 512).rotateY(Math.PI)), labelMat)
-      label.position.set(0, h * 0.42, -r - 0.002)
-      g.add(label)
       root.add(g)
-      bottles.push(g)
-      hit(`bottle:${i}`, new T.CylinderGeometry(r * 1.7, r * 1.7, h + 0.04, 8), 0, h / 2, 0, g)
+      spoons.push(g)
+      const anchor = hit(`bowl:${i}`, new T.CylinderGeometry(b.r * 1.25, b.r * 1.25, b.h + 0.08, 8), bx, b.h / 2, bz)
+      bowls.push(anchor)
     })
 
     // 秤显示：红色数码管，刚好时变绿
@@ -615,6 +682,9 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
     screen.position.set(SY.scale.x, DISP.y + Math.sin(DISP.tilt) * lift, DISP.z - Math.cos(DISP.tilt) * lift)
     screen.rotation.set(-DISP.tilt, Math.PI, 0, 'YXZ')
     root.add(screen)
+    const scaleAnchor = new T.Object3D()
+    scaleAnchor.position.set(SY.scale.x, SY.scale.h, SY.scale.z)
+    root.add(scaleAnchor)
     let dispKey = ''
     const setScale = (grams: number, target: number, exact: boolean) => {
       const g = Math.max(0, Math.round(grams))
@@ -643,9 +713,9 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
     const bagMat = own(
       new T.MeshStandardMaterial({
         color: 0xf6f8f9,
-        roughness: 0.32,
+        roughness: 0.28,
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.5,
         depthWrite: false,
         side: T.DoubleSide,
       }),
@@ -701,14 +771,41 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       mat,
     )
     picks.visible = false
+    // 袋口一圈白边、袋身一道红印条：透明袋站在秤上也认得出
+    const bagMark = kit()
+    bagMark.add(
+      new T.TorusGeometry(0.079, 0.003, 4, seg * 2).rotateX(Math.PI / 2).scale(1, 1, 0.75),
+      0xffffff,
+      M.PLAIN,
+      0,
+      0.15,
+      0,
+    )
+    const bagRim = new T.Mesh(own(bagMark.merge()), mat)
+    const bandMat = own(
+      new T.MeshStandardMaterial({
+        color: 0xd8261c,
+        roughness: 0.5,
+        transparent: true,
+        opacity: 0.75,
+        side: T.DoubleSide,
+      }),
+    )
+    const band = new T.Mesh(own(new T.CylinderGeometry(0.0752, 0.0745, 0.018, seg, 1, true).scale(1, 1, 0.75)), bandMat)
+    band.position.y = 0.085
+    band.renderOrder = 5
+    bagOpen.add(bagRim, band)
     bag.add(bagOpen, bagTied, picks)
     hit('bag', new T.CylinderGeometry(0.11, 0.11, 0.22, 8), 0, 0.09, 0, bag)
 
-    // 果块池
-    const pieces = new T.InstancedMesh(chunkGeo, chunkMat, PIECE_CAP)
-    pieces.count = 0
-    pieces.frustumCulled = false
-    root.add(pieces)
+    // 果块池：一种形状一件
+    const pieces = shapeGeos.map(g => {
+      const m = new T.InstancedMesh(g, chunkMat, PIECE_CAP)
+      m.count = 0
+      m.frustumCulled = false
+      root.add(m)
+      return m
+    })
 
     // 粉尘：撒粉时落一撮
     const dustPos = new Float32Array(DUST_CAP * 3)
@@ -754,7 +851,25 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       dustGeo.attributes.position.needsUpdate = true
     }
 
-    work = {counter: rig.counter, hits, pieces, knife, box, lid, bottles, bag, bagOpen, bagTied, picks, setScale, dust}
+    work = {
+      counter: rig.counter,
+      hits,
+      pieces,
+      knife,
+      wholes,
+      box,
+      lid,
+      spoons,
+      jars: jarAnchors,
+      bowls,
+      scale: scaleAnchor,
+      bag,
+      bagOpen,
+      bagTied,
+      picks,
+      setScale,
+      dust,
+    }
   }
   const labels = new T.Mesh(own(mergeAll(labelParts)), labelMat)
   root.add(labels)
@@ -792,15 +907,15 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       const breath = 1 + 0.03 * Math.sin(clock * 2.1)
       ledMat.color.setRGB(0.82 * k * breath, 0.94 * k * breath, 1.0 * k * breath)
       poolMat.color.setRGB(0.32 * on * night, 0.4 * on * night, 0.46 * on * night)
-      waterMat.emissiveIntensity = 0.32 * on * night
+      waterMat.emissiveIntensity = 0.42 * on * night
       glassMat.emissiveIntensity = 0.14 * on * night
       dustTick?.(dt)
     },
     dispose() {
       root.removeFromParent()
       crates.removeFromParent()
-      jarChunks.dispose()
-      work?.pieces.dispose()
+      for (const m of jarChunks) m.dispose()
+      for (const m of work?.pieces ?? []) m.dispose()
       for (const o of owned) o.dispose()
     },
   }

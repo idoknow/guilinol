@@ -74,14 +74,20 @@ export function kit() {
 }
 
 /**
- * 贴图件：宽 w、高 h 的竖直面（法线 +Z），UV 指到图集像素矩形 `[u, v, uw, vh]`（图集左上为原点，尺寸 `size`）。
+ * 贴图件：宽 w、高 h 的竖直面（法线 +Z），UV 指到图集像素矩形 `[u, v, uw, vh]`（图集左上为原点，宽 `size`、高 `sizeY` 像素，不填高同宽）。
  */
-export function uvQuad(w: number, h: number, rect: readonly [number, number, number, number], size: number) {
+export function uvQuad(
+  w: number,
+  h: number,
+  rect: readonly [number, number, number, number],
+  size: number,
+  sizeY = size,
+) {
   const g = new T.PlaneGeometry(w, h)
   const uv = g.attributes.uv as T.BufferAttribute
   const [u, v, uw, vh] = rect
   for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, (u + uv.getX(i) * uw) / size, 1 - (v + (1 - uv.getY(i)) * vh) / size)
+    uv.setXY(i, (u + uv.getX(i) * uw) / size, 1 - (v + (1 - uv.getY(i)) * vh) / sizeY)
   }
   return g
 }

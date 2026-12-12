@@ -220,6 +220,11 @@ export interface StallHost<Spec = unknown> {
    * 按 `theme.css` 令牌：深色圆角半透明 + 白字；可点区 ≥ 42 px；`html[data-input-mode="touch"]` 下隐藏键帽。
    */
   readonly panel: HTMLElement
+  /**
+   * 左侧一列（左上状态条下面，新手引导卡之后）：放订单列表这类竖排的东西，把台面中下部让给手上的活。
+   * 不用就留空，空的时候不占位。旧摊种没有这个字段也照常工作。
+   */
+  readonly side?: HTMLElement
   /** 可复现随机（`simRandom.stream('stall:<id>')`）。纯视觉抖动可以用 `Math.random()` 并标 `// rng:visual`。 */
   readonly rng: () => number
   /** 排队中的订单，队首在前。 */
@@ -237,6 +242,93 @@ export interface StallHost<Spec = unknown> {
   env(): {hour: number; night: number; rain: boolean}
   /** 当前是否触屏操作（以 `ui/input-mode.ts` 为准，会动态切换）。 */
   touch(): boolean
+  // 以下是新手引导与镜头（底座都实现了；可选只为兼容摊种自带的离线测试 host）
+  /** 做单视图里给可点的物件挂标注（名字 + 键帽，底座投到屏幕上）。整表替换，空表清掉。 */
+  marks?(list: readonly StallMark[]): void
+  /** 高亮一个标注：下一步该点它（脉冲圈 +「点这里」）。null 取消。 */
+  hot?(id: string | null): void
+  /** 新手引导卡（顶部中间）；null 收起。同样的内容重复传不会重画。 */
+  guide?(g: StallGuide | null): void
+  /** 这个摊种还没完整做过一单：工作台据此开教学单。 */
+  readonly rookie?: boolean
+  /** 教学单做完：记住，以后不再引导。 */
+  graduate?(): void
+  /** 开着时订单耐心不掉（教学单用，别一直开）。 */
+  calm?(on: boolean): void
+  /** 镜头朝台面局部坐标的某点偏过去（这一步做什么就看什么）；null 回默认机位。换目标时玩家拖动环顾的角度会慢慢回正。 */
+  aim?(at: readonly [number, number, number] | null): void
+  /**
+   * 台面上所有能点的东西（整表替换）。底座给每件画脚下光圈（一直淡淡亮着，`marks` 里的这一步要点的会跳），
+   * 鼠标 / 准星对上时亮起并显示名字。工作台自己的 `onPointer` 判定照旧，id 用同一套。
+   */
+  clicks?(list: readonly StallClick[]): void
+  /**
+   * 屏幕按键（触屏能点、桌面当键位图）：`mid` 在底中（主料），`right` 在右侧竖排（调料），`thumb` 是左下角拇指位的大按钮
+   * （主操作，空格同款）。按下 / 松开按 `code` 转给 `onKey`，跟按键盘一样。整组替换，内容没变不会重画。
+   */
+  pads?(p: StallPads): void
+}
+
+/** 做单视图里一个物件的标注。 */
+export interface StallMark {
+  id: string
+  /** 挂在哪个 3D 物件上（取它的世界位置）。 */
+  at: THREE.Object3D
+  /** 往上抬多少米（标在物件顶上）。 */
+  lift?: number
+  text: string
+  /** 桌面键帽（触屏不显示）。 */
+  key?: string
+}
+
+/** 台面上一件能点的东西（见 `StallHost.clicks`）。 */
+export interface StallClick {
+  id: string
+  /** 光圈跟着它走（取它的世界位置）。 */
+  at: THREE.Object3D
+  /** 准星检测用的件（不给用 `at`；隐形碰撞盒也行）。 */
+  hit?: THREE.Object3D
+  /** 光圈半径（米）。 */
+  r: number
+  /** 光圈比 `at` 的原点低多少米（贴台面）。 */
+  drop?: number
+  text: string
+  /** 桌面键帽。 */
+  key?: string
+}
+
+/** 一个屏幕按键（见 `StallHost.pads`）。 */
+export interface StallPad {
+  /** 按下 / 松开时当作这个键交给 `onKey`（如 `Digit1`、`KeyQ`、`Space`）。 */
+  code: string
+  text: string
+  /** 桌面键帽上的字。 */
+  key?: string
+  /** 图标（摊种自己画的 24×24 内联 SVG）；没有就用 `color` 画个色点。 */
+  icon?: string
+  color?: string
+  /** 这一步用得上：亮起来。 */
+  hot?: boolean
+  /** 现在点了没用：变暗（还能点，点了工作台自己提示）。 */
+  dim?: boolean
+}
+
+export interface StallPads {
+  mid?: readonly StallPad[]
+  right?: readonly StallPad[]
+  thumb?: StallPad | null
+}
+
+/** 新手引导：第几步、做什么、点哪里。 */
+export interface StallGuide {
+  step: number
+  of: number
+  title: string
+  text: string
+  /** 要高亮的标注 id（同 `hot`）。 */
+  target?: string
+  /** 桌面按键说明（触屏不显示）。 */
+  key?: string
 }
 
 /** 工作台：开摊期间一直活着（可以同时做多单，比如烤炉上并排几串）。帧由底座的 PlayModule 给，不自己起循环。 */
@@ -251,8 +343,8 @@ export interface StallWorkbench {
   onCancel?(orderId: string): void
   /** 制作视图开 / 关（底座在 `host.focus` 之后回调）。 */
   onFocus?(on: boolean): void
-  /** 制作视图里的指针。 */
-  onPointer?(e: StallPointer): void
+  /** 制作视图里的指针。`down` 返回 false 表示没点到东西：底座接管这次拖动，让摊主左右环顾（不返回 = 工作台全权处理）。 */
+  onPointer?(e: StallPointer): boolean | undefined
   /** 制作视图里的按键（`KeyboardEvent.code`）。Esc、F 被底座占用，不会传进来。返回 true 表示已处理。 */
   onKey?(code: string, down: boolean): boolean
   /** 收摊：停音效、移 DOM、释放自己建的 3D。 */
@@ -265,6 +357,8 @@ export interface StallBenchView {
   at: readonly [number, number, number]
   /** 竖直视场角（度）。 */
   fov: number
+  /** 拖动环顾的最大角度（弧度）：左右 yaw、上下 pitch。不填 0.9 / 0.35。 */
+  look?: {yaw: number; pitch: number}
 }
 
 /** 气味 / 烟火招人或劝退：半径内路过的行人被拐来的概率加 `lure`；`repel` 是其中掉头走开的比例（螺蛳粉的味道）。 */

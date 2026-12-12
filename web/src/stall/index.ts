@@ -2,7 +2,8 @@
  * 三轮车摆摊总入口（docs/stall.md、docs/tricycle-rental.md）：三多路车行（租车 / 还车 / 押金看门狗）+ 租来的三轮车
  * + 车停好后出摊（选点 → 选摊种进货 → 展开 → 营业 → 收摊）。
  * 由 walk/index.ts 创建一次，walk/tick.ts 每帧 `tick`，walk/interaction.ts 取 [F] 候选、分派 `interact`，
- * walk/index.ts 的外部镜头判断读 `cameraLocked`（做单视图接管镜头）。
+ * walk/index.ts 的外部镜头判断读 `cameraLocked`（做单视图 / 车行教学 CG 接管镜头）。
+ * 第一次走近车行（还没租过车）播一段教学 CG（rental/intro.ts），看过记在 base/tutor.ts。
  */
 import * as THREE from 'three'
 import {getActiveSaveSnapshot} from '../game/save'
@@ -13,7 +14,9 @@ import {kindMeta, kindMetas, loadKind} from './base/kinds'
 import {boxOf, buyStock, repOf, settleBox} from './base/money'
 import {openStallSession, type StallSession, settleRefOf} from './base/session'
 import {checkSpot} from './base/spot'
+import {tutorDone, tutorMark, tutorReset} from './base/tutor'
 import {createRentalDesk, type DeskCandidate, RENTAL_SHOP_ID} from './rental/desk'
+import {INTRO_ID, playRentalIntro, type RentalIntro} from './rental/intro'
 import {pickKind} from './ui/picker'
 import {isSheetOpen} from './ui/sheet'
 
@@ -26,6 +29,8 @@ const SETUP_REACH = 1.9
 const SERVE_REACH = 4.6
 /** 收摊后钱箱没结完（间隔不够），隔多久再试。 */
 const BOX_RETRY_MS = 30_000
+/** 第一次走到车行柜台多近播教学 CG（米）。 */
+const INTRO_M = 13
 
 export interface StallSystem {
   tick(x: number, z: number, dt: number, y: number): void
@@ -53,6 +58,8 @@ export interface StallSystem {
   debugRush(): void
   /** 验收脚本用：交付队首那单。 */
   debugServe(quality: number): unknown
+  /** 验收脚本用：马上播车行教学 CG（不管看没看过）；`seek` 跳到第 n 镜。 */
+  debugIntro(): RentalIntro | null
   dispose(): void
 }
 
@@ -73,6 +80,45 @@ export function createStall(ctx: WalkCtx): StallSystem {
   let busy = false
   let boxRetryAt = Date.now() + 8_000
   desk.fleet.onRecycle = () => session?.kill()
+
+  // 车行教学 CG：验收 / 回放里不自动播，免得挡住脚本
+  const query = new URLSearchParams(location.search)
+  // `?tutor=reset`：清掉新手记号，车行 CG 和各摊种的教学单都再来一遍（租着车也播）
+  const tutorAgain = query.get('tutor') === 'reset'
+  if (tutorAgain) tutorReset()
+  let introArmed = !tutorDone(INTRO_ID) && !query.has('verify') && !query.has('replay')
+  let intro: RentalIntro | null = null
+  const startIntro = () => {
+    const groundY = desk.shop.groundY
+    if (groundY == null || intro || session) return null
+    introArmed = false
+    intro = playRentalIntro({
+      scene: ctx.scene,
+      camera: ctx.camera,
+      groundY,
+      lite: isStrictMobileDevice(),
+      holdWalk: on => ctx.holds.set('stall', on),
+      onDone: () => {
+        intro = null
+      },
+    })
+    return intro
+  }
+  const maybeIntro = (x: number, z: number, y: number) => {
+    const groundY = desk.shop.groundY
+    if (groundY == null || session || busy || !ctx.active || isSheetOpen()) return
+    if (ctx.rides?.bike || ctx.rides?.car || ctx.rides?.boat) return
+    if (Math.abs(y - groundY) > 2.5) return
+    const c = desk.counterWorld()
+    if (Math.hypot(x - c.x, z - c.z) > INTRO_M) return
+    // 已经租着车（老玩家）就不教了
+    if (desk.hasLease() && !tutorAgain) {
+      introArmed = false
+      tutorMark(INTRO_ID)
+      return
+    }
+    startIntro()
+  }
 
   const cart = new THREE.Vector3()
   const cartWorld = () => {
@@ -183,6 +229,7 @@ export function createStall(ctx: WalkCtx): StallSystem {
       me.z = z
       if (session && riding()) session.close('ride')
       desk.tick(dt, x, z)
+      if (introArmed && !intro) maybeIntro(x, z, y)
       if (!session && Date.now() >= boxRetryAt) {
         boxRetryAt = Date.now() + BOX_RETRY_MS
         if (boxOf().pending > 0) {
@@ -192,7 +239,7 @@ export function createStall(ctx: WalkCtx): StallSystem {
       }
     },
     candidate(x, z, footY) {
-      if (ctx.rides?.bike || ctx.rides?.car || ctx.rides?.boat) return null
+      if (intro || ctx.rides?.bike || ctx.rides?.car || ctx.rides?.boat) return null
       const d = desk.candidate(x, z, footY)
       if (d) return d
       if (busy || isSheetOpen()) return null
@@ -222,7 +269,7 @@ export function createStall(ctx: WalkCtx): StallSystem {
       else if (!session) void setUp()
       return true
     },
-    cameraLocked: () => !!session?.focused,
+    cameraLocked: () => !!session?.focused || !!intro?.locked,
     probe() {
       const t = desk.fleet.mesh?.getWorldPosition(new THREE.Vector3())
       return {
@@ -242,6 +289,7 @@ export function createStall(ctx: WalkCtx): StallSystem {
     debugRig: () => desk.fleet.rig?.root ?? null,
     debugRush: () => session?.rush(),
     debugServe: quality => session?.serveHead(quality) ?? null,
+    debugIntro: () => intro ?? startIntro(),
     debugPlace(x, z, yaw) {
       if (session || !ctx.rides || !desk.fleet.mesh) return 'BUSY'
       const y = ctx.supportAt(x, z, (cartWorld()?.y ?? 0) + 6)?.y
@@ -251,6 +299,7 @@ export function createStall(ctx: WalkCtx): StallSystem {
     },
     dispose() {
       session?.kill()
+      intro?.end()
       desk.dispose()
     },
   }
