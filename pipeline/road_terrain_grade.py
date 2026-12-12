@@ -110,6 +110,9 @@ class Tile:
             decks.append(np.asarray(sections[8][0], dtype=np.float64).reshape(-1, 9))
         self.decks = np.concatenate(decks) / 100
         self.ctrl = streets[5] if len(streets) > 5 and streets[5] else None
+        # the archive's bank walls (street list 2, dm) as tile-local metre segments
+        self.banks = np.asarray([seg[:4] for seg in (streets[2] if len(streets) > 2 and streets[2] else [])],
+                                np.float64).reshape(-1, 4) / 10
         self.mask, self.keepout, self.fixed, self.lowered = self._street_mask(streets) if self.ctrl else (None, None, None, None)
         self.lower = streets[11] if self.lowered is not None else None
         # station roads (segment 14) with an explicit level: [ax, az, bx, bz, half width, level a, level b, ...]

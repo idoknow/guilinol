@@ -868,7 +868,9 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
     box(px,y+.3,pz,.34,.6,.34,0,tone.lampPole);box(px,y+2.9,pz,.14,5.2,.14,0,tone.lampPole);box(px,y+5.3,pz,1.6,.08,.08,yaw,tone.lampPole)
     for(const side of [-.75,.75])box(px+Math.cos(yaw)*side,y+5.05,pz-Math.sin(yaw)*side,.32,.42,.32,yaw,tone.lampHead)}
   let bankAlong=0
-  for(const [ax,az,bx,bz,top,bottom,endTop=top] of banks){
+  // a bank segment flagged retired (8th field) stands behind a stone quay (zzz-water-quays): the quay is drawn instead
+  for(const [ax,az,bx,bz,top,bottom,endTop=top,retired] of banks){
+    if(retired)continue
     const a=new THREE.Vector3(ax/10,top/10,az/10),b=new THREE.Vector3(bx/10,endTop/10,bz/10)
     const span=Math.hypot(b.x-a.x,b.z-a.z),u0=bankAlong,u1=bankAlong+span;bankAlong=u1
     const foot=a.clone();foot.y=bottom/10;const end=b.clone();end.y=bottom/10
