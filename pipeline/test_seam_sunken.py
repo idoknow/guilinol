@@ -32,6 +32,40 @@ class SeamSunkenTest(unittest.TestCase):
         self.assertFalse(rtg.fine_border(t, 5, 64))  # right edge not marked
         self.assertFalse(rtg.fine_border(SimpleNamespace(step=4), 5, 0))
 
+    def test_press_only_moves_the_vertices_of_the_edges_it_is_given(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from test_road_terrain_grade import CELLS, pack
+        # a sunken path along the left tile edge (x 0-20 m, z 118-138 m), 1 m under the 150 m ground; the edge is
+        # marked fine, so its vertices may sink
+        ring = [[0, 11800], [2000, 11800], [2000, 13800], [0, 13800]]
+        lower = [0, [[0, 118], [20, 118], [20, 138], [0, 138]], [[0, 128, 149.0, 1], [20, 128, 149.0, 1]]]
+        streets = [[[0, ring]], [], [], None, [], [150000, [0] * 35 * 35], [], [], [], [], [], lower]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            pack(path, np.full((CELLS, CELLS), 1500), streets)
+            manifest = json.loads((path / 'manifest.json').read_text(encoding='utf-8'))
+            manifest['chunks'][0].update(mesh=4, fineEdges=1)
+            (path / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+            def pressed(only):
+                grade = rtg.Grade(path, {})
+                tile = next(iter(grade.tiles.values()))
+                index = grade.flat(tile).reshape(CELLS, CELLS)
+                before = grade.g.reshape(-1)[index].copy()
+                grade.press(only=only)
+                return grade.g.reshape(-1)[index] < before
+
+            everywhere = pressed(None)
+            self.assertTrue(everywhere[:, 0].any() and everywhere[:, 1:].any())  # the edge and the interior
+            left = pressed({'104_39.glc': 1})
+            self.assertTrue(left[:, 0].any())
+            self.assertFalse(left[:, 1:].any())  # only the edge it was given: the interior was pressed before
+            self.assertFalse(pressed({'104_39.glc': 2}).any())  # an edge the path does not reach
+            self.assertFalse(pressed({}).any())
+
     def test_a_press_limited_to_new_edges_skips_edges_marked_before(self):
         # press(only=...) passes the bits of the newly marked edges: an edge marked by an earlier run stays as it is
         t = SimpleNamespace(step=4, fine_bits=1 | 2)

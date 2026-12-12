@@ -92,6 +92,24 @@ DECK_REACH = 8.0  # street-worker.ts deckCells: a street this close to a bridge 
 JIEFANG_TILE = (-512, -256)  # road-divider-profiles.ts jiefangBridgeheadBaseLevel reshapes the street level there
 
 
+OWN_BASE = 1e4  # m: a base far above any street; a station road drawn the same under two such bases is at its own level
+
+
+def station_mask(segments):
+    """Tile pixels (z, x) within the half width of a station road segment (street section 14)."""
+    mask = np.zeros((SIZE, SIZE), bool)
+    for ax, az, bx, bz, width in (seg[:5] for seg in segments):
+        x0, x1 = max(0, math.floor(min(ax, bx) - width)), min(SIZE, math.ceil(max(ax, bx) + width) + 1)
+        z0, z1 = max(0, math.floor(min(az, bz) - width)), min(SIZE, math.ceil(max(az, bz) + width) + 1)
+        if x0 >= x1 or z0 >= z1:
+            continue
+        zz, xx = np.mgrid[z0:z1, x0:x1] + .5
+        dx, dz = bx - ax, bz - az
+        t = np.clip(((xx - ax) * dx + (zz - az) * dz) / (dx * dx + dz * dz or 1), 0, 1)
+        mask[z0:z1, x0:x1] |= np.hypot(xx - ax - t * dx, zz - az - t * dz) < width
+    return mask
+
+
 def pinned_vertices(tile, streets, reach):
     """{mesh vertex id (tile-local): lowest cut target, dm} for every ground triangle within `reach` m of a walkable
     street pixel. The worker draws a street at max(control level, ground) (street-worker.ts rawBaseLevel): where the
@@ -105,40 +123,54 @@ def pinned_vertices(tile, streets, reach):
         for path in (streets[section] if section < len(streets) and streets[section] else []):
             if path and len(path) >= 2 and path[0] in ab.KERB:
                 walk |= ab.raster(path[1:])
+    # station roads (street section 14) are drawn whether or not a kerb path lies under them: their cells count too,
+    # but only where the road is drawn at its own level (below); elsewhere they follow the ground as before
+    station_cells = station_mask(tile.station_segments)
+    kerb = walk.copy()
+    walk |= station_cells
     if not walk.any():
         return {}
     zs, xs = np.nonzero(walk)
-    if tile.ctrl is None or (tile.x, tile.z) == JIEFANG_TILE:
-        level = np.full(len(xs), HELD)
-    else:
-        level = np.ceil(rtg.eval_ctrl(tile.ctrl, xs + .5, zs + .5) * 10 - 1e-9)
-        held = np.zeros(len(xs), bool)
-        if tile.lowered is not None:
-            held |= tile.lowered[zs, xs] >= 0
-        station = np.zeros(len(xs), bool)
-        for ax, az, bx, bz, width in (seg[:5] for seg in tile.station_segments):
-            dx, dz = bx - ax, bz - az
-            t = np.clip(((xs + .5 - ax) * dx + (zs + .5 - az) * dz) / (dx * dx + dz * dz or 1), 0, 1)
-            station |= np.hypot(xs + .5 - ax - t * dx, zs + .5 - az - t * dz) < width
-        if len(tile.decks):
-            deck = np.zeros((SIZE, SIZE), bool)
-            corners = np.floor(tile.decks.reshape(-1, 3)[:, [2, 0]]).astype(int)
-            corners = corners[((corners >= 0) & (corners < SIZE)).all(1)]
-            deck[corners[:, 0], corners[:, 1]] = True
-            if deck.any():
-                held |= distance_transform_edt(~deck)[zs, xs] < DECK_REACH
-        for i in np.flatnonzero(station & ~held):
-            # a station road drawn at its own level whatever the ground above that level (base = max(control,
-            # ground); a graded carriageway is drawn at min(its level, base)) holds the ground at that level like a
-            # control level: cut no lower, the base stays at or above it and the road where it is. One that blends
-            # with the ground (its 4 m edge) is held.
-            x, z, ctrl = xs[i] + .5, zs[i] + .5, level[i] / 10
-            road = rtg.station_height(tile.station_segments, x, z, ctrl + 100)
-            if abs(rtg.station_height(tile.station_segments, x, z, max(ctrl, road)) - road) < .005:
-                level[i] = max(level[i], math.ceil(road * 10 - 1e-9))
+    station = station_cells[zs, xs]
+    on_kerb = kerb[zs, xs]
+    no_grid = tile.ctrl is None or (tile.x, tile.z) == JIEFANG_TILE
+    level = np.full(len(xs), HELD) if no_grid else np.ceil(rtg.eval_ctrl(tile.ctrl, xs + .5, zs + .5) * 10 - 1e-9)
+    fixed = np.zeros(len(xs), bool)  # a sunken path or a deck landing: held whatever else lies there
+    if tile.lowered is not None:
+        fixed |= tile.lowered[zs, xs] >= 0
+    if len(tile.decks):
+        deck = np.zeros((SIZE, SIZE), bool)
+        corners = np.floor(tile.decks.reshape(-1, 3)[:, [2, 0]]).astype(int)
+        corners = corners[((corners >= 0) & (corners < SIZE)).all(1)]
+        deck[corners[:, 0], corners[:, 1]] = True
+        if deck.any():
+            fixed |= distance_transform_edt(~deck)[zs, xs] < DECK_REACH
+    held = fixed | no_grid
+    for i in np.flatnonzero(station & ~fixed):
+        # a station road drawn at its own level whatever the ground above that level (base = max(control, ground);
+        # a graded carriageway is drawn at min(its level, base)) holds the ground at that level: cut no lower, and
+        # the road stays where it is, also when that is below the control level or the tile has no control grid
+        # (base = ground there). One drawn at the base itself (a paved segment without levels) is an ordinary
+        # street; one that blends with the ground (its 4 m edge) is held where a kerb path lies under it.
+        x, z = xs[i] + .5, zs[i] + .5
+        road = rtg.station_height(tile.station_segments, x, z, OWN_BASE)
+        own = abs(rtg.station_height(tile.station_segments, x, z, 2 * OWN_BASE) - road) < .005
+        base = road if no_grid else max(level[i] / 10, road)
+        if own and abs(rtg.station_height(tile.station_segments, x, z, base) - road) < .005:
+            level[i] = math.ceil(road * 10 - 1e-9)
+            held[i] = False
+        elif abs(road - OWN_BASE) < .005:
+            # drawn at the base itself (a paved segment without levels): an ordinary street, the control rule holds
+            if on_kerb[i]:
+                held[i] = no_grid
             else:
-                held[i] = True
-        level[held] = HELD
+                level[i], held[i] = -np.inf, False
+        elif on_kerb[i]:
+            held[i] = True
+        else:
+            level[i] = -np.inf  # a station cell without a kerb path that follows the ground: no constraint
+            held[i] = False
+    level[held] = HELD
     field = np.full((SIZE, SIZE), -np.inf)
     field[zs, xs] = level
     k = math.ceil(reach)

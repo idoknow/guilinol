@@ -158,6 +158,12 @@ def target_shift(group, p, shop=False, relief=None):
     return choose(lambda dm: fg)[1]
 
 
+def shift_allowed(group, p, dm):
+    """A move of `dm` dm is taken up to `maxShift` m, and up to `maxFrontShift` m only when it puts the door at the
+    street it fronts (at_street)."""
+    return abs(dm) <= round(p['maxShift'] * 10) or (abs(dm) <= round(p['maxFrontShift'] * 10) and at_street(group, p, dm))
+
+
 def at_street(group, p, dm):
     """Whether moving the building by `dm` dm puts its door at the measured street (target_shift's frontage band)."""
     front = np.concatenate([np.asarray(part['front'], dtype=np.float64) for part in group])
@@ -364,7 +370,7 @@ def plan(world, manifest, p, jobs, city_upgrade):
         if abs(dm) < round(p['minShift'] * 10):
             report['level'] += 1
             continue
-        if abs(dm) > round(p['maxShift'] * 10) and not (abs(dm) <= round(p['maxFrontShift'] * 10) and at_street(group, p, dm)):
+        if not shift_allowed(group, p, dm):
             report['skippedLarge'] += 1
             continue
         blocked = None

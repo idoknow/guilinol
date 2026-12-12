@@ -24,12 +24,13 @@ setBridgeRepairKeepouts(JSON.parse(readFileSync(process.argv[2])).landmarks)
 const DRY = -32768
 
 /** world.ts detail(): the ground mesh heights (float32, like the BufferAttribute) and its terrainLevel. */
-function groundOf([x, z], underlay, water, railCuts) {
+function groundOf([x, z], underlay, water, railCuts, mesh, fine = 0) {
   const sample = (col, row) => underlay[row * 65 + col] / 10
   const lerp = (a, b, t) => a + (b - a) * t
-  const step = water.some(value => value !== DRY) ? 4 : 8, segments = 256 / step, stride = segments + 1
+  const step = mesh === 4 || water.some(value => value !== DRY) ? 4 : 8, segments = 256 / step, stride = segments + 1
   const edgeWet = (vertical, edge) => Array.from({length: 65}, (_, at) => water[vertical ? at * 65 + edge : edge * 65 + at]).some(value => value !== DRY)
-  const wetEdges = [edgeWet(true, 0), edgeWet(true, 64), edgeWet(false, 0), edgeWet(false, 64)]
+  // an edge with water, or one the manifest marks `fineEdges` (zzz-seam-sunken), is drawn per sample
+  const wetEdges = [edgeWet(true, 0) || !!(fine & 1), edgeWet(true, 64) || !!(fine & 2), edgeWet(false, 0) || !!(fine & 4), edgeWet(false, 64) || !!(fine & 8)]
   const heights = new Float32Array(stride * stride)
   for (let line = 0; line <= segments; line++) for (let column = 0; column <= segments; column++) {
     const col = column * step / 4, row = line * step / 4
@@ -64,7 +65,7 @@ for await (const line of createInterface({input: process.stdin, crlfDelay: Infin
   const input = JSON.parse(line), [x, z] = input.origin
   setBakedFixes(input.baked)
   const water = Int16Array.from(input.water), underlay = Int16Array.from(input.underlay)
-  const terrainLevel = groundOf(input.origin, underlay, water, input.railCuts)
+  const terrainLevel = groundOf(input.origin, underlay, water, input.railCuts, input.mesh, input.fineEdges)
   // world.ts: Float32Array.from(int16 deck, cm / 100)
   const deck = Float32Array.from(input.deck, value => value / 100), count = deck.length / 9
   const repaired = repairBridgeDeck(deck, new Set(input.thin), x, z, water, terrainLevel, input.paths, input.ctrl)

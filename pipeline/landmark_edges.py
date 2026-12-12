@@ -176,8 +176,10 @@ def solve(rows, vertex, local, stride, p):
             break
         added.update(poke)
         equations += poke
-    delta[held] = 0
-    return np.clip(delta, -p['maxStep'], p['maxStep'])
+    # a vertex still over maxStep once the holds ran out stays where it is too (clipping would move it by maxStep
+    # now and again on the next run)
+    delta[held | (np.abs(delta) > p['maxStep'])] = 0
+    return delta
 
 
 def plan(world, p, grade, samples):

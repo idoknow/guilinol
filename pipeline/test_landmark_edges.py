@@ -98,8 +98,11 @@ class LandmarkEdgeTest(unittest.TestCase):
             pack(world, np.full((CELLS, CELLS), 1500), buildings=[])
             run(world, edge(150.6))
             once = ground(world).copy()
+            files = {f.name: f.read_bytes() for f in world.iterdir() if f.is_file()}
             run(world, edge(150.6))
             self.assertTrue((ground(world) == once).all())
+            # nor any other output: manifest, overview, lift record, trees, grass
+            self.assertEqual({f.name: f.read_bytes() for f in world.iterdir() if f.is_file()}, files)
 
 
 if __name__ == '__main__':

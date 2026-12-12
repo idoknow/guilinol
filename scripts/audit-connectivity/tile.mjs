@@ -79,6 +79,8 @@ export function decodeTile(buffer) {
     deckRepair,
     yangqiaoBake,
     structures: [...(structures ?? []), ...(quays ?? [])],
+    // where zzz-water-quays' walls start in `structures` (the rest are zz-edge-structures' own)
+    quayFrom: (structures ?? []).length,
   }
 }
 
@@ -474,23 +476,16 @@ export function analyzeTile(tile, buffer, ctx) {
     deckIdx = new TriIndex(4),
     lm = new TriIndex(4),
     pond = new TriIndex(4),
-    structIdx = new TriIndex(4)
+    structIdx = new TriIndex(4),
+    quayIdx = new TriIndex(4)
   // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers; zzz-water-quays
   // (element 11, merged when the tile is read): quay walls; cm
   const S = data.structures ?? []
-  for (let i = 0; i + 8 < S.length; i += 9)
-    structIdx.add(
-      S[i] / 100,
-      S[i + 1] / 100,
-      S[i + 2] / 100,
-      S[i + 3] / 100,
-      S[i + 4] / 100,
-      S[i + 5] / 100,
-      S[i + 6] / 100,
-      S[i + 7] / 100,
-      S[i + 8] / 100,
-      0,
-    )
+  for (let i = 0; i + 8 < S.length; i += 9) {
+    const t = S.slice(i, i + 9).map(v => v / 100)
+    structIdx.add(...t, 0)
+    if (i >= (data.quayFrom ?? S.length)) quayIdx.add(...t, 0)
+  }
   const P = streets.positions,
     K = streets.kinds
   for (let i = 0; i < P.length; i += 9) {
@@ -730,7 +725,11 @@ export function analyzeTile(tile, buffer, ctx) {
           sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
           sample.faceWall =
             !sample.structure && drop > T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
-          sample.faceClosed = drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          // a face of the street, or a quay wall (zzz-water-quays): not zz-edge-structures' own walls, which a rebuild
+          // replaces
+          sample.faceClosed =
+            (drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) ||
+            quayIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
           sample.closed = sample.faceClosed || sample.structure
           edgeSamples[cat].push(sample)
         }

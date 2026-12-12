@@ -161,6 +161,8 @@ def run(world, params=None, dry_run=False):
     p = {**DEFAULTS, **(params or {})}
     world = Path(world)
     manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+    from fixes import check_paths
+    check_paths(world, manifest)  # the standalone CLI too: no path in the manifest may leave the world directory
     meshes = {c['file']: Mesh(world, c) for c in manifest['chunks']}
     count, uncut = close(meshes, p)
     touched = [m for m in meshes.values() if m.added]

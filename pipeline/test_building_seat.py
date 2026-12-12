@@ -124,6 +124,11 @@ class TargetTest(unittest.TestCase):
         self.assertTrue(seat.at_street(kiosk, self.P, 73))
         self.assertFalse(seat.at_street([part([6.7] * 10)], self.P, 67))
         self.assertFalse(seat.at_street(kiosk, self.P, 80))
+        # the rule the seat step applies to every move
+        self.assertTrue(seat.shift_allowed(kiosk, self.P, 73))
+        self.assertFalse(seat.shift_allowed([part([6.7] * 10)], self.P, 67))
+        self.assertTrue(seat.shift_allowed([part([3.0] * 10)], self.P, 30))  # under maxShift: no frontage needed
+        self.assertFalse(seat.shift_allowed([part([8.5] * 10, front=[8.5] * 10)], self.P, 85))  # over maxFrontShift
 
     def test_no_wall_foot_means_no_move(self):
         self.assertIsNone(seat.target_shift([part([])], self.P))
