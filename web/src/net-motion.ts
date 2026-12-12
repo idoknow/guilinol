@@ -77,6 +77,18 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
 
   const tracks = new Map<string, Track>()
   const stats = {accepted: 0, expired: 0, rejected: 0, keyframes: 0, resets: 0, removed: 0}
+  // 全局唯一的服务端 tick 估计：最近 tick + 到达后经过的时间。
+  // TTL 与播放头都基于它，客户端本地钟偏差不再影响样本是否过期。
+  let serverTick = -1
+  let serverAt = 0
+  function observe(tick: number, at: number) {
+    if (!Number.isSafeInteger(tick) || tick < 0) return
+    if (tick > serverTick || serverTick < 0) { serverTick = tick; serverAt = at }
+  }
+  function serverNow(at = now()) {
+    if (serverTick < 0) return 0
+    return serverTick * tickMs + Math.max(0, at - serverAt)
+  }
 
   const trim = (rows: MotionSample[]) => rows.length <= capacity ? rows : rows.slice(rows.length - capacity)
 
@@ -91,6 +103,7 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
     keyframes?: Iterable<string> | null
   }, at = now()) {
     if (!Number.isSafeInteger(frame.tick) || frame.tick < 0) throw new RangeError('state tick')
+    observe(frame.tick, at)
     if (!Array.isArray(frame.bases)) throw new TypeError('state bases')
     const versionOf = (id: string): number | undefined => {
       const versions = frame.versions
@@ -138,7 +151,8 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
     let accepted = 0
     for (const row of rows) {
       if (!validSample(row)) { stats.rejected++; continue }
-      if (at - row.tick * tickMs > ttlMs) { stats.expired++; continue }
+      observe(row.tick, at)
+      if (serverNow(at) - row.tick * tickMs > ttlMs) { stats.expired++; continue }
       const track = tracks.get(row.id)
       if (!track) { stats.rejected++; continue }
       const last = track.samples[track.samples.length - 1]
@@ -152,11 +166,11 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
   }
 
   /** 单实体播放头：在相邻样本间插值，样本不足时停在最后一个样本。 */
-  function sample(id: string, atMs = now(), delayMs = 150): MotionSample | null {
+  function sample(id: string, delayMs = 150, atMs = now()): MotionSample | null {
     const track = tracks.get(id)
     if (!track || track.samples.length === 0) return null
     const rows = track.samples
-    const playhead = atMs - delayMs
+    const playhead = serverNow(atMs) - delayMs
     const timeOf = (row: MotionSample) => row.tick * tickMs
     if (playhead <= timeOf(rows[0])) return {...rows[0]}
     for (let index = 1; index < rows.length; index++) {
@@ -191,7 +205,9 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
     base,
     has: (id: string) => tracks.has(id),
     clear() { tracks.clear() },
-    stats: () => ({...stats}),
+    stats: () => ({...stats, serverTick, serverNow: serverNow()}),
+    /** 服务端 tick 估计（毫秒），供渲染层统一取时间基准。 */
+    serverNow,
     inspect: () => ({stats: {...stats}, entities: [...tracks.keys()]}),
   }
 }

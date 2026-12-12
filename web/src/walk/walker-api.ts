@@ -278,6 +278,8 @@ export function createWalkerApi(ctx: WalkCtx) {
     ...(ctx.verify
       ? {
           collisionStats: ctx.sim.getDiagStats,
+          // 离线导出权威碰撞包（阶段3 的 256m tile 包由 build 脚本调用；游戏内也可手动导出）。
+          exportAuthorityCollision: (options?: {requireDetailed?: boolean}) => ctx.sim.exportCollisionPack(options),
           // IDOK-865 回归专用：只允许把当前身体垂直下压最多 4 m，构造浅层埋地等效状态；不暴露 sim / 传送。
           qaPushDown(dy: number) {
             if (!Number.isFinite(dy) || ctx.sim.locked || ctx.net) return

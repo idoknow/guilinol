@@ -8,6 +8,7 @@ import {
   type AuthoritySocketImpl,
   type AuthorityWelcome,
 } from './net-authority-transport.ts'
+import {createMotionTracks} from './net-motion.ts'
 import {createPrediction} from './net-prediction.ts'
 
 /** Minimum state projected by snapshot-v5. Adapters may carry richer real vehicle/physics state. */
@@ -96,6 +97,8 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
   let replayed = 0
   let hard = true
   const residual = {x: 0, y: 0, z: 0, yaw: 0, velocity: 0}
+  // 逐实体运动样本：基准来自快照，样本可丢；渲染层用它插值。
+  const motion = createMotionTracks({tickMs: 50})
 
   function present() {
     if (!prediction || !lastFrom || !lastAuthoritative) return
@@ -154,6 +157,14 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
     onOpen: options.onOpen,
     onMessage: options.onMessage,
     onBinary: options.onBinary,
+    onSnapshot(snapshot) {
+      // 快照即基准：合并实体行（不换版本，样本继续用），离场实体由 applyState 删除。
+      motion.applyState({tick: snapshot.tick, bases: snapshot.players as unknown as Array<{id: string} & Record<string, unknown>>})
+    },
+    onMotion(frame) {
+      // 样本可丢；TTL/播放头都基于服务端 tick 估计，不看客户端本地钟。
+      motion.applySamples(frame.rows)
+    },
     onWarning: options.onWarning,
     onFatal: options.onFatal,
     onWelcome(value) {
@@ -236,12 +247,19 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
       tick(nowMs = now(), bufferMs = 100): AuthorityPose[] { return transport.remotes.tick(nowMs, bufferMs) },
     },
     self: transport.self,
+    /** 逐实体运动样本（渲染层插值入口）：延迟按角色由调用方给，默认步行 150ms。 */
+    motion: {
+      sample: (id: string, delayMs = 150) => motion.sample(id, delayMs),
+      base: (id: string) => motion.base(id),
+      stats: () => motion.stats(),
+    },
     ready: () => ready && !ended && !transport.status().closed,
     status() {
       return {
         ...transport.status(),
         ready: this.ready(),
         prediction: prediction?.stats(),
+        motion: motion.stats(),
         residual: {x: residual.x, y: residual.y, z: residual.z, yaw: residual.yaw, velocity: residual.velocity},
       }
     },

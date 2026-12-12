@@ -79,7 +79,7 @@ test('open sends only the negotiated v5 join and configures binary delivery firs
     t: 'join',
     ticket: 'ticket-a',
     protocol: 5,
-    caps: ['input5', 'snapshot5', 'input-v5', 'snapshot-v5'],
+    caps: ['input5', 'snapshot5', 'input-v5', 'snapshot-v5', 'motion5'],
     input: 'foot',
   })
   for (const field of ['x', 'y', 'z', 'pos', 'position', 'vmode']) {
@@ -98,7 +98,7 @@ test('an already-created open socket is joined once without requiring a construc
     t: 'join',
     ticket: 'ticket-a',
     protocol: 5,
-    caps: ['input5', 'snapshot5', 'input-v5', 'snapshot-v5'],
+    caps: ['input5', 'snapshot5', 'input-v5', 'snapshot-v5', 'motion5'],
     input: 'foot',
   })
   socket.open()
