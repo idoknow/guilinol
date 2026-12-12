@@ -23,6 +23,12 @@ the building gives way:
   spliced into segments 5-7 in place of its old vertices and triangles; its collision entry gets the new rings and,
   for a pitched roof, the new outline's minimum rotated rectangle (index 7) and shape flag (index 8), as features.py
   derives them.
+- A part whose outline reaches over water or onto the bank slope down to the bed (ground along it, sampled every
+  `waterStep` m, under the water surface) has its walls continued down into the water by the client
+  (web/src/buildings.ts hangingFoundations: to 0.3 m under the lowest ground along the outline). It loses the reach of
+  the water: the ground triangles
+  that touch a wet grid sample (water above the ground), i.e. a square of one grid step around each. It is then kept or
+  hidden by the same `keepShare` / `minKeep` rule. Otherwise it is drawn as a tower standing in the river.
 - City-upgrade props (repository shards) that hung on a wall that is gone, or on a hidden part, are dropped in the
   pack's seat tables (`drop`, see web/src/city-upgrade/seat.ts) unless another visible wall still carries them.
 
@@ -37,6 +43,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from scipy.ndimage import label
 from shapely import Point, Polygon, STRtree, unary_union
 from shapely.geometry.polygon import orient
 from shapely.validation import make_valid
@@ -50,7 +57,7 @@ import road_terrain_grade as rtg
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 256
 DEFAULTS = {'roadMin': 2.0, 'sidewalkMin': 4.0, 'roadBuffer': 0.2, 'sidewalkBuffer': 0.0, 'keepShare': 0.4,
-            'minKeep': 12.0, 'levelReach': 3.0, 'propGone': 0.6, 'propReach': 1.0}
+            'minKeep': 12.0, 'levelReach': 3.0, 'propGone': 0.6, 'propReach': 1.0, 'waterStep': 1.0}
 PROP_Y = bs.PROP_Y
 
 
@@ -193,12 +200,83 @@ class ClearTile(bs.PackTile):
         return gzip.compress(data, compresslevel=5, mtime=0)
 
 
+class Water:
+    """The tile's wet grid samples, grouped into connected bodies, and its drawn ground, for the walls-under-water
+    test."""
+
+    def __init__(self, grade):
+        self.grade = grade
+        level = grade.water.astype(np.float64) / 10
+        self.wet = grade.wet & (level > grade.drawn / 10)
+        self.level = np.where(self.wet, level, -np.inf)
+        self.body, _ = label(self.wet, structure=np.ones((3, 3), bool))
+        if self.wet.any():
+            idx, w = rtg.lattice(grade)
+            self.verts = ((grade.drawn.astype(np.float64).reshape(-1) / 10)[idx] * w).sum(1)
+
+    def ground(self, px, pz):
+        ids, bary = rtg.triangles_at(self.grade.step, np.clip(px, 0, SIZE - 1e-3), np.clip(pz, 0, SIZE - 1e-3))
+        return (self.verts[ids] * bary).sum(1)
+
+    def hexagon(self, r, c):
+        """The ground triangles that touch wet sample (r, c): the six around it in the client's split."""
+        g, h = rtg.GRID, self.grade.step
+        x, z = c * g, r * g
+        return Polygon([(x + h, z), (x + h, z - h), (x, z - h), (x - h, z), (x - h, z + h), (x, z + h)])
+
+    def reach(self, poly, step):
+        """The wet reach to cut out of a footprint whose continued walls end under the water, or None.
+
+        Each water body near the footprint is judged on its own: its zone is the ground triangles touching its wet
+        samples, and it is cut out when the footprint's outline (every ring) dips below the water where it crosses the
+        zone: an outline point inside a triangle with a wet vertex of the body is compared with the highest water level
+        among those vertices, not with the body's level elsewhere (a river falls along its course)."""
+        if not self.wet.any():
+            return None
+        x0, z0, x1, z1 = poly.bounds
+        g, h = rtg.GRID, self.grade.step
+        pad = int(np.ceil(h / g))
+        r0, r1 = max(0, int(z0 // g) - pad), min(rtg.CELLS - 1, int(z1 // g) + pad + 1)
+        c0, c1 = max(0, int(x0 // g) - pad), min(rtg.CELLS - 1, int(x1 // g) + pad + 1)
+        window = self.body[r0:r1 + 1, c0:c1 + 1]
+        bodies = [b for b in np.unique(window) if b]
+        if not bodies:
+            return None
+        polys = getattr(poly, 'geoms', [poly])
+        rings = [ring for part in polys if part.geom_type == 'Polygon' for ring in (part.exterior, *part.interiors)]
+        pts = np.concatenate([np.array([ring.interpolate(d).coords[0] for d in
+                                        np.linspace(0, ring.length, max(2, int(np.ceil(ring.length / step)) + 1))])
+                              for ring in rings])
+        # the grid samples at the vertices of each outline point's ground triangle (wet tiles draw a 4 m mesh, one vertex
+        # per sample)
+        px, pz = np.clip(pts[:, 0], 0, SIZE - 1e-3), np.clip(pts[:, 1], 0, SIZE - 1e-3)
+        ids, _ = rtg.triangles_at(h, px, pz)
+        vr, vc = np.divmod(ids, SIZE // h + 1)
+        vr, vc = np.minimum(vr * h // g, rtg.CELLS - 1), np.minimum(vc * h // g, rtg.CELLS - 1)
+        ground = self.ground(px, pz)
+        cut = []
+        for b in bodies:
+            mine = self.body[vr, vc] == b
+            near = mine.any(axis=1)
+            if not near.any():
+                continue
+            local = np.where(mine, self.level[vr, vc], -np.inf).max(axis=1)
+            if not (ground[near] < local[near]).any():
+                continue
+            rows, cols = np.nonzero(window == b)
+            zone = unary_union([self.hexagon(r, c) for r, c in zip(rows + r0, cols + c0)])
+            if poly.intersects(zone):
+                cut.append(zone)
+        return unary_union(cut) if cut else None
+
+
 def plan_tile(world, entry, hidden, p):
     tile = ClearTile(world, entry)
     streets = street_paths(tile.collision[1])
-    if not streets:
-        return tile, {}, set(), {}
     grade = rtg.Tile(world, entry)
+    water = Water(grade)
+    if not streets and not water.wet.any():
+        return tile, {}, set(), {}
     trims, hide, report = {}, set(), defaultdict(int)
     for n, part in enumerate(tile.parts):
         base, rings = part[0], part[2]
@@ -220,6 +298,10 @@ def plan_tile(world, entry, hidden, p):
                                                                                    sunken, kind))
             report['skippedLevel'] += skipped
             cut.extend(keep or [])
+        wet = water.reach(poly, p['waterStep'])
+        if wet is not None:
+            cut.append(wet)
+            report['water'] += 1
         if not cut:
             continue
         rest = largest_piece(make_valid(poly.difference(unary_union(cut))))
@@ -386,7 +468,8 @@ def run(world, params=None, dry_run=False, city_upgrade=None):
             for n in sorted(set(trims) | hide):
                 changes.append((entry, tile.parts[n][2], trims.get(n)))
     summary = (f"{int(totals['trimmed'])} parts trimmed ({totals['areaRemoved']:.0f} m2), {int(totals['hidden'])} hidden, "
-               f"{int(totals['skippedLevel'])} overlaps over or under the street skipped, in {len(planned)} tiles")
+               f"{int(totals['skippedLevel'])} overlaps over or under the street skipped, {int(totals['water'])} parts cut back "
+               f"from water, in {len(planned)} tiles")
     if dry_run:
         return summary
     blobs = {entry['file']: tile.rebuild_parts(trims) for entry, tile, trims, hide in planned if trims}

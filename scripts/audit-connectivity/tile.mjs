@@ -9,7 +9,7 @@
 import {readFileSync} from 'node:fs'
 import {TriIndex} from './tri-index.mjs'
 import {cluster, r1, r2} from './runs.mjs'
-import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
+import {chaseCamera, groundPits, landmarkSeams, pavingEdges} from './surface-checks.mjs'
 import {edgeRuns, platformFindings, shorelineMetrics} from './foundation-metrics.mjs'
 import {surfaceTopOf} from './surface-top.mjs'
 import {bankFindings} from './banks.mjs'
@@ -79,6 +79,8 @@ export function decodeTile(buffer) {
     deckRepair,
     yangqiaoBake,
     structures: [...(structures ?? []), ...(quays ?? [])],
+    // where zzz-water-quays' walls start in `structures` (the rest are zz-edge-structures' own)
+    quayFrom: (structures ?? []).length,
   }
 }
 
@@ -103,7 +105,14 @@ function groundGrid(tile, data) {
     stride = segments + 1
   const edgeWet = (vertical, edge) =>
     Array.from({length: 65}, (_, at) => water[vertical ? at * 65 + edge : edge * 65 + at]).some(v => v !== DRY)
-  const wetEdges = [edgeWet(true, 0), edgeWet(true, 64), edgeWet(false, 0), edgeWet(false, 64)]
+  // world.ts: an edge with water or marked in the chunk's `fineEdges` is drawn per sample
+  const fine = tile.fineEdges ?? 0
+  const wetEdges = [
+    edgeWet(true, 0) || !!(fine & 1),
+    edgeWet(true, 64) || !!(fine & 2),
+    edgeWet(false, 0) || !!(fine & 4),
+    edgeWet(false, 64) || !!(fine & 8),
+  ]
   const before = new Float32Array(stride * stride)
   for (let line = 0; line <= segments; line++)
     for (let column = 0; column <= segments; column++) {
@@ -467,23 +476,16 @@ export function analyzeTile(tile, buffer, ctx) {
     deckIdx = new TriIndex(4),
     lm = new TriIndex(4),
     pond = new TriIndex(4),
-    structIdx = new TriIndex(4)
+    structIdx = new TriIndex(4),
+    quayIdx = new TriIndex(4)
   // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers; zzz-water-quays
   // (element 11, merged when the tile is read): quay walls; cm
   const S = data.structures ?? []
-  for (let i = 0; i + 8 < S.length; i += 9)
-    structIdx.add(
-      S[i] / 100,
-      S[i + 1] / 100,
-      S[i + 2] / 100,
-      S[i + 3] / 100,
-      S[i + 4] / 100,
-      S[i + 5] / 100,
-      S[i + 6] / 100,
-      S[i + 7] / 100,
-      S[i + 8] / 100,
-      0,
-    )
+  for (let i = 0; i + 8 < S.length; i += 9) {
+    const t = S.slice(i, i + 9).map(v => v / 100)
+    structIdx.add(...t, 0)
+    if (i >= (data.quayFrom ?? S.length)) quayIdx.add(...t, 0)
+  }
   const P = streets.positions,
     K = streets.kinds
   for (let i = 0; i < P.length; i += 9) {
@@ -573,6 +575,13 @@ export function analyzeTile(tile, buffer, ctx) {
   const world = (x, z) => [r2(tile.x + x), r2(tile.z + z)]
   const findings = []
   const env = {tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}
+  if (ctx.pavingOnly) {
+    if (streetFailure.length) throw new Error(`streets fail to build: ${streetFailure[0]}`) // no samples from half a tile
+    // zzz-x-landmark-edges: landmark paving edges with the bare ground beside them, tile-local metres
+    const r3 = v => Math.round(v * 1000) / 1000
+    const rows = L.length ? pavingEdges(env).filter(e => e.bare && !e.closed) : []
+    return {paving: rows.map(e => [r3(e.x), r3(e.z), r3(e.py), r3(e.ox), r3(e.oz), r3(e.wy)])}
+  }
   if (streetFailure.length)
     findings.push({
       cat: 'A',
@@ -717,8 +726,12 @@ export function analyzeTile(tile, buffer, ctx) {
           sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
           sample.faceWall =
             !sample.structure && drop > T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
-          sample.closed =
-            (drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
+          // a face of the street, or a quay wall (zzz-water-quays): not zz-edge-structures' own walls, which a rebuild
+          // replaces
+          sample.faceClosed =
+            (drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) ||
+            quayIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
+          sample.closed = sample.faceClosed || sample.structure
           edgeSamples[cat].push(sample)
         }
       }
@@ -740,6 +753,9 @@ export function analyzeTile(tile, buffer, ctx) {
         r3(s.gOut),
         s.kind,
         ...s.seg.map(r3),
+        // open: no face of the street closes the drop. The pipeline's own structures do not count, so a rebuild
+        // (edge_structures on a pack that already has its walls) keeps the walls it built (B/C would report it)
+        s.faceClosed ? 0 : 1,
       ])
     return {highEdges: edges}
   }

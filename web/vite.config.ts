@@ -6,6 +6,7 @@ import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {sentryVitePlugin} from '@sentry/vite-plugin'
 import {DEEP_LINK_KEYS} from './src/deeplink'
+import {inputModeMedia} from './src/ui/input-mode-media'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 let pwaBuildFailed = false
@@ -218,6 +219,8 @@ export default defineConfig(({command}) => ({
     for(const file of readdirSync(dir).filter(name=>name.endsWith('.html')))
       this.emitFile({type:'asset',fileName:'errors/'+file,source:readFileSync(join(dir,file),'utf8').replace(/(网上桂林 · v)[0-9.]+(?=<\/footer>)/,'$1'+version)})
   }}, ...sentrySourcemaps()],
+  // 指针媒体查询改写成 <html data-input-mode> 作用域：手机 / 电脑界面只认 input-mode.ts（见 src/ui/input-mode-media.ts）
+  css: {postcss: {plugins: [inputModeMedia()]}},
   optimizeDeps: {exclude: ['@dimforge/rapier3d-compat']},
   build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),

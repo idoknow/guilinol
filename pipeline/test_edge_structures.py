@@ -17,8 +17,9 @@ class FlatGround:
         return np.full(np.shape(lx), self.y, dtype=np.float64)
 
 
-def samples(edges):
-    """Audit-style samples along straight edges: [(ring, x0, z0, x1, z1, nx, nz, top, ground)], 0.5 m apart."""
+def samples(edges, open_=None):
+    """Audit-style samples along straight edges: [(ring, x0, z0, x1, z1, nx, nz, top, ground)], 0.5 m apart; with
+    `open_` (a set of rings) each row carries the audit's open flag (no face closes the drop) for those rings."""
     rows = []
     for ring, x0, z0, x1, z1, nx, nz, top, ground in edges:
         length = np.hypot(x1 - x0, z1 - z0)
@@ -27,7 +28,8 @@ def samples(edges):
             a, b = s/n, (s + 1)/n
             t = (a + b)/2
             rows.append([ring, length*t, x0 + (x1 - x0)*t, z0 + (z1 - z0)*t, nx, nz, top, ground, 0,
-                         x0 + (x1 - x0)*a, z0 + (z1 - z0)*a, x0 + (x1 - x0)*b, z0 + (z1 - z0)*b])
+                         x0 + (x1 - x0)*a, z0 + (z1 - z0)*a, x0 + (x1 - x0)*b, z0 + (z1 - z0)*b]
+                        + ([] if open_ is None else [int(ring in open_)]))
     return es.load_samples(rows)
 
 
@@ -79,6 +81,13 @@ class EdgeStructures(unittest.TestCase):
         s = samples([(1, 0, 0, 10, 0, 0, 1, 100.4, 100.0), (2, 0, 50, 10, 50, 0, 1, 100.8, 100.0)])
         kept = es.runs(s, es.DEFAULTS)
         self.assertTrue((kept['ring'] == 2).all())
+        self.assertEqual(len(kept['ring']), 20)
+
+    def test_an_open_drop_between_kerb_and_wall_height_gets_a_wall(self):
+        # 0.5 m with no face closing it (the audit's B cliff-open) gets a wall; the same drop closed by a skirt does not
+        s = samples([(1, 0, 0, 10, 0, 0, 1, 100.5, 100.0), (2, 0, 50, 10, 50, 0, 1, 100.5, 100.0)], open_={1})
+        kept = es.runs(s, es.DEFAULTS)
+        self.assertTrue((kept['ring'] == 1).all())
         self.assertEqual(len(kept['ring']), 20)
 
     def test_a_low_embankment_between_two_edges_gets_walls_not_a_viaduct(self):

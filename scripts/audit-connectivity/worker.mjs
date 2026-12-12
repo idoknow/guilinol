@@ -14,7 +14,7 @@ register(
 }`)}`,
 )
 const {analyzeTile, decodeTile} = await import('./tile.mjs')
-const {worldDir, bakedFixes, thresholds, probe, edgesOnly, edgesMin, endsOnly, blockLifts} = workerData
+const {worldDir, bakedFixes, thresholds, probe, edgesOnly, edgesMin, endsOnly, pavingOnly, blockLifts} = workerData
 
 // Deck triangles of the 8 neighbouring tiles in this tile's local metres (packed + repair), so a deck cut by tile
 // borders is judged as the whole bridge (its axis, its ends) and not as each tile's fragment.
@@ -63,8 +63,12 @@ parentPort.on('message', ({tile, landmarkTris, tunnels, frozen}) => {
       edgesOnly,
       edgesMin,
       endsOnly,
+      pavingOnly,
       neighbourDecks: () => neighbourDecks(tile),
-      grade: !edgesOnly && !endsOnly && tile.grade ? gunzipSync(readFileSync(`${worldDir}/${tile.grade}`)) : null,
+      grade:
+        !edgesOnly && !endsOnly && !pavingOnly && tile.grade
+          ? gunzipSync(readFileSync(`${worldDir}/${tile.grade}`))
+          : null,
       blockLifts,
       neighbourSurfaces: () => {
         const [col, row] = tile.file.replace('.glc', '').split('_').map(Number)

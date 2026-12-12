@@ -42,6 +42,7 @@ export const UNIT_TESTS = [
   'web/src/look/tree-near-slots.test.mjs',
   'web/src/flora/flora.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
+  'web/src/ui/input-mode-media.test.mjs',
   'web/src/boutique/snap/snap.test.mjs',
   'scripts/test-street-wardrobe.mjs',
   'web/src/game/shop-branches.test.mjs',

@@ -45,10 +45,12 @@ export function readFinishedTile(world:string,tile:any){
   g.rotateX(-Math.PI / 2).translate(128, 0, 128)
   const positions = g.getAttribute('position')
   const read = (r: number, c: number) => raw.readInt16LE(base + 2 * (65 * r + c)) / 10
+  // world.ts: an edge marked in the chunk's `fineEdges` (bits 1/2/4/8: left/right/top/bottom) is drawn per sample
+  const fine = tile.fineEdges ?? 0
   const dryEdges = [0, 64].flatMap((e) => [
     Array.from({ length: 65 }, (_, i) => wet(i, e)).every((x) => !x),
     Array.from({ length: 65 }, (_, i) => wet(e, i)).every((x) => !x),
-  ])
+  ]).map((dry, k) => dry && !(fine & [1, 4, 2, 8][k]))
   for (let r = 0; r <= count; r++)
     for (let c = 0; c <= count; c++) {
       const x = (c * step) / 4,

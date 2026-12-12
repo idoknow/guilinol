@@ -2,6 +2,7 @@
 // CSS 给出基准位置（摇杆列上方、居中）；自定义键位、窄屏、缩放后，拇指键可能落进这一带。
 // 这里按真实盒子算一个最小平移量（translate，不动 CSS 里的 bottom/left/transform），让主按钮让开其他按键，
 // 同时不进屏幕中央（角色和道路，Rock 12-04 规则）。不靠 z-index 盖住别人。
+import {touchUi} from './input-mode'
 
 export interface Rect {
   left: number
@@ -119,8 +120,6 @@ export const PRIMARY_ACTION_OBSTACLES = [
   '.sky-ui', '.hud-me', '.hud-stats', '.render-entry', '.cb-vitals', '.ride-hud', '.drinks-hold-hud',
 ].join(',')
 
-const COARSE = '(pointer:coarse) and (not (any-pointer:fine))'
-
 function visibleRect(el: Element): Rect | null {
   if ((el as HTMLElement).hidden || el.closest('[hidden]')) return null
   const st = getComputedStyle(el)
@@ -142,7 +141,8 @@ export function placePrimaryActionNow(): void {
       current = {dx: 0, dy: 0}
     }
   }
-  if (!matchMedia(COARSE).matches || document.body.dataset.layoutEditor === '1') return clear()
+  // 手机界面只认输入模式（带笔 / 接过鼠标的手机报 any-pointer: fine，媒体查询不可靠）
+  if (!touchUi() || document.body.dataset.layoutEditor === '1') return clear()
   const r = visibleRect(btn)
   if (!r) return clear()
   const box = {left: r.left - current.dx, right: r.right - current.dx, top: r.top - current.dy, bottom: r.bottom - current.dy}
@@ -186,7 +186,7 @@ export function mountPrimaryActionPlacement(): void {
     placePrimaryActionNow()
   }).observe(document.body, {attributes: true, childList: true})
   addEventListener('resize', placePrimaryActionNow)
-  matchMedia(COARSE).addEventListener?.('change', placePrimaryActionNow)
+  addEventListener('glol:input-mode', placePrimaryActionNow)
   watchButton()
   placePrimaryActionNow()
 }

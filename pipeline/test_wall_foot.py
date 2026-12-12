@@ -84,12 +84,15 @@ class WallFootTest(unittest.TestCase):
             # a second run finds the wall foot clear
             self.assertIn('nothing to do', wall_foot.apply(world, {'params': PARAMS}))
 
-    def _footway_cut(self, ctrl):
+    def _footway_cut(self, ctrl, station=None):
         g = np.full((CELLS, CELLS), 1500)
         g[:, 26:] = 1510
         # a 2 m footway along x = 113-115 m, right beside the east wall, with control level `ctrl` m
         footway = [[1, [[11300, 0], [11500, 0], [11500, 25600], [11300, 25600]]]]
         streets = [footway, [], [], None, [], None if ctrl is None else [round(ctrl * 1000), [0] * 35 * 35]]
+        if station is not None:  # a station road along x = 114 m: (width m, level m)
+            width, level, *graded = station  # graded: a carriageway drawn at min(level, base)
+            streets += [[] for _ in range(14 - len(streets))] + [[[114, 0, 114, 256, width, level, level, *graded]]]
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)
             pack(world, g, streets)
@@ -110,7 +113,37 @@ class WallFootTest(unittest.TestCase):
         self.assertTrue((cut[24:29, 28] == 1501).all(), cut[22:31, 28])
         # control level 150.6 m: the cut stops there, so the footway does not stand over the ground
         cut = self._footway_cut(150.6)
-        self.assertTrue((cut[24:29, 28] == 1510).all(), cut[22:31, 28])
+        self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
+
+    def test_ground_a_station_road_is_drawn_on_comes_down_only_to_its_level(self):
+        # 8 m wide: the footway lies 7 m inside it, where the worker draws the station road at 150.6 m whatever the
+        # ground; the ground beside it comes down to that level (the control level, 149 m, is lower)
+        cut = self._footway_cut(149.0, (8, 150.6))
+        self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
+        # a graded carriageway is drawn at min(150.6 m, base): over 150.6 m of ground it stays at its level
+        cut = self._footway_cut(149.0, (8, 150.6, 7))
+        self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
+        # 4.5 m wide: the footway lies in the 4 m edge where the road blends with the ground: left at any height
+        cut = self._footway_cut(149.0, (4.5, 150.6))
+        self.assertTrue((cut[22:31, 28] == 1510).all(), cut[22:31, 28])
+
+    def test_a_station_road_below_the_control_level_or_without_a_grid_holds_the_ground_at_its_own_level(self):
+        # the control level (152 m) stands over the road's own level (150.6 m): the ground comes down to the road
+        cut = self._footway_cut(152.0, (8, 150.6))
+        self.assertTrue((cut[24:29, 28] == 1506).all(), cut[22:31, 28])
+        # no control grid (an 8 m mesh tile: every other sample is a vertex): the road is still drawn at its own
+        # level, the ground comes down to it (it stood held at any height before)
+        cut = self._footway_cut(None, (8, 150.6))
+        self.assertTrue((cut[24:29:2, 28] == 1506).all(), cut[22:31, 28])
+
+    def test_a_station_segment_without_levels_is_an_ordinary_street(self):
+        # drawn at the base: the footway's control rule holds (as with no station road), not a level 100 m up
+        self.assertTrue((self._footway_cut(149.0, (8, None)) == self._footway_cut(149.0)).all())
+        self.assertTrue((self._footway_cut(151.0, (8, None))[22:31, 28] == 1510).all())
+
+    def test_station_cells_count_without_a_kerb_path(self):
+        mask = wall_foot.station_mask([[114, 0, 114, 256, 8, 150.6, 150.6]])
+        self.assertTrue(mask[100, 107] and mask[100, 120] and not mask[100, 105] and not mask[100, 122])
 
     def test_a_building_buried_deeper_than_max_cut_is_left_alone(self):
         g = np.full((CELLS, CELLS), 1500)

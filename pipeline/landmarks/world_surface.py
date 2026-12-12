@@ -106,6 +106,7 @@ class Surface:
         self.grid = manifest['grid']
         self.shoulders_baked = 'ground-shoulders' in manifest.get('bakedFixes', [])
         self.files = {(c['x'], c['z']): c['file'] for c in manifest['chunks']}
+        self.chunks = {(c['x'], c['z']): c for c in manifest['chunks']}
         self.entries = {p['id']: p for p in manifest['landmarks']}
 
         self.peaks = PeakSurface(self.directory, manifest['peaks'], self.left, self.top, self.size)
@@ -140,12 +141,15 @@ class Surface:
         # The pack already holds the grading once pipeline/fixes/ground-shoulders.json is baked (IDOK-1056).
         if origin in ((-768, -256), (-512, -256)) and not self.shoulders_baked:
             ground = _apply_wangcheng_grade(origin, ground, water, self.grid)
-        # world.ts stitches dry chunk edges to the 32 m overview grid.
-        for edge, wet in ((ground[0], water[0]), (ground[-1], water[-1]),
-                          (ground[:, 0], water[:, 0]), (ground[:, -1], water[:, -1])):
-            if np.all(wet == DRY):
+        # world.ts stitches dry chunk edges to the 32 m overview grid, except the edges the manifest marks
+        # `fineEdges` (bits 1, 2, 4, 8: left, right, top, bottom; zzz-seam-sunken), which it draws per sample.
+        entry = self.chunks[origin]
+        fine = int(entry.get('fineEdges') or 0)
+        for edge, wet, bit in ((ground[0], water[0], 4), (ground[-1], water[-1], 8),
+                               (ground[:, 0], water[:, 0], 1), (ground[:, -1], water[:, -1], 2)):
+            if np.all(wet == DRY) and not fine & bit:
                 edge[:] = np.interp(np.arange(n), np.arange(0, n, 8), edge[::8])
-        stride = 1 if np.any(water != DRY) else 2
+        stride = 1 if np.any(water != DRY) or entry.get('mesh') == 4 else 2
         return ground[::stride, ::stride], water, self.grid * stride
 
     @lru_cache(maxsize=24)

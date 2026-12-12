@@ -168,14 +168,15 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
         # Exact groundMesh vertex heights for this chunk (matching web/src/world.ts)
         has_water = bool((w_arr != -32768).any())
-        step = 4 if has_water else 8
+        step = 4 if has_water or tile.get('mesh') == 4 else 8
         chunk_step[cj, ci] = step
         segs = 256 // step
+        fine = int(tile.get('fineEdges') or 0)  # zzz-seam-sunken: edges world.ts draws per sample
         wet_edges = (
-            bool((w_arr[:, 0] != -32768).any()),
-            bool((w_arr[:, 64] != -32768).any()),
-            bool((w_arr[0, :] != -32768).any()),
-            bool((w_arr[64, :] != -32768).any()),
+            bool((w_arr[:, 0] != -32768).any()) or bool(fine & 1),
+            bool((w_arr[:, 64] != -32768).any()) or bool(fine & 2),
+            bool((w_arr[0, :] != -32768).any()) or bool(fine & 4),
+            bool((w_arr[64, :] != -32768).any()) or bool(fine & 8),
         )
         ut = u_arr.astype(np.float64) / 10.0
         g_tile = ground_65[cj, ci]
@@ -234,6 +235,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
         for lx, lz in streets[1]:
             lamps.append((tx + lx / 10.0, tz + lz / 10.0))
         for ax, az, bx, bz, btop, bbot, *end in streets[2]:
+            if len(end) > 1 and end[1]:  # retired: replaced by a quay, not drawn
+                continue
             banks.append((tx + ax / 10.0, tz + az / 10.0, tx + bx / 10.0, tz + bz / 10.0, btop / 10.0, bbot / 10.0, (end[0] if end else btop) / 10.0))
         if len(streets) > 3:
             for sx, sz in streets[3]:

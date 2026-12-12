@@ -15,11 +15,12 @@ CELLS = 65
 DRY = -32768
 
 
-def pack(path, street_x0, street_x1, deck=None, hole=None, station=None, river=True):
+def pack(path, street_x0, street_x1, deck=None, hole=None, station=None, river=True, banks=None):
     """One tile: a river west of x = 96 m (water 145 m, bed 143 m), a bank at 150 m east of it, and a north-south
     street from street_x0 to street_x1 m on a flat road control at 150 m. deck = (z0, z1, y): a flat bridge deck
     from x = 60 to 120 m between z0 and z1 at y m, as baked repair triangles (collision element 8). station: a
-    station road segment (streets section 14). river=False: no river, dry ground at 150 m everywhere."""
+    station road segment (streets section 14). river=False: no river, dry ground at 150 m everywhere. banks: the
+    archive's bank wall segments (streets list 2, [ax, az, bx, bz, top, bottom, endTop] dm)."""
     ground = np.full((CELLS, CELLS), 1500, '<i2')
     water = np.full((CELLS, CELLS), DRY, '<i2')
     if river:
@@ -29,7 +30,7 @@ def pack(path, street_x0, street_x1, deck=None, hole=None, station=None, river=T
     if hole:  # (x0, x1, z0, z1) m: an opening in the street
         x0, x1, z0, z1 = (v * 100 for v in hole)
         road[0].append([[x0, z0], [x0, z1], [x1, z1], [x1, z0]])
-    streets = [road, [], [], None, [], [150000, [0] * 35 * 35]]
+    streets = [road, [], banks or [], None, [], [150000, [0] * 35 * 35]]
     if station:  # one station road segment [ax, az, bx, bz, half width, level a, level b] (m)
         streets += [[]] * 8 + [[station]]
     sections = [[], streets]
@@ -279,6 +280,32 @@ class QuayTest(unittest.TestCase):
             self.assertAlmostEqual(quays[:, :, 0].max(), 96, places=2)  # on the channel's east bank
             self.assertAlmostEqual(quays[:, :, 1].min(), 143.5, places=2)  # the channel water - 1.5 m
             self.assertTrue((ground == 1500).all())  # nothing of the channel is written: its bed is the client's
+
+    def test_an_archive_bank_far_from_streets_gets_a_quay_and_is_retired_behind_it(self):
+        # the archive's bank wall on the waterline 1.5 m in front of the crest (x = 96 m), its top on the slope; a
+        # second wall in mid-river stays drawn: no quay stands near it
+        shore = [[945, z, 945, z + 200, 1470, 1450, 1480] for z in range(200, 2400, 200)]
+        stray = [[400, 1000, 400, 1200, 1460, 1450, 1460]]
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 200, 206, banks=shore + stray)
+            self.assertIn('11 archive bank wall segments retired', water_quays.apply(world, {'params': {}}))
+            ground, quays = read(world)
+            self.assertIsNotNone(quays)
+            self.assertAlmostEqual(quays[:, :, 0].max(), 96, places=2)
+            banks = tile_json.read(world / '104_39.glc')[3][1][2]
+            self.assertEqual(banks[:11], [seg + [1] for seg in shore])  # flagged, everything else as it was
+            self.assertEqual(banks[11], stray[0])
+            before = (world / '104_39.glc').read_bytes()
+            water_quays.apply(world, {'params': {}})  # the flagged walls still count: the same quay, the same flags
+            self.assertEqual((world / '104_39.glc').read_bytes(), before)
+
+    def test_a_flag_left_by_an_earlier_run_goes_where_no_quay_stands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            pack(world, 200, 206, river=False, banks=[[945, 200, 945, 400, 1470, 1450, 1480, 1]])
+            water_quays.apply(world, {'params': {}})
+            self.assertEqual(tile_json.read(world / '104_39.glc')[3][1][2], [[945, 200, 945, 400, 1470, 1450, 1480]])
 
     def test_no_quay_far_from_any_street(self):
         with tempfile.TemporaryDirectory() as tmp:

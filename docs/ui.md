@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：「山水印」UI 体系：`--ui-*` 设计令牌、组件样式与界面套用规则
-> 代码入口：`web/src/ui/theme.css`、`web/src/ui/`、`web/src/ui/pause-menu.ts`、`web/src/ui/guide.ts`、`web/src/ui/settings.ts`、`web/src/ui/gfx-settings.ts`、`web/src/look/gfx-prefs.ts`、`web/src/boot/gfx-bridge.ts`
-> 最后核对：2026-12-09
+> 代码入口：`web/src/ui/theme.css`、`web/src/ui/`、`web/src/ui/input-mode-media.ts`、`web/src/ui/pause-menu.ts`、`web/src/ui/guide.ts`、`web/src/ui/settings.ts`、`web/src/ui/gfx-settings.ts`、`web/src/look/gfx-prefs.ts`、`web/src/boot/gfx-bridge.ts`
+> 最后核对：2026-12-12
 
 网上桂林所有界面（主界面、游戏内 HUD、对话框、卡片、地图、反馈）共用一套设计语言：桂林山水 + 木刻书页 / 印章。唯一的来源是 `web/src/ui/theme.css`：颜色、圆角、阴影、间距、动效、字体都在那里定义成 `--ui-*` 变量，组件文件只引用变量，不再写新的色值、圆角和字号。
 
@@ -239,7 +239,9 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 
 ### 桌面（键鼠）与手机（触屏）双端兼容硬性要求
 
-1. **以真实输入动态切换（单一事实来源）**：严禁仅依赖静态 `@media (pointer: coarse)` 锁死交互模式；所有端差异统一由 `web/src/ui/input-mode.ts` 维护并同步到 `html[data-input-mode="desktop" | "touch"]`（兼写 `data-touch="1"`）。用户一旦产生键盘输入、鼠标移动/点击或滚轮操作立即切换为 `desktop`；一旦手指触摸屏幕立即切换为 `touch`（并忽略触控后 650ms 内的兼容模拟鼠标事件）。
+1. **以真实输入动态切换（单一事实来源）**：严禁仅依赖静态 `@media (pointer: coarse)` 锁死交互模式；所有端差异统一由 `web/src/ui/input-mode.ts` 维护并同步到 `html[data-input-mode="desktop" | "touch"]`（兼写 `data-touch="1"`）。用户一旦产生键盘输入、鼠标移动/点击或滚轮操作立即切换为 `desktop`；一旦手指触摸屏幕立即切换为 `touch`（并忽略触控后 650ms 内的兼容模拟鼠标事件）。输入框、文本域、`contenteditable` 里的按键不算（iOS 软键盘打字会发真实 `keydown`）。初始模式按手机 UA / `userAgentData.mobile` / 报 Mac UA 但有多点触控的 iPad 判 `touch`，不看媒体查询。
+   - **CSS 照写、构建时改写（IDOK-1271）**：样式表里的 `@media (pointer:coarse) and (not (any-pointer:fine))`、`(hover:none) and (pointer:coarse)`、`(hover:hover) and (pointer:fine)` 等指针查询，由 `web/vite.config.ts` 挂的 PostCSS 插件 `web/src/ui/input-mode-media.ts` 改写成 `:where(html[data-input-mode="touch"|"desktop"])` 选择器前缀（零特异性，层叠顺序不变），尺寸 / 方向条件留在 `@media` 里。原因：带手写笔、接过蓝牙鼠标或键盘的安卓机报 `any-pointer: fine`，按媒体查询走会出现「桌面小地图 + 手机分区」的混搭界面。`hover` 单独出现、`not` / `or` 开头、同时写 coarse 和 fine 的查询不改。单测 `web/src/ui/input-mode-media.test.mjs` 扫描全部 `web/src/**/*.css`，确认没有漏网的指针查询。
+   - **JS 判定同理**：界面分支用 `touchUi()` 或监听 `glol:input-mode`；设备档位（画质、流式预算）用 `web/src/strict-mobile.ts` 的 `isStrictMobileDevice()`（纯触屏媒体值或手机 UA）。不要再写 `matchMedia('(pointer:coarse) and (not (any-pointer:fine))')`。
 2. **同等功能双端可达**：任何通过快捷键、鼠标滚轮或悬停触发的功能，在 `html[data-input-mode="touch"]` 下都必须有显式可点入口（例如顶部「互动」「菜单」按钮、右上「物品」竖排药丸）。
 3. **触屏人体工学布局**：手机端保持左下摇杆、右下拇指操作区、右上小地图的布局（避免拇指遮挡雷达），`[F]` 主交互按钮遵循 `primary-action-place.ts` 自动避让规则；所有触屏可点热区 ≥ `42px`（`--ui-hit`），互动菜单列表行高 ≥ `44px`。
 4. **键帽与提示按端显隐**：`html[data-input-mode="touch"]` 下自动隐藏 `<kbd>` 键盘键帽和键盘底栏提示；`html[data-input-mode="desktop"]` 下自动隐藏虚拟摇杆与触屏专属按钮。
@@ -283,7 +285,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 - **气血 / 体力贴底**（`combat.css`）：物品栏让出底边后，竖屏 `.cb-vitals` 贴屏幕最底边（`bottom: env(safe-area-inset-bottom)`，匣高 `20px * --k` 严格落在摇杆 / 拇指键底边之下），横屏仍居中贴底 `bottom: 8px`。
 - **红字印右手位**：上车 / 下车 / 上岸 / 起身统一右手常用位（见上「主动作避让」）；倒地 / 翻车起身印放大、纸底红字。
 - **停放电动车碰撞**（`walk/vehicles.ts` 的 `store()`）：未骑乘的电动车 / 自行车也注册碰撞 `Solid`（滑行中的除外），玩家不再穿过去；倒地车高度降到 `.5m` 可跳越。停放入格 / 倒地车转标记时先注销旧碰撞把手，防幽灵体积泄漏。
-- 验收：`npm run verify:hud-layout`（含 `--ride car` / `--ride bike`）逐对量盒子零重叠；实拍 ≤ 3 张、宽 ≤ 1024px。
+- 验收：`npm run verify:hud-layout`（含 `--ride car` / `--ride bike`）逐对量盒子零重叠；实拍 ≤ 3 张、宽 ≤ 1024px。视口含 `stylus-phone-873x403`（安卓手机 UA + `hasTouch:false`，媒体值等同带笔手机）；触屏视口一律用轻触或合成 `touchstart`，量之前确认 `data-input-mode="touch"`，否则 `--strict` 失败；`--only stylus,desktop` 只跑名字含这些片段的视口。
 
 ### 右上余额
 
