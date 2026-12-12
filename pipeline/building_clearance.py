@@ -44,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import label
-from shapely import Point, Polygon, STRtree, dwithin, points, unary_union
+from shapely import Point, Polygon, STRtree, unary_union
 from shapely.geometry.polygon import orient
 from shapely.validation import make_valid
 
@@ -228,8 +228,9 @@ class Water:
         """The wet reach to cut out of a footprint whose continued walls end under the water, or None.
 
         Each water body near the footprint is judged on its own: its zone is the ground triangles touching its wet
-        samples, and it is cut out when the footprint's outline (every ring) dips below that body's surface where the
-        outline crosses the zone."""
+        samples, and it is cut out when the footprint's outline (every ring) dips below the water where it crosses the
+        zone: an outline point inside a triangle with a wet vertex of the body is compared with the highest water level
+        among those vertices, not with the body's level elsewhere (a river falls along its course)."""
         if not self.wet.any():
             return None
         x0, z0, x1, z1 = poly.bounds
@@ -246,18 +247,25 @@ class Water:
         pts = np.concatenate([np.array([ring.interpolate(d).coords[0] for d in
                                         np.linspace(0, ring.length, max(2, int(np.ceil(ring.length / step)) + 1))])
                               for ring in rings])
+        # the grid samples at the vertices of each outline point's ground triangle (wet tiles draw a 4 m mesh, one vertex
+        # per sample)
+        px, pz = np.clip(pts[:, 0], 0, SIZE - 1e-3), np.clip(pts[:, 1], 0, SIZE - 1e-3)
+        ids, _ = rtg.triangles_at(h, px, pz)
+        vr, vc = np.divmod(ids, SIZE // h + 1)
+        vr, vc = np.minimum(vr * h // g, rtg.CELLS - 1), np.minimum(vc * h // g, rtg.CELLS - 1)
+        ground = self.ground(px, pz)
         cut = []
         for b in bodies:
-            rows, cols = np.nonzero(window == b)
-            zone = unary_union([self.hexagon(r, c) for r, c in zip(rows + r0, cols + c0)])
-            if not poly.intersects(zone):
-                continue
-            near = dwithin(zone, points(pts), 1e-6)
+            mine = self.body[vr, vc] == b
+            near = mine.any(axis=1)
             if not near.any():
                 continue
-            low = float(self.ground(pts[near, 0], pts[near, 1]).min())
-            surface = float(self.level[r0:r1 + 1, c0:c1 + 1][window == b].max())
-            if low < surface:
+            local = np.where(mine, self.level[vr, vc], -np.inf).max(axis=1)
+            if not (ground[near] < local[near]).any():
+                continue
+            rows, cols = np.nonzero(window == b)
+            zone = unary_union([self.hexagon(r, c) for r, c in zip(rows + r0, cols + c0)])
+            if poly.intersects(zone):
                 cut.append(zone)
         return unary_union(cut) if cut else None
 

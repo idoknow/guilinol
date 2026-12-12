@@ -273,8 +273,10 @@ def _measure(args):
             fg = s.ground_at(fx, fz) - b
         else:
             fg, fl = np.zeros(0), np.zeros(0)
-        cx, cz = client_outline(rings)
-        drawn = drawn_bottom(s.ground_at(cx, cz) - b) if cx.size else -PACKED_SKIRT
+        cx, cz, cw = client_outline(rings)
+        cg = s.ground_at(cx, cz) - b if cx.size else np.zeros(0)
+        drawn = drawn_bottom(cg) if cx.size else -PACKED_SKIRT
+        tall = float(cw[cg < -T['tallFooting']].sum())  # outline length (m) over ground deeper than tallFooting
         mask = raster(rings)
         area = int(mask.sum())
         inner = s.ground[mask] - b if area else np.zeros(0)
@@ -294,7 +296,7 @@ def _measure(args):
         out.append(dict(
             tile=tile_name(entry), part=n, key=[seed, base, roof, kind, floors],
             x=entry['x'] + float(outline[:, 0].mean()), z=entry['z'] + float(outline[:, 1].mean()),
-            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], drawn=drawn, inner=[
+            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], drawn=drawn, tall=round(tall, 3), inner=[
                 float(inner.max()) if inner.size else None, float(inner.min()) if inner.size else None],
             front=tops.round(3).tolist(), overlap=overlap))
     return out, excluded
@@ -342,19 +344,22 @@ def pack_edge(chunks):
 
 def client_outline(rings):
     """The points where the client reads the ground for a part's hanging foundation (hangingFoundations): every edge
-    of every ring, tile edges included, split into steps of at most 2 m, each step's start point; in m."""
-    xs, zs = [], []
+    of every ring, tile edges included, split into steps of at most 2 m, each step's start point; in m, with the
+    length (m) of outline each point stands for."""
+    xs, zs, ws = [], [], []
     for ring in rings:
         pts = np.asarray(ring, dtype=np.float64)
         if len(pts) < 2:
             continue
         nxt = np.roll(pts, -1, 0)
         for a, c in zip(pts, nxt):
-            steps = max(1, int(np.ceil(np.hypot(*(c - a)) / 200)))
+            length = np.hypot(*(c - a))
+            steps = max(1, int(np.ceil(length / 200)))
             t = np.arange(steps) / steps
+            ws.append(np.full(steps, length / 100 / steps))
             xs.append((a[0] + (c[0] - a[0]) * t) / 100)
             zs.append((a[1] + (c[1] - a[1]) * t) / 100)
-    return (np.concatenate(xs), np.concatenate(zs)) if xs else (np.zeros(0), np.zeros(0))
+    return (np.concatenate(xs), np.concatenate(zs), np.concatenate(ws)) if xs else (np.zeros(0),) * 3
 
 
 def drawn_bottom(fg):
@@ -403,7 +408,7 @@ def assess(group):
     if gaps:
         sev['floating'] = sum(gap * n for gap, n in gaps)
     if row['drawn'] < -T['tallFooting']:
-        sev['tall-footing'] = -row['drawn'] * float(fl[fg < -T['tallFooting']].sum())
+        sev['tall-footing'] = sum(-p.get('drawn', -PACKED_SKIRT) * p.get('tall', 0.0) for p in group)
     if overlap.get('0', 0) >= T['onRoad']:
         sev['on-road'] = float(overlap['0'])
     if overlap.get('1', 0) >= T['onSidewalk']:
