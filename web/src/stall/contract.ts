@@ -102,7 +102,7 @@ export interface StallDemand {
   rain?: number
   /** 热点区偏好：`GUILIN_FLOW_ZONES` 的 zone id → 倍率（如学生多的地方酸野更好卖）。 */
   zones?: Readonly<Record<string, number>>
-  /** 顾客等单耐心系数，1 = 默认（做单时长 × 2.2 + 12 s）。 */
+  /** 顾客等单耐心系数，1 = 默认（做单时长 × 4.4 + 24 s；耐心见底后还会再催 10 s 才走）。 */
   patience?: number
 }
 
@@ -247,15 +247,15 @@ export interface StallHost<Spec = unknown> {
   marks?(list: readonly StallMark[]): void
   /** 高亮一个标注：下一步该点它（脉冲圈 +「点这里」）。null 取消。 */
   hot?(id: string | null): void
-  /** 新手引导卡（顶部中间）；null 收起。同样的内容重复传不会重画。 */
+  /** 新手引导卡（左列顶上）；null 收起。同样的内容重复传不会重画。玩家点卡上的 × 收起后，本次开摊不再显示。 */
   guide?(g: StallGuide | null): void
-  /** 这个摊种还没完整做过一单：工作台据此开教学单。 */
+  /** 这次开摊还没做完一单：工作台据此开教学单（每次开摊都带一遍引导，做完第一单就收）。 */
   readonly rookie?: boolean
-  /** 教学单做完：记住，以后不再引导。 */
+  /** 教学单做完：本次开摊不再引导，并记下「做过」（之后开摊不再停耐心）。 */
   graduate?(): void
-  /** 开着时订单耐心不掉（教学单用，别一直开）。 */
+  /** 开着时订单耐心不掉（教学单用，别一直开）。只对从没做完过一单的新手生效。 */
   calm?(on: boolean): void
-  /** 镜头朝台面局部坐标的某点偏过去（这一步做什么就看什么）；null 回默认机位。换目标时玩家拖动环顾的角度会慢慢回正。 */
+  /** 已停用（12-12：不要视角自动锁定）：镜头只听玩家的，调用没有效果，留着兼容。 */
   aim?(at: readonly [number, number, number] | null): void
   /**
    * 台面上所有能点的东西（整表替换）。底座给每件画脚下光圈（一直淡淡亮着，`marks` 里的这一步要点的会跳），
@@ -263,10 +263,35 @@ export interface StallHost<Spec = unknown> {
    */
   clicks?(list: readonly StallClick[]): void
   /**
-   * 屏幕按键（触屏能点、桌面当键位图）：`mid` 在底中（主料），`right` 在右侧竖排（调料），`thumb` 是左下角拇指位的大按钮
-   * （主操作，空格同款）。按下 / 松开按 `code` 转给 `onKey`，跟按键盘一样。整组替换，内容没变不会重画。
+   * 屏幕按键。`mid`（底中，物品栏右边）和 `right`（右侧竖排）是桌面快捷键图，触屏不显示（手机去掉快捷键）；
+   * `thumb` 是右下角右手拇指位的主操作键（空格同款）。触屏上准星对着能点的东西时，按它 = 点那件东西
+   * （跟桌面锁鼠标时左键一样走 `onPointer`，按钮上显示那件东西的 `act`），否则按 `code` 交给 `onKey`。
+   * 按下 / 松开按 `code` 转给 `onKey`，跟按键盘一样。整组替换，内容没变不会重画。
    */
   pads?(p: StallPads): void
+  /**
+   * 物品栏（底中，两端都显示）：手上拿什么工具。`held` 是拿着的那件的 id。点一件 / 滚轮切换时底座调 `onTool`，
+   * 工作台自己决定换不换、再把新的 `held` 传回来。`instant` 的（垃圾桶）点了直接生效，不拿在手上。
+   */
+  tools?(list: readonly StallTool[], held: string | null): void
+  /** 准星（桌面放出光标时是光标）现在对着的 `StallClick` id；没对着为 null。垃圾桶这类「对着什么就处理什么」的工具用。 */
+  target?(): string | null
+}
+
+/** 物品栏里的一件（见 `StallHost.tools`）。 */
+export interface StallTool {
+  id: string
+  text: string
+  /** 24×24 内联 SVG（`currentColor`）。 */
+  icon: string
+  /** 桌面键帽（触屏不显示）。键由工作台的 `onKey` 自己处理。 */
+  key?: string
+  /** 点了直接生效（垃圾桶：倒掉准星对着的 / 当前的盒子），不拿在手上，滚轮也跳过它。 */
+  instant?: boolean
+  /** 这一步该换它：发光。 */
+  hot?: boolean
+  /** 现在用不上：变暗。 */
+  dim?: boolean
 }
 
 /** 做单视图里一个物件的标注。 */
@@ -295,6 +320,11 @@ export interface StallClick {
   text: string
   /** 桌面键帽。 */
   key?: string
+  /**
+   * 拿着现在的工具点它会怎样（如「夹一只」「切」「选这盒」）：准星对上时写在名字前面，触屏右下主操作键也显示它。
+   * 空串 = 现在点它没用（准星变灰）。不填只显示名字。
+   */
+  act?: string
 }
 
 /** 一个屏幕按键（见 `StallHost.pads`）。 */
@@ -347,6 +377,8 @@ export interface StallWorkbench {
   onPointer?(e: StallPointer): boolean | undefined
   /** 制作视图里的按键（`KeyboardEvent.code`）。Esc、F 被底座占用，不会传进来。返回 true 表示已处理。 */
   onKey?(code: string, down: boolean): boolean
+  /** 物品栏点了一件（或滚轮切到它）：换工具，`instant` 的直接用。 */
+  onTool?(id: string): void
   /** 收摊：停音效、移 DOM、释放自己建的 3D。 */
   dispose(): void
 }
@@ -359,6 +391,20 @@ export interface StallBenchView {
   fov: number
   /** 拖动环顾的最大角度（弧度）：左右 yaw、上下 pitch。不填 0.9 / 0.35。 */
   look?: {yaw: number; pitch: number}
+}
+
+/**
+ * 开摊 CG 的一个镜头（见 `StallKind.tour`）。坐标是 `counter` 挂点局部（同 `StallBenchView`），`eye` `at` 各给起止两个点，
+ * 镜头在 `len` 秒里缓动过去。`focus` 是这时要亮光圈的 `StallClick` id。
+ */
+export interface StallTourShot {
+  len: number
+  eye: readonly [readonly [number, number, number], readonly [number, number, number]]
+  at: readonly [readonly [number, number, number], readonly [number, number, number]]
+  fov?: number
+  title: string
+  text: string
+  focus?: string
 }
 
 /** 气味 / 烟火招人或劝退：半径内路过的行人被拐来的概率加 `lure`；`repel` 是其中掉头走开的比例（螺蛳粉的味道）。 */
@@ -380,6 +426,11 @@ export interface StallKind<Spec = unknown> {
   readonly demand?: StallDemand
   /** 制作视图机位。 */
   readonly benchView?: StallBenchView
+  /**
+   * 开摊 CG：每次开摊第一次进做单视图先播（上下黑边 + 字幕，随时跳过），讲这个摊怎么做；播完接教学单的引导卡。
+   * 底座播，镜头用台面局部坐标。不填不播。
+   */
+  readonly tour?: readonly StallTourShot[]
   /** 气味招客 / 劝退。 */
   readonly aura?: StallAura
   /** 招牌：底座在 `STALL_DIMS.sign` 大小的画布上调用（像素宽高按 512 × 144 给）。不填用底座默认字样。 */

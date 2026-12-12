@@ -99,3 +99,20 @@ export const ACT_ICONS = {
       '<path d="M12 7v5.4l3.4 2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
   ),
 } as const
+
+/** 物品栏：手（夹果、撒粉、选盒、甩、倒、打包）、刀（只切菜墩上的果）、垃圾桶（点一下倒掉准星对着的盒 / 袋）。用 currentColor。 */
+export const TOOL_ICONS = {
+  hand: svg(
+    '<path d="M8.2 12.4V5.6a1.4 1.4 0 0 1 2.8 0v5.6M11 5.2V3.9a1.4 1.4 0 0 1 2.8 0v7.3M13.8 5.4a1.4 1.4 0 0 1 2.8 0v6.2M16.6 8.2a1.4 1.4 0 0 1 2.8 0v6.4c0 4-2.9 7-6.6 7h-1.3c-2 0-3.6-.9-4.7-2.5l-3-4.4a1.5 1.5 0 0 1 2.4-1.8l2 2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  ),
+  knife: svg(
+    '<path d="M2.8 5.2h11.6v8.6H5.4a2.6 2.6 0 0 1-2.6-2.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '<path d="M3.4 11.6h10.6" stroke="currentColor" stroke-width="1" opacity=".55"/>' +
+      '<circle cx="11.6" cy="7.8" r="1.1" fill="currentColor"/>' +
+      '<path d="M14.4 7.4h5.8c.7 0 1.2.5 1.2 1.2v1.8c0 .7-.5 1.2-1.2 1.2h-5.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '<path d="M4 18.6h13" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"/>',
+  ),
+  trash: svg(
+    '<path d="M4 6.8h16M9.4 6.6V4.2h5.2v2.4M6 6.8l1.1 13.4h9.8L18 6.8M10 10.6v6.2M14 10.6v6.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  ),
+} as const

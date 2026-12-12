@@ -2,13 +2,23 @@
  * 做单视图（docs/stall.md「做单」）：镜头推到摊主站的位置、锁住走动、指针交给摊种工作台。
  * 用一个全屏透明的模态 `<dialog>` 承载：模态 dialog 自带挡走路键、挡 Esc 暂停菜单、挡触屏穿透（walk/input-guard.ts）。
  * 里面几层：指针捕获层（转成 `StallPointer`）、物件标注层、准星、左上状态条（离开 / 收摊 / 钱箱 / 剩余 / 口碑）、
- * 左列（新手引导卡 + 订单）、底中 `panel`（摊种的步骤条）和主料按键、右侧调料按键、左下拇指位主操作键。
- * 镜头：摊种给的默认机位 + `aim`（这一步看哪儿，慢慢偏过去）+ 玩家的环顾角。
- * 桌面：跟街上一样锁鼠标，鼠标一动就是转头，屏幕中间的准星对准什么、点一下就是点它；Alt 放出光标点界面。
- * 触屏：点物件；在空白处拖动环顾。能点的东西脚下都有光圈（halos.ts），这一步要点的会跳。
+ * 左列（新手引导卡 + 订单）、底中 `panel`（摊种的步骤条）+ 物品栏（工具）+ 桌面快捷键、右侧快捷键、右下主操作键。
+ * 镜头：摊种给的默认机位 + 玩家的环顾角，只听玩家的，不自己转（12-12：不要视角自动锁定）。
+ * 屏幕正中的准星 = 选中：对上能点的东西就显示「动作 · 名字」。桌面锁鼠标，鼠标一动就是转头，左键点准星；
+ * Alt 放出光标点界面。触屏手指拖画面 = 环顾（拖哪里都行），右下主操作键点准星；轻点物件也算点它。滚轮换工具。
+ * 每次开摊第一次进来先播摊种的开摊 CG（`tour`）。
  */
 import * as THREE from 'three'
-import type {StallBenchView, StallClick, StallGuide, StallMark, StallPads, StallPointer} from '../contract'
+import type {
+  StallBenchView,
+  StallClick,
+  StallGuide,
+  StallMark,
+  StallPads,
+  StallPointer,
+  StallTool,
+  StallTourShot,
+} from '../contract'
 import {safeShowModal} from '../../lib/dom-guards'
 import {touchUi} from '../../ui/input-mode'
 import {createHalos} from './halos'
@@ -22,14 +32,17 @@ const BLEND_S = 0.45
 /** 环顾默认上限（弧度）与拖动灵敏度（弧度 / 像素）。 */
 const LOOK = {yaw: 0.9, pitch: 0.35}
 const LOOK_PER_PX = 0.0042
+/** 触屏轻点：手指挪动不超过这么多 px、按下不超过这么久才算点东西，否则是拖画面转视角。 */
+const TAP_SLOP_PX = 10
+const TAP_MS = 380
 /** 锁鼠标时一像素转多少弧度（跟街上差不多）。 */
 const LOCK_PER_PX = 0.0028
-/** 玩家多久没转头，换一步时镜头才自己回正（毫秒）。 */
-const LOOK_IDLE_MS = 700
-/** `aim` 时视线往目标挪多少、机位跟过去多少、视场收多少。 */
-const AIM_AT = 0.85
-const AIM_EYE = 0.3
-const AIM_FOV = 0.88
+/** 触屏主操作键「点准星」时用的指针 id（跟真手指错开）。 */
+const THUMB_PTR = 7777
+/** 滚轮换工具的最短间隔（毫秒）：触控板一划不连跳。 */
+const WHEEL_MS = 140
+const X_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
 
 export interface BenchDeps {
   camera: THREE.PerspectiveCamera
@@ -40,6 +53,10 @@ export interface BenchDeps {
   onPointer(e: StallPointer): boolean | undefined
   /** 返回 true 表示工作台处理了。 */
   onKey(code: string, down: boolean): boolean
+  /** 物品栏点了一件 / 滚轮切到一件。 */
+  onTool(id: string): void
+  /** 开摊 CG：这个做单视图（每次开摊一个）第一次打开时播。 */
+  tour?: readonly StallTourShot[]
   /** Esc / F / 离开按钮。 */
   onLeave(): void
   /** 收摊按钮。 */
@@ -47,6 +64,10 @@ export interface BenchDeps {
 }
 
 const ease = (t: number) => 1 - (1 - t) ** 3
+const smooth = (t: number) => {
+  const x = Math.min(1, Math.max(0, t))
+  return x * x * (3 - 2 * x)
+}
 
 export function createBench(deps: BenchDeps) {
   const dlg = document.createElement('dialog')
@@ -69,16 +90,28 @@ export function createBench(deps: BenchDeps) {
   top.append(leave, close, stats)
   const panel = document.createElement('div')
   panel.className = 'stall-bench-panel'
-  const pads = createPads((code, down) => {
-    deps.onKey(code, down)
-  })
-  // 底中：摊种的面板（步骤条）在上，主料按键在下
+  const pads = createPads(
+    (code, down) => {
+      deps.onKey(code, down)
+    },
+    down => thumbHit(down),
+  )
+  // 底中：摊种的面板（步骤条）在上，下面一行是物品栏（工具）+ 桌面快捷键
+  const toolBar = document.createElement('div')
+  toolBar.className = 'stall-tools'
+  const bar = document.createElement('div')
+  bar.className = 'stall-bar'
+  bar.append(toolBar, pads.mid)
   const bottom = document.createElement('div')
   bottom.className = 'stall-bench-bottom'
-  bottom.append(panel, pads.mid)
+  bottom.append(panel, bar)
   // 准星：锁鼠标时在屏幕正中；对上能点的东西时变成圈并显示名字
   const aimDot = document.createElement('div')
   aimDot.className = 'stall-aim'
+  // 准星右下角挂着手上拿的工具
+  const aimIc = document.createElement('i')
+  aimIc.className = 'stall-aim__ic'
+  aimIc.hidden = true
   const aimTag = document.createElement('div')
   aimTag.className = 'stall-aim__tag'
   aimTag.hidden = true
@@ -99,19 +132,38 @@ export function createBench(deps: BenchDeps) {
   const sideSlot = document.createElement('div')
   sideSlot.className = 'stall-bench-side__slot'
   sideCol.append(guideCard, sideSlot)
-  dlg.append(catcher, markLayer, aimDot, aimTag, top, sideCol, note, bottom, pads.right, pads.thumb)
+  // 开摊 CG：上下黑边、字幕、进度、跳过（样式同车行 CG）
+  const tourEl = document.createElement('div')
+  tourEl.className = 'stall-tour'
+  tourEl.hidden = true
+  tourEl.innerHTML = `
+    <div class="stall-cg__bar is-top"><button type="button" class="stall-cg__skip"><span>跳过</span><kbd>Esc</kbd></button></div>
+    <div class="stall-cg__bar is-bottom"><i class="stall-cg__prog"></i><div class="stall-cg__cap"><b></b><span></span></div></div>`
+  const tourCap = tourEl.querySelector('.stall-cg__cap') as HTMLElement
+  const tourTitle = tourCap.querySelector('b') as HTMLElement
+  const tourText = tourCap.querySelector('span') as HTMLElement
+  const tourProg = tourEl.querySelector('.stall-cg__prog') as HTMLElement
+  tourEl.querySelector('.stall-cg__skip')?.addEventListener('click', () => endTour())
+  dlg.append(catcher, markLayer, aimDot, aimIc, aimTag, top, sideCol, note, bottom, pads.right, pads.thumb, tourEl)
   document.body.append(dlg)
 
   leave.addEventListener('click', () => deps.onLeave())
   close.addEventListener('click', () => deps.onClose())
   dlg.addEventListener('cancel', e => {
     e.preventDefault()
-    deps.onLeave()
+    if (tour) endTour()
+    else deps.onLeave()
   })
   const held = new Set<string>()
   let openedAt = 0
   dlg.addEventListener('keydown', e => {
     if (e.code === 'Escape') return
+    if (tour) {
+      // CG 里：空格 / 回车下一镜，别的键吞掉
+      e.preventDefault()
+      if (!e.repeat && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) nextShot()
+      return
+    }
     if (e.code === 'AltLeft' || e.code === 'AltRight') {
       // 跟街上一样：Alt 放出光标点界面，再按一下锁回去
       e.preventDefault()
@@ -134,6 +186,10 @@ export function createBench(deps: BenchDeps) {
   })
   dlg.addEventListener('keyup', e => {
     if (e.code === 'Escape' || e.code === 'KeyF') return
+    if (tour) {
+      e.preventDefault()
+      return
+    }
     if (e.code === 'AltLeft' || e.code === 'AltRight') {
       e.preventDefault()
       return
@@ -146,13 +202,13 @@ export function createBench(deps: BenchDeps) {
   const ray = new THREE.Raycaster()
   const ndc = {x: 0, y: 0}
   const v2 = new THREE.Vector2()
-  /** `x` `y` 不给就用事件的光标位置（锁鼠标时给屏幕正中 / 拖动时累加出来的虚拟位置）。 */
-  const pointer = (type: StallPointer['type'], e: PointerEvent, x = e.clientX, y = e.clientY) => {
+  /** `x` `y` 是视口像素（锁鼠标时给屏幕正中 / 拖动时累加出来的虚拟位置）。 */
+  const pointer = (type: StallPointer['type'], id: number, x: number, y: number) => {
     const r = catcher.getBoundingClientRect()
     ndc.x = ((x - r.left) / Math.max(1, r.width)) * 2 - 1
     ndc.y = -((y - r.top) / Math.max(1, r.height)) * 2 + 1
     ray.setFromCamera(v2.set(ndc.x, ndc.y), deps.camera)
-    return deps.onPointer({type, id: e.pointerId, x, y, ndc: {x: ndc.x, y: ndc.y}, ray})
+    return deps.onPointer({type, id, x, y, ndc: {x: ndc.x, y: ndc.y}, ray})
   }
 
   // 锁鼠标（桌面）：跟街上的转头一样，鼠标移动 = 视角
@@ -169,7 +225,7 @@ export function createBench(deps: BenchDeps) {
     const on = locked()
     dlg.classList.toggle('is-locked', on)
     if (!on && dragBy) {
-      pointer('cancel', dragBy.e, dragBy.x, dragBy.y)
+      pointer('cancel', dragBy.id, dragBy.x, dragBy.y)
       dragBy = null
     }
   }
@@ -177,79 +233,191 @@ export function createBench(deps: BenchDeps) {
 
   // 环顾：工作台说没点到东西的那根手指 / 鼠标，拖动转头；锁鼠标时直接跟鼠标走
   const lim = deps.view.look ?? LOOK
-  let lookBy: {id: number; x: number; y: number} | null = null
+  let lookBy: {id: number; x: number; y: number; tap?: {x: number; y: number; t: number} | null} | null = null
   /** 锁鼠标时按住了某件东西（摇盒子之类）：鼠标横移交给工作台，用虚拟光标累加。 */
-  let dragBy: {e: PointerEvent; x: number; y: number} | null = null
+  let dragBy: {id: number; x: number; y: number} | null = null
   let yawGoal = 0
   let pitchGoal = 0
   let yaw = 0
   let pitch = 0
-  let lookedAt = 0
-  /** 换一步回正时慢一点，不扯镜头。 */
-  let slowUntil = 0
   /** 桌面光标在捕获层上的位置（没锁时准星用它）；离开了为 null。 */
   let mouseAt: {x: number; y: number} | null = null
   const turn = (dx: number, dy: number, per: number) => {
     yawGoal = THREE.MathUtils.clamp(yawGoal - dx * per, -lim.yaw, lim.yaw)
     pitchGoal = THREE.MathUtils.clamp(pitchGoal - dy * per, -lim.pitch * 0.6, lim.pitch)
-    lookedAt = performance.now()
-    slowUntil = 0
   }
   catcher.addEventListener('pointerdown', e => {
+    e.preventDefault()
+    if (tour) {
+      // CG 里点一下 = 下一镜
+      if (e.button === 0) nextShot()
+      return
+    }
     if (locked()) {
       if (e.button !== 0 || dragBy) return
       const cx = innerWidth / 2
       const cy = innerHeight / 2
-      if (pointer('down', e, cx, cy) !== false) dragBy = {e, x: cx, y: cy}
-      e.preventDefault()
+      if (pointer('down', e.pointerId, cx, cy) !== false) dragBy = {id: e.pointerId, x: cx, y: cy}
       return
     }
     catcher.setPointerCapture?.(e.pointerId)
-    const hit = pointer('down', e)
+    if (e.pointerType === 'touch') {
+      // 触屏：手指在画面上拖 = 转视角；轻点才算点那样东西（松手时再发），免得想转头却夹了一只果。
+      // 按住、拖着甩这类操作走右下大键
+      if (!lookBy)
+        lookBy = {id: e.pointerId, x: e.clientX, y: e.clientY, tap: {x: e.clientX, y: e.clientY, t: performance.now()}}
+      return
+    }
+    const hit = pointer('down', e.pointerId, e.clientX, e.clientY)
     if (hit === false && !lookBy) {
       lookBy = {id: e.pointerId, x: e.clientX, y: e.clientY}
       // 桌面点空白处：锁鼠标进入转头（锁不上就照旧拖动环顾）
       if (e.pointerType === 'mouse' && e.button === 0) tryLock()
     }
-    e.preventDefault()
   })
   catcher.addEventListener('pointermove', e => {
+    if (tour) return
     if (locked()) {
       if (dragBy) {
         dragBy.x += e.movementX
         dragBy.y += e.movementY
-        pointer('move', e, dragBy.x, dragBy.y)
+        pointer('move', dragBy.id, dragBy.x, dragBy.y)
       } else turn(e.movementX, e.movementY, LOCK_PER_PX)
       return
     }
     if (e.pointerType === 'mouse') mouseAt = {x: e.clientX, y: e.clientY}
     if (lookBy?.id === e.pointerId) {
+      const tap = lookBy.tap
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP_PX) lookBy.tap = null
       turn(e.clientX - lookBy.x, e.clientY - lookBy.y, LOOK_PER_PX)
       lookBy.x = e.clientX
       lookBy.y = e.clientY
       return
     }
-    pointer('move', e)
+    pointer('move', e.pointerId, e.clientX, e.clientY)
   })
   catcher.addEventListener('pointerleave', () => {
     mouseAt = null
   })
   const release = (type: 'up' | 'cancel') => (e: PointerEvent) => {
     if (dragBy) {
-      pointer(type, e, dragBy.x, dragBy.y)
+      pointer(type, dragBy.id, dragBy.x, dragBy.y)
       dragBy = null
       return
     }
-    if (locked()) return
+    if (locked() || tour) return
     if (lookBy?.id === e.pointerId) {
+      const tap = lookBy.tap
       lookBy = null
+      if (
+        type === 'up' &&
+        tap &&
+        performance.now() - tap.t <= TAP_MS &&
+        pointer('down', e.pointerId, tap.x, tap.y) !== false
+      )
+        pointer('up', e.pointerId, tap.x, tap.y)
       return
     }
-    pointer(type, e)
+    pointer(type, e.pointerId, e.clientX, e.clientY)
   }
   catcher.addEventListener('pointerup', release('up'))
   catcher.addEventListener('pointercancel', release('cancel'))
   catcher.addEventListener('contextmenu', e => e.preventDefault())
+
+  // 物品栏：手上拿什么。点 / 滚轮换，工作台决定换不换，再把新的传回来
+  let toolList: readonly StallTool[] = []
+  let heldTool: string | null = null
+  let toolSig = ''
+  let midN = 0
+  const fitBar = () => {
+    const n = toolList.length + midN
+    bar.classList.toggle('is-some', n >= 6)
+    bar.classList.toggle('is-many', n >= 7)
+  }
+  function setTools(list: readonly StallTool[], held: string | null) {
+    const sig = `${list.map(t => `${t.id}|${t.text}|${t.key ?? ''}|${t.icon.length}|${t.hot ? 1 : 0}${t.dim ? 1 : 0}${t.instant ? 1 : 0}`).join('/')}#${held}`
+    if (sig === toolSig) return
+    toolSig = sig
+    toolList = list
+    heldTool = held
+    while (toolBar.children.length > list.length) toolBar.lastElementChild?.remove()
+    list.forEach((t, i) => {
+      let b = toolBar.children[i] as HTMLButtonElement | undefined
+      if (!b) {
+        b = document.createElement('button')
+        b.type = 'button'
+        b.tabIndex = -1
+        b.className = 'stall-pad stall-tool'
+        b.append(document.createElement('i'), document.createElement('span'), document.createElement('kbd'))
+        toolBar.append(b)
+      }
+      const [ic, tx, k] = Array.from(b.children) as HTMLElement[]
+      b.dataset.tool = t.id
+      b.classList.toggle('is-held', t.id === held)
+      b.classList.toggle('is-instant', !!t.instant)
+      b.classList.toggle('is-hot', !!t.hot && t.id !== held)
+      b.classList.toggle('is-dim', !!t.dim)
+      if (ic.dataset.k !== t.icon) {
+        ic.dataset.k = t.icon
+        ic.className = 'stall-pad__ic'
+        ic.innerHTML = t.icon
+      }
+      if (tx.textContent !== t.text) tx.textContent = t.text
+      if (k.textContent !== (t.key ?? '')) k.textContent = t.key ?? ''
+      k.hidden = !t.key
+    })
+    const h = list.find(t => t.id === held)
+    aimIc.innerHTML = h?.icon ?? ''
+    aimIc.hidden = !h
+    fitBar()
+  }
+  toolBar.addEventListener('pointerdown', e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]')
+    if (!b) return
+    // 不抢焦点：键盘还在做单视图上
+    e.preventDefault()
+    b.classList.add('is-down')
+    deps.onTool(b.dataset.tool as string)
+  })
+  const toolUp = (e: Event) => (e.target as HTMLElement).closest('[data-tool]')?.classList.remove('is-down')
+  toolBar.addEventListener('pointerup', toolUp)
+  toolBar.addEventListener('pointercancel', toolUp)
+  toolBar.addEventListener('pointerleave', toolUp, true)
+  let wheelAt = 0
+  catcher.addEventListener(
+    'wheel',
+    e => {
+      e.preventDefault()
+      if (tour) return
+      const list = toolList.filter(t => !t.instant)
+      const now = performance.now()
+      if (list.length < 2 || now - wheelAt < WHEEL_MS || Math.abs(e.deltaY) < 1) return
+      wheelAt = now
+      const i = Math.max(
+        0,
+        list.findIndex(t => t.id === heldTool),
+      )
+      deps.onTool(list[(i + (e.deltaY > 0 ? 1 : list.length - 1)) % list.length].id)
+    },
+    {passive: false},
+  )
+
+  // 触屏主操作键：准星正对着能点的东西时，按它 = 点准星（跟锁鼠标时左键一样）
+  let thumbAim = false
+  function thumbHit(down: boolean): boolean {
+    const cx = innerWidth / 2
+    const cy = innerHeight / 2
+    if (!down) {
+      if (thumbAim) pointer('up', THUMB_PTR, cx, cy)
+      thumbAim = false
+      return true
+    }
+    if (!touchUi() || tour) return false
+    const c = over ? clickList.find(k => k.id === over) : null
+    if (!c || c.act === '') return false
+    thumbAim = pointer('down', THUMB_PTR, cx, cy) !== false
+    return thumbAim
+  }
 
   // 能点的东西：脚下光圈 + 准星对上时的名字
   let clickList: readonly StallClick[] = []
@@ -259,14 +427,16 @@ export function createBench(deps: BenchDeps) {
   let over: string | null = null
   let overSig = ''
   const pickRay = new THREE.Raycaster()
+  /** 准星对着的：锁鼠标、触屏都看屏幕正中；桌面放出光标时看光标。 */
+  const centered = () => locked() || touchUi()
   function hover(): string | null {
     if (!clickObjs.length) return null
     let x: number
     let y: number
-    if (locked()) {
+    if (centered()) {
       x = 0
       y = 0
-    } else if (mouseAt && !touchUi()) {
+    } else if (mouseAt) {
       x = (mouseAt.x / Math.max(1, innerWidth)) * 2 - 1
       y = -(mouseAt.y / Math.max(1, innerHeight)) * 2 + 1
     } else return null
@@ -282,28 +452,50 @@ export function createBench(deps: BenchDeps) {
   function showOver(id: string | null) {
     over = id
     const c = id ? clickList.find(k => k.id === id) : null
-    const sig = c ? `${c.id}|${c.text}|${c.key ?? ''}|${locked() ? 1 : 0}` : ''
+    const off = c?.act === ''
+    const sig = c ? `${c.id}|${c.act ?? '-'}|${c.text}|${c.key ?? ''}|${centered() ? 1 : 0}` : ''
     if (sig !== overSig) {
       overSig = sig
       aimTag.hidden = !c
-      dlg.classList.toggle('is-over', !!c)
+      aimTag.dataset.id = c?.id ?? ''
+      dlg.classList.toggle('is-over', !!c && !off)
+      dlg.classList.toggle('is-off', !!c && off)
       if (c) {
-        aimTagT.textContent = c.text
+        aimTagT.textContent = c.act ? `${c.act} · ${c.text}` : c.text
         aimTagK.textContent = c.key ?? ''
-        aimTagK.hidden = !c.key
+        aimTagK.hidden = !c.key || off
       }
     }
     if (!c) return
-    // 锁着：名字挂在准星右边；没锁：跟着光标
-    const at = locked() ? {x: innerWidth / 2, y: innerHeight / 2} : mouseAt
+    // 准星在正中：名字挂在准星右边；放出光标时跟着光标
+    const at = centered() ? {x: innerWidth / 2, y: innerHeight / 2} : mouseAt
     if (at) aimTag.style.transform = `translate(${at.x + 18}px, ${at.y - 10}px)`
   }
+  // 触屏的主操作键跟着准星变：对着能点的东西就写那件东西的动作
+  let kindPads: StallPads = {}
+  let padKey = ''
+  function syncPads() {
+    const c = over ? clickList.find(k => k.id === over) : null
+    const aimed = touchUi() && !!c && !!c.act
+    const key = `${padVer}|${aimed ? `${c?.id}|${c?.act}` : ''}|${heldTool}`
+    if (key === padKey) return
+    padKey = key
+    let thumb = kindPads.thumb ?? null
+    if (aimed && c) {
+      const h = toolList.find(t => t.id === heldTool)
+      thumb = {code: thumb?.code ?? 'Space', text: c.act as string, icon: h?.icon ?? thumb?.icon, hot: true}
+    }
+    pads.set({mid: kindPads.mid, right: kindPads.right, thumb})
+  }
+  let padVer = 0
 
   // 标注：每帧把物件的世界位置投到屏幕上
   interface MarkEl {
     mark: StallMark
     el: HTMLElement
     shown: boolean
+    /** 准星正对着它：签收起，只留光圈（准星旁已经写着同一件事）。 */
+    aimed: boolean
   }
   const markEls = new Map<string, MarkEl>()
   let hotId: string | null = null
@@ -316,6 +508,7 @@ export function createBench(deps: BenchDeps) {
     for (const m of list) {
       const el = document.createElement('div')
       el.className = 'stall-mark'
+      el.dataset.id = m.id
       el.hidden = true
       const t = document.createElement('span')
       t.textContent = m.text
@@ -330,7 +523,7 @@ export function createBench(deps: BenchDeps) {
       el.append(tip)
       el.classList.toggle('is-hot', m.id === hotId)
       markLayer.append(el)
-      markEls.set(m.id, {mark: m, el, shown: false})
+      markEls.set(m.id, {mark: m, el, shown: false, aimed: false})
     }
   }
   function placeMarks() {
@@ -338,6 +531,11 @@ export function createBench(deps: BenchDeps) {
     const w = innerWidth
     const h = innerHeight
     for (const m of markEls.values()) {
+      const aimed = m.mark.id === over
+      if (aimed !== m.aimed) {
+        m.aimed = aimed
+        m.el.classList.toggle('is-aimed', aimed)
+      }
       m.mark.at.getWorldPosition(wp)
       wp.y += m.mark.lift ?? 0
       wp.project(deps.camera)
@@ -351,6 +549,51 @@ export function createBench(deps: BenchDeps) {
     }
   }
   let guideSig = ''
+  /** 玩家点了引导卡上的 ×：这次开摊不再显示。 */
+  let guideOff = false
+
+  // 开摊 CG
+  const tourShots = deps.tour ?? []
+  const tourLen = tourShots.reduce((a, s) => a + s.len, 0)
+  let toured = false
+  let tour: {i: number; t: number; done: number} | null = null
+  let tourRingFor: StallTourShot | null = null
+  let tourRing: readonly StallClick[] = []
+  const tourHot = new Set<string>()
+  function showShot(i: number) {
+    const s = tourShots[i]
+    tourTitle.textContent = s.title
+    tourText.textContent = s.text
+    tourCap.classList.remove('is-in')
+    void tourCap.offsetWidth
+    tourCap.classList.add('is-in')
+  }
+  function startTour() {
+    tour = {i: 0, t: 0, done: 0}
+    tourEl.hidden = false
+    dlg.classList.add('is-tour')
+    showShot(0)
+  }
+  function nextShot() {
+    if (!tour) return
+    tour.done += tourShots[tour.i].len
+    tour.i++
+    tour.t = 0
+    if (tour.i >= tourShots.length) endTour()
+    else showShot(tour.i)
+  }
+  /** CG 收尾：镜头从 CG 最后一镜缓到做单机位。 */
+  function endTour() {
+    if (!tour) return
+    tour = null
+    tourEl.hidden = true
+    dlg.classList.remove('is-tour')
+    fromPos.copy(deps.camera.position)
+    fromQuat.copy(deps.camera.quaternion)
+    fromFov = deps.camera.fov
+    blend = 0
+    settled = false
+  }
 
   // 机位
   let open = false
@@ -373,7 +616,6 @@ export function createBench(deps: BenchDeps) {
   const curEye = new THREE.Vector3()
   const curAt = new THREE.Vector3()
   let curFov = deps.view.fov
-  let aimAt: THREE.Vector3 | null = null
   let settled = false
   let lastStats = ''
   let noteTimer = 0
@@ -404,6 +646,12 @@ export function createBench(deps: BenchDeps) {
       safeShowModal(dlg)
       dlg.focus({preventScroll: true})
       halos.mesh.visible = true
+      padKey = ''
+      // 每次开摊第一次进来：先播开摊 CG
+      if (!toured && tourShots.length) {
+        toured = true
+        startTour()
+      }
       // 桌面直接锁鼠标：街上已经锁着就是换个元素接着锁；没锁就借按 F 的那次按键（拒了就等玩家点一下）
       tryLock()
     },
@@ -412,7 +660,13 @@ export function createBench(deps: BenchDeps) {
       open = false
       held.clear()
       pads.releaseAll()
+      thumbAim = false
       dragBy = null
+      if (tour) {
+        tour = null
+        tourEl.hidden = true
+        dlg.classList.remove('is-tour')
+      }
       if (locked()) {
         // 锁着离开（F / 收摊）：锁直接交回街上的画布，接着转头走路，不用再点一下
         const city = document.body.firstElementChild
@@ -450,11 +704,11 @@ export function createBench(deps: BenchDeps) {
       if (id) markEls.get(id)?.el.classList.add('is-hot')
     },
     guide(g: StallGuide | null) {
-      const sig = g ? `${g.step}|${g.of}|${g.title}|${g.text}|${g.key ?? ''}` : ''
+      const sig = g && !guideOff ? `${g.step}|${g.of}|${g.title}|${g.text}|${g.key ?? ''}` : ''
       if (sig === guideSig) return
       guideSig = sig
-      guideCard.hidden = !g
-      if (!g) return
+      guideCard.hidden = !sig
+      if (!g || guideOff) return
       guideCard.textContent = ''
       const n = document.createElement('i')
       n.textContent = g.step > 0 ? `${g.step}/${g.of}` : '新手'
@@ -468,27 +722,46 @@ export function createBench(deps: BenchDeps) {
         k.textContent = g.key
         guideCard.append(k)
       }
+      const x = document.createElement('button')
+      x.type = 'button'
+      x.tabIndex = -1
+      x.className = 'stall-guide__x'
+      x.setAttribute('aria-label', '收起引导')
+      x.innerHTML = X_ICON
+      x.addEventListener('pointerdown', e => {
+        e.preventDefault()
+        guideOff = true
+        guideSig = ''
+        guideCard.hidden = true
+      })
+      guideCard.append(x)
     },
-    /** 这一步看哪儿（台面局部坐标）；换目标时环顾角回正。 */
-    aim(p: readonly [number, number, number] | null) {
-      const same = p ? !!aimAt && aimAt.x === p[0] && aimAt.y === p[1] && aimAt.z === p[2] : !aimAt
-      if (same) return
-      aimAt = p ? new THREE.Vector3(p[0], p[1], p[2]) : null
-      // 玩家正在转头就不抢；停了一会儿才慢慢回正，看向这一步要用的东西
-      if (!lookBy && !dragBy && performance.now() - lookedAt > LOOK_IDLE_MS) {
-        yawGoal = pitchGoal = 0
-        slowUntil = performance.now() + 900
-      }
-    },
-    /** 台面上能点的东西（光圈 + 准星名字）。 */
+    /** 已停用：镜头只听玩家的（12-12 老板：不要视角自动锁定）。 */
+    aim(_p: readonly [number, number, number] | null) {},
+    /** 台面上能点的东西（光圈 + 准星「动作 · 名字」）。整表替换，可以每次状态变了就传。 */
     clicks(list: readonly StallClick[]) {
       clickList = list
+      tourRingFor = null
       clickObjs = list.map(c => c.hit ?? c.at)
+      overSig = ''
+      padKey = ''
       if (over && !list.some(c => c.id === over)) showOver(null)
     },
-    /** 屏幕按键：主料、调料、拇指位主操作。 */
+    /** 屏幕按键：桌面快捷键（底中、右侧）、右下主操作。 */
     pads(p: StallPads) {
-      pads.set(p)
+      kindPads = p
+      midN = p.mid?.length ?? 0
+      padVer++
+      fitBar()
+      syncPads()
+    },
+    /** 物品栏。 */
+    tools: setTools,
+    /** 准星对着的可点物 id。 */
+    target: () => over,
+    /** 验收用：正在播开摊 CG。 */
+    get touring() {
+      return !!tour
     },
     /** 左上状态。 */
     stats(text: string) {
@@ -504,17 +777,27 @@ export function createBench(deps: BenchDeps) {
       deps.counter.updateWorldMatrix(true, false)
       // 屏幕比设计的窄（平板、竖屏）：镜头沿视线往后拉，横向还能看全台面
       const pull = Math.min(1.9, Math.max(1, BENCH_ASPECT / deps.camera.aspect))
-      baseAt.set(v.at[0], v.at[1], v.at[2])
-      baseEye.set(v.eye[0], v.eye[1], v.eye[2]).sub(baseAt).multiplyScalar(pull).add(baseAt)
+      let goalFov = v.fov
+      if (tour) {
+        // CG：按镜头表缓动，不吃环顾
+        tour.t += dt
+        if (tour.t >= tourShots[tour.i].len) nextShot()
+      }
+      const shot = tour ? tourShots[tour.i] : null
+      if (tour && shot) {
+        const k = smooth(tour.t / shot.len)
+        baseAt.fromArray(shot.at[0]).lerp(dir.fromArray(shot.at[1]), k)
+        baseEye.fromArray(shot.eye[0]).lerp(dir.fromArray(shot.eye[1]), k).sub(baseAt).multiplyScalar(pull).add(baseAt)
+        goalFov = shot.fov ?? v.fov
+        tourProg.style.transform = `scaleX(${Math.min(1, (tour.done + tour.t) / Math.max(0.01, tourLen))})`
+        yawGoal = pitchGoal = 0
+      } else {
+        baseAt.set(v.at[0], v.at[1], v.at[2])
+        baseEye.set(v.eye[0], v.eye[1], v.eye[2]).sub(baseAt).multiplyScalar(pull).add(baseAt)
+      }
       goalAt.copy(baseAt)
       goalEye.copy(baseEye)
-      let goalFov = v.fov
-      if (aimAt) {
-        goalAt.lerp(aimAt, AIM_AT)
-        goalEye.addScaledVector(dir.subVectors(aimAt, baseAt), AIM_EYE)
-        goalFov *= AIM_FOV
-      }
-      if (!settled) {
+      if (!settled || shot) {
         settled = true
         curEye.copy(goalEye)
         curAt.copy(goalAt)
@@ -524,7 +807,7 @@ export function createBench(deps: BenchDeps) {
       curEye.lerp(goalEye, s)
       curAt.lerp(goalAt, s)
       curFov += (goalFov - curFov) * s
-      const l = 1 - Math.exp(-dt * (performance.now() < slowUntil ? 3.2 : 12))
+      const l = 1 - Math.exp(-dt * 12)
       yaw += (yawGoal - yaw) * l
       pitch += (pitchGoal - pitch) * l
       deps.counter.localToWorld(eye.copy(curEye))
@@ -546,8 +829,18 @@ export function createBench(deps: BenchDeps) {
       }
       cam.updateMatrixWorld()
       placeMarks()
-      showOver(hover())
-      halos.update(dt, clickList, hotIds, hotId, over)
+      showOver(shot ? null : hover())
+      syncPads()
+      if (shot) {
+        // CG：只给这一镜讲的那件东西亮圈，其余不画（标注、准星由 is-tour 收起）
+        if (tourRingFor !== shot) {
+          tourRingFor = shot
+          tourRing = clickList.filter(c => c.id === shot.focus)
+          tourHot.clear()
+          if (shot.focus) tourHot.add(shot.focus)
+        }
+        halos.update(dt, tourRing, tourHot, shot.focus ?? null, null)
+      } else halos.update(dt, clickList, hotIds, hotId, over)
     },
     dispose() {
       clearTimeout(noteTimer)

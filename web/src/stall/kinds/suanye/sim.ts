@@ -2,7 +2,7 @@
  * 酸嘢摊纯逻辑（docs/stall.md「酸嘢摊」）：果子、蘸粉、斤两、订单、做得好不好。不引 three.js，node 单测直接 import。
  *
  * 一单五步：夹果切块 → 撒粉 → 扣盖摇匀 → 上秤称 → 打包。按斤卖，¥12 一斤，三两 / 半斤 / 一斤三档；
- * 称得在 ±5% 内算「刚好」，质量满分，底座据此给小费；少称了按实称收钱，多称了算送的。
+ * 称得在 ±8% 内算「刚好」，质量满分，底座据此给小费；少称了按实称收钱，多称了算送的。
  */
 import type {StallMenuItem, StallOrderCtx, StallOrderDraft, StallServe} from '../../contract'
 
@@ -50,7 +50,7 @@ export const WEIGHTS = [
   {grams: 500, name: '一斤'},
 ] as const
 /** 称得在这个比例内算「刚好」。 */
-export const EXACT = 0.05
+export const EXACT = 0.08
 /** 摇几下算拌匀。 */
 export const SHAKES = 6
 /** 一只果切几刀。 */
@@ -150,7 +150,7 @@ export function makeOrder(ctx: StallOrderCtx): StallOrderDraft<SuanyeSpec> {
 }
 
 export interface SuanyeScore extends StallServe {
-  /** 称得在 ±5% 内。 */
+  /** 称得在 ±8% 内。 */
   exact: boolean
 }
 
@@ -168,7 +168,7 @@ export function scoreServe(spec: SuanyeSpec, made: SuanyeMade): SuanyeScore {
   const grams = Math.max(0, Number.isFinite(made.grams) ? made.grams : 0)
   const e = (grams - spec.grams) / spec.grams
   const exact = Math.abs(e) <= EXACT
-  const weight = exact ? 1 : Math.abs(e) <= 0.12 ? 0.85 : Math.abs(e) <= 0.25 ? 0.65 : e < 0 ? 0.35 : 0.45
+  const weight = exact ? 1 : Math.abs(e) <= 0.15 ? 0.85 : Math.abs(e) <= 0.25 ? 0.65 : e < 0 ? 0.35 : 0.45
   const quality = Math.min(
     1,
     Math.max(0, weight - 0.35 * missFruit - 0.2 * extraFruit - 0.2 * missS - 0.12 * extraS - 0.25 * (1 - shake)),

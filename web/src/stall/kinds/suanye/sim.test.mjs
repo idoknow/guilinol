@@ -50,7 +50,7 @@ test('粉的说法', () => {
 const spec = {fruits: ['qingmang'], season: ['chili', 'salt'], grams: 250}
 const made = over => ({fruits: ['qingmang'], season: ['chili', 'salt'], shake: 1, grams: 250, ...over})
 
-test('±5% 内算刚好：满分（底座据此给小费），照单价收', () => {
+test('±8% 内算刚好：满分（底座据此给小费），照单价收', () => {
   for (const g of [250, 250 * (1 + EXACT), 250 * (1 - EXACT)]) {
     const s = scoreServe(spec, made({grams: g}))
     assert.equal(s.exact, true)

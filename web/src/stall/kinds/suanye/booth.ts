@@ -10,12 +10,12 @@ import * as T from 'three'
 import {vehicleMaterial} from '../../../look/vehicle-material'
 import {STALL_UNFOLD, type StallBuildOpts, type StallProps, type StallRig} from '../../contract'
 import {kit, M, mergeAll, uvQuad} from '../../geo'
-import {BAG_Y, FRUIT_SHAPE, PIECE_SHAPES, type PieceShape, SHAPE_HALF, SY} from './layout'
+import {BAG_Y, FRUIT_SHAPE, PIECE_SHAPES, type PieceShape, SHAPE_HALF, SY, TUB_LIDS} from './layout'
 import {addBagsAndPicks, addBoard, addCleaver, addFruit, addPayCard, addSeasonings, bowlAt} from './models'
 import {FRUITS, SEASONS} from './sim'
 
 /** 果块池容量（板上 + 盒里 + 袋里 + 飞着的）。 */
-export const PIECE_CAP = 72
+export const PIECE_CAP = 120
 const DUST_CAP = 56
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif'
 
@@ -53,7 +53,6 @@ export const JAR_WATER = [0xc9d34a, 0xf0b02c, 0xee7a2c, 0x9cd27c, 0x9a1f45]
 /** 漂在泡水里的辣椒圈。 */
 const CHILI_RING = 0xe0281a
 /** 摇盒盒盖（酸嘢摊的青柠绿）。 */
-const LID_GREEN = 0x9ad12e
 
 /** 单位尺寸（边长 / 直径 2）的果块几何体，按 `SHAPE_HALF` 缩放。 */
 function shapeGeo(shape: PieceShape): T.BufferGeometry {
@@ -90,10 +89,14 @@ export interface BoothWork {
   /** 果块池，按 `PIECE_SHAPES` 顺序一种形状一件。 */
   pieces: T.InstancedMesh[]
   knife: T.Group
-  /** 五只整果（顺序同 FRUITS）：夹到菜墩上、还没下刀时显示，第一刀后换成果块。 */
-  wholes: T.Object3D[]
-  box: T.Group
-  lid: T.Group
+  /** 整果：`wholes[果][0..2]`（顺序同 FRUITS），夹到菜墩上、还没下刀时显示，第一刀后换成果块；菜墩最多排三只。 */
+  wholes: T.Object3D[][]
+  /** 三只摇盒（顺序同 `SY.tubs.xs`），碰撞区 `tub:i`。 */
+  tubs: T.Group[]
+  /** 三只盒盖，碰撞区 `lid:i`。 */
+  lids: T.Group[]
+  /** 正在用的那只盒子脚下的一圈青柠细环。 */
+  ring: T.Object3D
   /** 三碗粉里的小勺（撒粉时飞到摇盒上方倒）。 */
   spoons: T.Group[]
   /** 五只高坛（标注挂在这上面）。 */
@@ -562,14 +565,18 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
     knife.rotation.y = Math.PI
     root.add(knife)
 
+    // 菜墩上最多排三只整果：每样果三只（同一份几何）
     const wholes = FRUITS.map((_, i) => {
       const c = kit()
       addFruit(c, i, 0, 0, 0, 1.15)
-      const m = new T.Mesh(own(c.merge()), mat)
-      m.visible = false
-      m.castShadow = true
-      root.add(m)
-      return m
+      const g = own(c.merge())
+      return [0, 1, 2].map(() => {
+        const m = new T.Mesh(g, mat)
+        m.visible = false
+        m.castShadow = true
+        root.add(m)
+        return m
+      })
     })
 
     // 摇盒：透明塑料碗 + 扣盖
@@ -583,62 +590,65 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
         side: T.DoubleSide,
       }),
     )
-    const box = new T.Group()
-    box.position.set(SY.box.x, 0, SY.box.z)
-    root.add(box)
-    {
-      const b = SY.box
-      const bowl = new T.Mesh(
-        own(
-          new T.LatheGeometry(
-            [
-              [0.001, 0],
-              [b.r * 0.78, 0],
-              [b.r * 0.86, b.h * 0.08],
-              [b.r, b.h],
-              [b.r * 1.04, b.h],
-            ].map(([x, y]) => new T.Vector2(x, y)),
-            seg,
-          ),
-        ),
-        plastic,
-      )
+    const tubs: T.Group[] = []
+    const lids: T.Group[] = []
+    const b = SY.tubs
+    const seg = opts.lite ? 12 : 20
+    const tubGeo = own(
+      new T.LatheGeometry(
+        [
+          [0.001, 0],
+          [b.r * 0.78, 0],
+          [b.r * 0.86, b.h * 0.08],
+          [b.r, b.h],
+          [b.r * 1.04, b.h],
+        ].map(([x, y]) => new T.Vector2(x, y)),
+        seg,
+      ),
+    )
+    // 盒沿一圈白边：透明盒子也看得出轮廓
+    const rimGeo = own(vertexTint(new T.TorusGeometry(b.r * 1.02, 0.0035, 5, seg * 2).rotateX(Math.PI / 2), 0xf4f6f7))
+    const domeGeo = own(
+      new T.LatheGeometry(
+        [
+          [b.r * 1.07, -0.012],
+          [b.r * 1.07, 0],
+          [b.r * 0.8, 0.022],
+          [0.001, 0.03],
+        ].map(([x, y]) => new T.Vector2(x, y)),
+        seg,
+      ),
+    )
+    const knobGeo = own(new T.CylinderGeometry(0.012, 0.014, 0.014, 8))
+    TUB_LIDS.forEach((look, i) => {
+      const tub = new T.Group()
+      tub.position.set(b.xs[i], 0, b.z)
+      root.add(tub)
+      const bowl = new T.Mesh(tubGeo, plastic)
       bowl.renderOrder = 3
-      box.add(bowl)
-      // 盒沿一圈白边：透明盒子也看得出轮廓
-      const rim = new T.Mesh(
-        own(vertexTint(new T.TorusGeometry(b.r * 1.02, 0.0035, 5, seg * 2).rotateX(Math.PI / 2), 0xf4f6f7)),
-        mat,
-      )
+      const rim = new T.Mesh(rimGeo, mat)
       rim.position.y = b.h
-      box.add(rim)
-      hit('box', new T.CylinderGeometry(b.r * 1.3, b.r * 1.2, b.h + 0.08, 8), 0, b.h / 2 + 0.02, 0, box)
-    }
-    const lidMat = own(new T.MeshStandardMaterial({color: LID_GREEN, roughness: 0.35, side: T.DoubleSide}))
-    const lid = new T.Group()
-    root.add(lid)
-    {
-      const b = SY.box
-      const dome = new T.Mesh(
-        own(
-          new T.LatheGeometry(
-            [
-              [b.r * 1.07, -0.012],
-              [b.r * 1.07, 0],
-              [b.r * 0.8, 0.022],
-              [0.001, 0.03],
-            ].map(([x, y]) => new T.Vector2(x, y)),
-            seg,
-          ),
-        ),
-        lidMat,
-      )
-      lid.add(dome)
-      const knob = new T.Mesh(own(new T.CylinderGeometry(0.012, 0.014, 0.014, 8)), lidMat)
+      tub.add(bowl, rim)
+      // 碰撞区压矮：准星越过盒子还能点到后面搁着的盒盖
+      hit(`tub:${i}`, new T.CylinderGeometry(b.r * 1.15, b.r * 1.1, b.h + 0.04, 8), 0, b.h / 2 + 0.02, 0, tub)
+      tubs.push(tub)
+      const lidMat = own(new T.MeshStandardMaterial({color: look.color, roughness: 0.35, side: T.DoubleSide}))
+      const lid = new T.Group()
+      root.add(lid)
+      const knob = new T.Mesh(knobGeo, lidMat)
       knob.position.y = 0.034
-      lid.add(knob)
-      hit('lid', new T.CylinderGeometry(b.r * 1.25, b.r * 1.25, 0.07, 8), 0, 0.01, 0, lid)
-    }
+      lid.add(new T.Mesh(domeGeo, lidMat), knob)
+      hit(`lid:${i}`, new T.CylinderGeometry(b.r * 1.25, b.r * 1.25, 0.07, 8), 0, 0.01, 0, lid)
+      lids.push(lid)
+    })
+    // 正在用的盒子：脚下一圈青柠细环
+    const ring = new T.Mesh(
+      own(new T.RingGeometry(b.r * 1.12, b.r * 1.3, seg * 2).rotateX(-Math.PI / 2)),
+      own(new T.MeshBasicMaterial({color: 0xb6ec2a, transparent: true, opacity: 0.85, depthWrite: false})),
+    )
+    ring.position.set(b.xs[0], 0.002, b.z)
+    ring.renderOrder = 2
+    root.add(ring)
 
     // 三把小勺：斜插在粉碗里，勺里盛着一勺粉；撒粉时勺子飞到摇盒上方翻过来
     const spoons: T.Group[] = []
@@ -857,8 +867,9 @@ export function buildSuanyeBooth(rig: StallRig, opts: StallBuildOpts): SuanyeBoo
       pieces,
       knife,
       wholes,
-      box,
-      lid,
+      tubs,
+      lids,
+      ring,
       spoons,
       jars: jarAnchors,
       bowls,

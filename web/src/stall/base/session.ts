@@ -25,7 +25,7 @@ import {
 import {playStallSfx} from './audio'
 import {createBench, DEFAULT_BENCH_VIEW} from './bench'
 import {createStallCrowd, facesReady, prepareFaces} from './crowd'
-import {BOX_EVERY_MS, flowScore, MAX_ORDERS, nextGap, patienceFor, serveOutcome} from './flow'
+import {BOX_EVERY_MS, flowScore, MAX_ORDERS, nextGap, PATIENCE_GRACE_S, patienceFor, serveOutcome} from './flow'
 import {kindMeta} from './kinds'
 import {boxOf, recordSale, repOf, settleBox} from './money'
 import type {RigHandle} from './rig'
@@ -85,6 +85,11 @@ export function openStallSession(deps: SessionDeps) {
   let lastBoxAt = Date.now()
   let hinted = false
   let calm = false
+  /** 做完过一单的老手：教学单不停耐心。 */
+  const veteran = tutorDone(`kind:${id}`)
+  /** 这次开摊做完第一单了：之后不再引导（每次开摊都带一遍）。 */
+  let trained = false
+  const urged = new Set<string>()
   let lingerOut = 0
   const orders: StallOrder[] = []
   const waited = new Map<string, number>()
@@ -112,6 +117,8 @@ export function openStallSession(deps: SessionDeps) {
     accent: kind.meta.accent,
     onPointer: e => wb?.onPointer?.(e),
     onKey: (code, down) => wb?.onKey?.(code, down) ?? false,
+    onTool: tool => wb?.onTool?.(tool),
+    tour: kind.tour,
     onLeave: () => focus(false),
     onClose: () => close('player'),
   })
@@ -139,6 +146,7 @@ export function openStallSession(deps: SessionDeps) {
     const [o] = orders.splice(i, 1)
     const ratio = Math.min(1, (waited.get(o.id) ?? 0) / Math.max(1, o.patience))
     waited.delete(o.id)
+    urged.delete(o.id)
     const out = serveOutcome(o.price, result, ratio)
     sold++
     recordSale(id, out.paid + out.tip, out.stars)
@@ -177,15 +185,20 @@ export function openStallSession(deps: SessionDeps) {
     hot: mid => bench.hot(mid),
     guide: g => bench.guide(g),
     get rookie() {
-      return !tutorDone(`kind:${id}`)
+      return !trained
     },
-    graduate: () => tutorMark(`kind:${id}`),
+    graduate: () => {
+      trained = true
+      tutorMark(`kind:${id}`)
+    },
     calm: on => {
-      calm = on
+      calm = on && !veteran
     },
     aim: p => bench.aim(p),
     clicks: list => bench.clicks(list),
     pads: p => bench.pads(p),
+    tools: (list, held) => bench.tools(list, held),
+    target: () => bench.target(),
   }
   let wb: StallWorkbench | null = null
   try {
@@ -217,6 +230,7 @@ export function openStallSession(deps: SessionDeps) {
     const i = orders.indexOf(o)
     if (i >= 0) orders.splice(i, 1)
     waited.delete(o.id)
+    urged.delete(o.id)
     recordSale(id, 0, 'walkout')
     try {
       wb?.onCancel?.(o.id)
@@ -309,7 +323,13 @@ export function openStallSession(deps: SessionDeps) {
         const o = orders[i]
         const w = (waited.get(o.id) ?? 0) + dt * (i === 0 ? 1 : 0.5)
         waited.set(o.id, w)
-        if (w >= o.patience) walkout(o)
+        if (w >= o.patience + PATIENCE_GRACE_S) walkout(o)
+        else if (w >= o.patience && !urged.has(o.id)) {
+          // 容错时间：先催一声，再等一会儿才走
+          urged.add(o.id)
+          host.toast('有客人等急了，快出餐！', 2600)
+          playStallSfx('sigh')
+        }
       }
       // 来客
       scoreIn -= dt

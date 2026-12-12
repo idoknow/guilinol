@@ -17,6 +17,8 @@ import {checkSpot} from './base/spot'
 import {tutorDone, tutorMark, tutorReset} from './base/tutor'
 import {createRentalDesk, type DeskCandidate, RENTAL_SHOP_ID} from './rental/desk'
 import {INTRO_ID, playRentalIntro, type RentalIntro} from './rental/intro'
+import {LEASE_MS, newLease} from './rental/lease'
+import {patchStall} from './rental/wallet'
 import {pickKind} from './ui/picker'
 import {isSheetOpen} from './ui/sheet'
 
@@ -60,6 +62,8 @@ export interface StallSystem {
   debugServe(quality: number): unknown
   /** 验收脚本用：马上播车行教学 CG（不管看没看过）；`seek` 跳到第 n 镜。 */
   debugIntro(): RentalIntro | null
+  /** 验收脚本用：绕过柜台直接往存档写一张租约（模拟登录换档、云同步整份换掉存档）；`overdueMin` 是已超时几分钟，负数是还没到期。 */
+  debugSwapLease(overdueMin: number): boolean
   dispose(): void
 }
 
@@ -290,6 +294,11 @@ export function createStall(ctx: WalkCtx): StallSystem {
     debugRush: () => session?.rush(),
     debugServe: quality => session?.serveHead(quality) ?? null,
     debugIntro: () => intro ?? startIntro(),
+    debugSwapLease(overdueMin) {
+      const now = Date.now()
+      const lease = newLease(`swap${now.toString(36)}`, now - LEASE_MS - overdueMin * 60_000)
+      return patchStall(b => ({...b, lease}))
+    },
     debugPlace(x, z, yaw) {
       if (session || !ctx.rides || !desk.fleet.mesh) return 'BUSY'
       const y = ctx.supportAt(x, z, (cartWorld()?.y ?? 0) + 6)?.y

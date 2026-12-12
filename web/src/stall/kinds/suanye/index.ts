@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
-import type {StallBenchView, StallDemand, StallKind, StallRig} from '../../contract'
+import type {StallBenchView, StallDemand, StallKind, StallRig, StallTourShot} from '../../contract'
 import {openSuanyeBench} from './bench'
 import {buildSuanyeBooth, type SuanyeBooth} from './booth'
 import meta from './meta'
@@ -32,7 +32,100 @@ const demand: StallDemand = {
 
 /** 站摊主身后、略高，五只坛、砧板、摇盒、秤一眼看全。 */
 /** 摊主站在车后的人眼高度：台面在下半屏，隔着坛子和玻璃柜看得到排队的客人和街面。 */
-const benchView: StallBenchView = {eye: [0, 0.64, -0.86], at: [0, 0.06, 0.55], fov: 58, look: {yaw: 1.0, pitch: 0.4}}
+const benchView: StallBenchView = {eye: [0, 0.7, -0.98], at: [0, 0, 0.5], fov: 58, look: {yaw: 1.0, pitch: 0.4}}
+
+/** 每次开摊先走一遍台面：坛子、菜墩和刀、三只摇盒、粉碗、秤（台面局部坐标，摊主站在 −z 一侧）。 */
+const tour: readonly StallTourShot[] = [
+  {
+    len: 3.6,
+    eye: [
+      [0.95, 0.95, 1.7],
+      [0.55, 0.8, 1.4],
+    ],
+    at: [
+      [0, 0.28, 0],
+      [0, 0.24, 0],
+    ],
+    fov: 48,
+    title: '酸嘢摊开张',
+    text: '五只玻璃坛泡着青芒、菠萝、木瓜、黄瓜、李子。客人点什么就夹什么，称斤两卖。',
+  },
+  {
+    len: 3.6,
+    eye: [
+      [0.4, 0.56, -0.36],
+      [-0.4, 0.56, -0.36],
+    ],
+    at: [
+      [0.4, 0.2, 0.22],
+      [-0.4, 0.2, 0.22],
+    ],
+    fov: 50,
+    title: '夹果',
+    text: '拿着手，用屏幕中间的小圆圈对准一坛，点一下夹一只到菜墩；连点连夹，菜墩上能排三只。',
+    focus: 'jar:0',
+  },
+  {
+    len: 3.4,
+    eye: [
+      [0.66, 0.44, -0.52],
+      [0.58, 0.36, -0.46],
+    ],
+    at: [
+      [0.5, 0.04, -0.2],
+      [0.5, 0.04, -0.2],
+    ],
+    fov: 46,
+    title: '切块',
+    text: '物品栏换成刀，再对准菜墩上的果：一下一刀，三刀切成小块，自己滑进选中的那只摇盒。',
+    focus: 'board',
+  },
+  {
+    len: 3.8,
+    eye: [
+      [0.4, 0.42, -0.64],
+      [-0.12, 0.42, -0.64],
+    ],
+    at: [
+      [0.26, 0.04, -0.23],
+      [-0.06, 0.04, -0.23],
+    ],
+    fov: 48,
+    title: '三只摇盒',
+    text: '绿盖、红盖、蓝盖各装各的。做多了留在盒里，下一位点同样的直接倒，不用倒掉重做。',
+    focus: 'tub:1',
+  },
+  {
+    len: 3.2,
+    eye: [
+      [-0.36, 0.46, -0.56],
+      [-0.46, 0.42, -0.5],
+    ],
+    at: [
+      [-0.63, 0.04, -0.09],
+      [-0.63, 0.04, -0.09],
+    ],
+    fov: 46,
+    title: '撒粉、摇匀',
+    text: '辣椒粉、酸梅粉、盐照客人口味撒，扣上盖甩六下，粉就挂满果块。',
+    focus: 'bowl:0',
+  },
+  {
+    len: 3.6,
+    eye: [
+      [-0.1, 0.42, -0.62],
+      [-0.16, 0.38, -0.56],
+    ],
+    at: [
+      [-0.27, 0.06, -0.2],
+      [-0.27, 0.06, -0.2],
+    ],
+    fov: 46,
+    title: '称重、打包',
+    text: '按住摇盒往秤上的袋里倒，红字到斤两就松手，称得准有小费。垃圾桶点一下就倒掉对着的那盒。',
+    focus: 'bag',
+  },
+]
 
 const booths = new WeakMap<StallRig, SuanyeBooth>()
 
@@ -105,6 +198,7 @@ const kind: StallKind<SuanyeSpec> = {
   demand,
   aura: {radius: 10, lure: 0.25, repel: 0},
   benchView,
+  tour,
   paintSign: paintSuanyeSign,
   buildProps(rig, opts) {
     const booth = buildSuanyeBooth(rig, opts)

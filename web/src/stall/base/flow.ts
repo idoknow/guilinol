@@ -94,8 +94,11 @@ export function nextGap(score: number, u: number): number {
 /** 顾客愿意等多久（秒，从点单起算）。 */
 export function patienceFor(makeSeconds: number, demandPatience = 1): number {
   const make = Math.max(1, fin(makeSeconds, 10))
-  return (make * 2.2 + 12) * Math.max(0.3, fin(demandPatience, 1))
+  return (make * 4.4 + 24) * Math.max(0.3, fin(demandPatience, 1))
 }
+
+/** 耐心见底后再催多久才走（秒）：容错时间，这段时间交付照样收钱，只是星少。 */
+export const PATIENCE_GRACE_S = 10
 
 /** 交付：实收、小费、星级。`waited` 是等了多久占耐心的比例（0–1）。 */
 export function serveOutcome(price: number, serve: StallServe, waited: number): StallServeOutcome {

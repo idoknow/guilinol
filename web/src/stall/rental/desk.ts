@@ -47,6 +47,13 @@ export function createRentalDesk(deps: DeskDeps) {
   /** 已经提醒过的节点：剩 5 分钟、剩 1 分钟、到点。 */
   const told = new Set<string>()
   let busy = false
+  /** 跟存档对齐租约：登录换档、云存档同步会整份换掉存档，柜台手里那张可能过时（过期没收不掉、卡住不让租）。 */
+  const syncLease = () => {
+    const saved = currentStall().lease
+    if (saved?.id === lease?.id && saved?.state === lease?.state) return
+    lease = saved
+    told.clear()
+  }
 
   // 租约倒计时（区 2，余额左边）
   let clock: HTMLDivElement | null = null
@@ -104,7 +111,10 @@ export function createRentalDesk(deps: DeskDeps) {
   }
 
   const forfeit = (why: 'late' | 'lost') => {
-    if (forfeitTrike().code !== 'OK') return
+    if (forfeitTrike().code !== 'OK') {
+      syncLease()
+      return
+    }
     lease = currentStall().lease
     const rides = deps.rides()
     const riding = !!rides && fleet.riding(rides)
@@ -122,6 +132,7 @@ export function createRentalDesk(deps: DeskDeps) {
   const watch = (dt: number, px: number, pz: number, now: number) => {
     const rides = deps.rides()
     if (towAfterRide && rides && !fleet.riding(rides)) tow(rides)
+    syncLease()
     if (lease?.state !== 'active') return
     if (rides && !fleet.mesh && spawnAtBay(rides, lease.id) && now - lease.startAt > 5_000)
       deps.toast('租的三轮车拖回车行了，在棚下黄框里', 3200)
@@ -174,6 +185,11 @@ export function createRentalDesk(deps: DeskDeps) {
     const rides = deps.rides()
     if (!rides) return
     const res = rentTrike()
+    if (res.code === 'HAS_LEASE') {
+      syncLease()
+      deps.toast('还有一辆三轮车没还，先停回棚下黄框还车', 3200)
+      return
+    }
     if (res.code === 'INSUFFICIENT_FUNDS') {
       deps.toast(`钱不够：要 ¥${TRIKE_RENT + TRIKE_DEPOSIT}（租金 ${TRIKE_RENT} + 押金 ${TRIKE_DEPOSIT}）`, 3600)
       return
@@ -242,6 +258,9 @@ export function createRentalDesk(deps: DeskDeps) {
     interact() {
       if (busy) return
       busy = true
+      syncLease()
+      // 早过了宽限还挂着的旧租约（离线、换档时没判到）：当场没收，接着租新车
+      if (leasePhase(lease, Date.now()) === 'expired') forfeit('late')
       const run = lease?.state === 'active' ? Promise.resolve(giveBack()) : rent()
       void run.finally(() => {
         busy = false

@@ -12,6 +12,7 @@ import {
   meanGap,
   NIGHT_MARKET,
   nextGap,
+  PATIENCE_GRACE_S,
   patienceFor,
   repAfter,
   SETTLE,
@@ -60,9 +61,10 @@ test('整点曲线插值', () => {
   assert.equal(hourlyAt([1, 2], 5), 1)
 })
 
-test('耐心 = 做单时长 × 2.2 + 12，乘摊种系数', () => {
-  assert.equal(patienceFor(10), 34)
-  assert.equal(patienceFor(10, 0.5), 17)
+test('耐心 = 做单时长 × 4.4 + 24，乘摊种系数；见底后再催 10 s 才走', () => {
+  assert.equal(patienceFor(10), 68)
+  assert.equal(patienceFor(10, 0.5), 34)
+  assert.equal(PATIENCE_GRACE_S, 10)
 })
 
 test('交付：做得好给小费，等太久扣一星，按实称收钱', () => {

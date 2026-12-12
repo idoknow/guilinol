@@ -311,14 +311,13 @@ html[data-input-mode='touch'] .stall-ui kbd {
 }
 .stall-bench-bottom {
   position: absolute;
-  left: 50%;
+  left: 12px;
+  right: 12px;
   bottom: max(16px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  max-width: calc(100vw - 24px);
   pointer-events: none;
 }
 .stall-bench-panel {
@@ -357,10 +356,12 @@ html[data-input-mode='touch'] .stall-ui kbd {
     margin 0.14s var(--ui-ease),
     background-color 0.14s var(--ui-ease);
 }
-.stall-bench.is-locked .stall-aim {
+.stall-bench.is-locked .stall-aim,
+html[data-input-mode='touch'] .stall-aim {
   opacity: 1;
 }
-.stall-bench.is-locked.is-over .stall-aim {
+.stall-bench.is-locked.is-over .stall-aim,
+html[data-input-mode='touch'] .stall-bench.is-over .stall-aim {
   width: 22px;
   height: 22px;
   margin: -11px 0 0 -11px;
@@ -368,6 +369,42 @@ html[data-input-mode='touch'] .stall-ui kbd {
   box-shadow:
     inset 0 0 0 2.5px var(--accent, #b6ec2a),
     0 0 0 1.5px rgb(0 0 0 / 0.4);
+}
+/* 准星对着的东西现在点了没用：灰虚圈 */
+.stall-bench.is-locked.is-off .stall-aim,
+html[data-input-mode='touch'] .stall-bench.is-off .stall-aim {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  background: transparent;
+  box-shadow: none;
+  outline: 2px dashed rgb(255 255 255 / 0.55);
+  outline-offset: -2px;
+}
+.stall-bench.is-off .stall-aim__tag {
+  color: rgb(255 255 255 / 0.6);
+}
+/* 手上拿的工具挂在准星右下 */
+.stall-aim__ic {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: 12px 0 0 10px;
+  color: #fff;
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.8)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.5));
+  pointer-events: none;
+  opacity: 0;
+}
+.stall-aim__ic svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.stall-bench.is-locked .stall-aim__ic,
+html[data-input-mode='touch'] .stall-aim__ic {
+  opacity: 1;
 }
 .stall-aim__tag {
   position: absolute;
@@ -405,13 +442,61 @@ html[data-input-mode='touch'] .stall-ui kbd {
 .stall-pads:empty {
   display: none;
 }
+/* 底行：物品栏（工具）| 桌面快捷键。再多也不出屏：放不下就换行 */
+.stall-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.stall-pads--mid {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
+.stall-tools {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 16px;
+  background: rgb(14 16 20 / 0.42);
+}
+.stall-tools:empty {
+  display: none;
+}
+.stall-tool.is-held {
+  border-color: #fff;
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: inset 0 0 0 1px #fff;
+}
+.stall-tool.is-held .stall-pad__ic {
+  background: rgb(255 255 255 / 0.22);
+}
+/* 桌面键多（如 3 件工具 + 5 样料）时料键收成图标 + 键帽，这一步要点的才露名字 */
+@media (max-width: 1279px) {
+  html:not([data-input-mode='touch']) .stall-bar.is-many > .stall-pads--mid > .stall-pad:not(.is-hot) > span {
+    display: none;
+  }
+}
+/* 窄窗口连亮着的也只留图标 + 键帽（亮键有描边发光），保证一行放得下 */
+@media (max-width: 899px) {
+  html:not([data-input-mode='touch']) .stall-bar.is-some,
+  html:not([data-input-mode='touch']) .stall-bar.is-some > .stall-pads--mid {
+    gap: 6px;
+  }
+  html:not([data-input-mode='touch']) .stall-bar.is-some > .stall-pads--mid > .stall-pad > span {
+    display: none;
+  }
+}
 .stall-pads--right {
   position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  top: 50%;
-  transform: translateY(-38%);
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 52px + 46px + 14px);
   flex-direction: column;
-  gap: 14px;
+  align-items: flex-end;
+  gap: 12px;
 }
 .stall-pad {
   pointer-events: auto;
@@ -492,10 +577,11 @@ html[data-input-mode='touch'] .stall-ui kbd {
   }
 }
 
+/* 主操作键在右下（右手拇指位）。桌面只当空格提示：抬到底行上方，不压底行的键；触屏落到最右下 */
 .stall-thumb {
   position: absolute;
-  left: max(16px, env(safe-area-inset-left));
-  bottom: max(16px, env(safe-area-inset-bottom));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 52px);
   pointer-events: none;
 }
 .stall-thumb:empty {
@@ -555,11 +641,16 @@ html[data-input-mode='touch'] .stall-pad {
   border-radius: 16px;
   font-size: 12px;
 }
-html[data-input-mode='touch'] .stall-pads--mid {
-  gap: 8px;
-}
+/* 手机去掉快捷键：选东西靠准星 + 右下主操作键（或直接点物件），工具在物品栏 */
+html[data-input-mode='touch'] .stall-pads--mid,
 html[data-input-mode='touch'] .stall-pads--right {
-  gap: 16px;
+  display: none;
+}
+html[data-input-mode='touch'] .stall-thumb {
+  bottom: max(16px, env(safe-area-inset-bottom));
+}
+html[data-input-mode='touch'] .stall-tools {
+  gap: 8px;
 }
 html[data-input-mode='touch'] .stall-thumb__btn {
   flex-direction: column;
@@ -761,6 +852,10 @@ html[data-input-mode='touch'] .stall-guide span {
   font-size: 12px;
   color: #1d2a05;
 }
+/* 准星正对着这件东西：签收起，只留光圈（准星旁已经写着同一件事） */
+.stall-mark.is-aimed {
+  visibility: hidden;
+}
 .stall-mark.is-hot {
   background: var(--accent, #b6ec2a);
   color: #1d2a05;
@@ -830,6 +925,7 @@ html[data-input-mode='touch'] .stall-guide span {
 
 /* 新手引导卡：逐步讲这一步做什么 */
 .stall-guide {
+  position: relative;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -838,6 +934,7 @@ html[data-input-mode='touch'] .stall-guide span {
   border-radius: var(--ui-r-md, 14px);
   background: rgb(14 16 20 / 0.8);
   border-left: 3px solid var(--accent, #b6ec2a);
+  padding-right: 34px;
   color: #fff;
   pointer-events: none;
 }
@@ -862,6 +959,34 @@ html[data-input-mode='touch'] .stall-guide span {
   font: 700 var(--ui-fs-key) / calc(var(--ui-key) - 2px) var(--ui-num);
   text-align: center;
   white-space: nowrap;
+}
+.stall-guide__x {
+  pointer-events: auto;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgb(255 255 255 / 0.62);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+.stall-guide__x svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-input-mode='touch'] .stall-guide__x {
+  width: 42px;
+  height: 42px;
+  top: -4px;
+  right: -4px;
 }
 .stall-guide span {
   grid-column: 1 / -1;
@@ -984,7 +1109,7 @@ body[data-shop-open='1'] .stall-bubbles {
 .sy-tk.is-late .sy-tk__bar i {
   background: var(--ui-money-loss);
 }
-/* 一单六步：当前一步亮青柠色，做过的打勾变暗 */
+/* 一单六步：当前一步亮青柠色，做过的打勾变暗；序号写在 data-n 上，触屏只留当前一步时编号也不乱 */
 .sy-steps {
   display: flex;
   gap: 2px;
@@ -993,10 +1118,8 @@ body[data-shop-open='1'] .stall-bubbles {
   list-style: none;
   border-radius: 999px;
   background: rgb(14 16 20 / 0.62);
-  counter-reset: sy-step;
 }
 .sy-steps li {
-  counter-increment: sy-step;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1007,7 +1130,7 @@ body[data-shop-open='1'] .stall-bubbles {
   white-space: nowrap;
 }
 .sy-steps li::before {
-  content: counter(sy-step);
+  content: attr(data-n);
   font: 800 11px / 1 var(--ui-num);
   opacity: 0.8;
 }
@@ -1021,35 +1144,27 @@ body[data-shop-open='1'] .stall-bubbles {
 .sy-steps li.is-now {
   background: var(--sy-lime);
   color: #1d2a05;
+  font-size: 14px;
 }
-.sy-row {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  max-width: calc(100vw - 24px);
-}
-.sy-hint {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: var(--ui-hit, 42px);
-  min-width: 0;
-  padding: 0 14px 0 12px;
-  border-radius: var(--ui-r-ctl, 12px);
-  background: var(--ui-surface-float);
-  font-size: 15px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.sy-hint__n {
-  font: 800 18px / 1 var(--ui-num);
-  color: var(--sy-lime);
-}
-.sy-hint__t {
+/* 当前一步写全这一步要干什么（「切木瓜 1/3」），太长截断 */
+.sy-steps li > span {
+  max-width: 19em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sy-hint kbd,
+/* 没单子时整条只写一句「等客人点单…」（选择器要压过上面的 .sy-steps li） */
+.sy-steps > .sy-steps__wait,
+.sy-steps.is-idle > li:not(.sy-steps__wait) {
+  display: none;
+}
+.sy-steps.is-idle > .sy-steps__wait {
+  display: inline-flex;
+  padding-inline: 12px;
+  color: var(--ui-text-2, rgba(255, 255, 255, 0.8));
+}
+.sy-steps > .sy-steps__wait::before {
+  content: none;
+}
 .sy-btn kbd {
   flex: none;
   min-width: var(--ui-key);
@@ -1097,11 +1212,8 @@ body[data-shop-open='1'] .stall-bubbles {
   cursor: default;
   transform: none;
 }
-html[data-input-mode='touch'] .sy-hint {
-  font-size: 14px;
-}
-/* 手机横屏矮：底部让给果子键，步骤条收起（提示条和光圈已经说了这一步干什么） */
-html[data-input-mode='touch'] .sy-steps {
+/* 手机横屏矮：步骤条只留当前一步（写着这一步干什么），其余几步收起 */
+html[data-input-mode='touch'] .sy-steps > li:not(.is-now, .sy-steps__wait) {
   display: none;
 }
 
@@ -1120,6 +1232,23 @@ html[data-input-mode='touch'] .sy-steps {
   color: #fff;
   overflow: hidden;
   font-family: var(--ui-sans);
+}
+/* 开摊 CG（做单视图里播，base/bench.ts）：只留黑边字幕，其余界面先藏起来，点画面下一镜 */
+.stall-tour {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: #fff;
+  font-family: var(--ui-sans);
+}
+.stall-tour[hidden] {
+  display: none;
+}
+.stall-tour .stall-cg__skip {
+  pointer-events: auto;
+}
+.stall-bench.is-tour :is(.stall-bench-top, .stall-bench-side, .stall-bench-bottom, .stall-pads--right, .stall-thumb, .stall-aim, .stall-aim__tag, .stall-aim__ic, .stall-bench-note, .stall-marks) {
+  visibility: hidden;
 }
 .stall-cg::backdrop {
   background: transparent;

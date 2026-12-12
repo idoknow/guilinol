@@ -1,11 +1,13 @@
 /**
- * 做单视图的屏幕按键（docs/stall.md「做单」）：底中一排主料、右侧一列调料、左下拇指位一个主操作大键。
- * 触屏是真按钮；桌面同一套当键位图（键帽 + 名字），光标放出来时也能点。
- * 按下 / 松开按 `code` 交给工作台的 `onKey`，跟按键盘走同一条路。
+ * 做单视图的屏幕按键（docs/stall.md「做单」）：底中一排主料、右侧一列调料（这两组只在桌面显示，当快捷键图），
+ * 右下右手拇指位一个主操作大键（两端都有）。按下 / 松开按 `code` 交给工作台的 `onKey`，跟按键盘走同一条路；
+ * 主操作键先问 `thumbHit`：触屏准星正对着能点的东西时，它接手当「点准星」用，不再发键。
  */
 import type {StallPad, StallPads} from '../contract'
 
 type Send = (code: string, down: boolean) => void
+/** 主操作键按下 / 松开：返回 true 表示底座接手（点准星），这一按不再当键发。 */
+type ThumbHit = (down: boolean) => boolean
 
 function padSig(p: StallPad | null | undefined): string {
   return p
@@ -13,7 +15,7 @@ function padSig(p: StallPad | null | undefined): string {
     : ''
 }
 
-export function createPads(send: Send) {
+export function createPads(send: Send, thumbHit?: ThumbHit) {
   const mid = document.createElement('div')
   mid.className = 'stall-pads stall-pads--mid'
   const right = document.createElement('div')
@@ -21,13 +23,15 @@ export function createPads(send: Send) {
   const thumb = document.createElement('div')
   thumb.className = 'stall-thumb'
 
-  // 一根手指 / 鼠标按着哪个键：松开、取消、丢捕获都要发 up
+  // 一根手指 / 鼠标按着哪个键：松开、取消、丢捕获都要发 up（主操作键被接手的记成 AIM）
+  const AIM = '\u0000aim'
   const pressed = new Map<number, string>()
   const up = (id: number) => {
     const code = pressed.get(id)
     if (code == null) return
     pressed.delete(id)
-    send(code, false)
+    if (code === AIM) thumbHit?.(false)
+    else send(code, false)
   }
   const wire = (host: HTMLElement) => {
     host.addEventListener('pointerdown', e => {
@@ -41,8 +45,12 @@ export function createPads(send: Send) {
         // 指针已经没了（极快的轻点）：照样按一下，松手由 pointerup 收
       }
       const code = b.dataset.code as string
-      pressed.set(e.pointerId, code)
       b.classList.add('is-down')
+      if (host === thumb && thumbHit?.(true)) {
+        pressed.set(e.pointerId, AIM)
+        return
+      }
+      pressed.set(e.pointerId, code)
       send(code, true)
     })
     const release = (e: PointerEvent) => {

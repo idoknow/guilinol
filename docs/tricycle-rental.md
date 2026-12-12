@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：三多路商用三轮车行（场景、租车 / 还车、押金与没收、租约看门狗、倒计时）和租来的电动三轮（载具、联机外观）
 > 代码入口：`web/src/stall/rental/`、`web/src/stall/trike/`、`web/src/stall/index.ts`、`web/src/stall/ui/`
-> 最后核对：2026-12-11
+> 最后核对：2026-12-12
 
 单机钱包模式下，玩家到三多路的三轮车行租一辆商用电动三轮（后斗就是餐车），付「租金 + 押金」骑走，到点回来还车退押金；超时不还或车丢了，押金没收、车拖回车行。租来的车用来摆摊，见 [摆摊底座](stall.md)。
 
@@ -31,7 +31,7 @@
 
 - 租约存档：`glol.save.v1` 的 `stall` 块（`web/src/stall/save-block.ts`）。`lease = {id, startAt, dueAt, rent, deposit, state: 'active'|'returned'|'forfeited', endAt}`，另记累计 `leases`、`forfeits`。时间用 `Date.now()`（真实时间），刷新页面租约不丢，车拖回交车位。
 - 扣款与退款（`web/src/stall/rental/wallet.ts`）：租车记两笔 `service`：`trike_rent:<leaseId>` −20、`trike_deposit:<leaseId>` −100，先 `persistSaveSync` 再 `commitWalletBalance`。还车记 `refund`：`trike_deposit:<leaseId>` +100，幂等键 `trike:<id>:refund`。服务端按 `lib/economy.ts` 的 `CLIENT_REFUND_SOURCES`（含 `trike_deposit`）放行，退款额不超过同 refId 已扣的押金。没收不记账（押金已扣），只把租约标 `forfeited`。
-- 看门狗（`web/src/stall/rental/desk.ts`，每 0.5 s）：剩 5 分钟、剩 1 分钟、到点各提醒一次；过宽限没收；丢车按 `lostStep` 计时。骑着车时被没收，下车后再拖回。
+- 看门狗（`web/src/stall/rental/desk.ts`，每 0.5 s）：先从存档重读租约（登录换档、云存档同步会整份换掉存档，柜台不能只认建好时读的那张）；按 F 时也先对齐，早过了宽限还挂着的旧租约当场没收，再弹租车单；存档里还有没还的车时租车提示「先停回棚下黄框还车」。剩 5 分钟、剩 1 分钟、到点各提醒一次；过宽限没收；丢车按 `lostStep` 计时。骑着车时被没收，下车后再拖回。
 - 三轮载具（`web/src/stall/trike/`）：沿用 `'bike'` 载具，`userData.trike = true`、涂装 `paint = 12`（`TRIKE_PAINT`）、`ownership = 'test_ride'`（不收共享车解锁费、不进车库）。手感 `mods = {upright: true, accelMul: 0.82, drainMul: 0.3}`：`upright` 让 `walk/ride.ts` 不侧倾、不自动摔车，`walk/tuning.ts` 封顶 28 km/h、不能翘头。车放进停车格（`placeLooseBike` / `removeLooseBike`），碰撞半宽 0.62 m、半长 1.25 m。
 - 后斗：`web/src/stall/trike/model.ts` 画车身和不锈钢玻璃餐车，`fleet.ts` 在租来的车上挂摆摊挂点 `StallRig`（`fleet.rig`），出摊时底座往上面装雨棚、招牌和摊种道具，见 [摆摊底座](stall.md)。
 - 路边电驴：`web/src/batch.ts` 的 `isExcludedParkedBike` 加了 `inRentalFrontage`（`rental/site.ts`），城市生成的路边电驴不摆在车行门前。
@@ -55,6 +55,7 @@ npx tsc -p web --noEmit
 npm run test:save
 npm run test:unit
 npm run verify:ride
+node scripts/verify-stall-lease.mjs   # 存档被整份换掉后柜台认出新租约；超宽限的旧租约当场没收、押金不退
 ```
 
 实机：`/?play=solo&verify` 下 `window.stall.probe()` 返回 `{groundY, lease, trike}`；走到车行窗口按 F 租车、骑走、停回黄框还车，余额先 −120 再 +100。教学 CG：`window.stall.debugIntro()` 播放，逐镜 `seek(n, k)` 截图看机位和字幕，`skip()` 后 `stall.cameraLocked()` 为 false、`dialog.stall-cg` 已移除。
