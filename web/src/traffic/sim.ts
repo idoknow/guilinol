@@ -52,6 +52,8 @@ export function stopActor(actor:Actor,durationSec=4,traffic?:Traffic):boolean{
 // traffic-owned state (docs/game-loop.md「状态所有权」), other systems go through the public commands.
 export class Traffic {
   sampleGround?:(x:number,z:number,reference:number,car:boolean)=>number|undefined
+  /** perf: this step's focus (the player). `position()` re-samples the ground every step for actors near it. */
+  groundFocus?:Position
   surfaceAt?:SurfaceLookup
   private motorGrid=new Map<number,MotorSeg[]>()
   nearMotors(x:number,z:number){return this.motorGrid.get(Math.floor(x/64)*65536+Math.floor(z/64))??[]}
@@ -660,6 +662,7 @@ export class Traffic {
     if(!this.dutyConfig.dutyOnly){if(currentRef!==this)latestTrafficRef=new WeakRef(this)}
     else if(!currentRef)latestTrafficRef=new WeakRef(this)
     const start=profile?performance.now():0
+    this.groundFocus=camera
     this.time+=dt
     if(this.cityFlowEnabled){
       if(this.cityHour!==this.cachedTideHour||this.cityWeather!==this.cachedTideWeather){
