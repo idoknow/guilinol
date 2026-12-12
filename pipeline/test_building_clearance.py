@@ -126,6 +126,19 @@ class ClearanceTest(unittest.TestCase):
             report = clearance.run(world, city_upgrade=world / 'none')
             self.assertIn(' 0 parts cut back from water', report)
 
+    def test_a_river_is_compared_with_its_level_beside_the_building(self):
+        # one river from z = 44 m: 144 m beside the building, 152 m a little downstream (x >= 176 m) where it is not
+        ground = np.full((CELLS, CELLS), 1500)
+        ground[11:] = 1300
+        level = np.full((CELLS, CELLS), -32768)
+        level[11:] = 1440
+        level[11:, 44:] = 1520
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            world_with(world, [(box(150, 20, 170, 41), 150.0, 156.2)], [], ground, level)  # outline stays above 144 m
+            report = clearance.run(world, city_upgrade=world / 'none')
+            self.assertIn(' 0 parts cut back from water', report)
+
     def test_a_sunken_road_is_measured_at_its_drawn_height(self):
         from types import SimpleNamespace
         lowered = np.full((256, 256), -1, np.int8)

@@ -25,7 +25,8 @@ Rules:
   above the waterline.
 - A top never drops. Changes under `minChange` m are left out.
 - Where two segments meet, both take the vertex's new top, so the wall has no step at the joint; that holds across a
-  tile edge too, where both tiles' segments end on one point and take the higher of their tops.
+  tile edge too, where both tiles' drawn segments end on one point and take the higher of their tops (a retired
+  segment, not drawn, neither raises nor follows that point).
 - Only the top and endTop of the bank segments change (a retired flag, field 8, is kept); the bottom, the ground and
   everything else stay.
 
@@ -41,7 +42,7 @@ every top at or above it and changes nothing.
 """
 import argparse
 import json
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -79,6 +80,10 @@ def runs(segments):
         if i not in seen:
             out.append(follow(i))
     return out
+
+
+def retired(s):
+    return len(s) > 7 and bool(s[7])
 
 
 def end_top(s):
@@ -141,13 +146,17 @@ class Ground:
     """Drawn ground (m) at world points, each read from the tile it falls in (clamped into `home` where the pack has no
     tile there)."""
 
-    def __init__(self, world, chunks):
-        self.world, self.by = world, {(c['x'], c['z']): c for c in chunks}
-        self.tiles = {}
+    def __init__(self, world, chunks, keep=32):
+        self.world, self.by, self.keep = world, {(c['x'], c['z']): c for c in chunks}, keep
+        self.tiles = OrderedDict()  # the last `keep` tiles read: a tile's neighbours, not the whole pack
 
     def tile(self, key):
-        if key not in self.tiles:
+        if key in self.tiles:
+            self.tiles.move_to_end(key)
+        else:
             self.tiles[key] = Tile(self.world, self.by[key])
+            if len(self.tiles) > self.keep:
+                self.tiles.popitem(last=False)
         return self.tiles[key]
 
     def at(self, home, wx, wz):
@@ -189,26 +198,29 @@ def run(world, params=None, dry_run=False):
     stats = dict(tiles=0, segments=0, maxRaise=0.0, written=0)
     before = {c['file']: c['bytes'] for c in manifest['chunks']}
     ground = Ground(world, manifest['chunks'])
-    loaded = []  # (chunk, path, data, start, size, collision, segments, original [top, endTop] per segment)
+    loaded = []  # (chunk, segments, original [top, endTop] per segment): the bank lists only, not the tile data
     for chunk in manifest['chunks']:
-        path = world / chunk['file']
-        data, start, size, collision = tile_json.read(path)
+        data, start, size, collision = tile_json.read(world / chunk['file'])
         segments = collision[1][BANKS] if len(collision) > 1 and len(collision[1]) > BANKS else None
         if not segments:
             continue
         original = [(s[4], end_top(s)) for s in segments]
         for i, (top, end) in level(segments, p, crest_of(ground, chunk, p['reach'])).items():
             segments[i] = [*segments[i][:4], top, segments[i][5], end, *segments[i][7:]]
-        loaded.append((chunk, path, data, start, size, collision, segments, original))
-    # a tile edge: both tiles' segments end on the same world point; both take the higher top
+        loaded.append((chunk, segments, original))
+    # a tile edge: both tiles' drawn segments end on the same world point; both take the higher top. A retired segment
+    # is not drawn: it neither raises nor follows the seam.
     highest = defaultdict(lambda: -np.inf)
-    for chunk, *_, segments, _ in loaded:
+    for chunk, segments, _ in loaded:
         for s in segments:
-            for key, top in endpoints(chunk, s):
-                highest[key] = max(highest[key], top)
+            if not retired(s):
+                for key, top in endpoints(chunk, s):
+                    highest[key] = max(highest[key], top)
     least = p['minChange'] * 10
-    for chunk, path, data, start, size, collision, segments, original in loaded:
+    for chunk, segments, original in loaded:
         for i, s in enumerate(segments):
+            if retired(s):
+                continue
             (head, top), (tail, end) = endpoints(chunk, s)
             top = int(highest[head]) if highest[head] - top >= least else top
             end = int(highest[tail]) if highest[tail] - end >= least else end
@@ -224,6 +236,9 @@ def run(world, params=None, dry_run=False):
             stats['maxRaise'] = max(stats['maxRaise'], rise / 10)
         if dry_run:
             continue
+        path = world / chunk['file']
+        data, start, size, collision = tile_json.read(path)  # read again: only one tile's data is held at a time
+        collision[1][BANKS] = segments
         tile_json.write(path, data, start, size, collision)
         chunk['bytes'] = path.stat().st_size
         stats['written'] += 1

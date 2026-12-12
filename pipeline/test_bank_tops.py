@@ -54,14 +54,16 @@ class BankTopsTest(unittest.TestCase):
         changed = bank_tops.level(chain([1490, 1530]), P, flat_crest(1550))
         self.assertEqual(changed, {0: (1550, 1550)})
 
-    def test_a_closed_loop_has_no_step_where_it_closes(self):
-        # a 2 m square of four segments, crest rising toward its last corner: the closing vertex gets one top
-        loop = [[0, 0, 20, 0, 1500, 1470, 1500], [20, 0, 20, 20, 1500, 1470, 1500],
-                [20, 20, 0, 20, 1500, 1470, 1500], [0, 20, 0, 0, 1500, 1470, 1500]]
-        crest = lambda xs, zs: np.where(xs + zs > 1.5, 1540.0, 1510.0)
+    def test_a_closed_loop_is_smoothed_across_where_it_closes(self):
+        # twelve segments round a 3 m circle (1.55 m each); the crest is high only at vertex 1, just past the closure.
+        # Vertex 11, just before it, is 3.1 m from vertex 1 around the loop (inside the 4 m window) but 15.5 m along it.
+        pts = [(round(30 * np.cos(np.pi * k / 6)), round(30 * np.sin(np.pi * k / 6))) for k in range(12)]
+        loop = [[*pts[k], *pts[(k + 1) % 12], 1500, 1470, 1500] for k in range(12)]
+        crest = lambda xs, zs: np.where((xs > 2) & (zs > 1), 1560.0, 1510.0)
         changed = bank_tops.level(loop, P, crest)
         tops = [changed.get(i, (s[4], s[6])) for i, s in enumerate(loop)]
-        self.assertEqual(tops[0][0], tops[-1][1])
+        self.assertGreater(tops[11][0], 1510)  # vertex 11 feels vertex 1's crest across the closure
+        self.assertEqual(tops[0][0], tops[11][1])  # and the closing vertex has one top
 
     def test_segments_meeting_on_a_tile_edge_take_the_higher_top(self):
         # tile A's wall ends on its east edge at 152 m; tile B's starts on the same point at 150.5 m
@@ -78,6 +80,20 @@ class BankTopsTest(unittest.TestCase):
             west = tile_json.read(world / '105_39.glc')[3][1][2][0]
             self.assertEqual(east[6], west[4])
             self.assertEqual(west[4], 1520)
+
+    def test_a_retired_segment_on_a_tile_edge_does_not_raise_the_drawn_one(self):
+        # tile A's drawn wall ends on its east edge at 150.5 m; tile B's retired wall starts there at 152 m
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            world = Path(tmp)
+            pack(world, 200, 206, banks=[[2400, 1000, 2560, 1000, 1505, 1450, 1505]])
+            pack(Path(other), 200, 206, banks=[[0, 1000, 160, 1000, 1520, 1450, 1520, 1]])
+            (world / '105_39.glc').write_bytes((Path(other) / '104_39.glc').read_bytes())
+            manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+            manifest['chunks'].append({'x': 256, 'z': 0, 'file': '105_39.glc', 'bytes': (world / '105_39.glc').stat().st_size})
+            (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+            bank_tops.apply(world, {'params': P})
+            east = tile_json.read(world / '104_39.glc')[3][1][2][0]
+            self.assertEqual(east[6], 1505)
 
     def test_a_run_levels_the_pack_once_and_keeps_extra_fields(self):
         # the quay test pack: river west of x = 96 m (water 145 m, bed 143 m), bank at 150 m; the archive wall on the
