@@ -1,4 +1,5 @@
 import {decodeInput} from '../../lib/input-v5.mjs'
+import {decodeMotion} from '../../lib/motion-v5.mjs'
 import {decodeSnapshot} from '../../lib/snapshot-v5.mjs'
 import {createAuthoritySnapshotBuffer, type AuthorityPose, type AuthoritySelf} from './net-authority.ts'
 import {createInputSequencer, type CommandInputFrame} from './walk/command-input.mjs'
@@ -70,6 +71,10 @@ export type AuthorityTransportOptions = {
   onMessage?: (message: Record<string, unknown>) => void
   /** Non-position binary channels (currently the 0x54 traffic feed). */
   onBinary?: (data: ArrayBuffer | ArrayBufferView) => void
+  /** Accepted authoritative snapshot row batch (already validated). */
+  onSnapshot?: (snapshot: ReturnType<typeof decodeSnapshot>) => void
+  /** Droppable motion samples (0x56); a bad frame never kills the session. */
+  onMotion?: (motion: ReturnType<typeof decodeMotion>) => void
   onWarning?: (warning: {code: string}) => void
   onFatal?: (fault: AuthorityProtocolFault) => void
   onClose?: (event: CloseEvent) => void
@@ -189,7 +194,7 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
         ticket: options.ticket,
         protocol: 5,
         input: 'foot',
-        caps: [...new Set(['input5', 'snapshot5', 'input-v5', 'snapshot-v5', ...(options.capabilities ?? [])])],
+        caps: [...new Set(['input5', 'snapshot5', 'input-v5', 'snapshot-v5', 'motion5', ...(options.capabilities ?? [])])],
       })
       joins++
       options.onOpen?.()
@@ -208,6 +213,13 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
     const bytes = ArrayBuffer.isView(data)
       ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
       : new Uint8Array(data)
+    if (bytes.length && bytes[0] === 0x56) {
+      // 运动样本：可丢；坏一帧只记录，不影响会话与状态基线。
+      let motion: ReturnType<typeof decodeMotion>
+      try { motion = decodeMotion(bytes) } catch { warn('invalid_motion'); return }
+      options.onMotion?.(motion)
+      return
+    }
     if (!bytes.length || bytes[0] !== 0x53) {
       // An authority connection never consumes the legacy client-position channel.
       if (bytes[0] === 0x51) { warn('legacy_pose_ignored'); return }
@@ -231,6 +243,7 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
       return
     }
     try { snapshotAck() } catch { fail('snapshot_ack_failed', 'snapshot-ack-failed', 1011) }
+    options.onSnapshot?.(snapshot)
   }
 
   function receiveText(data: string) {
