@@ -87,19 +87,33 @@ def facade(b, polygon, height, curtain=False):
         for tri in constrained_delaunay_triangles(clipped).geoms:
             b.face([(x, lintel, z) for x, z in list(tri.exterior.coords)[:3]],
                    (0, -1, 0), "soffit")
+    # Continuous blue wayfinding band across the entrance front, as in the reference photos (IDOK-1259).
+    fu, fn = np.asarray(unit), np.asarray(normal)
+    segments = max(1, round(length / 9.0))
+    for i in range(segments):
+        p0 = a + fu * (length * i / segments) + fn * 0.10
+        p1 = a + fu * (length * (i + 1) / segments) + fn * 0.10
+        b.face([(p0[0], lintel - 1.0, p0[1]), (p1[0], lintel - 1.0, p1[1]),
+                (p1[0], lintel - 0.02, p1[1]), (p0[0], lintel - 0.02, p0[1])],
+               (fn[0], 0, fn[1]), "band",
+               uvs=[(1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 0.0)])
+    # Zhuang-brocade frieze on the upper white stone wall; the photos show no glazing up there.
+    # One full lattice tile per ~1.35 m segment with explicit UVs — a single long quad would
+    # stretch a partial tile instead of repeating the pattern.
     for _, a, end, length, unit, normal in edges(ring):
         if abs(normal[0]) < 0.8 or length < 60:
             continue
-        unit = np.asarray(unit)
+        unit, normal = np.asarray(unit), np.asarray(normal)
         start, stop = a + unit * 2, end - unit * 2
-        low, high = top - 5.8, top - 0.6
-        quad(b, start, stop, low, high, 0.06, normal, "glass")
-        if b.detail:
-            for y in np.arange(low + 0.55, high, 0.55):
-                quad(b, start, stop, y, y + 0.07, 0.10, normal, "frame")
-            for offset in np.arange(4, length - 4, 4):
-                mid = a + unit * offset
-                quad(b, mid, mid + unit * 0.08, low, high, 0.11, normal, "frame")
+        span = length - 4
+        tiles = max(1, round(span / 1.35))
+        for i in range(tiles):
+            p0 = start + unit * (span * i / tiles) + normal * 0.07
+            p1 = start + unit * (span * (i + 1) / tiles) + normal * 0.07
+            b.face([(p0[0], floor + 7.3, p0[1]), (p1[0], floor + 7.3, p1[1]),
+                    (p1[0], floor + 8.6, p1[1]), (p0[0], floor + 8.6, p0[1])],
+                   (normal[0], 0, normal[1]), "frieze",
+                   uvs=[(1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 0.0)])
     return top
 
 
@@ -655,6 +669,24 @@ def main(out):
         anchor="mm",
         fill=STYLE["signColor"],
     )
+    rects["fascia"] = (384, 128, 128, 128)
+    draw.rectangle((384, 128, 511, 255), fill=STYLE["fascia"])
+    rects["frieze"] = (256, 128, 128, 128)
+    fx, fy = 256, 128
+    draw.rectangle((fx, fy, fx + 127, fy + 127), fill=STYLE["friezeBase"])
+    ink = STYLE["friezeInk"]
+    # Zhuang-brocade diamond lattice; corner motifs join across adjacent tiles into whole diamonds.
+    draw.line([(fx + 64, fy + 6), (fx + 122, fy + 64), (fx + 64, fy + 122),
+               (fx + 6, fy + 64), (fx + 64, fy + 6)], fill=ink, width=6)
+    draw.line([(fx + 64, fy + 34), (fx + 94, fy + 64), (fx + 64, fy + 94),
+               (fx + 34, fy + 64), (fx + 64, fy + 34)], fill=ink, width=5)
+    for cx, cy in ((fx, fy), (fx + 128, fy), (fx, fy + 128), (fx + 128, fy + 128)):
+        draw.line([(cx - 22, cy), (cx, cy - 22), (cx + 22, cy), (cx, cy + 22),
+                   (cx - 22, cy)], fill=ink, width=5)
+    rects["band"] = (0, 384, 512, 128)
+    draw.rectangle((0, 384, 511, 511), fill=STYLE["bandBlue"])
+    band_font = get_font(size=52, bold=True, sans=True)
+    draw.text((256, 448), "进站口 Entrance", font=band_font, anchor="mm", fill="#ffffff")
     world = Surface()
     east, south = CENTER
     if NAME not in world.entries:
@@ -668,8 +700,10 @@ def main(out):
     def build(b):
         top = facade(b, site["wall"], 16.2, curtain=True)
         roof_ring = ccw(site["roof"].exterior.coords)
-        b.prism(roof_ring, top, STYLE["eaveThickness"], "soffit", cap_region="roof")
-        b.face([(x, top, z) for x, z in roof_ring], (0, -1, 0), "soffit")
+        # Deep charcoal cantilevered fascia with a thin light coping, per the reference photos (IDOK-1259).
+        b.prism(roof_ring, top, STYLE["eaveThickness"], "fascia", cap_region="roof")
+        b.face([(x, top, z) for x, z in roof_ring], (0, -1, 0), "fascia")
+        b.prism(roof_ring, top + STYLE["eaveThickness"], 0.14, "frame", cap_region="roof")
         front = max(
             edges(ccw(site["roof"].exterior.coords)), key=lambda edge: edge[-1][0]
         )
