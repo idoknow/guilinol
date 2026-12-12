@@ -17,7 +17,7 @@ from features import building_mesh
 CELLS = 65
 
 
-def world_with(path, polygons, streets):
+def world_with(path, polygons, streets, ground=None, level=None):
     """A one-tile pack: buildings [(polygon, base, roof)] and section-0 street paths [(kind, polygon)]."""
     parts = [(poly, (base, roof, 1, 2, 7 + i, Point(poly.representative_point()),
                      [[round((x - poly.representative_point().x) * 100), round((z - poly.representative_point().y) * 100)]
@@ -25,8 +25,8 @@ def world_with(path, polygons, streets):
              for i, (poly, base, roof) in enumerate(polygons)]
     positions, normals, indices, collision = building_mesh(parts, np.array([0.0, 0.0]))
     paths = [[kind, np.rint(np.asarray(poly.exterior.coords)[:-1] * 100).astype(int).tolist()] for kind, poly in streets]
-    terrain = np.full((CELLS, CELLS), 1500, '<i2').tobytes()
-    water = np.full((CELLS, CELLS), -32768, '<i2').tobytes()
+    terrain = (np.full((CELLS, CELLS), 1500) if ground is None else ground).astype('<i2').tobytes()
+    water = (np.full((CELLS, CELLS), -32768) if level is None else level).astype('<i2').tobytes()
     body = json.dumps([collision, [paths]], separators=(',', ':')).encode()
     V, I = len(positions) // 6, len(indices) // 4
     data = b'GL04' + struct.pack('<5I', V, I, len(body), 0, 0) + terrain + water + positions + normals + indices + body
@@ -75,6 +75,30 @@ class ClearanceTest(unittest.TestCase):
             owners = [np.searchsorted([r[0] for r in ranges], tri[:, k], side='right') - 1 for k in range(3)]
             self.assertTrue((owners[0] == owners[1]).all() and (owners[1] == owners[2]).all())
             self.assertEqual(clearance.run(world, city_upgrade=world / 'none'), 'already cleared')
+
+    def test_walls_that_would_reach_into_the_river_give_way(self):
+        # bank at 150 m to z = 40 m, a 130 m bed under 144 m water from z = 44 m
+        ground = np.full((CELLS, CELLS), 1500)
+        ground[11:] = 1300
+        level = np.full((CELLS, CELLS), -32768)
+        level[11:] = 1440
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            world_with(world, [(box(10, 20, 30, 42), 150.0, 156.2),    # south edge on the bank slope: trimmed
+                               (box(60, 48, 70, 60), 150.0, 153.1),    # standing in the river: hidden
+                               (box(100, 0, 120, 30), 150.0, 153.1)],  # dry: untouched
+                       [], ground, level)
+            before = clearance.ClearTile(world, {'x': 0, 'z': 0, 'file': '0_0.glc'})
+            report = clearance.run(world, city_upgrade=world / 'none')
+            self.assertIn('1 parts trimmed', report)
+            self.assertIn('1 hidden', report)
+            self.assertIn('2 parts cut back from water', report)
+            manifest = json.loads((world / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(manifest['chunks'][0]['hiddenParts'], [1])
+            after = clearance.ClearTile(world, manifest['chunks'][0])
+            outline = Polygon([(x / 100, z / 100) for x, z in after.parts[0][2][0]])
+            self.assertAlmostEqual(outline.area, 20 * 20, places=3)  # back to the last dry grid row, z = 40 m
+            self.assertEqual(after.parts[2], before.parts[2])
 
     def test_a_sunken_road_is_measured_at_its_drawn_height(self):
         from types import SimpleNamespace

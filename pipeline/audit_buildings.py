@@ -35,13 +35,19 @@ Sub-categories (thresholds in THRESHOLDS):
   not count on its own (`gmax` reports it).
 - `street-above-base`: median frontage top above the base by more than `streetAbove` m (doors below the pavement),
   over at least `frontMin` m2 of frontage.
-- `floating`: base above the median frontage top by more than `floating` m.
+- `floating`: the walls as drawn end above the median frontage top by more than `floating` m. The client draws a
+  part's walls down to `PACKED_SKIRT` m under its base, or, where the ground along its outline lies lower than that,
+  down to `FOOTING` m under the lowest of it with storeys continued below the base (`hangingFoundations` in
+  web/src/buildings.ts). A base above the pavement is therefore no gap on its own; `frontMed` still reports it.
+- `tall-footing`: those continued walls reach more than `tallFooting` m under the base: a low building on the edge of
+  a drop is drawn as a tower down to the ground below (a ground or base error, fixed in the data, not by the walls).
 - `on-road`: at least `onRoad` m2 of carriageway (kind 0) inside the footprint.
 - `on-sidewalk`: at least `onSidewalk` m2 of sidewalk (kind 1) inside the footprint.
 
 Hidden parts (`hiddenParts`), raised parts and walk planes are excluded. A part entirely covered by a landmark's
 transformed LOD0 surface projection is excluded too; holes and partial coverage stay measurable. Landmark geometry
-itself is checked by `npm run audit:landmarks`. Findings carry a view link and the legacy-core frozen flag.
+itself is checked by `npm run audit:landmarks`. Findings carry a view link, the legacy-core frozen flag and the pack-edge flag
+(`packEdge`: a tile on the pack's outer ring, see `pack_edge`).
 """
 import argparse
 import base64
@@ -68,13 +74,15 @@ from legacy_core import EXTENT  # noqa: E402
 SIZE, PAD = 256, 4
 KERB = {0: .045, 1: .195, 4: .195, 5: .06, 6: .195}  # street-worker.ts kind lift ([.045,.195,.072,0,.195,.06,.195])
 PATH_SECTIONS = (0, 20, 21, 25, 26)
+PACKED_SKIRT, FOOTING = 3.0, 0.3  # as web/src/buildings.ts
+
 THRESHOLDS = {
     'sunk': 0.3, 'sunkShare': 0.25, 'deep': 1.0, 'deepLength': 4.0,
-    'streetAbove': 0.3, 'floating': 0.6, 'frontMin': 2,
+    'streetAbove': 0.3, 'floating': 0.6, 'frontMin': 2, 'tallFooting': 12.0,
     'onRoad': 2, 'onSidewalk': 4,
     'edgeStep': 0.5, 'frontNear': 1, 'frontFar': 3,
 }
-SUBS = ('sunk', 'street-above-base', 'floating', 'on-road', 'on-sidewalk')
+SUBS = ('sunk', 'street-above-base', 'floating', 'tall-footing', 'on-road', 'on-sidewalk')
 ROOT = Path(__file__).resolve().parents[1]
 LANDMARKS = None
 
@@ -284,7 +292,7 @@ def _measure(args):
         out.append(dict(
             tile=tile_name(entry), part=n, key=[seed, base, roof, kind, floors],
             x=entry['x'] + float(outline[:, 0].mean()), z=entry['z'] + float(outline[:, 1].mean()),
-            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], inner=[
+            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], drawn=drawn_bottom(fg), inner=[
                 float(inner.max()) if inner.size else None, float(inner.min()) if inner.size else None],
             front=tops.round(3).tolist(), overlap=overlap))
     return out, excluded
@@ -322,6 +330,21 @@ def merge(parts, tiles_xy):
     return list(groups.values())
 
 
+def pack_edge(chunks):
+    """Tiles on the pack's outer ring: one of the four neighbours is missing. A cut-out pack such as the dev pack has
+    no ground (0 m) past its cut line there, so wall-foot numbers on these tiles do not hold for the full city."""
+    have = {(c['x'], c['z']) for c in chunks}
+    return {tile_name(c) for c in chunks
+            if any((c['x'] + dx, c['z'] + dz) not in have for dx, dz in ((SIZE, 0), (-SIZE, 0), (0, SIZE), (0, -SIZE)))}
+
+
+def drawn_bottom(fg):
+    """Where the client ends a part's walls, in m relative to its base, from the ground along its outline (m relative
+    to the base): the packed skirt, or a footing under the lowest ground when that lies lower (hangingFoundations)."""
+    low = float(np.min(fg)) if len(fg) else 0.0
+    return round(low - FOOTING if -PACKED_SKIRT > low + .05 else -PACKED_SKIRT, 3)
+
+
 def assess(group):
     T = THRESHOLDS
     seed, base, roof, kind, floors = group[0]['key']
@@ -347,14 +370,17 @@ def assess(group):
         gmax=round(max(i[0] for i in inner), 2) if inner else None,
         frontage=int(front.size), frontMed=round(float(np.median(front)), 2) if front.size else None,
         frontMax=round(float(front.max()), 2) if front.size else None,
+        drawn=round(min(p.get('drawn', -PACKED_SKIRT) for p in group), 2),
         overlap={k: round(v, 1) for k, v in sorted(overlap.items()) if v >= .05}, subs=[])
     sev = {}
     if perimeter and (row['buriedShare'] >= T['sunkShare'] or deep >= T['deepLength']):
         sev['sunk'] = float((np.clip(fg, 0, None) * fl).sum())
     if front.size >= T['frontMin'] and row['frontMed'] > T['streetAbove']:
         sev['street-above-base'] = row['frontMed'] * front.size
-    if front.size >= T['frontMin'] and row['frontMed'] < -T['floating']:
-        sev['floating'] = -row['frontMed'] * front.size
+    if front.size >= T['frontMin'] and row['frontMed'] < row['drawn'] - T['floating']:
+        sev['floating'] = (row['drawn'] - row['frontMed']) * front.size
+    if row['drawn'] < -T['tallFooting']:
+        sev['tall-footing'] = -row['drawn'] * float(fl[fg < -T['tallFooting']].sum())
     if overlap.get('0', 0) >= T['onRoad']:
         sev['on-road'] = float(overlap['0'])
     if overlap.get('1', 0) >= T['onSidewalk']:
@@ -404,16 +430,18 @@ def main():
     counts = Counter(sub for r in rows for sub in r['subs'])
     findings = []
     frozen = {tile_name(c): frozen_tile(c) for c in chunks}
+    edge = pack_edge(chunks)
     for sub in SUBS:
         hits = sorted((r for r in rows if sub in r['subs']), key=lambda r: (-r['severity'][sub], r['tile'], r['parts']))
         for i, r in enumerate(hits, 1):
             finding = dict(id=f'G-{sub}-{i:05d}', cat='G', sub=sub, tile=r['tile'], parts=r['parts'], x=r['x'],
                            z=r['z'], y=r['base'], severity=r['severity'][sub], buriedShare=r['buriedShare'],
                            footMax=r['footMax'], frontMed=r['frontMed'], overlap=r['overlap'],
-                           frozen=any(frozen[tile] for tile, _ in r['parts']))
+                           frozen=any(frozen[tile] for tile, _ in r['parts']),
+                           packEdge=any(tile in edge for tile, _ in r['parts']))
             finding['view'] = view_link(finding, build)
             findings.append(finding)
-    report = dict(auditVersion=5, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
+    report = dict(auditVersion=6, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
     baseline = None
@@ -429,20 +457,28 @@ def main():
     (a.out / 'gate.json').unlink(missing_ok=True)
     (a.out / 'buildings.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8', newline='')
     (a.out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='')
-    names = {'sunk': '墙脚被埋', 'street-above-base': '门前街面高于底面', 'floating': '底面高于门前街面',
+    names = {'sunk': '墙脚被埋', 'street-above-base': '门前街面高于底面', 'floating': '墙底高于门前街面', 'tall-footing': '墙脚下延过深',
              'on-road': '压在车行道上', 'on-sidewalk': '压在人行道上'}
     md = [f'# 建筑落地审计（G 类）\n', f'世界包：`{report["world"]}` · {report["tiles"]} 块 · {report["buildings"]} 栋\n',
           f'地标投影排除 {report["excluded"]["landmarkParts"]} 个部件，使用 {report["landmarks"]} 个模型。\n',
           '| 子类 | 说明 | 栋数 |', '|---|---|---:|']
     md += [f'| `{s}` | {names[s]} | {report["counts"][s]} |' for s in SUBS]
+    md.append(f'\n"包边"：楼在世界包最外圈的块上（缺一个相邻块）。开发包是裁出来的，裁剪线外的地面为 0 m，'
+              f'这些楼的墙脚、地面数字不代表全城包。\n')
     for s in SUBS:
         md += [f'\n## {s} {names[s]}（前 20）\n', '| id | 块 | x | z | 底面 m | 被埋比例 | 墙脚最高 m | 街面中位 m | 重叠 m² | 严重度 | 冻结 | 视角 |',
                '|---|---|---:|---:|---:|---:|---:|---:|---|---:|---|---|']
+        md[-2] = md[-2].replace('| 冻结 |', '| 冻结 | 包边 |')
+        md[-1] = md[-1] + '---|'
         for f in [f for f in findings if f['sub'] == s][:20]:
             md.append(f'| {f["id"]} | {f["tile"]} | {f["x"]} | {f["z"]} | {f["y"]} | {f["buriedShare"]:.0%} | {f["footMax"]} | '
-                      f'{f["frontMed"]} | {f["overlap"]} | {f["severity"]} | {"是" if f["frozen"] else ""} | [打开]({f["view"]}) |')
+                      f'{f["frontMed"]} | {f["overlap"]} | {f["severity"]} | {"是" if f["frozen"] else ""} | '
+                      f'{"是" if f["packEdge"] else ""} | [打开]({f["view"]}) |')
     (a.out / 'report.md').write_text('\n'.join(md) + '\n', encoding='utf-8', newline='')
     print(json.dumps(report['counts'], ensure_ascii=False), f'{len(rows)} buildings, {len(targets)} tiles → {a.out}')
+    on_edge = Counter(f['sub'] for f in findings if f['packEdge'])
+    if on_edge:
+        print('on the pack edge:', json.dumps(dict(sorted(on_edge.items())), ensure_ascii=False))
     if baseline is not None:
         # a --tiles run only measured these tiles: baseline buildings elsewhere are neither compared nor resolved
         scope = {tile_name(c) for c in targets} if wanted is not None else None

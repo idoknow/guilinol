@@ -25,6 +25,26 @@ class BuildingAuditTest(unittest.TestCase):
         self.assertEqual(row['overlap'], {'0': 2.0})
         self.assertEqual(audit.assess(parts[1:])['overlap'], {})  # a sliver alone is trimmed from the report row
 
+    def test_a_base_above_the_pavement_is_no_gap_where_the_walls_reach_down(self):
+        def part(foot, front):
+            return dict(tile='1_1', part=0, key=[1, 1600, 0, 0, 4], x=0, z=0, area=100, foot=[foot, [1.0] * len(foot)],
+                        drawn=audit.drawn_bottom(foot), inner=[None, None], front=front, overlap={})
+        # downhill: the walls continue to 0.3 m under the lowest outline ground, so the pavement 7 m down is met
+        hanging = audit.assess([part([0.0, -4.0, -7.2], [-7.0] * 20)])
+        self.assertEqual(hanging['drawn'], -7.5)
+        self.assertNotIn('floating', hanging['subs'])
+        # level outline: the 3 m skirt ends above a pavement 5 m down behind a drop, which is open
+        terrace = audit.assess([part([0.0, -0.5], [-5.0] * 20)])
+        self.assertEqual(terrace['drawn'], -3.0)
+        self.assertIn('floating', terrace['subs'])
+        # a low building on the edge of a 30 m drop: closed, but drawn as a tower down to the ground below
+        cliff = audit.assess([part([0.0, -30.0], [-30.0] * 20)])
+        self.assertEqual(cliff['subs'], ['tall-footing'])
+
+    def test_pack_edge_is_the_outer_ring(self):
+        chunks = [dict(file=f'{x}_{z}.glc', x=x * 256, z=z * 256) for x in range(3) for z in range(3)]
+        self.assertEqual(audit.pack_edge(chunks), {f'{x}_{z}' for x in range(3) for z in range(3)} - {'1_1'})
+
     def test_landmark_coverage_preserves_courtyards_and_partial_buildings(self):
         shell = [(0, 0), (20, 0), (20, 20), (0, 20)]
         hole = [(5, 5), (15, 5), (15, 15), (5, 15)]
