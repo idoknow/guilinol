@@ -66,6 +66,7 @@ npm run test:fixes                                             # check + 格式�
 - `zzz-settle-deck-ends` 用 `zz-deck-end-refit` 同一模块，在所有改地面、改路边结构的步骤之后再落一次桥端；
 - `zzz-water-quays`（`pipeline/water_quays.py`）在临街高岸（岸顶比水面高 ≥ 1.5 m、距路面 15 m 内）立石砌护岸，写碰撞 JSON 第 11 项，墙前河床加深（格式见[分块格式](chunk-format.md)）。阳桥河道（块 100_40、101_40）只在客户端挖开（C 类 `openYangqiaoChannel`），护岸步骤读 `pipeline/data/landmarks/yangqiao-channel.json` 把切口格点当作水面，照样立墙，但不写河道、不加深那里的河床。它排在所有改地面、改街道、改桥面的步骤之后、建筑落座之前；`zz-edge-structures` 重算第 10 项时保留第 11 项。
 - `zzz-x-landmark-edges`（`pipeline/landmark_edges.py`）把地标铺装边旁的裸地面接到铺装高度：用衔接审计 L 类同一套判定（`audit-connectivity.mjs --paving`）取边外 1 m 是裸地面、没有竖面收口的边样点，逐块对样点所在地面三角形的顶点解带阻尼的最小二乘（边外地面等于铺装高，铺装格内地面不高于铺装 0.1 m），落差超过 2.5 m 的边不动；离可走路面 1.5 m 内、离桥面顶点 4 m 内、块边界和 `skip` 地点的顶点不动。只改画出的地面（段 11，段 3 高出时一起降）、概览高度、树和草，抬高不记入 `.grade`。排在 `zzz-water-quays` 之后、建筑落座之前。
+- `zzz-y-rail-seams`（`pipeline/rail_seams.py`）合上铁路路堑过块缝的裂口：归档的路堑（碰撞第 6 项，网格顶点覆盖）按块烘焙，只有带铁轨的块压低了块边顶点。逐条比较相邻两块画出的块边，在裂开、且有路堑顶点的一段上取路堑顶点多的那块的边线，两块网格不同时这段取两端之间的直线，再给两块写路堑覆盖（块角改到所有共用它的块）。只改碰撞第 6 项；裂开处没有路堑的段只报告。排在 `zzz-x-landmark-edges` 之后、建筑落座之前。
 
 `zzzz-1-building-seat`（`pipeline/building_seat.py`）把墙脚被埋、或低于门前街面的建筑整栋上下平移到不被埋的最低高度（临街楼夹在街面到街面 + 0.5 m），并在 manifest `seat` 与 `seat/` 写城建升级道具的高度修正（格式见[分块格式](chunk-format.md)）。选底面时计入后面墙脚下挖能挖掉的地面（`wall_foot.Reach`），挖后不留问题的坡地临街楼门口齐街，不再悬在街面上方。紧接着：
 - `zzzz-2-building-clearance`（`pipeline/building_clearance.py`）把压在最终车行道、人行道上的部件裁掉或隐藏；

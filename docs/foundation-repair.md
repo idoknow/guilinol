@@ -2,7 +2,7 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/water_quays.py`、`pipeline/landmark_edges.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/look/bridge.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/banks.mjs`
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/water_quays.py`、`pipeline/landmark_edges.py`、`pipeline/seam_sunken.py`、`pipeline/rail_seams.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/look/bridge.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/banks.mjs`
 > 最后核对：2026-12-12
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
@@ -499,7 +499,7 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 - `pipeline/street_seams.py`（修补 `yy-street-seams`，排在 `z-road-terrain-grade` 之前）给这类块补一张网格：共享节点取邻块的值，其余节点放在本块地面下 0.5 m，路面在块边与邻块同高同坡、8–16 m 内回到贴地。开发包补了 63 块。单测：`pipeline/test_street_seams.py`。
 - 下面原来的方案保留作参考。
 - 新修补 `zzz-0-seams`（排在 P1 前）：相邻块共享边上的道路控制面按两侧求值的平均重解边界两列控制点，使两侧在边上取值一致；干地边样点两侧取同一值（已有规则沿用）。
-- 排除开发包边界的假缝（96_43/96_46 的 153 m 是开发包外的空块，全城包上不会出现）。
+- ~~排除开发包边界的假缝（96_43/96_46 的 153 m 是开发包外的空块，全城包上不会出现）。~~ 这个判断不对：剩下的 9 条地面裂缝邻块都在开发包内，原包就有，是铁路路堑只压了带铁轨那块的块边，已由 P5-A `zzz-y-rail-seams` 处理。
 - 验收：A `street-step`、`ground-crack` → 0。
 
 ---
@@ -606,7 +606,7 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzz-x-landmark-edges`（P5-L）→ `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-seam-sunken`（P5）→ `zzz-settle-deck-ends` → `zzz-shore-embank`（P3-4）→ `zzz-water-quays` → `zzz-x-landmark-edges`（P5-L）→ `zzz-y-rail-seams`（P5-A）→ `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
