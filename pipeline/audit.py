@@ -235,6 +235,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
         for lx, lz in streets[1]:
             lamps.append((tx + lx / 10.0, tz + lz / 10.0))
         for ax, az, bx, bz, btop, bbot, *end in streets[2]:
+            if len(end) > 1 and end[1]:  # retired: replaced by a quay, not drawn
+                continue
             banks.append((tx + ax / 10.0, tz + az / 10.0, tx + bx / 10.0, tz + bz / 10.0, btop / 10.0, bbot / 10.0, (end[0] if end else btop) / 10.0))
         if len(streets) > 3:
             for sx, sz in streets[3]:

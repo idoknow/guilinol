@@ -1,6 +1,8 @@
 """Regression checks for category G's landmark exclusions, frozen flag and view links."""
 import base64
 import json
+
+import numpy as np
 import unittest
 from shapely import Polygon
 
@@ -40,6 +42,21 @@ class BuildingAuditTest(unittest.TestCase):
         # a low building on the edge of a 30 m drop: closed, but drawn as a tower down to the ground below
         cliff = audit.assess([part([0.0, -30.0], [-30.0] * 20)])
         self.assertEqual(cliff['subs'], ['tall-footing'])
+
+    def test_each_part_is_judged_against_its_own_frontage(self):
+        def part(n, foot, front):
+            return dict(tile='1_1', part=n, key=[1, 1600, 0, 0, 4], x=0, z=0, area=100, foot=[foot, [1.0] * len(foot)],
+                        drawn=audit.drawn_bottom(foot), inner=[None, None], front=front, overlap={})
+        # the hanging wing reaches its pavement; the level wing's 3 m skirt ends above its pavement 5 m down
+        row = audit.assess([part(0, [0.0, -7.2], [-7.0] * 30), part(1, [0.0, -0.5], [-5.0] * 20)])
+        self.assertIn('floating', row['subs'])
+
+    def test_the_client_outline_reads_every_ring_edge_in_two_metre_steps(self):
+        # a 5 m edge on the tile's west edge is read too, at 0, 5/3 and 10/3 m; a 1 m courtyard edge once
+        xs, zs = audit.client_outline([[(0, 0), (0, 500), (300, 500), (300, 0)], [(100, 100), (200, 100), (200, 200)]])
+        points = set(zip(np.round(xs, 3), np.round(zs, 3)))
+        self.assertTrue({(0.0, 0.0), (0.0, 1.667), (0.0, 3.333), (0.0, 5.0), (1.0, 1.0), (2.0, 1.0)} <= points)
+        self.assertEqual(len(xs), 3 + 2 + 3 + 2 + 1 + 1 + 1)
 
     def test_pack_edge_is_the_outer_ring(self):
         chunks = [dict(file=f'{x}_{z}.glc', x=x * 256, z=z * 256) for x in range(3) for z in range(3)]

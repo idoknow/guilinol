@@ -43,7 +43,8 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from shapely import Point, Polygon, STRtree, unary_union
+from scipy.ndimage import label
+from shapely import Point, Polygon, STRtree, dwithin, points, unary_union
 from shapely.geometry.polygon import orient
 from shapely.validation import make_valid
 
@@ -200,13 +201,15 @@ class ClearTile(bs.PackTile):
 
 
 class Water:
-    """The tile's wet grid samples and its drawn ground, for the walls-under-water test."""
+    """The tile's wet grid samples, grouped into connected bodies, and its drawn ground, for the walls-under-water
+    test."""
 
     def __init__(self, grade):
         self.grade = grade
         level = grade.water.astype(np.float64) / 10
         self.wet = grade.wet & (level > grade.drawn / 10)
         self.level = np.where(self.wet, level, -np.inf)
+        self.body, _ = label(self.wet, structure=np.ones((3, 3), bool))
         if self.wet.any():
             idx, w = rtg.lattice(grade)
             self.verts = ((grade.drawn.astype(np.float64).reshape(-1) / 10)[idx] * w).sum(1)
@@ -215,27 +218,48 @@ class Water:
         ids, bary = rtg.triangles_at(self.grade.step, np.clip(px, 0, SIZE - 1e-3), np.clip(pz, 0, SIZE - 1e-3))
         return (self.verts[ids] * bary).sum(1)
 
+    def hexagon(self, r, c):
+        """The ground triangles that touch wet sample (r, c): the six around it in the client's split."""
+        g, h = rtg.GRID, self.grade.step
+        x, z = c * g, r * g
+        return Polygon([(x + h, z), (x + h, z - h), (x, z - h), (x - h, z), (x - h, z + h), (x, z + h)])
+
     def reach(self, poly, step):
-        """The wet reach to cut out of a footprint whose continued walls end under the water, or None."""
+        """The wet reach to cut out of a footprint whose continued walls end under the water, or None.
+
+        Each water body near the footprint is judged on its own: its zone is the ground triangles touching its wet
+        samples, and it is cut out when the footprint's outline (every ring) dips below that body's surface where the
+        outline crosses the zone."""
         if not self.wet.any():
             return None
         x0, z0, x1, z1 = poly.bounds
-        g = rtg.GRID
-        r0, r1 = max(0, int(z0 // g) - 1), min(rtg.CELLS - 1, int(z1 // g) + 2)
-        c0, c1 = max(0, int(x0 // g) - 1), min(rtg.CELLS - 1, int(x1 // g) + 2)
-        rows, cols = np.nonzero(self.wet[r0:r1 + 1, c0:c1 + 1])
-        if not rows.size:
+        g, h = rtg.GRID, self.grade.step
+        pad = int(np.ceil(h / g))
+        r0, r1 = max(0, int(z0 // g) - pad), min(rtg.CELLS - 1, int(z1 // g) + pad + 1)
+        c0, c1 = max(0, int(x0 // g) - pad), min(rtg.CELLS - 1, int(x1 // g) + pad + 1)
+        window = self.body[r0:r1 + 1, c0:c1 + 1]
+        bodies = [b for b in np.unique(window) if b]
+        if not bodies:
             return None
-        zone = unary_union([Polygon([((c - 1) * g, (r - 1) * g), ((c + 1) * g, (r - 1) * g), ((c + 1) * g, (r + 1) * g),
-                                     ((c - 1) * g, (r + 1) * g)]) for r, c in zip(rows + r0, cols + c0)])
-        if not poly.intersects(zone):
-            return None
-        ring = poly.exterior
-        along = np.linspace(0, ring.length, max(2, int(np.ceil(ring.length / step)) + 1))
-        pts = np.array([ring.interpolate(d).coords[0] for d in along])
-        low = float(self.ground(pts[:, 0], pts[:, 1]).min())
-        surface = float(self.level[r0:r1 + 1, c0:c1 + 1].max())
-        return zone if low < surface else None
+        polys = getattr(poly, 'geoms', [poly])
+        rings = [ring for part in polys if part.geom_type == 'Polygon' for ring in (part.exterior, *part.interiors)]
+        pts = np.concatenate([np.array([ring.interpolate(d).coords[0] for d in
+                                        np.linspace(0, ring.length, max(2, int(np.ceil(ring.length / step)) + 1))])
+                              for ring in rings])
+        cut = []
+        for b in bodies:
+            rows, cols = np.nonzero(window == b)
+            zone = unary_union([self.hexagon(r, c) for r, c in zip(rows + r0, cols + c0)])
+            if not poly.intersects(zone):
+                continue
+            near = dwithin(zone, points(pts), 1e-6)
+            if not near.any():
+                continue
+            low = float(self.ground(pts[near, 0], pts[near, 1]).min())
+            surface = float(self.level[r0:r1 + 1, c0:c1 + 1][window == b].max())
+            if low < surface:
+                cut.append(zone)
+        return unary_union(cut) if cut else None
 
 
 def plan_tile(world, entry, hidden, p):

@@ -16,13 +16,16 @@ top jumps by up to 7 m from one vertex to the next, a sawtooth wall with its rai
 
 Rules:
 
-- The segments of a tile are chained end to start (equal endpoints) into runs.
-- The aim at each vertex is the bank crest: the highest drawn ground within `reach` m. A crest more than `maxHeight` m
-  above the run's waterline (its highest foot) is a hillside behind the wall, not its bank: no aim there.
-- At every vertex the new top is the mean, over `window` m of run either side, of the highest aim within `window` m
-  (an upper envelope, then smoothed), unless that mean is more than `maxHeight` m above the waterline.
+- The segments of a tile are chained end to start (equal endpoints) into runs; a lone segment is a run of one.
+- The aim at each vertex is the bank crest: the highest drawn ground within `reach` m, read across the tile edge from
+  the neighbouring tile. A crest more than `maxHeight` m above the run's waterline (its highest foot) is a hillside
+  behind the wall, not its bank: no aim there.
+- At every vertex the new top is the mean, over `window` m of run either side (around the loop for a closed run), of
+  the highest aim within `window` m (an upper envelope, then smoothed), unless that mean is more than `maxHeight` m
+  above the waterline.
 - A top never drops. Changes under `minChange` m are left out.
-- Where two segments meet, both take the vertex's new top, so the wall has no step at the joint.
+- Where two segments meet, both take the vertex's new top, so the wall has no step at the joint; that holds across a
+  tile edge too, where both tiles' segments end on one point and take the higher of their tops.
 - Only the top and endTop of the bank segments change (a retired flag, field 8, is kept); the bottom, the ground and
   everything else stay.
 
@@ -49,6 +52,7 @@ from road_terrain_grade import Tile
 
 DEFAULTS = {'reach': 4.0, 'window': 4.0, 'maxHeight': 10.0, 'minChange': 0.05}
 BANKS = 2  # street list: bank walls
+SIZE = 256
 
 
 def runs(segments):
@@ -77,6 +81,16 @@ def runs(segments):
     return out
 
 
+def end_top(s):
+    return s[6] if len(s) > 6 else s[4]
+
+
+def endpoints(chunk, s):
+    """((world dm point, top) at the start, (world dm point, top) at the end) of a segment of `chunk`."""
+    x, z = chunk['x'] * 10, chunk['z'] * 10
+    return ((x + s[0], z + s[1]), s[4]), ((x + s[2], z + s[3]), end_top(s))
+
+
 def level(segments, p, crest=None):
     """New [top, endTop] (dm) per segment index for the segments whose tops change. `crest(x, z)` (tile-local m
     arrays) gives the highest drawn ground within `reach` m of each point, in dm; without it only the tops are
@@ -84,15 +98,13 @@ def level(segments, p, crest=None):
     window, height_dm, least = p['window'] * 10, round(p['maxHeight'] * 10), p['minChange'] * 10
     changed = {}
     for run in runs(segments):
-        if len(run) < 2:
-            continue
         pts = [(segments[run[0]][0], segments[run[0]][1])] + [(segments[i][2], segments[i][3]) for i in run]
         along = np.concatenate([[0.0], np.cumsum([np.hypot(segments[i][2] - segments[i][0],
                                                            segments[i][3] - segments[i][1]) for i in run])])
-        end_top = lambda s: s[6] if len(s) > 6 else s[4]
         tops = np.array([segments[run[0]][4]] + [max(end_top(segments[a]), segments[b][4]) for a, b in zip(run, run[1:])]
                         + [end_top(segments[run[-1]])], np.float64)
-        if pts[0] == pts[-1]:  # a closed loop: its first and last vertex are one
+        loop = len(run) > 1 and pts[0] == pts[-1]
+        if loop:  # a closed loop: its first and last vertex are one
             tops[0] = tops[-1] = max(tops[0], tops[-1])
         foot = max(segments[i][5] for i in run)  # the run's waterline: the archive drops a foot into a deeper bed
         if crest is None:
@@ -103,12 +115,17 @@ def level(segments, p, crest=None):
             xs, zs = np.array(pts, np.float64).T / 10
             ridge = crest(xs, zs)
             aim = np.where(ridge - foot <= height_dm, ridge, -np.inf)
-        near = np.abs(along[:, None] - along[None, :]) <= window
+        gap = np.abs(along[:, None] - along[None, :])
+        if loop:  # distances go around the loop
+            gap = np.minimum(gap, along[-1] - gap)
+        near = gap <= window
         envelope = np.where(near, aim[None, :], -np.inf).max(axis=1)
         counted = near & np.isfinite(envelope)[None, :]
         smooth = np.where(counted, np.nan_to_num(envelope, neginf=0)[None, :], 0).sum(axis=1) / np.maximum(counted.sum(axis=1), 1)
         smooth = np.where(counted.any(axis=1) & (smooth - foot <= height_dm), smooth, -np.inf)
         new = np.maximum(tops, np.round(smooth))
+        if loop:
+            new[0] = new[-1] = max(new[0], new[-1])
         if not (new - tops >= least).any():
             continue
         for k, i in enumerate(run):
@@ -120,8 +137,36 @@ def level(segments, p, crest=None):
     return changed
 
 
-def crest_of(tile, reach):
-    """The highest drawn ground (dm) within `reach` m of points (tile-local m), on rings 1 m apart, 16 directions."""
+class Ground:
+    """Drawn ground (m) at world points, each read from the tile it falls in (clamped into `home` where the pack has no
+    tile there)."""
+
+    def __init__(self, world, chunks):
+        self.world, self.by = world, {(c['x'], c['z']): c for c in chunks}
+        self.tiles = {}
+
+    def tile(self, key):
+        if key not in self.tiles:
+            self.tiles[key] = Tile(self.world, self.by[key])
+        return self.tiles[key]
+
+    def at(self, home, wx, wz):
+        out = np.empty(len(wx))
+        kx, kz = np.floor(wx / SIZE).astype(int) * SIZE, np.floor(wz / SIZE).astype(int) * SIZE
+        own = (kx == home[0]) & (kz == home[1])
+        missing = np.array([(x, z) not in self.by for x, z in zip(kx, kz)], bool) if len(wx) else np.zeros(0, bool)
+        here = own | missing
+        out[here] = self.tile(home).ground_at(wx[here] - home[0], wz[here] - home[1])
+        for x, z in {(x, z) for x, z in zip(kx[~here], kz[~here])}:
+            sel = ~here & (kx == x) & (kz == z)
+            out[sel] = self.tile((x, z)).ground_at(wx[sel] - x, wz[sel] - z)
+        return out
+
+
+def crest_of(ground, chunk, reach):
+    """The highest drawn ground (dm) within `reach` m of points (tile-local m of `chunk`), on rings 1 m apart, 16
+    directions; points past the tile edge read the neighbouring tile."""
+    home = (chunk['x'], chunk['z'])
     angles = np.linspace(0, 2 * np.pi, 16, endpoint=False)
     radii = np.arange(1.0, reach + 1e-6, 1.0)
     dx = (radii[:, None] * np.cos(angles)[None, :]).reshape(-1)
@@ -129,8 +174,9 @@ def crest_of(tile, reach):
 
     def crest(xs, zs):
         px, pz = (xs[:, None] + dx[None, :]).reshape(-1), (zs[:, None] + dz[None, :]).reshape(-1)
-        ground = np.concatenate([tile.ground_at(xs, zs)[:, None], tile.ground_at(px, pz).reshape(len(xs), -1)], 1)
-        return np.round(ground.max(1) * 10)
+        g = ground.at(home, np.concatenate([xs, px]) + home[0], np.concatenate([zs, pz]) + home[1])
+        heights = np.concatenate([g[:len(xs), None], g[len(xs):].reshape(len(xs), -1)], 1)
+        return np.round(heights.max(1) * 10)
     return crest
 
 
@@ -142,22 +188,40 @@ def run(world, params=None, dry_run=False):
     check_paths(world, manifest)  # the standalone CLI too: no path in the manifest may leave the world directory
     stats = dict(tiles=0, segments=0, maxRaise=0.0, written=0)
     before = {c['file']: c['bytes'] for c in manifest['chunks']}
+    ground = Ground(world, manifest['chunks'])
+    loaded = []  # (chunk, path, data, start, size, collision, segments, original [top, endTop] per segment)
     for chunk in manifest['chunks']:
         path = world / chunk['file']
         data, start, size, collision = tile_json.read(path)
         segments = collision[1][BANKS] if len(collision) > 1 and len(collision[1]) > BANKS else None
         if not segments:
             continue
-        changed = level(segments, p, crest_of(Tile(world, chunk), p['reach']))
+        original = [(s[4], end_top(s)) for s in segments]
+        for i, (top, end) in level(segments, p, crest_of(ground, chunk, p['reach'])).items():
+            segments[i] = [*segments[i][:4], top, segments[i][5], end, *segments[i][7:]]
+        loaded.append((chunk, path, data, start, size, collision, segments, original))
+    # a tile edge: both tiles' segments end on the same world point; both take the higher top
+    highest = defaultdict(lambda: -np.inf)
+    for chunk, *_, segments, _ in loaded:
+        for s in segments:
+            for key, top in endpoints(chunk, s):
+                highest[key] = max(highest[key], top)
+    least = p['minChange'] * 10
+    for chunk, path, data, start, size, collision, segments, original in loaded:
+        for i, s in enumerate(segments):
+            (head, top), (tail, end) = endpoints(chunk, s)
+            top = int(highest[head]) if highest[head] - top >= least else top
+            end = int(highest[tail]) if highest[tail] - end >= least else end
+            if (top, end) != (s[4], end_top(s)):
+                segments[i] = [*s[:4], top, s[5], end, *s[7:]]
+        changed = [i for i, s in enumerate(segments) if (s[4], end_top(s)) != original[i]]
         if not changed:
             continue
         stats['tiles'] += 1
         stats['segments'] += len(changed)
-        for i, (top, end) in changed.items():
-            old = segments[i]
-            rise = max(top - old[4], end - (old[6] if len(old) > 6 else old[4]))
+        for i in changed:
+            rise = max(segments[i][4] - original[i][0], end_top(segments[i]) - original[i][1])
             stats['maxRaise'] = max(stats['maxRaise'], rise / 10)
-            segments[i] = [*old[:4], top, old[5], end, *old[7:]]
         if dry_run:
             continue
         tile_json.write(path, data, start, size, collision)

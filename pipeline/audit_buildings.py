@@ -273,6 +273,8 @@ def _measure(args):
             fg = s.ground_at(fx, fz) - b
         else:
             fg, fl = np.zeros(0), np.zeros(0)
+        cx, cz = client_outline(rings)
+        drawn = drawn_bottom(s.ground_at(cx, cz) - b) if cx.size else -PACKED_SKIRT
         mask = raster(rings)
         area = int(mask.sum())
         inner = s.ground[mask] - b if area else np.zeros(0)
@@ -292,7 +294,7 @@ def _measure(args):
         out.append(dict(
             tile=tile_name(entry), part=n, key=[seed, base, roof, kind, floors],
             x=entry['x'] + float(outline[:, 0].mean()), z=entry['z'] + float(outline[:, 1].mean()),
-            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], drawn=drawn_bottom(fg), inner=[
+            area=area, foot=[fg.round(3).tolist(), fl.round(3).tolist()], drawn=drawn, inner=[
                 float(inner.max()) if inner.size else None, float(inner.min()) if inner.size else None],
             front=tops.round(3).tolist(), overlap=overlap))
     return out, excluded
@@ -338,6 +340,23 @@ def pack_edge(chunks):
             if any((c['x'] + dx, c['z'] + dz) not in have for dx, dz in ((SIZE, 0), (-SIZE, 0), (0, SIZE), (0, -SIZE)))}
 
 
+def client_outline(rings):
+    """The points where the client reads the ground for a part's hanging foundation (hangingFoundations): every edge
+    of every ring, tile edges included, split into steps of at most 2 m, each step's start point; in m."""
+    xs, zs = [], []
+    for ring in rings:
+        pts = np.asarray(ring, dtype=np.float64)
+        if len(pts) < 2:
+            continue
+        nxt = np.roll(pts, -1, 0)
+        for a, c in zip(pts, nxt):
+            steps = max(1, int(np.ceil(np.hypot(*(c - a)) / 200)))
+            t = np.arange(steps) / steps
+            xs.append((a[0] + (c[0] - a[0]) * t) / 100)
+            zs.append((a[1] + (c[1] - a[1]) * t) / 100)
+    return (np.concatenate(xs), np.concatenate(zs)) if xs else (np.zeros(0), np.zeros(0))
+
+
 def drawn_bottom(fg):
     """Where the client ends a part's walls, in m relative to its base, from the ground along its outline (m relative
     to the base): the packed skirt, or a footing under the lowest ground when that lies lower (hangingFoundations)."""
@@ -377,8 +396,12 @@ def assess(group):
         sev['sunk'] = float((np.clip(fg, 0, None) * fl).sum())
     if front.size >= T['frontMin'] and row['frontMed'] > T['streetAbove']:
         sev['street-above-base'] = row['frontMed'] * front.size
-    if front.size >= T['frontMin'] and row['frontMed'] < row['drawn'] - T['floating']:
-        sev['floating'] = (row['drawn'] - row['frontMed']) * front.size
+    # each part against its own frontage: a part's walls end at its own foundation
+    gaps = [(p.get('drawn', -PACKED_SKIRT) - float(np.median(p['front'])), len(p['front'])) for p in group
+            if len(p['front']) >= T['frontMin']]
+    gaps = [(gap, n) for gap, n in gaps if gap > T['floating']]
+    if gaps:
+        sev['floating'] = sum(gap * n for gap, n in gaps)
     if row['drawn'] < -T['tallFooting']:
         sev['tall-footing'] = -row['drawn'] * float(fl[fg < -T['tallFooting']].sum())
     if overlap.get('0', 0) >= T['onRoad']:
@@ -441,7 +464,7 @@ def main():
                            packEdge=any(tile in edge for tile, _ in r['parts']))
             finding['view'] = view_link(finding, build)
             findings.append(finding)
-    report = dict(auditVersion=6, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
+    report = dict(auditVersion=7, world=str(a.world).replace('\\', '/'), tiles=len(targets), buildings=len(rows),
                   landmarks=len(coverage), excluded={'landmarkParts': sum(n for _, n in measured)},
                   thresholds=THRESHOLDS, counts={s: counts.get(s, 0) for s in SUBS}, findings=findings)
     baseline = None
