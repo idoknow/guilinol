@@ -99,6 +99,8 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
   // 连续多少次不可恢复的 restore 才真正断线（避免一次载具行就掉线，也不能无限沉默）。
   const RESTORE_FAULT_LIMIT = 120
   let restoreFaults = 0
+  // 载具/游泳阶段只跟随权威位姿，不跑预测（没有可重放的控制器检查点）。
+  let displayOnly = false
   const residual = {x: 0, y: 0, z: 0, yaw: 0, velocity: 0}
   // 逐实体运动样本：基准来自快照，样本可丢；渲染层用它插值。
   const motion = createMotionTracks({tickMs: 50})
@@ -180,7 +182,9 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
       adapter.begin?.(copy(value))
     },
     onInput(frame) {
-      if (!prediction) { transport.fail('input_before_snapshot', 'input-before-snapshot', 1011); return }
+      // 载具/游泳阶段没有可重放的控制器基线：不预测，等回到步行再重建。
+      if (displayOnly) return
+      if (!prediction) { transport.fail('input_before_snapshot', 'input-before-snapshot', 4002); return }
       const accepted = prediction.predict(frame)
       if (!accepted.accepted) {
         transport.fail(`prediction_${accepted.reason}`, `prediction-${accepted.reason}`, 4002)
@@ -189,19 +193,36 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
     },
     onSelf(state) {
       if (!welcome || state.id !== welcome.id) { transport.fail('self_session_mismatch', 'self-session-mismatch'); return }
-      if (!prediction) {
-        const restored = adapter.restore(copy(state))
-        transport.syncInput(state.ackSeq)
+      // 载具/游泳等状态没有完整控制器检查点：restore 会抛错。
+      // 以前这里直接 fail → 上车 6 秒内必然断线；现在改成退出预测、只跟随权威位姿，
+      // 回到步行（能 restore 的那一行）再重建预测并清空队列。
+      if (!prediction || displayOnly) {
+        let restored: S | undefined
+        try { restored = adapter.restore(copy(state)) } catch { restored = undefined }
+        if (!restored) {
+          displayOnly = true
+          lastAuthoritative = copy(state)
+          ready = true
+          options.onReady?.()
+          present()
+          return
+        }
+        displayOnly = false
         const ack = state.ackSeq === -1 ? null : state.ackSeq
-        prediction = createPrediction<S>({
-          session: welcome.session,
-          tick: 0,
-          state: restored,
-          lastSeq: ack,
-          lastAckSeq: ack,
-          restore: adapter.restore,
-          step: (state, input) => adapter.step(state, input as InputV5Frame),
-        })
+        transport.syncInput(state.ackSeq)
+        if (!prediction) {
+          prediction = createPrediction<S>({
+            session: welcome.session,
+            tick: 0,
+            state: restored,
+            lastSeq: ack,
+            lastAckSeq: ack,
+            restore: adapter.restore,
+            step: (state, input) => adapter.step(state, input as InputV5Frame),
+          })
+        } else {
+          prediction.reset({tick: 0, state: restored, lastSeq: ack, lastAckSeq: ack})
+        }
         lastFrom = copy(restored)
         lastAuthoritative = copy(state)
         residual.x = residual.y = residual.z = residual.yaw = residual.velocity = 0

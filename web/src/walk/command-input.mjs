@@ -153,6 +153,7 @@ export function createCommandInput(options = {}) {
 }
 
 const INPUT_INTERVAL_SECONDS = 1 / 20
+const MAX_CATCH_UP = 4
 const CLOCK_EPSILON = 1e-12
 
 /**
@@ -192,7 +193,15 @@ export function createInputSequencer(options = {}) {
     pending += dt
 
     const output = []
+    // 一次 tick 最多补 MAX_CATCH_UP 帧：切后台 5 分钟回来不能一次补出 6000 帧，
+    // 多出来的只丢时间、不消耗 seq（否则服务端看到空洞或限速丢帧，预测层直接断线）。
+    let catchUp = 0
     while (pending + CLOCK_EPSILON >= INPUT_INTERVAL_SECONDS) {
+      if (catchUp >= MAX_CATCH_UP) {
+        pending = 0
+        break
+      }
+      catchUp++
       const intent = read()
       assertIntentRecord(intent, 'input')
       uint16(intent.buttons, 'buttons')
@@ -219,13 +228,15 @@ export function createInputSequencer(options = {}) {
       // Encoding validates before any sequence, edge, queue or output state advances.
       const bytes = encodeInput(frame)
       const packetSeq = seq
+      // emit 返回 false = 下游队列满了，这一帧根本没发出去：不能推进 seq，
+      // 否则服务端看到序号空洞，预测层判 out_of_order_seq 直接断线。
+      if (emit && emit(bytes, {seq: packetSeq, dt, elapsed: nextElapsed}) === false) break
       seq = (seq + 1) & 0xffff
       jumpWasDown = jumpDown
       pending -= INPUT_INTERVAL_SECONDS
       if (pending < 0 && pending > -CLOCK_EPSILON) pending = 0
       frames++
       output.push(bytes)
-      emit?.(bytes, {seq: packetSeq, dt, elapsed: nextElapsed})
     }
     return output
   }

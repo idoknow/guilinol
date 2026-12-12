@@ -88,11 +88,14 @@ try {
   const center = Array.isArray(coverage?.center) ? coverage.center : [spawn.x, spawn.z]
   const radius = Number.isFinite(coverage?.radius) ? coverage.radius : null
   if (!Number.isFinite(radius) || radius <= 0) throw new Error('collision pack has no coverage radius; refusing to register bogus bounds')
+  // 只用“内接正方形”而不是 center±radius：collisionPending 只保证圆形半径内的 tile
+  // 加载完了，正方形四角在圆外，可能根本没有碰撞体。宁可比实际小，也不能谎报。
+  const half = Math.floor(radius * Math.SQRT1_2)
   const bounds = {
-    minX: Math.floor(center[0] - radius),
-    maxX: Math.ceil(center[0] + radius),
-    minZ: Math.floor(center[1] - radius),
-    maxZ: Math.ceil(center[1] + radius),
+    minX: Math.floor(center[0] - half),
+    maxX: Math.ceil(center[0] + half),
+    minZ: Math.floor(center[1] - half),
+    maxZ: Math.ceil(center[1] + half),
   }
   for (const key of ['x', 'z']) {
     if (spawn[key] < bounds[key === 'x' ? 'minX' : 'minZ'] || spawn[key] > bounds[key === 'x' ? 'maxX' : 'maxZ']) {

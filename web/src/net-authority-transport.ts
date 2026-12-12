@@ -153,9 +153,13 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
     initialSeq: options.initialSeq,
     emit(bytes) {
       if (output.length >= maxPending) {
+        // 拒绝这一帧并让 sequencer 不推进 seq：宁可少发一帧，也不能留序号空洞。
         dropped++
         warn('input_overflow')
-      } else output.push(bytes)
+        return false
+      }
+      output.push(bytes)
+      return true
     },
   })
   let joins = 0
