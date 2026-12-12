@@ -96,6 +96,9 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
   let lastAuthoritative: AuthoritySelf | undefined
   let replayed = 0
   let hard = true
+  // 连续多少次不可恢复的 restore 才真正断线（避免一次载具行就掉线，也不能无限沉默）。
+  const RESTORE_FAULT_LIMIT = 120
+  let restoreFaults = 0
   const residual = {x: 0, y: 0, z: 0, yaw: 0, velocity: 0}
   // 逐实体运动样本：基准来自快照，样本可丢；渲染层用它插值。
   const motion = createMotionTracks({tickMs: 50})
@@ -159,7 +162,12 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
     onBinary: options.onBinary,
     onSnapshot(snapshot) {
       // 快照即基准：合并实体行（不换版本，样本继续用），离场实体由 applyState 删除。
-      motion.applyState({tick: snapshot.tick, bases: snapshot.players as unknown as Array<{id: string} & Record<string, unknown>>})
+      motion.applyState({
+        tick: snapshot.tick,
+        bases: snapshot.players as unknown as Array<{id: string} & Record<string, unknown>>,
+        full: snapshot.full,
+        removed: snapshot.removed,
+      })
     },
     onMotion(frame) {
       // 样本可丢；TTL/播放头都基于服务端 tick 估计，不看客户端本地钟。
@@ -212,9 +220,20 @@ export function createAuthorityClient<S extends AuthoritySimulationState>(option
         state: state as unknown as S,
       })
       if (!result.accepted) {
+        if (result.reason === 'restore_failed') {
+          // 载具/游泳等尚无完整控制器检查点的状态：保留上一个 checkpoint 并等下一帧，
+          // 不能因为一次不可表示的权威行就把整条连接判死刑（上车/下水即断线）。
+          restoreFaults += 1
+          options.onWarning?.({code: 'prediction_restore_failed'})
+          if (restoreFaults > RESTORE_FAULT_LIMIT) {
+            transport.fail('prediction_restore_failed', 'prediction-restore-failed')
+          }
+          return
+        }
         transport.fail(`prediction_${result.reason}`, `prediction-${result.reason}`)
         return
       }
+      restoreFaults = 0
       lastFrom = from
       lastAuthoritative = copy(state)
       replayed = result.replayed

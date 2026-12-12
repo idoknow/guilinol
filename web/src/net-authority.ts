@@ -174,9 +174,12 @@ export function createAuthoritySnapshotBuffer(options: ClockOptions) {
     }
     const own = snapshot.players.find(player => player.id === options.selfId)
     if (!own && !ownState) throw new Error('initial authoritative snapshot lacks own player')
+    // delta 帧会抑制未变化的 self 行，而 ackSeq 仍是最新已模拟的序号。
+    // 把新 ack 贴到旧位姿上，reconcile 会按 ack 砍掉“服务端还没反映到这一行”的输入。
+    // 因此缺 self 行时只沿用上一次的 ackSeq，等真正携带 self 的帧再前进。
     ownState = own
       ? {...own, ackSeq: snapshot.ackSeq, tick: snapshot.tick}
-      : {...ownState!, ackSeq: snapshot.ackSeq, tick: snapshot.tick}
+      : ownState!
     latest = structuredClone(snapshot)
     latestReceivedAt = receivedAt
     resyncRequired = false

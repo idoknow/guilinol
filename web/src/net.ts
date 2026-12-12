@@ -222,7 +222,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         authorityClient=createAuthorityClient({
           socket:ws,ticket,adapter:authorityAdapter,
           onReady(){if(version!==generation)return;welcomed=true;attempt=0;update('online',authorityOnlineCount)},
-          onMessage(message){pump(new MessageEvent('message',{data:message}))},
+          // transport 交下来的是已解析对象，而 handle 只认字符串（parseWsFrame）；
+          // 直接塞对象会被判 non-string-frame，累计 3 条就 close(4002) 并无限重连。
+          onMessage(message){pump(new MessageEvent('message',{data:JSON.stringify(message)}))},
           onBinary(data){if(data instanceof ArrayBuffer&&rtTraffic.accepts(data))rtTraffic.receive(data)},
           onClose(event){handleClose(event)},
           onFatal(fault){console.warn('[net] authority protocol fault',fault)},

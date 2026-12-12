@@ -101,6 +101,10 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
     bases: MotionBaseRow[]
     versions?: ReadonlyMap<string, number> | Record<string, number>
     keyframes?: Iterable<string> | null
+    /** 只有全量帧（首发/重同步/基线恢复）才允许“缺席即离场”。 */
+    full?: boolean
+    /** 显式离场列表（快照 removed 字段），delta 帧靠它删实体。 */
+    removed?: Iterable<string> | null
   }, at = now()) {
     if (!Number.isSafeInteger(frame.tick) || frame.tick < 0) throw new RangeError('state tick')
     observe(frame.tick, at)
@@ -139,8 +143,16 @@ export function createMotionTracks(options: MotionTracksOptions = {}) {
         existing.lastAt = at
       }
     }
-    for (const id of [...tracks.keys()]) {
-      if (!seen.has(id)) { tracks.delete(id); removed++; stats.removed++ }
+    const explicit = frame.removed ? new Set(frame.removed) : undefined
+    for (const id of explicit ?? []) {
+      if (typeof id === 'string' && tracks.delete(id)) { removed++; stats.removed++ }
+    }
+    // delta 帧只带发生变化的行：不在 bases 里的实体只是没变，不是离场。
+    if (frame.full !== false) {
+      for (const id of [...tracks.keys()]) {
+        if (seen.has(id) || explicit?.has(id)) continue
+        tracks.delete(id); removed++; stats.removed++
+      }
     }
     return {tracked: tracks.size, removed}
   }

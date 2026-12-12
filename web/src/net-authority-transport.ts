@@ -181,7 +181,12 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
     warn(code)
     try { options.onFatal?.({...failed}) } catch { /* A diagnostic hook cannot veto disconnect. */ }
     if (socket.readyState < 2) {
-      try { socket.close(closeCode, reason.slice(0, 120)) } catch { warn('socket_close_failed') }
+      // 浏览器只允许 1000 或 3000–4999；用错码会抛 InvalidAccessError，
+      // 结果是 socket 不关、onclose 不触发、也不重连（比断线更糟）。
+      try { socket.close(closeCode, reason.slice(0, 120)) } catch {
+        warn('socket_close_failed')
+        try { socket.close() } catch { /* nothing left to do */ }
+      }
     }
     return true
   }
@@ -199,7 +204,7 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
       joins++
       options.onOpen?.()
     } catch {
-      fail('join_send_failed', 'join-send-failed', 1011)
+      fail('join_send_failed', 'join-send-failed', 4002)
     }
   }
 
@@ -238,11 +243,11 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
       warn(`snapshot_${result.reason}`)
       // A missed baseline is recoverable without accepting any legacy position frame.
       if (result.reason === 'baseline_mismatch' || result.reason === 'resync_required') {
-        try { snapshotAck() } catch { fail('snapshot_ack_failed', 'snapshot-ack-failed', 1011) }
+        try { snapshotAck() } catch { fail('snapshot_ack_failed', 'snapshot-ack-failed', 4002) }
       }
       return
     }
-    try { snapshotAck() } catch { fail('snapshot_ack_failed', 'snapshot-ack-failed', 1011) }
+    try { snapshotAck() } catch { fail('snapshot_ack_failed', 'snapshot-ack-failed', 4002) }
     options.onSnapshot?.(snapshot)
   }
 
@@ -272,11 +277,11 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
       selfId,
       tickMs: options.tickMs ?? 50,
       onSelf(state) {
-        try { options.onSelf?.(state) } catch { fail('self_callback_failed', 'self-callback-failed', 1011) }
+        try { options.onSelf?.(state) } catch { fail('self_callback_failed', 'self-callback-failed', 4002) }
       },
     })
     welcomed = true
-    try { options.onWelcome?.(structuredClone(message)) } catch { fail('welcome_callback_failed', 'welcome-callback-failed', 1011) }
+    try { options.onWelcome?.(structuredClone(message)) } catch { fail('welcome_callback_failed', 'welcome-callback-failed', 4002) }
   }
 
   function cleanup(closeSocket: boolean) {
@@ -322,7 +327,7 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
       sent++
       const input = decodeInput(bytes)
       const frame = {seq: input.seq, tick: ++inputTick, input}
-      try { options.onInput?.(frame) } catch { fail('input_callback_failed', 'input-callback-failed', 1011); break }
+      try { options.onInput?.(frame) } catch { fail('input_callback_failed', 'input-callback-failed', 4002); break }
     }
     return sent
   }
@@ -349,7 +354,11 @@ export function createAuthorityTransport(options: AuthorityTransportOptions) {
     },
     tick() {
       const previousDrops = dropped
-      if (welcomed && !failed && !closed && socket.readyState === 1) {
+      if (output.length >= maxPending) {
+        // 队列满时不再生成新帧：丢掉的是“尚未生成”的输入，序号保持连续。
+        // 以前是生成后丢，seq 已经推进 → 服务端看到空洞 → 预测层判 out_of_order_seq 直接断线。
+        // 这里不计 dropped：没有任何已排队帧被丢弃（flush 仍会照常发送）。
+      } else if (welcomed && !failed && !closed && socket.readyState === 1) {
         try { sequencer.tick(now() / 1000) } catch (error) {
           warn(error instanceof Error && 'code' in error ? String(error.code) : 'input_tick_failed')
         }
