@@ -268,6 +268,9 @@ export function createWalkerApi(ctx: WalkCtx) {
       ctx.sim.guardTrap('walk:trafficSupportAt', () => ctx.trafficSupportAt(x, z, refY), null),
     busSupportAt: (x: number, z: number, refY: number) =>
       ctx.sim.guardTrap('walk:busSupportAt', () => ctx.busSupportAt(x, z, refY), null),
+    // perf: sight line against buildings, landmarks and peaks in the physics world (NPC bubble occlusion).
+    sightBlocked: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) =>
+      ctx.sim.guardTrap('walk:sightBlocked', () => ctx.sim.pathBlocked(x0, z0, x1, z1, y0, y1), false),
     // Ambient footsteps read the ground kind under the walker.
     takeFootContact: () => ctx.locomotion.takeFootContact(),
     supportKindAt: (x: number, z: number, refY: number) =>

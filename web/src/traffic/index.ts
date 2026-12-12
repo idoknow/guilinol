@@ -77,7 +77,7 @@ async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic[
 }
 
 /** `sampleGround` serves street furniture, parked cars and people; `vehicleGround` (IDOK-883) the moving cars' centres and wheels. */
-export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt'],vehicleGround:Traffic['sampleGround']=sampleGround){
+export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt'],vehicleGround:Traffic['sampleGround']=sampleGround,sightBlocked?:(x0:number,y0:number,z0:number,x1:number,y1:number,z1:number)=>boolean){
   const cityFlowEnabled=typeof location==='undefined'||new URLSearchParams(location.search).get('cityflow')!=='0'
   const mobile=touchUi()
   const actorCap=cityFlowEnabled?(mobile?FLOW_MOBILE_ACTORS:FLOW_DESKTOP_ACTORS):(mobile?MOBILE_ACTORS:MAX_ACTORS)
@@ -91,7 +91,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const carMeshes=Promise.resolve<CarMesh[]>([])
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
-  const effects=interactions(scene,camera,rules)
+  const effects=interactions(scene,camera,rules,sightBlocked)
   const lights=carLights(scene,camera)
   let sim:Traffic|undefined,key='',laneHeights:LaneHeightIndex|undefined
   const STATIC=cityFlowEnabled?FLOW_DESKTOP_ACTORS:MAX_ACTORS

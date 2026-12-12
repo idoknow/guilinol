@@ -807,7 +807,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
       trafficRequested=true
-      void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
+      void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,(x0,y0,z0,x1,y1,z1)=>walker?.sightBlocked?.(x0,y0,z0,x1,y1,z1)??false)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
     }
     gameLoop.updateThrough('ui')
     const loopEnd=profiling?performance.now():0
