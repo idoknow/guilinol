@@ -1546,5 +1546,6 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     onWorldLocked(fn:(context:string,error:unknown)=>void){lockedListeners.add(fn);return()=>lockedListeners.delete(fn)},
     onOomBurst(fn:(label:string,distinctCount:number)=>void){oomBurstListeners.add(fn);return()=>oomBurstListeners.delete(fn)},
     getDiagStats:collectDiagStats,
+    pendingCounts:()=>({tiles:stream.pending.size,landmarks:stream.updateLandmarks?.pendingCount?.()??0,triangles:totalTriangles}),
   }
 }

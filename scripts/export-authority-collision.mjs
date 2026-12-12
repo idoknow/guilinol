@@ -37,17 +37,22 @@ try {
 
   const result = await page.evaluate(async () => {
     const started = performance.now()
-    // 碰撞流式加载是异步的：等它稳定后重试导出，而不是失败一次就放弃。
-    // 先等碰撞流式稳定（三角形数 > 0 且连续 3 次不变），再导出一次。
-    // 反复调用导出会触发 rebuild，反而把流式一直打回 pending。
-    let stable = 0
-    let previous = -1
-    for (let attempt = 0; attempt < 120 && stable < 3; attempt++) {
-      const stats = window.viewer.walk.collisionStats()
-      const triangles = stats?.totalTriangles ?? 0
-      stable = triangles > 0 && triangles === previous ? stable + 1 : 0
-      previous = triangles
+    // 碰撞流式加载是异步的，而且极慢：SwiftShader 下出生点 400m 内 12 个地标
+    // 要 ~90 秒才从 pending 收敛到 0，中间还会因为更远的地标进入范围而回升。
+    // 导出条件必须是 pending 真正为 0（tile + 地标），而不是“三角形数看起来很稳”。
+    // 每次导出都会先 rebuildOrdered（主线程重建整个 Rapier 世界），所以只导一次。
+    const sample = () => window.viewer.walk.collisionPending?.()
+    let idle = 0
+    let last = sample()
+    const deadline = performance.now() + 200000
+    while (performance.now() < deadline && idle < 4) {
+      const counts = sample()
+      last = counts
+      idle = counts && counts.tiles === 0 && counts.landmarks === 0 ? idle + 1 : 0
       await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    if (!last || last.tiles || last.landmarks) {
+      throw new Error(`collision streaming never settled: ${JSON.stringify(last)}`)
     }
     let pack
     const attempts = []
@@ -58,10 +63,10 @@ try {
       } catch (error) {
         attempts.push(String(error?.message ?? error))
         if (!/pending|Could not rebuild/i.test(String(error?.message))) throw error
-        await new Promise(resolve => setTimeout(resolve, 2000))
+        await new Promise(resolve => setTimeout(resolve, 5000))
       }
     }
-    if (!pack) throw new Error(`collision export never became ready (triangles=${previous}) attempts=${JSON.stringify(attempts)}`)
+    if (!pack) throw new Error(`collision export failed after settling: ${JSON.stringify(attempts)}`)
     return {
       pack,
       elapsedMs: performance.now() - started,
@@ -70,18 +75,43 @@ try {
     }
   })
 
-  const packPath = resolve(outDir, 'city-collision.json')
+  const packPath = resolve(outDir, 'spawn.collision.json')
   writeFileSync(packPath, JSON.stringify(result.pack))
   const manifest = result.pack.manifest
-  const bbox = manifest.bbox
+  // manifest.bbox 是经纬度（25.25/110.27…），不能当米制 bounds 用；
+  // 真实覆盖范围取碰撞体与射线的实际米制坐标，并如实登记，不谎报整城。
+  const spawn = {x: result.position.x, y: result.position.y, z: result.position.z, yaw: 0}
+  // bounds 必须是“这块包里真的有碰撞数据”的米制范围。不能用 colliders 的 bbox：
+  // 导轨/山峰/俯视地形是跨全城的单体 trimesh，bbox 会横跨十几公里，
+  // 而真正流式加载过的只有 coverage.center ± radius 内的 tile。
+  const coverage = result.pack.coverage
+  const center = Array.isArray(coverage?.center) ? coverage.center : [spawn.x, spawn.z]
+  const radius = Number.isFinite(coverage?.radius) ? coverage.radius : null
+  if (!Number.isFinite(radius) || radius <= 0) throw new Error('collision pack has no coverage radius; refusing to register bogus bounds')
+  const bounds = {
+    minX: Math.floor(center[0] - radius),
+    maxX: Math.ceil(center[0] + radius),
+    minZ: Math.floor(center[1] - radius),
+    maxZ: Math.ceil(center[1] + radius),
+  }
+  for (const key of ['x', 'z']) {
+    if (spawn[key] < bounds[key === 'x' ? 'minX' : 'minZ'] || spawn[key] > bounds[key === 'x' ? 'maxX' : 'maxZ']) {
+      throw new Error(`spawn ${key}=${spawn[key]} falls outside the packed coverage`)
+    }
+  }
+  const tile = {id: 'spawn', pack: 'spawn.collision.json', bounds, spawn,
+    coverage: result.pack.coverage ?? null}
   const index = {
     schema: 'glol-authority-worlds/v1',
     worldId: `glol-city-${manifest.version}`,
     models: {
       city: {
-        pack: 'city-collision.json',
-        bounds: {minX: bbox[0], maxX: bbox[1], minZ: bbox[2], maxZ: bbox[3]},
-        spawn: {x: result.position.x, y: result.position.y, z: result.position.z, yaw: 0},
+        // 单包索引：服务端只在这块米制范围内接受 join（越界 fail closed）。
+        // 多 tile 分包的字段留给阶段 3：tiles: [{id, pack, bounds, spawn}]
+        pack: tile.pack,
+        bounds: tile.bounds,
+        spawn: tile.spawn,
+        tiles: [tile],
       },
     },
   }
