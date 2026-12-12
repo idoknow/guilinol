@@ -9,7 +9,7 @@
 import {readFileSync} from 'node:fs'
 import {TriIndex} from './tri-index.mjs'
 import {cluster, r1, r2} from './runs.mjs'
-import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
+import {chaseCamera, groundPits, landmarkSeams, pavingEdges} from './surface-checks.mjs'
 import {edgeRuns, platformFindings, shorelineMetrics} from './foundation-metrics.mjs'
 import {surfaceTopOf} from './surface-top.mjs'
 import {bankFindings} from './banks.mjs'
@@ -573,6 +573,12 @@ export function analyzeTile(tile, buffer, ctx) {
   const world = (x, z) => [r2(tile.x + x), r2(tile.z + z)]
   const findings = []
   const env = {tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}
+  if (ctx.pavingOnly) {
+    // zzz-x-landmark-edges: landmark paving edges with the bare ground beside them, tile-local metres
+    const r3 = v => Math.round(v * 1000) / 1000
+    const rows = L.length ? pavingEdges(env).filter(e => e.bare && !e.closed) : []
+    return {paving: rows.map(e => [r3(e.x), r3(e.z), r3(e.py), r3(e.ox), r3(e.oz), r3(e.wy)])}
+  }
   if (streetFailure.length)
     findings.push({
       cat: 'A',
@@ -740,6 +746,7 @@ export function analyzeTile(tile, buffer, ctx) {
         r3(s.gOut),
         s.kind,
         ...s.seg.map(r3),
+        s.closed ? 0 : 1, // open: no structure, no face closing the drop (B/C would report it)
       ])
     return {highEdges: edges}
   }

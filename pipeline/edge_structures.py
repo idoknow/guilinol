@@ -9,7 +9,9 @@ that drop 3 m or more to the ground with nothing under them: a street ribbon dra
 are on OSM bridges; the rest are station platforms, drop-off decks and service roads at the stations, roads
 beside rail viaducts and roads on slopes or embankments. Since docs/foundation-repair.md P2-3 every edge that drops
 `elevated` (0.6 m, a kerb and a half) gets one, so the 0.6-2.5 m steps the audit counted as `face-wall` (a bare street
-skirt) are retaining walls too. This step gives every such edge a structure:
+skirt) are retaining walls too; an edge dropping `open` (0.4 m, the audit's B threshold) where no vertical face
+(kerb skirt, plinth) closes the drop gets one as well, since nothing else would close it (the audit's `cliff-open`).
+This step gives every such edge a structure:
 
 * An edge whose street is high on one side only gets a retaining wall: a 0.3 m thick concrete wall along the
   edge from `bury` below the ground up to `parapet` above the street, with a top cap.
@@ -47,6 +49,7 @@ DEFAULTS = {
     'elevated': 0.6,      # m drop that gets a structure: above a kerb step it is a wall, not a street skirt (P2-3)
     'viaduct': 2.5,       # m drop below which a paired edge still gets a wall, not beams, soffit and piers
     'extend': 0.4,        # m; the structure runs on along the edge while the drop stays above this (audit bDrop)
+    'open': 0.4,          # m drop that gets a wall where no face (kerb skirt, plinth) closes it (audit bDrop)
     'parapet': 0.35,      # m the wall / edge beam stands above the street edge
     'thickness': 0.3,     # m wall / beam thickness, outward of the edge
     'beam': 1.2,          # m edge beam depth under the street edge of a viaduct
@@ -88,20 +91,23 @@ class Tile:
 
 
 def load_samples(rows):
-    """Columns of the audit's high edge samples of one tile ([ring, along, x, z, nx, nz, top, ground, kind, seg])."""
+    """Columns of the audit's high edge samples of one tile ([ring, along, x, z, nx, nz, top, ground, kind, seg, open]);
+    `open` (no face closes the drop) is 0 for rows from an audit that did not export it."""
     r = np.asarray(rows, dtype=np.float64)
     return dict(ring=r[:, 0].astype(int), along=r[:, 1], x=r[:, 2], z=r[:, 3], nx=r[:, 4], nz=r[:, 5],
-                top=r[:, 6], g_out=r[:, 7], kind=r[:, 8].astype(int), seg=r[:, 9:13].copy())
+                top=r[:, 6], g_out=r[:, 7], kind=r[:, 8].astype(int), seg=r[:, 9:13].copy(),
+                open=r[:, 13].astype(bool) if r.shape[1] > 13 else np.zeros(len(r), bool))
 
 
 def runs(s, p):
-    """Keep the samples of edge runs (same ring, consecutive along it) that drop `elevated` somewhere."""
+    """Keep the samples of edge runs (same ring, consecutive along it) that drop `elevated` somewhere, or `open`
+    somewhere no face closes the drop."""
     order = np.lexsort((s['along'], s['ring']))
     ring, along, drop = s['ring'][order], s['along'][order], s['top'][order] - s['g_out'][order]
     brk = np.r_[True, (ring[1:] != ring[:-1]) | (np.diff(along) > p['step']*1.6)]
     group = np.cumsum(brk) - 1
     high = np.zeros(group.max() + 1, bool)
-    np.logical_or.at(high, group, drop >= p['elevated'])
+    np.logical_or.at(high, group, (drop >= p['elevated']) | (s['open'][order] & (drop >= p['open'])))
     keep = order[high[group]]
     return {k: v[keep] for k, v in s.items()}
 

@@ -439,6 +439,9 @@ class Grade:
         # a step that cuts the drawn ground (wall_foot) lowers section 3 and the overview heights with it; grading only
         # raises, and there section 3 keeps the higher terrain where it already stood above the drawn ground
         self.lower_terrain = False
+        # dm per grid sample a step raised for its own reason (zzz-x-landmark-edges), kept out of the .grade lift
+        # record, which records the road grading only
+        self.unrecorded = None
         # the ground the overview was made from: g0 with the lifts restore() took off put back, so a restored sample
         # that ends up lower than before reaches the overview too (_write_overview). Neighbouring tiles share their
         # edge samples: each puts its own lift back once and the higher ground wins, as the seam rule above does
@@ -857,6 +860,8 @@ class Grade:
             if (new == old).all():
                 continue
             lift = new - self.g0[window]
+            if self.unrecorded is not None:
+                lift = lift - self.unrecorded[window]
             if tile.fine:
                 self.refined.add(tile.entry['file'])
             stats['tiles'] += 1

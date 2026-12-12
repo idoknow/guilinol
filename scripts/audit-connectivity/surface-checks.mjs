@@ -42,9 +42,13 @@ export function groundPits(tile, data, T, world) {
 // sits above / below it, was never measured. On a 1 m grid: a landmark surface near the ground ("paving") whose
 // neighbour 1 m away has no landmark surface at that level is a landmark edge; the world surface drawn there (street
 // top, deck or ground) must meet it within lSeam.
-export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}) {
+//
+// pavingEdges: every such edge sample, tile-local: the paving cell (x, z, py), the world point 1 m off it (ox, oz) and
+// the world surface there (wy), `bare` when that surface is the ground with no street top or deck at the point, and
+// `closed` when a vertical face (the landmark's own plinth or skirt, or a street kerb / skirt) stands over a step
+// larger than lSeam. `--paving` exports them for zzz-x-landmark-edges (pipeline/landmark_edges.py).
+export function pavingEdges({T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt}) {
   const out = []
-  const seams = []
   const scratch = []
   const worldTop = (x, z, ref) => {
     let best = ground(x, z)
@@ -52,6 +56,9 @@ export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuild
     for (const h of deckIdx.at(x, z, scratch)) if (h.y <= ref + 1 && h.y > best) best = h.y
     return best
   }
+  const surfaced = (x, z, ref) =>
+    top.at(x, z, scratch).some(h => h.tag !== SKIRT && h.y <= ref + 1) ||
+    deckIdx.at(x, z, scratch).some(h => h.y <= ref + 1)
   // paving: the landmark surface closest to the world surface drawn at the same point, within lGround of it (a
   // plaza, bridge end or forecourt laid over the world; not a roof, floor slab or podium)
   const lmScratch = []
@@ -81,17 +88,26 @@ export function landmarkSeams({tile, T, lm, top, deckIdx, walls, ground, inBuild
         const w = waterAt(ox, oz)
         if (w !== null && w > wy - 0.05) continue // a landmark edge at the water: D handles banks
         const d = py - wy
-        if (Math.abs(d) <= T.lSeam) continue
-        // a vertical face (the landmark's own plinth or skirt, or a street kerb / skirt) standing over the whole step
-        // closes it: that is a raised plaza or a kerb, not a gap
         const ex = x + dx * 0.5,
           ez = z + dz * 0.5,
           lo = Math.min(py, wy) + 0.05,
           hi = Math.max(py, wy) - 0.05
-        if (lm.covers(ex, ez, 0.6, lo, hi) || walls.covers(ex, ez, 0.6, lo, hi)) continue
-        seams.push({x: ex, z: ez, y: py, drop: Math.abs(d), d, nx: dx, nz: dz})
+        const closed = Math.abs(d) > T.lSeam && (lm.covers(ex, ez, 0.6, lo, hi) || walls.covers(ex, ez, 0.6, lo, hi))
+        out.push({x, z, py, ox, oz, wy, d, dx, dz, bare: !surfaced(ox, oz, py), closed})
       }
     }
+  return out
+}
+
+export function landmarkSeams(env) {
+  const {tile, T, world} = env
+  const out = []
+  const seams = []
+  for (const e of pavingEdges(env)) {
+    // a vertical face standing over the whole step closes it: that is a raised plaza or a kerb, not a gap
+    if (Math.abs(e.d) <= T.lSeam || e.closed) continue
+    seams.push({x: e.x + e.dx * 0.5, z: e.z + e.dz * 0.5, y: e.py, drop: Math.abs(e.d), d: e.d, nx: e.dx, nz: e.dz})
+  }
   for (const run of cluster(seams, 1.6)) {
     if (run.length < 2) continue
     const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))

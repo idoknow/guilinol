@@ -2,8 +2,8 @@
 
 > 状态：草案
 > 负责范围：全城"模型接不上"问题（建筑陷地、建筑压路、路面高出地形、小路悬空、水岸高差与难看截面、桥头不接、掉进地里、地面缺块）的调查结论、根因和分阶段修复计划，供执行者逐项实施与验收
-> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/water_quays.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/look/bridge.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/banks.mjs`
-> 最后核对：2026-12-09
+> 代码入口：`pipeline/road_terrain_grade.py`、`pipeline/regrade.py`、`pipeline/street_seams.py`、`pipeline/water_banks.py`、`pipeline/water_quays.py`、`pipeline/landmark_edges.py`、`pipeline/edge_structures.py`、`pipeline/deck_end_refit.py`、`pipeline/block_lifts.py`、`pipeline/features.py`、`pipeline/road_grading.py`、`pipeline/fixes.py`、`pipeline/audit_buildings.py`、`pipeline/building_seat.py`、`pipeline/building_clearance.py`、`pipeline/storefront_reground.py`、`scripts/city-upgrade/seat-tables.ts`、`web/src/city-upgrade/seat.ts`、`web/src/roof-cap.ts`、`web/src/world.ts`、`web/src/street-worker.ts`、`web/src/buildings.ts`、`web/src/look/water.ts`、`web/src/look/bridge.ts`、`web/src/walk/collider-geometry.ts`、`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/banks.mjs`
+> 最后核对：2026-12-12
 
 本文是一份**可直接交给执行者（人或 agent）逐阶段实施的方案**。先读第 1 节结论和第 3 节根因，再按第 5 节的阶段与第 6 节的 PR 拆分动手；每个阶段都写了改哪些文件、算法、参数和验收数字。热点坐标见 hotspots.md。
 
@@ -31,16 +31,18 @@
      | 类 | P2-3 后 | 现在 | 剩余主要归因 |
      |---|---:|---:|---|
      | A 块缝 | 69 | 14 | 地面裂缝 11（多在开发包最外圈）、路面台阶 3 |
-     | B 路面高于地形 | 43 | 49 | `terrain-step` 35、`roadctrl-over-terrain` 14 |
+     | B 路面高于地形 | 43 | 0 | 落差 0.4–0.6 m、没有竖面收口的路缘也立挡墙后清零（P2-3） |
      | C 小路悬空/穿地 | 38 | 23 | `street-below-terrain` 12 |
      | D 水岸 | 835 | 112 | 无路天然陡岸、墙未盖满、紧贴桥面、坡上湖岸，见 P3；口径见第 1 节第 7 项与 P3 |
      | E 桥头 | 22 | 17 | 冻结区未落地 17 |
      | F 掉进地里 | 7 | 5 | 各 1–2 处 |
      | T 抬地平台 | 3,673 | 1,105 | 铁路路堑块（仍为 8 m 网格）和无控制网格块 |
+     | L 地标铺装边 | 434 | 298 | 见 P5-L：8 m 地面网格块约 140、4 m 块残差约 70、边外是路面/桥面/竖面 60、落差超过 2.5 m 13 |
    - 口径变化：D 的竖墙只算水面以上，有结构竖面覆盖的岸段记已收口；T 不计湿格点（坡脚垫缓）。按同一新口径，加护岸前 D 为 801。
-   - B 比 P2-3 后多 6 条，都是 `cliff-open`。可能是 4 m 网格把路边抬地收窄后露出的原有地形台阶，尚未逐条核对。
+   - B 曾比 P2-3 后多到 47–49 条，全是 `cliff-open`：落差 0.4–0.6 m、没有路沿裙边或基座收口的路缘（`elevated` 0.6 m 以下不立墙）。`zz-edge-structures` 现在对这类边也立挡墙（参数 `open` 0.4 m，见 P2-3），B → 0，挡墙多 293 m、结构三角形 38,612 → 39,616。
    - 建筑审计：被埋 118（P1d 墙脚下挖后 16，路旁顶点放宽后 10，逐栋处理后 5）、街面高于底面 2、悬空 138（P1e 落座计入下挖后 59，路旁顶点放宽后 46，逐栋处理后 40）、压车行道 7（建筑审计 v5，按未取整的重叠面积；v4 记 9，多出的 2 栋重叠 1.96 m²）、压人行道 0。
-   - 其余阶段（P2-4 小路贴地、P3-1/P3-2、P3-3 下水台阶与公园岸、P4 引道与桥台、P5–P7）按第 5、6 节交给执行者。
+   - P5-L 地标铺装边接地已实现：L 434 → 298（见 P5-L）。
+   - 其余阶段（P2-4 小路贴地、P3-1/P3-2、P3-3 下水台阶与公园岸、P4 引道与桥台、P5 碰撞、P6、P7）按第 5、6 节交给执行者。
 
 ---
 
@@ -471,6 +473,7 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
   - 开发包结果：B 573 → 43（`face-wall` 406 → 0，`cliff-open` 140 → 35），C 52 → 38（`edge-gap` 25 → 11），其余类不变；`closed` 803 → 1,279。
   - 结构三角形 8,334 → 27,442，单块最多 3,536；有结构的块 52 → 114。
   - 由世界步骤 `0005-edge-structures` 在发布时重算。单测：`pipeline/test_edge_structures.py`。
+  - 后来补的 `open` 规则：落差 0.4–0.6 m（审计 `bDrop` 到 `elevated` 之间）、外侧没有竖面（路沿裙边、基座）收口的边也立挡墙。审计 `--edges` 导出的采样点多一列「未收口」，`edge_structures.runs` 按它判定。开发包 B 47 → 0，其余类不变，挡墙 6,685 → 6,978 m，结构三角形 38,612 → 39,616（141 → 143 块）。
   - **仍需执行者完成**：
     - 石砌材质（现在沿用桥面材质）；
     - 在真机上跑 `npm run perf`：新增结构的块，若原本没有桥面，会多一次绘制；
@@ -577,9 +580,28 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 
 ---
 
+### P5-L 地标铺装边接地（L）
+
+- **已做**：修补 `zzz-x-landmark-edges`（`pipeline/landmark_edges.py`），排在 `zzz-water-quays` 之后、建筑落座之前。
+  - 问题：地标模型（校园、广场、桥头、站前广场）按生成器定的高度铺在世界地面上，旁边是地形和找平留下的地面，铺装边与边外 1 m 的地面多差 0.4–0.7 m。开发包 L 434 段，357 段边外是裸地面，没有任何东西能收口。
+  - 取样：衔接审计 `--paving` 导出 L 类同一套判定下、边外是裸地面且没有竖面收口的边样点（只跑地标外接球覆盖的 102 块）。
+  - 求解：逐块对样点所在地面三角形的顶点解最小二乘，边外点的画出地面等于铺装高，铺装格内地面不高于铺装 0.1 m；另加平滑项（动的顶点贴近四邻平均高度，`smooth` 0.3）。平滑项按高度而不是按移动量算，重跑解同一个问题：最初用的带阻尼解每跑一次都会把权重很小的顶点再推 2.5 m，开发包第二次运行又动 3,661 个格点。需要移动超过 2.5 m 的顶点原地不动，不截断。
+  - 不动的顶点：插值的块边节点、块边界、水面、`skip` 地点、离可走路面 1.5 m 内（路画在 max(控制高程, 地面) 上）、离桥面顶点 4 m 内（`zzz-settle-deck-ends` 已把桥端落在这里；不加这条，开发包 E 17 → 19、F 5 → 6）。
+  - 只改画出的地面（段 11，段 3 高出时一起降）、概览高度、树和草；抬高量不记入 `.grade`（T 类审计读它，那是道路找平的抬地记录）。为此 `Grade` 加了 `unrecorded`：写盘时从抬高记录里减去。
+  - 开发包结果（从 `zzz-water-quays` 之后的包重放 `zzz-x-landmark-edges` 和建筑各步，再重算 `zz-edge-structures`）：移动 7,267 个格点（抬高 2,765，最多 2.5 m），91 块；L 434 → 298，其余各类不变，建筑审计（被埋 5、悬空 40、压车行道 5）和店面审计（690）不变。第二次运行移动 3 个格点，第三次 0。
+  - 单测：`pipeline/test_landmark_edges.py`（抬到铺装高不穿出、压低、超过 2.5 m 的不动、路旁不动、桥端不动、重跑不动）。
+- **剩余 298 段**（按边旁有没有裸地面样点、所在块的地面网格归类）：
+  - 8 m 地面网格块约 140 段：一个地面三角形跨 8 m，接不出 1 m 内的台阶，最小二乘只能折中。要把这些块（多在冻结核心区）改成 4 m 网格，或给铺装边加一圈裙边；改网格会让没有控制网格的路跟着新地面走，需另行评估。
+  - 4 m 块残差约 70 段：边两侧的约束在同一个三角形里互相拉扯，同理。
+  - 边外是路面、桥面或有竖面约 60 段：要改地标模型的高度或加踏步，不在地面上修。
+  - 落差超过 2.5 m 的 13 段：模型放错了高度，按[地标管线](landmark-pipeline.md)改模型位置。
+- **仍需执行者完成**：截图核对校园、广场边的新坡（开发包最多的是保贤小学 40 段、榕湖 33 段、解放桥 29 段、桂林中学 26 段、桂林站 23 段）；全城包上跑一遍看移动量。
+
+---
+
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-shore-embank`（P3-4）→ `zzz-settle-deck-ends` → `zzz-water-quays` → `zzz-x-landmark-edges`（P5-L）→ `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 
