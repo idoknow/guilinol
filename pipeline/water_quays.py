@@ -14,7 +14,8 @@ quay with a parapet.
 Rule:
 
 - A crest sample is a dry sample of a wet tile that stands at least `minHeight` m above the water of a wet sample
-  next to it, within `streetReach` m of a drawn street (any tile).
+  next to it, within `streetReach` m of a drawn street (any tile) or `bankReach` m of an archive bank wall (street
+  list 2 of the tile or a neighbour, retired or not): the archive marks that bank as a built one.
 - Every triangle of the tile's mesh with two crest samples and one wet sample gives a wall edge between the two
   crest samples, facing the wet one. Wall edges chain into polylines through shared samples; runs shorter than
   `minRun` m are dropped.
@@ -43,11 +44,16 @@ Rule:
 - The triangles go into collision element 11 (chunk-local cm, 9 integers per triangle, y absolute cm), separate
   from zz-edge-structures' element 10, which world step 0005 recomputes. The client draws them in stone and gives
   them the same collider as element 10 (web/src/world.ts, web/src/look/bridge.ts, web/src/walk/physics.ts).
+- The archive bank wall segments a bank quay replaces (both ends and the middle within `retireReach` m of a crest
+  sample carrying a quay wall) get an 8th field, 1, after their endTop: retired. The client neither draws nor
+  collides them (street-worker.ts, walk/physics.ts); a client that does not know the field draws them as before.
+  Every other segment loses the field, so the flags follow the walls of the run. The archive walls stand on the
+  waterline in front of the crest, so a quay and an archive wall drawn together are two walls one cell apart.
 - The 阳桥 channel (tiles 100_40 / 101_40) is cut by the client only (`openYangqiaoChannel`): its cut samples below
   the channel water count as water here, so its banks get quays too; the channel and its bed are not written.
 
-Idempotent: the crest test only reads dry samples and the water grid; lowered wet samples never rise again, and the
-same walls come out of the same ground (a second run changes no byte).
+Idempotent: the crest test only reads dry samples, the water grid and the archive walls (flagged or not); lowered wet
+samples never rise again, and the same walls and flags come out of the same ground (a second run changes no byte).
 """
 import json
 import math
@@ -73,6 +79,8 @@ DEFAULTS = {
     'fineMesh': False,    # never re-mesh a dry tile here (z-road-terrain-grade did)
     'minHeight': 1.5,     # m crest above the water that gets a quay
     'streetReach': 15.0,  # m from a street at grade
+    'bankReach': 6.0,     # m from an archive bank wall (street list 2): a crest there gets a quay too
+    'retireReach': 5.0,   # m from a quay-walled crest sample: an archive bank segment there is retired
     'deckClearance': 0.3, # m the wall top stays under a bridge deck within 2 m (not below the crest)
     'deckReach': 8,       # m from a bridge deck the bed is not lowered: the deck ends land on it
     'minRun': 4.0,        # m shortest wall run kept
@@ -127,8 +135,19 @@ class Quays(Banks):
                     self.near_deck.add(int(self.flat(tile)[row * CELLS + col]))
             tile.water, tile.wet = water, water != DRY
 
+    def _bank_near(self, tile):
+        """Per sample: within bankReach of an archive bank wall segment of this tile or a neighbour, retired or not
+        (so a second run sees the same banks)."""
+        segs = [other.banks + np.array([other.x - tile.x, other.z - tile.z] * 2)
+                for dx in (-1, 0, 1) for dz in (-1, 0, 1)
+                if (other := self.tiles.get((tile.x + dx * SIZE, tile.z + dz * SIZE))) is not None and len(other.banks)]
+        if not segs:
+            return np.zeros((CELLS, CELLS), bool)
+        return segment_distance(np.mgrid[0:CELLS, 0:CELLS][::-1].reshape(2, -1).T * GRID,
+                                np.concatenate(segs)).reshape(CELLS, CELLS) <= self.p['bankReach']
+
     def _crest_tests(self, tile):
-        """Per sample of a wet tile: within streetReach of a drawn street. The lowest bridge deck within 2 m less
+        """Per sample of a wet tile: within streetReach of a drawn street or bankReach of an archive bank wall. The lowest bridge deck within 2 m less
         `deckClearance` is noted in self.ceiling: there the wall is the bridge abutment, its top under the deck."""
         pad = math.ceil(self.p['streetReach']) + 2
         big, _ = self.neighbourhood_mask(tile, 'mask', pad=pad)
@@ -136,6 +155,7 @@ class Quays(Banks):
         sr = np.clip(rows * GRID + pad, 0, big.shape[0] - 1)
         sc = np.clip(cols * GRID + pad, 0, big.shape[1] - 1)
         near = (distance_transform_edt(~big)[sr, sc] <= self.p['streetReach']) if big.any() else np.zeros((CELLS, CELLS), bool)
+        near |= self._bank_near(tile)
         decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=2, fill=1e9)
         reach = self.p['deckReach']
         wide, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=reach, fill=1e9)
@@ -393,6 +413,7 @@ class Quays(Banks):
             if not loop:
                 for k in (0, m - 1):
                     quad(v(inside[k], low[k]), v(outside[k], low[k]), v(outside[k], top[k]), v(inside[k], top[k]))
+        self.walled = set(heights)  # crest samples carrying a bank quay
         # the bed in front: no more than `sliver` m of a crest triangle above the water in front of the wall. Only
         # wet samples whose dry neighbours all carry a wall sink, so a bank without a quay keeps its slope
         walled = set(heights)
@@ -585,6 +606,48 @@ class Quays(Banks):
         return tris, lowered, length
 
 
+def segment_distance(points, segments):
+    """Distance (m) from each point (n, 2) to the nearest segment (m, 4: ax, az, bx, bz)."""
+    a, d = segments[:, :2], segments[:, 2:] - segments[:, :2]
+    l2 = np.maximum((d * d).sum(1), 1e-9)
+    rel = points[:, None, :] - a[None, :, :]
+    t = np.clip((rel * d[None]).sum(2) / l2[None], 0, 1)
+    return np.hypot(*(rel - t[..., None] * d[None]).transpose(2, 0, 1)).min(1)
+
+
+RETIRED = 7  # archive bank segment field: 1 where a quay replaces the wall (the client draws nor collides it)
+
+
+def retire_banks(world, manifest, quays, only=None):
+    """Flag the archive bank segments a bank quay replaces: both ends and the middle within retireReach of a walled
+    crest sample. The others lose the flag, so the flags follow the walls of this run. Returns (files, retired)."""
+    from scipy.spatial import cKDTree
+    walled = np.array([quays.xz(i) for i in sorted(quays.walled)], np.float64).reshape(-1, 2)
+    tree = cKDTree(walled) if len(walled) else None
+    reach, changed, retired = quays.p['retireReach'], [], 0
+    for entry in manifest['chunks']:
+        if only is not None and entry['file'][:-4] not in only:
+            continue
+        path = world / entry['file']
+        data, start, size, collision = tile_json.read(path)
+        banks = collision[1][2] if len(collision) > 1 and len(collision[1]) > 2 else None
+        if not banks:
+            continue
+        new = []
+        for seg in banks:
+            ax, az, bx, bz = (v / 10 for v in seg[:4])
+            pts = np.array([[ax, az], [bx, bz], [(ax + bx) / 2, (az + bz) / 2]]) + [entry['x'], entry['z']]
+            gone = tree is not None and bool((tree.query(pts)[0] <= reach).all())
+            # a retired row spells out endTop before its flag; any other row loses a stale flag and is kept as it is
+            new.append(list(seg[:6]) + [seg[6] if len(seg) > 6 else seg[4], 1] if gone else list(seg[:RETIRED]))
+            retired += gone
+        if new != banks:
+            collision[1][2] = new
+            tile_json.write(path, data, start, size, collision)
+            changed.append(entry['file'])
+    return changed, retired
+
+
 def _by_tile(tris, manifest):
     """Triangles per tile file (by centroid), as chunk-local cm integers."""
     size = manifest.get('chunkSize', SIZE)
@@ -637,10 +700,12 @@ def run(world, params=None, only=None):
     # is read only
     domain = {quays.tiles[key].entry['file'][:-4] for key in quays.domain} if only else None
     changed = write_quays(world, manifest, _by_tile(tris, manifest), domain)
+    flagged, retired = retire_banks(world, manifest, quays, domain)
+    changed = sorted(set(changed) | set(flagged))
     if changed:
         _patch_sizes(world, manifest, changed)
     return {'metres': round(length), 'triangles': len(tris), 'lowered': lowered, 'tiles': len(changed),
-            'groundTiles': stats['tiles']}
+            'groundTiles': stats['tiles'], 'retiredBanks': retired}
 
 
 def _patch_sizes(world, manifest, files):
@@ -664,7 +729,8 @@ def _patch_sizes(world, manifest, files):
 def apply(world, fix, only=None):
     s = run(world, fix.get('params'), only)
     return (f"{s['metres']} m of quay wall ({s['triangles']} triangles) in {s['tiles']} tiles, "
-            f"{s['lowered']} bed samples lowered at the quay foot in {s['groundTiles']} tiles")
+            f"{s['lowered']} bed samples lowered at the quay foot in {s['groundTiles']} tiles, "
+            f"{s['retiredBanks']} archive bank wall segments retired behind a quay")
 
 
 if __name__ == '__main__':

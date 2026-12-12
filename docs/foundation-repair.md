@@ -533,6 +533,13 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 - 开发包从头重放（同第 1 节流程，含 `zz-edge-structures` 重算）：阳桥河道护岸和临水填堤加入后 D 121 → 112（河道 119 → 112，填堤让解放桥西岸小路一带审计记录的开放格点从 20 个降到 7 个，但那里仍是同样的 3 条岸段），护岸 22.97 km；`zzz-shore-embank` 改 11 块、36 个格点（最高 8.5 m）。其余各类与上一轮相同（A 14、B 48、C 23、E 17、F 5、T 1,105、L 434）。
 - 剩余 D 112（按开放格点归因）：无路的天然陡岸约 42 个格点（离路超过 15 m，护岸不管）、有墙但没盖满整段约 36、紧贴桥面墙放不下约 23、路面在坡上且离水 10 m 以上的湖岸（如块 97_40 约 x −1748、z 280，多为草坡，是否算问题待定）约 40。
 - 审计同步：D 的竖墙只算水面以上部分，有结构竖面覆盖的岸段记 `closed-by-structure`；T 不再把湿格点（`z-water-banks` 垫缓的坡脚）算作平台。
+- **归档岸墙锯齿与重墙**（`zzz-water-bank-tops`，`pipeline/bank_tops.py`；`zzz-water-quays` 增补）：
+  - 问题：归档的河岸、湖岸轮廓（街道列表第 2 段）画成带栏杆的岸墙，墙沿水线走，墙顶逐个约 2 m 的顶点从地面取。4 m 地面网格在一格内从岸顶落到河床，顶点落在斜坡的任意位置：墙顶在相邻顶点间跳动最多 7 m（中位数比岸顶低 4 m），栏杆画成一排 V 形，墙后是一个个三角坑。底包就有，查看器截图在阳桥河道（101_40）和 98_39 河岸看得最清楚。护岸立起后，护岸和它前面一格的归档岸墙是两道墙。审计把归档岸墙 6 m 内的岸段一律记为已收口，所以 D 量不到这类问题。
+  - `zzz-water-bank-tops`：每个顶点取 4 m 内最高的地面（岸顶），沿岸 4 m 窗口取包络再平均；比该段水线高出 10 m 以上的是墙后山坡，不取。墙顶只升不降；目标只取决于地面和墙底，重跑不改任何东西。
+  - `zzz-water-quays`：距归档岸墙 6 m 内（本块或邻块，退役与否都算）的高岸也立护岸；护岸替代的岸墙段（两端和中点都在带墙岸顶格点 5 m 内）加第 8 个值 1，退役，客户端不画、不碰撞（`street-worker.ts`、`walk/physics.ts`）。格式版本 14。
+  - 开发包从头重放：护岸 22.97 → 29.61 km（三角形 22,266 → 28,056）；归档岸墙 9,109 段中 7,899 段退役，仍画出的从 18.2 km 降到 2.4 km；仍画出的岸墙里，V 形栏杆（相邻两段墙顶一升一降各 ≥ 0.5 m）1,243 → 1，墙顶沿段落差 > 0.5 m 的段 4,654 → 33。衔接审计 A–T、建筑审计各类都与上一轮相同（closed 2,754 → 2,757）。
+  - 截图核对（本地用公开代码起开发服务器、私有模块换成空实现后截图）：阳桥河道、98_39 河岸前后对比，锯齿墙换成一道墙顶齐平的石砌护岸。
+  - 仍需执行者：护岸墙后的凹口平台（岸顶高度下 5 cm）在陆侧看是一排浅色三角，和尖起的岸顶地面交替，观感待浏览器确认；旧客户端（格式 13 及以下）会在护岸前多画一道升到岸顶的旧岸墙。
 - **仍需执行者**：
   - 浏览器截图核对护岸观感和石材颜色（本分支无法运行游戏）；
   - 下水台阶（P3-3 第 1 型的"每 150–250 m 一处台阶"）；
@@ -609,7 +616,7 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 
 ### P6 收尾：顺序、门禁、文档
 
-- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-seam-sunken`（P5）→ `zzz-settle-deck-ends` → `zzz-shore-embank`（P3-4）→ `zzz-water-quays` → `zzz-x-landmark-edges`（P5-L）→ `zzz-y-rail-seams`（P5-A）→ `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
+- **步骤顺序**（文件名排序即执行顺序）：`yy-street-seams`（P2-6）→ 现有 `z-road-terrain-grade`（改为 P2-1 规则，含 P2-5）→ `z-water-banks`（P3-2/P3-3）→ `zz-*`（桥端、挡墙、删桥面）→ `zzz-ground-nodata` → `zzz-regrade` → `zzz-seam-sunken`（P5）→ `zzz-settle-deck-ends` → `zzz-shore-embank`（P3-4）→ `zzz-water-bank-tops`（P3）→ `zzz-water-quays` → `zzz-x-landmark-edges`（P5-L）→ `zzz-y-rail-seams`（P5-A）→ `zzzz-1-building-seat` → `zzzz-2-building-clearance` → `zzzz-2b-wall-foot`（P1d）→ `zzzz-3-storefront-reground`。P1 之后**不允许再有改地面或改路面的步骤**（唯一例外是 P1d：只压墙脚外、离路面和地标都有距离的地面，专为落座后的楼而设）；以后新增此类步骤必须排在 `zzzz-1` 之前，或者自己处理建筑（照 `block_lifts`）。把这条写进 地标和街道生成约定「世界数据修补」。
 - **门禁**：新增 `npm run audit:foundation`，依次跑 `audit:connectivity` 和 `audit:buildings`，合并成一份报告，`--baseline` 时任何类、子类、归因上升即退出 1。全城包上的跑法和基线数写进 衔接审计「验收」。发布流水线（私有仓库）在发新包前跑一次（维护者）。
 - **文档**：`audit-connectivity.md`（G、T、`face-wall`、`bank-staircase`）、`chunk-format.md`（段 29、第 10/11 项类型位、4 m 地面、formatVersion 表）、`landmark-pipeline.md`（步骤顺序规则）、`world-pack.md`（如有新步骤）、本文状态改"现行"或"记录"，`npm run docs:check` 无报错。
 

@@ -653,7 +653,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }
       const rings=data?.rings??[]
       if(data){const {banks}=data.streets
-        for(const [ax,az,bx,bz,top,bottom,endTop=top] of banks){
+        for(const [ax,az,bx,bz,top,bottom,endTop=top,retired] of banks){
+          if(retired)continue // replaced by a stone quay (zzz-water-quays), which collides instead
           const angle=-Math.atan2(bz-az,bx-ax),height=((top+endTop)/2-bottom)/10+1.25
           const hx=Math.hypot(bx-ax,bz-az)/20+.03,hy=height/2,tx=tile.x+(ax+bx)/20,ty=bottom/10+hy,tz=tile.z+(az+bz)/20
           if(!isPositiveFinite(hx)||!isPositiveFinite(hy)||!isFiniteVec3(tx,ty,tz)||!Number.isFinite(angle))continue

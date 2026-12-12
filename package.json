@@ -61,7 +61,7 @@
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs scripts/test-guilin-station-underpass.mjs",
     "test:world-edits": "node --import tsx --test scripts/test-world-edits.mjs",
     "test:fixes": "cd pipeline && uv run --locked python fixes.py check && uv run --locked python -m unittest test_fixes test_roadside_flora test_ground_nodata",
-    "test:foundation": "node --test scripts/audit-connectivity/foundation-metrics.test.mjs && cd pipeline && uv run --locked python -m unittest test_audit_buildings test_building_seat test_building_clearance test_edge_structures test_street_seams test_road_terrain_grade test_water_quays test_wall_foot test_landmark_edges test_seam_sunken test_rail_seams",
+    "test:foundation": "node --test scripts/audit-connectivity/foundation-metrics.test.mjs && cd pipeline && uv run --locked python -m unittest test_audit_buildings test_building_seat test_building_clearance test_edge_structures test_street_seams test_road_terrain_grade test_bank_tops test_water_quays test_wall_foot test_landmark_edges test_seam_sunken test_rail_seams",
     "test:portal-streets": "node --import tsx --test scripts/test-portal-streets.mjs",
     "test:peak-bores": "node --import tsx --test scripts/test-peak-bores.mjs",
     "test:marking-seams": "node --import tsx --test scripts/test-marking-seams.mjs",
