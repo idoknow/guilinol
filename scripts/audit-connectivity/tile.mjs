@@ -103,7 +103,14 @@ function groundGrid(tile, data) {
     stride = segments + 1
   const edgeWet = (vertical, edge) =>
     Array.from({length: 65}, (_, at) => water[vertical ? at * 65 + edge : edge * 65 + at]).some(v => v !== DRY)
-  const wetEdges = [edgeWet(true, 0), edgeWet(true, 64), edgeWet(false, 0), edgeWet(false, 64)]
+  // world.ts: an edge with water or marked in the chunk's `fineEdges` is drawn per sample
+  const fine = tile.fineEdges ?? 0
+  const wetEdges = [
+    edgeWet(true, 0) || !!(fine & 1),
+    edgeWet(true, 64) || !!(fine & 2),
+    edgeWet(false, 0) || !!(fine & 4),
+    edgeWet(false, 64) || !!(fine & 8),
+  ]
   const before = new Float32Array(stride * stride)
   for (let line = 0; line <= segments; line++)
     for (let column = 0; column <= segments; column++) {
@@ -723,8 +730,8 @@ export function analyzeTile(tile, buffer, ctx) {
           sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
           sample.faceWall =
             !sample.structure && drop > T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
-          sample.closed =
-            (drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
+          sample.faceClosed = drop <= T.closedFaceMax && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          sample.closed = sample.faceClosed || sample.structure
           edgeSamples[cat].push(sample)
         }
       }
@@ -746,7 +753,9 @@ export function analyzeTile(tile, buffer, ctx) {
         r3(s.gOut),
         s.kind,
         ...s.seg.map(r3),
-        s.closed ? 0 : 1, // open: no structure, no face closing the drop (B/C would report it)
+        // open: no face of the street closes the drop. The pipeline's own structures do not count, so a rebuild
+        // (edge_structures on a pack that already has its walls) keeps the walls it built (B/C would report it)
+        s.faceClosed ? 0 : 1,
       ])
     return {highEdges: edges}
   }

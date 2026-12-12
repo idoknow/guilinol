@@ -58,8 +58,9 @@ function tileSurface(world,entry,tunnels){
   const groundStart=data.length===tail?24:tail
   const grid=new Float32Array(4225),wet=new Uint8Array(4225)
   for(let i=0;i<4225;i++){grid[i]=data.readInt16LE(groundStart+2*i)/10;wet[i]=Number(data.readInt16LE(8474+2*i)!==-32768)}
-  for(const [base,stride] of [[0,1],[4160,1],[0,65],[64,65]]){
-    if(Array.from({length:65},(_,i)=>wet[base+i*stride]).some(Boolean))continue
+  // world.ts: an edge with water, or marked in the chunk's `fineEdges` (bits 1/2/4/8: left/right/top/bottom), is drawn per sample
+  for(const [base,stride,bit] of [[0,1,4],[4160,1,8],[0,65,1],[64,65,2]]){
+    if(((entry.fineEdges??0)&bit)||Array.from({length:65},(_,i)=>wet[base+i*stride]).some(Boolean))continue
     for(let i=0;i<64;i++){const j=base+(i&~7)*stride;grid[base+i*stride]=grid[j]+(grid[j+8*stride]-grid[j])*(i%8)/8}
   }
   const step=entry.mesh===4||wet.some(Boolean)?4:8,s=step/4
