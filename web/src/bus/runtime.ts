@@ -711,7 +711,9 @@ export function createCityBusSystem(options: CityBusOptions) {
     }
     return _obstacles
   }
+  let coastFrame = 0
   function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
+    coastFrame++
     // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
     // During a replay the world clock advances with the simulation clock, so the fleet steps by the same dt every run.
     const realMs = seededRoute || pinnedWorldMs() !== undefined ? fleetNow() : performance.now()
@@ -740,6 +742,8 @@ export function createCityBusSystem(options: CityBusOptions) {
       const dSq = (agent.pose.x - focusX) ** 2 + (agent.pose.z - focusZ) ** 2
       const awake = isActive || dSq <= (agent.coasting ? WAKE_DIST_SQ : SLEEP_DIST_SQ)
       if (!a || !awake) {
+        // perf: a coasting bus is far away and not drawn; its pose only feeds the wake check and stop countdowns.
+        if (agent.coasting && (coastFrame + i) % 8 !== 0) continue
         const sNow = authority.sAt(u.index, nowMs)
         coastTo(agent, sNow, a?.next ?? agent.polyline.nextStopIndex(sNow, 0.5))
         continue
