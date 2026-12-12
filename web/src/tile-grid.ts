@@ -1,3 +1,4 @@
+import {isStrictMobileDevice} from './strict-mobile'
 import type {Manifest, Tile} from './world'
 
 // Rows stay in world coordinates even when a new manifest changes the extent.
@@ -38,10 +39,7 @@ export function tileEdgeDistance(tile:Tile, x:number, z:number){
   return Math.hypot(Math.max(0,Math.abs(x-tile.x-128)-128),Math.max(0,Math.abs(z-tile.z-128)-128))
 }
 
-const mobileStream =
-  typeof matchMedia === 'function' &&
-  matchMedia('(pointer: coarse)').matches &&
-  !matchMedia('(any-pointer: fine)').matches
+const mobileStream = isStrictMobileDevice()
 
 export const streamBudget = mobileStream
   ? {

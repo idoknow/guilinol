@@ -201,13 +201,12 @@ interface ActiveBubble {
   vow?: string
 }
 
-/** 手机 / 触屏判定（不引入 `ui/input-mode.ts`，避免导入期挂监听）。 */
+/** 手机 / 触屏判定：以 `ui/input-mode.ts` 写的 <html data-input-mode> 为准（带笔手机报 any-pointer: fine），媒体查询兜底；不引入该模块，避免导入期挂监听。 */
 function isCoarsePointerUi(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement?.dataset?.touch !== undefined) {
-    const v = document.documentElement.dataset.touch
-    if (v === '1' || v === 'true') return true
-    if (v === '0' || v === 'false') return false
-  }
+  const ds = typeof document !== 'undefined' ? document.documentElement?.dataset : undefined
+  if (ds?.inputMode) return ds.inputMode === 'touch'
+  if (ds?.touch === '1' || ds?.touch === 'true') return true
+  if (ds?.touch === '0' || ds?.touch === 'false') return false
   if (typeof matchMedia !== 'function') return false
   try {
     return matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
