@@ -24,6 +24,9 @@ export const DRINKS_NPC_MAX_TOTAL = 13
 export const DRINKS_NPC_DRAW_CALL_BUDGET = 160
 
 // 右臂覆写目标（胸口参考系，米）：前伸 / 上抬 / 右偏
+// perf: window.innerHeight forces a synchronous layout when read after DOM writes; read it on resize only.
+let viewportHeightCache = typeof window !== 'undefined' ? Number(window.innerHeight) : 0
+if (typeof window !== 'undefined') window.addEventListener('resize', () => { viewportHeightCache = Number(window.innerHeight) })
 const AIM_HANDOVER: ArmAim = { forward: 0.44, up: 0.06, side: 0.1 }
 const AIM_PHOTO: ArmAim = { forward: 0.3, up: 0.3, side: 0.04 }
 const AIM_WAVE: ArmAim = { forward: 0.14, up: 0.5, side: 0.3 }
@@ -383,7 +386,7 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
     if (cam && cam.isPerspectiveCamera && Number.isFinite(cam.fov)) view.fovRad = THREE.MathUtils.degToRad(cam.fov)
     let vh = 0
     try {
-      vh = options.viewportHeightPx?.() ?? (typeof window !== 'undefined' ? Number(window.innerHeight) : 0)
+      vh = options.viewportHeightPx?.() ?? viewportHeightCache
     } catch {
       vh = 0
     }
