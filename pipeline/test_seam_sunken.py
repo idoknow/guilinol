@@ -66,6 +66,72 @@ class SeamSunkenTest(unittest.TestCase):
             self.assertFalse(pressed({'104_39.glc': 2}).any())  # an edge the path does not reach
             self.assertFalse(pressed({}).any())
 
+    def two_tiles(self, path, water_right=False):
+        """Tiles 104_39 (x 0) and 105_39 (x 256) on the 4 m mesh, ground 150 m; a sunken path 1 m under it along the
+        seam on 104_39 (z 118-138 m), and between the 32 m nodes of the seam stale samples at 190 m far from it (z 12
+        m, row 3) and next to it (z 124 m, row 31). water_right puts water on 105_39's left edge (rows 50-60)."""
+        import gzip
+        import json
+        import struct
+
+        from test_road_terrain_grade import CELLS
+        ground = np.full((CELLS, CELLS), 1500)
+        a, b = ground.copy(), ground.copy()
+        a[[3, 31], 64] = b[[3, 31], 0] = 1900
+        ring = [[23600, 11800], [25600, 11800], [25600, 13800], [23600, 13800]]
+        lower = [0, [[236, 118], [256, 118], [256, 138], [236, 138]], [[236, 128, 149.0, 1], [256, 128, 149.0, 1]]]
+        streets = [[[0, ring]], [], [], None, [], [150000, [0] * 35 * 35], [], [], [], [], [], lower]
+        empty = [[], [], [], None, [], [150000, [0] * 35 * 35], [], [], [], [], [], []]
+        chunks = []
+        for x, name, grid, st, wet in ((0, '104_39.glc', a, streets, False), (256, '105_39.glc', b, empty, water_right)):
+            water = np.full((CELLS, CELLS), -32768)
+            if wet:
+                water[50:61, 0] = 1490
+            body = json.dumps([[], st, [], [], [], [], []], separators=(',', ':')).encode()
+            blob = gzip.compress(b'GL04' + struct.pack('<5I', 0, 0, len(body), 0, 0) + grid.astype('<i2').tobytes()
+                                 + water.astype('<i2').tobytes() + body, mtime=0)
+            (path / name).write_bytes(blob)
+            chunks.append({'x': x, 'z': 0, 'file': name, 'bytes': len(blob), 'mesh': 4})
+        heights = np.zeros((3, 5), '<i2').tobytes()
+        (path / 'heights.bin').write_bytes(heights)
+        (path / 'underlay.bin').write_bytes(heights)
+        manifest = {'extent': [0, 0, 512, 256], 'chunks': chunks,
+                    'overview': {'step': 128, 'heights': {'file': 'heights.bin', 'bytes': 30},
+                                 'underlay': {'file': 'underlay.bin', 'bytes': 30}}}
+        (path / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
+
+    def seam(self, water_right=False):
+        """(104_39 right edge, 105_39 left edge, 104_39 manifest chunk) after one run, dm."""
+        import gzip
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from test_road_terrain_grade import CELLS
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            self.two_tiles(path, water_right)
+            ss.run(path, {})
+
+            def grid(name):
+                data = gzip.decompress((path / name).read_bytes())
+                return np.frombuffer(data, '<i2', CELLS * CELLS, 24).reshape(CELLS, CELLS)
+            manifest = json.loads((path / 'manifest.json').read_text(encoding='utf-8'))
+            return grid('104_39.glc')[:, 64].copy(), grid('105_39.glc')[:, 0].copy(), manifest['chunks'][0]
+
+    def test_a_new_edge_is_pressed_from_the_line_it_was_drawn_with(self):
+        a, b, chunk = self.seam()
+        self.assertEqual(chunk.get('fineEdges'), 2)
+        self.assertEqual(a[3], 1500)  # far from the path: the stale 190 m sample takes the drawn 150 m line
+        self.assertEqual(b[3], 1500)
+        # next to the path the press starts from the drawn 150 m, not the stale 190 m: the sample goes under the path
+        self.assertLess(a[31], 1490)
+
+    def test_an_edge_water_already_draws_per_sample_keeps_its_samples(self):
+        a, b, _ = self.seam(water_right=True)
+        self.assertEqual(a[3], 1900)  # 105_39 draws this seam per sample (water on it): nothing is redrawn
+        self.assertEqual(b[3], 1900)
+
     def test_a_press_limited_to_new_edges_skips_edges_marked_before(self):
         # press(only=...) passes the bits of the newly marked edges: an edge marked by an earlier run stays as it is
         t = SimpleNamespace(step=4, fine_bits=1 | 2)

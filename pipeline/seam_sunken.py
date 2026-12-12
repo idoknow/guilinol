@@ -21,7 +21,9 @@ Rule:
   bottom edge; docs/chunk-format.md). world.ts, the audit and the pipeline (road_terrain_grade.drawn_edges) then
   draw that edge per sample, as they draw an edge with water on it.
 - When an edge is first marked, its samples between the 32 m nodes take the height the interpolation drew there
-  (they were never drawn, and may hold anything), so the edge looks the same as before.
+  (they were never drawn, and may hold anything), so the edge looks the same as before; that height is also the
+  baseline the press floor and the tree / grass moves measure from. An edge one of the two tiles already draws per
+  sample (water on it) keeps its samples: they are what that side shows.
 - Then z-road-terrain-grade's press runs again on the vertices of the newly marked edges only (tile corners stay:
   they are nodes of the perpendicular edge too). Interior vertices were pressed by z-road-terrain-grade already; a
   second press would chase a path whose level follows the ground and sink it further on every run.
@@ -116,20 +118,27 @@ def run(world, params=None, dry_run=False):
     marks, skipped = plan(grade.tiles, p['reach'])
     flat = grade.g.reshape(-1)
     before = flat.copy()
+    base = grade.g0.reshape(-1)
     new_edges = 0
     fresh_edges = {}
+    drawn_before = {key: tile.wet_edges for key, tile in grade.tiles.items()}
     for key, bits in sorted(marks.items()):
         tile = grade.tiles[key]
         fresh = bits & ~tile.fine_bits
         index = grade.flat(tile).reshape(CELLS, CELLS)
         for bit in range(4):
             if fresh >> bit & 1:
+                new_edges += 1
+                dx, dz = OFFSET[bit]
+                other = drawn_before.get((tile.x + dx * SIZE, tile.z + dz * SIZE))
+                if drawn_before[key][bit] or (other is not None and other[bit ^ 1]):
+                    continue  # one side already draws this edge per sample (water): its samples are what it shows
                 rows, cols = edge_samples(bit)
                 ids = index[rows, cols]
                 dry = grade.dry.reshape(-1)[ids]
-                drawn = interpolate(flat[ids])
-                flat[ids] = np.where(dry, drawn, flat[ids])
-                new_edges += 1
+                drawn = np.where(dry, interpolate(flat[ids]), flat[ids])
+                flat[ids] = drawn
+                base[ids] = drawn  # what was drawn there: press's floor and the tree / grass baseline
         if fresh:
             grade.fine_edges[tile.entry['file']] = bits | tile.fine_bits
             fresh_edges[tile.entry['file']] = fresh
@@ -142,7 +151,7 @@ def run(world, params=None, dry_run=False):
                  lowered=int((flat < before).sum()), maxDropDm=int((before - flat).max()) if moved.any() else 0,
                  written=0)
     if (moved.any() or grade.fine_edges) and not dry_run:
-        grade.unrecorded = np.maximum(flat - before, 0).reshape(grade.g.shape)
+        grade.unrecorded = np.maximum(flat - base, 0).reshape(grade.g.shape)
         grade.lower_terrain = True
         written = grade.write()  # the manifest marks are written even when no sample moved
         stats.update(written=written['tiles'], trees=written['trees'], grass=written['grass'])

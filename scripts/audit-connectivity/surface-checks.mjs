@@ -92,7 +92,8 @@ export function pavingEdges({T, lm, top, deckIdx, walls, ground, inBuilding, inT
           ez = z + dz * 0.5,
           lo = Math.min(py, wy) + 0.05,
           hi = Math.max(py, wy) - 0.05
-        const closed = Math.abs(d) > T.lSeam && (lm.covers(ex, ez, 0.6, lo, hi) || walls.covers(ex, ez, 0.6, lo, hi))
+        // closed whatever the step: the L check reports only steps over T.lSeam, the paving export takes any open one
+        const closed = hi > lo && (lm.covers(ex, ez, 0.6, lo, hi) || walls.covers(ex, ez, 0.6, lo, hi))
         out.push({x, z, py, ox, oz, wy, d, dx, dz, bare: !surfaced(ox, oz, py), closed})
       }
     }

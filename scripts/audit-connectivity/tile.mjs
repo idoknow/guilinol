@@ -576,6 +576,7 @@ export function analyzeTile(tile, buffer, ctx) {
   const findings = []
   const env = {tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}
   if (ctx.pavingOnly) {
+    if (streetFailure.length) throw new Error(`streets fail to build: ${streetFailure[0]}`) // no samples from half a tile
     // zzz-x-landmark-edges: landmark paving edges with the bare ground beside them, tile-local metres
     const r3 = v => Math.round(v * 1000) / 1000
     const rows = L.length ? pavingEdges(env).filter(e => e.bare && !e.closed) : []
