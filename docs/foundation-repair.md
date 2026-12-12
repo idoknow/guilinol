@@ -447,13 +447,12 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 
 ### P1f "悬空"按画出的墙底判定；建筑让出水面 —— 已实现
 
-改 `pipeline/audit_buildings.py`（`drawn_bottom`、`pack_edge`、`auditVersion=6`）和 `pipeline/building_clearance.py`（`Water`，参数 `waterStep`），单测在 `pipeline/test_audit_buildings.py`、`pipeline/test_building_clearance.py`。
+改 `pipeline/audit_buildings.py`（`client_outline`、`drawn_bottom`、`pack_edge`、`auditVersion=7`）和 `pipeline/building_clearance.py`（`Water`，参数 `waterStep`），单测在 `pipeline/test_audit_buildings.py`、`pipeline/test_building_clearance.py`。
 
-- **查明**：客户端早就会补悬空楼的墙。`web/src/buildings.ts` 的 `hangingFoundations` 在轮廓下地面比底面低 3 m 以上时，把墙按层一直延伸到最低地面下 0.3 m，碰撞环的底面一起降；其余楼的墙也画到底面下 3 m。旧审计只比较底面和门前街面，所以把这些楼报成 `floating`。用世界分块查看器拍了 7 栋被报悬空最重的楼，墙都接到了街面，店面也在街面上，没有缺口。
-- **弃用的做法**：先写过一个给悬空墙脚补石砌基座的修补（三角形写进碰撞第 12 项）。截图显示它画在墙线上，正好盖住延伸出来的那几层上的店面，所以没有提交。
-- **审计 v6**：`floating` 改为画出的墙底比门前街面中位数高 0.6 m 以上，按客户端同一规则算（行里新增 `drawn`）。新增 `tall-footing`：延伸的墙超过底面下 12 m，矮楼在陡坎或河岸边被画成一座伸到坡下或河床的高塔。发现记录新增 `packEdge`：楼在包最外圈的块上。开发包是裁出来的，基础包里裁剪线外的地面是 0 m，只出现在外圈块上，这些楼的墙脚数字不代表全城包。
-- **建筑让出水面**：截图里 `tall-footing` 只有两处不在包边，都在 103_32：一栋 3 层楼整栋立在湖里，一栋 4 层楼的南墙压在岸坡上，墙一直延伸到河床，站在水里，把护岸截断。`zzzz-2-building-clearance` 现在也处理水：轮廓沿线每 `waterStep` 米取的地面低于水面的部件，减去每个有水格点周围一个网格步长内的范围（碰到有水格点的地面三角形），再按 `keepShare` / `minKeep` 保留或隐藏。
-- **结果（开发包从基础包完整重放，基线为加入 P1f 前的同流程包）**：让出水面 7 个部件（裁剪 6、隐藏 1，103_32 湖里那栋隐藏，岸坡上那栋 181 → 142 m²）。建筑审计 v6：`floating` 0，`tall-footing` 38 → 35，剩下 35 栋全在包边；被埋 5、街面高于底面 1、压车行道 5 不变，`--baseline` 各类无新增。衔接审计各类不变（A 3、B 0、C 21、D 112、E 17、F 2、L 298、T 1,105）；`audit:storefronts` 691 → 691。截图确认湖里的楼没了、护岸连上，岸边那栋退到护岸后面。
+- **背景**：客户端会补悬空楼的墙。`web/src/buildings.ts` 的 `hangingFoundations` 沿每个环的每条边每 2 m 以内取一次地面，最低处比底面低 3 m 以上时，把墙按层延伸到最低地面下 0.3 m，碰撞环的底面一起降；其余楼的墙画到底面下 3 m。所以只比较底面和门前街面会把这些楼误报为悬空。
+- **审计 v7**：`floating` 按部件判：部件画出的墙底比它自己门前街面的中位数高 0.6 m 以上。墙底按客户端同一规则算（`client_outline` 取样点与 `hangingFoundations` 相同，所有环、含块边上的边；行里新增 `drawn`）。新增 `tall-footing`：延伸的墙超过底面下 12 m，矮楼在陡坎或河岸边被画成一座伸到坡下或河床的高塔。发现记录新增 `packEdge`：楼在包最外圈的块上。开发包是裁出来的，基础包里裁剪线外的地面是 0 m，只出现在外圈块上，这些楼的墙脚数字不代表全城包。
+- **建筑让出水面**：截图里 `tall-footing` 只有两处不在包边，都在 103_32：一栋 3 层楼整栋立在湖里，一栋 4 层楼的南墙压在岸坡上，墙一直延伸到河床，站在水里，把护岸截断。`zzzz-2-building-clearance` 现在也处理水：有水格点按 8 邻接分成水体，每个水体逐一判断。部件的轮廓（所有环）在该水体范围内每 `waterStep` 米取的地面低于该水体水面时，减去该水体的范围（碰到其有水格点的地面三角形，按客户端的三角形切分），再按 `keepShare` / `minKeep` 保留或隐藏。
+- **结果（开发包从基础包完整重放，基线为加入 P1f 前的同流程包）**：让出水面 7 个部件（裁剪 6、隐藏 1，103_32 湖里那栋隐藏，岸坡上那栋 181 → 142 m²）。建筑审计：`floating` 0，`tall-footing` 38 → 35，剩下 35 栋全在包边；被埋 5、街面高于底面 1、压车行道 5 不变，`--baseline` 各类无新增。衔接审计各类不变（A 3、B 0、C 21、D 112、E 17、F 2、L 298、T 1,105）；`audit:storefronts` 691 → 691。截图确认湖里的楼没了、护岸连上，岸边那栋退到护岸后面。
 - **仍需执行者**：在全城包上跑建筑审计，看 `tall-footing` 的非包边部分；逐栋看截图，陡坎边的楼要么改底面数据，要么在数据里裁掉伸出坎外的部分。
 
 ---

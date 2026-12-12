@@ -69,11 +69,13 @@ export function platformFindings(tile, grade, surfaces, lifts, ground, threshold
         ],
       })
     }
-    for (const [ax, az, bx, bz] of surface.streets[2] ?? [])
+    for (const [ax, az, bx, bz, , , , retired] of surface.streets[2] ?? []) {
+      if (retired) continue // replaced by a quay, not drawn
       banks.push([
         [ax / 10 + surface.x, az / 10 + surface.z],
         [bx / 10 + surface.x, bz / 10 + surface.z],
       ])
+    }
   }
   const reach = thresholds.platformDistance,
     points = []

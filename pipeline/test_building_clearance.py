@@ -100,6 +100,32 @@ class ClearanceTest(unittest.TestCase):
             self.assertAlmostEqual(outline.area, 20 * 20, places=3)  # back to the last dry grid row, z = 40 m
             self.assertEqual(after.parts[2], before.parts[2])
 
+    def test_a_courtyard_wall_into_a_pond_gives_way(self):
+        # dry 150 m ground; a pond at 148 m over a 140 m bed inside the courtyard (samples 28..32 = 112..128 m)
+        ground = np.full((CELLS, CELLS), 1500)
+        level = np.full((CELLS, CELLS), -32768)
+        ground[28:33, 28:33] = 1400
+        level[28:33, 28:33] = 1480
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            yard = Polygon([(100, 100), (140, 100), (140, 140), (100, 140)], [[(112, 112), (112, 128), (128, 128), (128, 112)]])
+            world_with(world, [(yard, 150.0, 156.2)], [], ground, level)
+            report = clearance.run(world, city_upgrade=world / 'none')
+            self.assertIn('1 parts cut back from water', report)
+
+    def test_each_water_body_is_judged_on_its_own(self):
+        # a river at 144 m from z = 44 m, and a raised pond at 152 m by the north edge that the building does not touch
+        ground = np.full((CELLS, CELLS), 1500)
+        ground[11:] = 1300
+        level = np.full((CELLS, CELLS), -32768)
+        level[11:] = 1440
+        level[0, 38:41] = 1520
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp)
+            world_with(world, [(box(150, 6, 170, 41), 150.0, 156.2)], [], ground, level)  # outline stays above 144 m
+            report = clearance.run(world, city_upgrade=world / 'none')
+            self.assertIn(' 0 parts cut back from water', report)
+
     def test_a_sunken_road_is_measured_at_its_drawn_height(self):
         from types import SimpleNamespace
         lowered = np.full((256, 256), -1, np.int8)

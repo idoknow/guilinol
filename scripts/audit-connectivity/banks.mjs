@@ -44,7 +44,7 @@ export function bankFindings({g, paths, inTunnel, T, top, ground, lm, inBuilding
     }
   const highBank = [],
     wallBank = []
-  const banksRec = paths[2] ?? []
+  const banksRec = (paths[2] ?? []).filter(s => !s[7]) // a retired wall (8th value 1) is not drawn
   const nearBank = (x, z, m) =>
     banksRec.some(([ax, az, bx, bz]) => {
       const px = ax / 10,
