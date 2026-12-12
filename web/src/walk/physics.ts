@@ -48,9 +48,12 @@ type Outline = import('../buildings').Building
 type Kind = 'ground'|'overview'|'road'|'deck'|'deckThin'|'building'|'peak'|'tree'|'rail'|'sidewalk'|'landmark'
 // perf: every collider kind is a Rapier collision-group membership bit, so kind-filtered rays are filtered inside wasm
 // instead of calling a JS predicate for every candidate collider. Collider filters stay all-ones: contacts are unchanged.
+// Membership bit 0 is shared by every world collider, so code that filters on bit 0 alone (an actor that collides only with the
+// static world) still hits all of them; kind bits start at bit 1 and kind queries never ask for bit 0.
 // Create world colliders only through add / addTrimesh / addHeightfield: a collider left on the default groups matches every kind query.
-const KIND_BITS:Record<Kind|'bridgeSurface',number>={ground:1,overview:2,road:4,deck:8,deckThin:16,building:32,peak:64,tree:128,rail:256,sidewalk:512,landmark:1024,bridgeSurface:2048}
-const memberOf=(mask:number)=>((mask<<16)|0xffff)>>>0
+const WORLD_BIT=1
+const KIND_BITS:Record<Kind|'bridgeSurface',number>={ground:2,overview:4,road:8,deck:16,deckThin:32,building:64,peak:128,tree:256,rail:512,sidewalk:1024,landmark:2048,bridgeSurface:4096}
+const memberOf=(mask:number)=>(((mask|WORLD_BIT)<<16)|0xffff)>>>0
 const queryFor=(mask:number)=>((0xffff<<16)|mask)>>>0
 type Detail = Awaited<ReturnType<typeof import('../world').detail>>
 type Region = {data:Detail|undefined,colliders:R.Collider[],barrierColliders:R.Collider[],rings:Outline[],surfaces?:Generator<boolean>}
