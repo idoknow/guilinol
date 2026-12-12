@@ -577,6 +577,11 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 - P1–P4 改了地面、建筑、小路取高后，F 类会变。重跑 F，按 衔接审计「碰撞与路面对齐的规则」逐条对：`walkGroundHeights`（P2-2 后的 4 m 网格）、`filterBridgeOverRoad`、`supportAt`、车辆支撑。
 - 新增步行路线：`verify-street-crossing.mjs` 加一个 `--route hotspots`，从 hotspots 表里取 30 个路面/桥头热点，每点沿路面走 60 m。
 - 验收：F → 0；`verify:walk`、`verify:ride`、`verify-street-crossing --route all` 全过。
+- **开发包现状（2026-12-12，P5-L 后重放）**：F 5、C 23，归因如下，都还没修：
+  - 104_39/105_39 块缝（x≈0，z 9–27）一处占了 C 的两条长段（`terrain-through`，最高 1.85 m、共 82 m）和 F 的 3 条：一条下沉路（街道第 11 段）斜穿块边界。干地块边界上的地面只按每 32 m 一个节点线性插值画（`road_terrain_grade.lattice`，与客户端 `world.ts detail()` 一致，防止和邻块接缝），P2-5 压地动不了边界顶点，下沉路在缝上被地面盖住。可选做法：两块都是 4 m 网格时客户端按 4 m 画边界（需改 `detail()` 并同步 `lattice`），或在管线里把这两个 32 m 节点一起压低（会带着两块 64 m 长的边界一起降，要先查周围路面）。
+  - 95_46 车站车道（`street-below-terrain` 5 条，最高 3.96 m、长 31 m）：车站道路画在约 149.3 m，地面 153.4 m。P2-5 只压 1.5 m 以内的重叠，这里是否本该是下穿要先确认意图。
+  - 97_51、96_31、98_42、96_51、109_47 各 1–2 条 0.1–2 m 的 `terrain-through`；`edge-gap` 7 条都在 0.26–0.31 m，刚过 0.25 m 门槛。
+  - F 另外 2 条：103_30 桥面画在地面下 0.26 m（冻结区桥端）、103_39 人行道裙边比画出的路面高 0.26 m。
 
 ---
 
