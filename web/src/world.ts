@@ -7,7 +7,7 @@ import {fetchValidatedAsset} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
 import {legacyHiddenParts} from './legacy-hidden'
-import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
+import {ensureShardForTile,hasShardForTile,isCityUpgradeEnabled} from './city-upgrade/state'
 import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
@@ -401,6 +401,8 @@ export async function overview(manifest:Manifest) {
 }
 
 type SurfacePoly={kind:number,minX:number,maxX:number,minZ:number,maxZ:number,shell:[number,number][],holes:[number,number][][]}
+/** Surface lookup grid: cells of 1600 cm, 16 a side over the 256 m tile (tile-local centimetres, like the rings). */
+const SURFACE_CELL=1600,SURFACE_CELLS=16
 function pointInRing(x:number,z:number,ring:[number,number][]){
   let hit=false
   for(let i=0,j=ring.length-1;i<ring.length;j=i++){
@@ -422,10 +424,19 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
     }
     polys.push({kind,minX,maxX,minZ,maxZ,shell,holes:rings.slice(1)})
   }
+  // perf: traffic asks this many times a frame. Each 16 m cell lists, in tile order, the polygons whose box meets it,
+  // so a query runs the same tests in the same order on far fewer polygons; a point off the grid scans them all.
+  const cells:SurfacePoly[][]=Array.from({length:SURFACE_CELLS*SURFACE_CELLS},()=>[])
+  const cell=(cm:number)=>Math.min(SURFACE_CELLS-1,Math.max(0,Math.floor(cm/SURFACE_CELL)))
+  for(const poly of polys){
+    for(let row=cell(poly.minZ);row<=cell(poly.maxZ);row++)for(let col=cell(poly.minX);col<=cell(poly.maxX);col++)cells[row*SURFACE_CELLS+col].push(poly)
+  }
   return (wx:number,wz:number)=>{
     const lx=(wx-tile.x)*100,lz=(wz-tile.z)*100
+    const col=Math.floor(lx/SURFACE_CELL),row=Math.floor(lz/SURFACE_CELL)
+    const candidates=col>=0&&col<SURFACE_CELLS&&row>=0&&row<SURFACE_CELLS?cells[row*SURFACE_CELLS+col]:polys
     const kinds:number[]=[]
-    for(const poly of polys){
+    for(const poly of candidates){
       if(lx<poly.minX||lx>poly.maxX||lz<poly.minZ||lz>poly.maxZ)continue
       if(pointInRing(lx,lz,poly.shell)&&!poly.holes.some(h=>pointInRing(lx,lz,h)))kinds.push(poly.kind)
     }
@@ -538,7 +549,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
-  cutStairwellStreets(tile,streets)
+  const stairwellCut=cutStairwellStreets(tile,streets,parseSlot,signal)
+  if(stairwellCut)await stairwellCut
   signal.throwIfAborted()
   const material = await surfaceMaterial(buffer.slice(offset,end))
   if(touchesCountryside(tile.x,tile.z))countryside(material)
@@ -611,8 +623,18 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     foundations,
   } : undefined
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
+  // perf: facades and walls are the two biggest synchronous builds of a tile (tens of ms each on a throttled phone);
+  // a tile that may wait gets a frame slot before each. Inputs are tile-local and a pending tile's shard stays loaded;
+  // should the upgrade switch flip during the second wait, the facades are redone so both still match it.
+  if(parseSlot)await parseSlot()
   // Build 3D facade details BEFORE buildingGeometry mutates part[0] to hangingY/foundationY for collisions.
-  const facadeDetails = vertices ? buildTileFacadeDetails(positions,normals,activeRings,tile.x,tile.z,foundations) : null
+  const facades = ()=>vertices ? buildTileFacadeDetails(positions,normals,activeRings,tile.x,tile.z,foundations) : null
+  const upgradeOn = isCityUpgradeEnabled()
+  let facadeDetails = facades()
+  if(parseSlot){
+    await parseSlot()
+    if(isCityUpgradeEnabled()!==upgradeOn){facadeDetails?.dispose();facadeDetails=facades()}
+  }
   const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
