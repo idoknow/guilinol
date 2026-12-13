@@ -430,7 +430,8 @@ export function openLuosifenBench(host: StallHost<LsfSpec>, booth: LuosifenBooth
     const remark = remarkOf(sc)
     const out = host.serve(o.id, {quality: sc.quality, remark})
     if (!out) {
-      toast('这位客人已经走了')
+      // 单子还在 = 底座没记上账（存档写不进），它已弹提示让再递；这里只管客人真走了的情况
+      if (!host.orders().some(x => x.id === o.id)) toast('这位客人已经走了')
       return
     }
     host.sfx('coin')
