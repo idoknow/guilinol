@@ -1133,7 +1133,7 @@ export function* tickWalk(
   if (
     ctx.dutyGearState.hasWhistle ||
     ctx.dutyGearState.hasFlag ||
-    ctx.dutyProps.getProbe().printerVisible ||
+    ctx.dutyProps.printerGroup.visible ||
     ctx.ticketHandover.active
   ) {
     const cdt = Math.min(0.12, Math.max(0, dt))

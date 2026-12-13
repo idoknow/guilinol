@@ -428,6 +428,10 @@ test('模板加载失败 / Node 环境回落占位：不阻塞、不抛错，占
     const fig = pool.acquire('rider', 3)
     assert.equal(fig.isFigure, false)
     assert.ok(fig.baseDrawCalls >= 1)
+    // 没模板时：只要真实角色的接口给 null，不许新建时照样给占位，都不算新建
+    assert.equal(pool.tryAcquireFigure('rider', 3), null)
+    assert.equal(pool.acquire('rider', 3, false).isFigure, false)
+    assert.equal(pool.builtCount, 0)
     pool.release(fig)
     pool.dispose()
     assert.equal(pool.status, 'disabled')

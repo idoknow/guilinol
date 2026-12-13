@@ -131,7 +131,8 @@ export function selectSlot(next: HotbarSlot) {
 export function showHotbar(on: boolean) {
   if (!on && (slot === 'fishing' || slot === 'card')) selectSlot('hand')
   if (!bar) return
-  if (touchPill) touchPill.hidden = !on
+  // 每帧调用：只在变化时写，同值写 hidden 也会触发 MutationObserver
+  if (touchPill && touchPill.hidden !== !on) touchPill.hidden = !on
   if (bar.hidden === !on) return
   bar.hidden = !on
   syncCardTip()
@@ -293,9 +294,14 @@ export function mountHotbar() {
     pill.style.setProperty('--hb-top', top)
     hb.style.setProperty('--hb-top', top)
   }
-  const mo = new MutationObserver(() => placePill())
-  mo.observe(document.documentElement, {attributes: true, attributeFilter: ['data-input-mode']})
-  mo.observe(dockEl ?? document.body, {attributes: true, attributeFilter: ['hidden'], subtree: true})
+  // 观察整页的 hidden：别处 HUD 每帧同值重设 hidden 也会产生记录，值真变了才重排（重排要量盒子，会强制排版）。
+  const changed = (r: MutationRecord) =>
+    !!r.attributeName && (r.target as Element).getAttribute(r.attributeName) !== r.oldValue
+  const mo = new MutationObserver(records => {
+    if (records.some(changed)) placePill()
+  })
+  mo.observe(document.documentElement, {attributes: true, attributeFilter: ['data-input-mode'], attributeOldValue: true})
+  mo.observe(dockEl ?? document.body, {attributes: true, attributeFilter: ['hidden'], subtree: true, attributeOldValue: true})
   addEventListener('resize', placePill)
   placePill()
   // 遥控器格子的显隐由无人机模式在放置 / 收回 / 进出遥控时广播。

@@ -6,6 +6,7 @@ import {
   deriveShoulderForward,
   DrinksFigurePool,
   type ArmAim,
+  type NpcDriveState,
   type NpcFigure,
   type NpcFigureKind,
 } from './figure-pool.ts'
@@ -45,6 +46,13 @@ const HANDOVER_GESTURES: ReadonlySet<InteractionGesture> = new Set<InteractionGe
 const WAVE_GESTURES: ReadonlySet<InteractionGesture> = new Set<InteractionGesture>(['greet_wave', 'claim_wave', 'urge_wave'])
 
 const OUTLINE_GUARD_INTERVAL_SEC = 0.5
+/**
+ * 每帧新建真实人偶的时间预算（毫秒）：每帧至少建一个，超出预算的人先用占位，后面几帧陆续换上，
+ * 免得模板刚加载完或一群顾客同帧出现时整帧卡住。
+ */
+const FIGURE_BUILD_BUDGET_MS = 4
+/** 这个距离内的店员/顾客每帧摆骨骼；更远或在视锥外按 animEvery 降频（见 animate）。 */
+const NPC_ANIM_FULL_RATE_M = 12
 const WHITE = new THREE.Color('#ffffff')
 
 interface SmoothedTransform {
@@ -73,6 +81,17 @@ interface NpcActor {
   phase: number
   dist: number
   outlinesHidden: boolean
+  /** 降频分帧的错开序号 */
+  readonly slot: number
+  /** 降频期间攒下、下次摆骨骼时一次补齐的时间 */
+  animDt: number
+  /** 上次摆骨骼时的坐/抬手/道具状态和人偶；变了当帧必摆 */
+  animSig: number
+  animFigure: NpcFigure | null
+  /** 本帧根节点位置或朝向变了 */
+  moved: boolean
+  /** 本帧骨骼没摆、根也没动：整棵人物子树跳过矩阵遍历 */
+  frozen: boolean
 }
 
 interface ActorIntent {
@@ -93,6 +112,13 @@ function setAim(out: ArmAim, src: ArmAim): ArmAim {
   out.up = src.up
   out.side = src.side
   return out
+}
+
+/** 每几帧摆一次骨骼：近处每帧；视锥内 30 m / 50 m / 更远分别每 2 / 3 / 4 帧；视锥外每 6 帧。 */
+function animEvery(distM: number, inView: boolean): number {
+  if (distM < NPC_ANIM_FULL_RATE_M) return 1
+  if (!inView) return 6
+  return distM < 30 ? 2 : distM < 50 ? 3 : 4
 }
 
 function now(): number {
@@ -140,6 +166,15 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
   const playerTickets = new Set<string>()
   const view: BubbleViewInfo = { fovRad: THREE.MathUtils.degToRad(50), viewportHeightPx: 720 }
   let frame = 0
+  let nextSlot = 0
+  const cullFrustum = new THREE.Frustum()
+  const cullMatrix = new THREE.Matrix4()
+  const cullSphere = new THREE.Sphere(new THREE.Vector3(), 1.4)
+  let cullReady = false
+  let buildDeadline = Infinity
+  let builtAtStep = 0
+  /** 本帧还没新建过人偶，或还在预算内（step 外调用时不限） */
+  const canBuildFigure = () => pool.builtCount === builtAtStep || now() < buildDeadline
   let peakTotal = 0
   let outlineGuardTimer = 0
   let disposed = false
@@ -203,7 +238,7 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
       kind,
       variant,
       root,
-      figure: pool.acquire(kind, variant),
+      figure: pool.acquire(kind, variant, canBuildFigure()),
       sm: { x: 0, z: 0, yaw: 0 },
       anchor: new THREE.Vector3(),
       aim: { forward: 0, up: 0, side: 0 },
@@ -217,6 +252,15 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
       phase: (variant * 1.37) % (Math.PI * 2),
       dist: 0,
       outlinesHidden: false,
+      slot: nextSlot++,
+      animDt: 0,
+      animSig: -1,
+      animFigure: null,
+      moved: true,
+      frozen: false,
+    }
+    root.updateMatrixWorld = function (this: THREE.Group, force?: boolean) {
+      if (!actor.frozen) THREE.Group.prototype.updateMatrixWorld.call(this, force)
     }
     mountFigure(actor)
     actorsGroup.add(root)
@@ -245,8 +289,8 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
 
   function upgradeIfReady(actor: NpcActor): void {
     if (actor.figure.isFigure || !pool.hasTemplates()) return
-    const next = pool.acquire(actor.kind, actor.variant)
-    if (!next.isFigure) return
+    const next = pool.tryAcquireFigure(actor.kind, actor.variant, canBuildFigure())
+    if (!next) return
     const old = actor.figure
     // 道具先摘下，避免随占位容器一起被释放
     actor.cup?.removeFromParent()
@@ -372,13 +416,55 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
     upgradeIfReady(actor)
     smooth(actor, x, z, yaw, alpha, fresh)
     const w = toWorld(actor.sm.x, actor.sm.z)
-    actor.root.position.set(w.wx, w.wy, w.wz)
+    const yawW = actor.sm.yaw + worldYaw
+    const p = actor.root.position
+    actor.moved = fresh || p.x !== w.wx || p.y !== w.wy || p.z !== w.wz || actor.root.rotation.y !== yawW
+    p.set(w.wx, w.wy, w.wz)
     // 外层节点朝向严格对齐 sim：本地 +Z → (sin yaw, cos yaw)
-    actor.root.rotation.set(0, actor.sm.yaw + worldYaw, 0)
+    actor.root.rotation.set(0, yawW, 0)
     actor.simYaw = yaw + worldYaw
     actor.speed = speed
     actor.seated = seated
     return actor
+  }
+
+  function inView(actor: NpcActor): boolean {
+    if (!cullReady) return true
+    cullSphere.center.copy(actor.root.position)
+    cullSphere.center.y += 0.9
+    cullSphere.center.applyMatrix4(actorsGroup.matrixWorld)
+    return cullFrustum.intersectsSphere(cullSphere)
+  }
+
+  /**
+   * 远处、视锥外的人降频摆骨骼：按 slot 错开分摊到各帧，攒下的 dt 下次一次补齐。
+   * 坐下/起身、抬手放手、拿杯/相机/箱子、道具网格新挂上、人偶换模板，当帧必摆。
+   * 没摆的帧若根节点也没动，整棵人物子树跳过矩阵遍历（frozen），渲染沿用上帧矩阵。
+   */
+  function animate(actor: NpcActor, state: NpcDriveState, intent: ActorIntent, dt: number, cameraPos?: THREE.Vector3): void {
+    actor.animDt += dt
+    const sig =
+      (state.seated ? 1 : 0) |
+      (state.aim ? 2 : 0) |
+      (intent.cup ? 4 : 0) |
+      (intent.camera ? 8 : 0) |
+      (intent.crate ? 16 : 0) |
+      (actor.cup ? 32 : 0) |
+      (actor.cam ? 64 : 0) |
+      (actor.crate ? 128 : 0)
+    let every = 1
+    if (cameraPos && dt > 0 && sig === actor.animSig && actor.figure === actor.animFigure) {
+      every = animEvery(actor.root.position.distanceTo(cameraPos), inView(actor))
+    }
+    if (every > 1 && (frame + actor.slot) % every !== 0) {
+      actor.frozen = !actor.moved
+      return
+    }
+    actor.frozen = false
+    actor.animSig = sig
+    actor.animFigure = actor.figure
+    actor.figure.drive(state, actor.animDt, every > 1 ? 0.25 : undefined)
+    actor.animDt = 0
   }
 
   function resolveView(): void {
@@ -446,9 +532,17 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
     const t0 = now()
     const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0)
     frame++
+    buildDeadline = t0 + FIGURE_BUILD_BUDGET_MS
+    builtAtStep = pool.builtCount
     const snap = sim.getSnapshot()
     const t = snap.timeSec
     const alpha = dt > 0 ? Math.min(1, 1 - Math.exp(-16 * dt)) : 1
+    const cam = options.camera
+    cullReady = Boolean(cam && cameraPos)
+    if (cam && cullReady) {
+      actorsGroup.updateWorldMatrix(true, false)
+      cullFrustum.setFromProjectionMatrix(cullMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
+    }
 
     orderById.clear()
     playerTickets.clear()
@@ -473,7 +567,7 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
       if (cl.holdingCup) holdingCupCount++
       const intent = clerkIntent(actor, cl, t)
       applyProps(actor, intent)
-      actor.figure.drive({ speed: cl.speed, seated: false, aim: intent.aim, gripCup: intent.cup }, dt)
+      animate(actor, { speed: cl.speed, seated: false, aim: intent.aim, gripCup: intent.cup }, intent, dt, cameraPos)
       updateAnchor(actor)
       if (cl.interactionKind) {
         const ord = cl.activeOrderId ? orderById.get(cl.activeOrderId) : undefined
@@ -497,7 +591,7 @@ export function createDrinksNpcRenderer(options: DrinksNpcRendererOptions): Drin
       if (cu.seated) seatedCount++
       const intent = customerIntent(actor, cu, t)
       applyProps(actor, intent)
-      actor.figure.drive({ speed: cu.speed, seated: cu.seated, aim: intent.aim, gripCup: intent.cup }, dt)
+      animate(actor, { speed: cu.speed, seated: cu.seated, aim: intent.aim, gripCup: intent.cup }, intent, dt, cameraPos)
       updateAnchor(actor)
       if (cu.interactionKind) {
         const badge = getInteractionBadgeVisual(cu.interactionKind, skin, cu.interactionTextVar, cu.variant)

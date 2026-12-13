@@ -1,4 +1,5 @@
 import type { Object3D } from 'three'
+import {skipWhileHidden} from './static-freeze'
 
 type Point = { x: number; z: number }
 type Options = { hideBeyond: number; showWithin: number; keepIf?: () => boolean; anchor?: Point }
@@ -13,7 +14,12 @@ export function setFarPropScale(value: number) {
 
 export function registerFarProp(root: Object3D, options: Options) {
   props.set(root, options)
-  return () => props.delete(root)
+  // 藏起的远景道具连矩阵也不遍历（交警岗、直升机等，每帧省几百个节点）。
+  const restore = skipWhileHidden(root)
+  return () => {
+    props.delete(root)
+    restore()
+  }
 }
 
 export function tickFarProps(eye: Point, now = performance.now()) {
