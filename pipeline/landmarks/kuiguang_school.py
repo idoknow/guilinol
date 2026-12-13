@@ -20,11 +20,11 @@ PALETTE = {
     'wall_main':   '#f4f3ef',
     'wall_sub':    '#4c6a58',
     'wall_accent': '#1e4d8c',
-    'wall_base':   '#8b8f92',
-    'win_frame':   '#36454f',
+    'wall_base':   '#a15c43',
+    'win_frame':   '#c2c6c8',
     'win_trim':    '#f4f3ef',
-    'base_frame':  '#8b8f92',
-    'base_trim':   '#5b3e31',
+    'base_frame':  '#d8d8d4',
+    'base_trim':   '#8a4a32',
     'pave_grey':   '#c9c4ba',
     'pave_road':   '#9e9a92',
     'pave_dark':   '#594d47',
@@ -73,12 +73,12 @@ STREET_SETBACK = [
 CUSTOM_BUILDINGS = {'way/701820464', 'way/683033673'}
 BUILDINGS = [
     dict(bid='B1', source_id='way/683033673', floors=5, floor_h=3.55, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B2', source_id='way/683033672', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B3', source_id='way/683033678', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B4', source_id='way/692355780', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B5', source_id='way/683033675', floors=3, floor_h=3.35, roof='flat_rail', wall_reg='white', base_reg='wall_base'),
+    dict(bid='B2', source_id='way/683033672', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_base', parapet_reg='white', top_parapet_reg='white'),
+    dict(bid='B3', source_id='way/683033678', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_base', parapet_reg='white', top_parapet_reg='white'),
+    dict(bid='B4', source_id='way/692355780', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_base', parapet_reg='white', top_parapet_reg='white'),
+    dict(bid='B5', source_id='way/683033675', floors=3, floor_h=3.35, roof='flat_rail', wall_reg='win_wall', base_reg='win_base'),
     dict(bid='B6', source_id='way/701820464', floors=5, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B7', source_id='way/683033677', floors=2, floor_h=3.35, roof='flat_rail', wall_reg='white', base_reg='wall_base')
+    dict(bid='B7', source_id='way/683033677', floors=2, floor_h=3.35, roof='flat_rail', wall_reg='win_wall', base_reg='win_base')
 ]
 
 
