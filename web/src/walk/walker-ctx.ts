@@ -462,7 +462,7 @@ export interface WalkCtx {
   readonly launchWorld: {
     groundAt: (x: number, z: number, y: number) => number | undefined
     insideHouse: (x: number, z: number, y: number) => boolean
-    pathBlocked: (x0: number, z0: number, x1: number, z1: number, y: number) => boolean
+    pathBlocked: (x0: number, z0: number, x1: number, z1: number, y: number, endY?: number) => boolean
     withinBounds: (x: number, z: number) => boolean
   }
   readonly setSnap: (on: boolean) => void

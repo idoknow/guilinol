@@ -8,7 +8,7 @@ import './interactions.css'
 
 type Actor=Traffic['actors'][number]
 type State={id:number,next:number,lastBump:number}
-export function interactions(scene:Scene,camera:Camera,rules:typeof npcDefaults){
+export function interactions(scene:Scene,camera:Camera,rules:typeof npcDefaults,sightBlocked?:(x0:number,y0:number,z0:number,x1:number,y1:number,z1:number)=>boolean){
   let audio:AudioContext|undefined,activeHorns=0,sequence=0,previous:Vector3|undefined,said:SpeechSynthesisUtterance|undefined
   const states=new WeakMap<Actor,State>(),bubbles=new Map<Actor,{element:HTMLElement,until:number,checkAt:number,occluded:boolean}>()
   const hotspot=new Vector3(),direction=new Vector3(),ray=new Raycaster()
@@ -76,11 +76,19 @@ export function interactions(scene:Scene,camera:Camera,rules:typeof npcDefaults)
       // 遮挡检测要对整个场景做射线，开销大：每个气泡每 0.2 s 查一次，其余帧沿用上次结果
       if(time>=bubble.checkAt){
         bubble.checkAt=time+.2
-        direction.copy(hotspot).sub(camera.position);ray.set(camera.position,direction.clone().normalize());ray.far=Math.max(0,direction.length()-.5)
-        bubble.occluded=ray.intersectObjects(scene.children,true).some(hit=>{
-          for(let object:typeof hit.object|null=hit.object;object;object=object.parent)if(!object.visible)return false
-          return true
-        })
+        direction.copy(hotspot).sub(camera.position)
+        if(sightBlocked){
+          // perf: the scene-wide three.js raycast walked every triangle of the merged city buckets (their bounding sphere
+          // is the whole world): 100–430 ms per check. The physics world answers the same sight line in microseconds.
+          const len=direction.length(),keep=Math.max(0,len-.5)/Math.max(len,1e-6),p=camera.position
+          bubble.occluded=sightBlocked(p.x,p.y,p.z,p.x+direction.x*keep,p.y+direction.y*keep,p.z+direction.z*keep)
+        }else{
+          ray.set(camera.position,direction.clone().normalize());ray.far=Math.max(0,direction.length()-.5)
+          bubble.occluded=ray.intersectObjects(scene.children,true).some(hit=>{
+            for(let object:typeof hit.object|null=hit.object;object;object=object.parent)if(!object.visible)return false
+            return true
+          })
+        }
       }
       hotspot.project(camera);element.hidden=bubble.occluded||Math.abs(hotspot.x)>1||Math.abs(hotspot.y)>1||Math.abs(hotspot.z)>1
       element.style.left=`${(1+hotspot.x)*50}vw`;element.style.top=`${(1-hotspot.y)*50}vh`
