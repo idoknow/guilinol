@@ -46,7 +46,7 @@
 
 | 家族 | 宣纸底 / 街头底 | 覆盖玩法类别（独立 24×24 矢量图标） |
 |---|---|---|
-| 饮食打工 `food_work` | `#b84735` / `#b23a24` | `mifen`（田源米粉店）、`drinks`（蜜雪林城）、`youcha`（解放西路金龍寨打油茶：浅口油茶锅斜插木槌，见 [打油茶](youcha.md)）、`stall_luosifen`（三轮车螺蛳粉摊，随地：碗沿斜靠一只螺，见 [螺蛳粉摊](stall-luosifen.md)）、`stall_suanye`（三轮车酸嘢摊，随地：玻璃坛里泡着菠萝角、青梅、芒果丁）、`trike_rental`（三多路三轮车行，固定：侧看货三轮带方后斗），见 [摆摊](stall.md)、[三轮车行](tricycle-rental.md) |
+| 饮食打工 `food_work` | `#b84735` / `#b23a24` | `mifen`（田源米粉店）、`drinks`（蜜雪林城）、`youcha`（解放西路金龍寨打油茶：浅口油茶锅斜插木槌，见 [打油茶](youcha.md)）、`stall_luosifen`（三轮车螺蛳粉摊，随地：碗沿斜靠一只螺，见 [螺蛳粉摊](stall-luosifen.md)）、`stall_bbq`（三轮车烧烤摊，随地：炭槽上斜搭三串，见 [烧烤摊](stall-bbq.md)）、`stall_suanye`（三轮车酸嘢摊，随地：玻璃坛里泡着菠萝角、青梅、芒果丁）、`trike_rental`（三多路三轮车行，固定：侧看货三轮带方后斗），见 [摆摊](stall.md)、[三轮车行](tricycle-rental.md) |
 | 市井休闲 `city_life` | `#b57214` / `#9c5a06` | `ebike_shop`、`mod_garage`（乐群路桂火改装：锻造轮毂 + 扳手 + 火花，改装台与「炸街」挑战）、`clothing_shop`、`smoke_shop`（桂香烟酒）、`cards`（8 家桂柳棋牌室，门前发牌/麻将，聊天邀请直进牌桌）、`hospital`（桂林市人民医院，门急诊楼 + 底托色镂空医疗十字）、`shizijie_b1`、`xiaoxianggang`、`flag_raise`、`square_screen`、`merryland`（笑满天旅游专线站台，摩天轮） |
 | 山水舟渔 `scenic_water` | `#1d6f67` / `#0e7266` | `boat_dock`（14 处自由划船码头，表在 `web/src/walk/free-docks.ts`，和 `walk/boat.ts` 拉船用同一张）、`fishing`（39 处钓点，本家族排第一；钓点间、码头间至少 500 m，钓点离码头至少 250 m）、`scenic_photo`（10 处景册打卡，含已/未打卡双态）、`swim`（4 处亲水游泳岸）、`qixing_park`（七星公园游园） |
 | 出行低空 `transit_air` | `#26558a` / `#1e5fa8` | `helicopter`、`airport_hall`、`bus_stop`、`drone`（随地）、`taxi_ride`（随地） |
