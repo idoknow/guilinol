@@ -30,6 +30,8 @@ import {
 import type {AvatarRig} from './avatar-rig'
 import {setBottomCraftUniforms, setShoeCraftUniforms, setTopCraftUniforms, streetShading} from './creator-ink'
 import {paintStarterDetails, settleStarterHood, starterDetailMaxIndex, starterDetailsOf, starterDetailTriangles} from './starter-details'
+import {OUTFIT_ZONE, matchPaletteHex, partitionSteps, weldKey} from './outfit-partition'
+import {drain} from './build-pacer'
 
 export {
   NPC_ONLY_OUTFIT_ITEMS,
@@ -38,22 +40,7 @@ export {
   resolveOutfitItemDef,
 }
 
-export const OUTFIT_ZONE = {
-  LOCKED_SKIN: 0,
-  LOCKED_HAIR: 1,
-  TOP_PRIMARY: 2,
-  TOP_SLEEVE: 3,
-  TOP_TRIM: 4,
-  TOP_INNER: 5,
-  BOTTOM_MAIN: 6,
-  BOTTOM_BELT: 7,
-  SHOES_UPPER: 8,
-  SHOES_ACCENT: 9,
-  SHOES_SOLE: 10,
-  BUILTIN_PACK: 11,
-} as const
-
-export type OutfitZoneId = (typeof OUTFIT_ZONE)[keyof typeof OUTFIT_ZONE]
+export {OUTFIT_ZONE, partitionCityWalkerGeometry, type OutfitZoneId, type PartitionResult} from './outfit-partition'
 
 export const SAFETY_HELMET_IDS = new Set<string>(['hat_rider_helmet', 'hat_night_visor'])
 export const AUTO_RIDE_HELMET_ID = 'hat_rider_helmet'
@@ -229,255 +216,6 @@ function resolveShoesRecipe(shoesId: string): ShoesRecipe {
   if (known) return known
   const item = resolveOutfitItemDef(shoesId)
   return {upper: item?.colorHex ?? '#eeeae2', accent: item?.accentHex ?? '#343b40', sole: SHOE_CRAFT[shoesId]?.sole ?? '#6b5742'}
-}
-
-// Known palette hexes from pipeline/avatar.py encoded in figure.glb COLOR_0 (linear -> sRGB hex)
-const KNOWN_GLB_HEXES: readonly {hex: string; rgb: [number, number, number]}[] = [
-  {hex: '#dcb48e', rgb: [0xdc, 0xb4, 0x8e]}, // skin
-  {hex: '#1f1b19', rgb: [0x1f, 0x1b, 0x19]}, // hair
-  {hex: '#f09a4a', rgb: [0xf0, 0x9a, 0x4a]}, // jacket
-  {hex: '#c06a2c', rgb: [0xc0, 0x6a, 0x2c]}, // jacketDark
-  {hex: '#f2efe8', rgb: [0xf2, 0xef, 0xe8]}, // tee / sock cuff
-  {hex: '#55708f', rgb: [0x55, 0x70, 0x8f]}, // jeans
-  {hex: '#eeeae2', rgb: [0xee, 0xea, 0xe2]}, // shoe
-  {hex: '#c49a6c', rgb: [0xc4, 0x9a, 0x6c]}, // sole
-  {hex: '#66737b', rgb: [0x66, 0x73, 0x7b]}, // pack
-  {hex: '#343b40', rgb: [0x34, 0x3b, 0x40]}, // strap / belt / lace
-]
-
-function linearToSrgbByte(lin: number): number {
-  const c = Math.max(0, Math.min(1, lin))
-  const s = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
-  return Math.max(0, Math.min(255, Math.round(s * 255)))
-}
-
-function matchPaletteHex(rLin: number, gLin: number, bLin: number): string {
-  const r = linearToSrgbByte(rLin)
-  const g = linearToSrgbByte(gLin)
-  const b = linearToSrgbByte(bLin)
-  let bestHex = KNOWN_GLB_HEXES[0].hex
-  let bestDist = Infinity
-  for (const entry of KNOWN_GLB_HEXES) {
-    const dr = r - entry.rgb[0]
-    const dg = g - entry.rgb[1]
-    const db = b - entry.rgb[2]
-    const d = dr * dr + dg * dg + db * db
-    if (d < bestDist) {
-      bestDist = d
-      bestHex = entry.hex
-    }
-  }
-  return bestHex
-}
-
-function dominantBoneName(
-  skinIdx: THREE.BufferAttribute,
-  skinWgt: THREE.BufferAttribute,
-  bones: readonly THREE.Bone[],
-  vertexIndex: number,
-): string {
-  const ws = [skinWgt.getX(vertexIndex), skinWgt.getY(vertexIndex), skinWgt.getZ(vertexIndex), skinWgt.getW(vertexIndex)]
-  const bs = [skinIdx.getX(vertexIndex), skinIdx.getY(vertexIndex), skinIdx.getZ(vertexIndex), skinIdx.getW(vertexIndex)]
-  let bestSlot = 0
-  for (let k = 1; k < 4; k++) {
-    if (ws[k] > ws[bestSlot]) bestSlot = k
-  }
-  const bone = bones[Math.round(bs[bestSlot])]
-  return bone?.name ?? ''
-}
-
-export interface PartitionResult {
-  zones: Uint8Array
-  originalColors: Float32Array
-  bodyIndexCount: number
-  totalIndexCount: number
-  zoneCounts: Record<string, number>
-}
-
-/**
- * Classifies every vertex of `CityWalker` into a disjoint semantic zone and sorts the index buffer once
- * so `BUILTIN_PACK` triangles sit at the tail `[bodyIndexCount .. totalIndexCount)` for instant drawRange hiding.
- */
-export function partitionCityWalkerGeometry(skinned: THREE.SkinnedMesh): PartitionResult | null {
-  const geom = skinned.geometry
-  const posAttr = geom.getAttribute('position') as THREE.BufferAttribute | undefined
-  const colAttr = geom.getAttribute('color') as THREE.BufferAttribute | undefined
-  const idxAttr = geom.getIndex()
-  if (!posAttr || !colAttr || !idxAttr) return null
-
-  const skinIdxAttr = geom.getAttribute('skinIndex') as THREE.BufferAttribute | undefined
-  const skinWgtAttr = geom.getAttribute('skinWeight') as THREE.BufferAttribute | undefined
-  const bones = skinned.skeleton?.bones ?? []
-  // IDOK-674 R4a: baked 3D garment details sit after the glb vertices (starter-details.ts) and keep their own zones.
-  const count = Math.min(posAttr.count, (geom.userData.starterDetailBase as number | undefined) ?? posAttr.count)
-  const zones = new Uint8Array(count)
-  const originalColors = new Float32Array(count * 3)
-  const vertHex = new Array<string>(count)
-
-  for (let i = 0; i < count; i++) {
-    const r = colAttr.getX(i)
-    const g = colAttr.getY(i)
-    const b = colAttr.getZ(i)
-    originalColors[i * 3] = r
-    originalColors[i * 3 + 1] = g
-    originalColors[i * 3 + 2] = b
-    vertHex[i] = matchPaletteHex(r, g, b)
-  }
-
-  // Build position-welded connected components so built-in backpack + handle + shoulder straps are detected atomically.
-  const posKeys = new Array<string>(count)
-  const keyToVerts = new Map<string, number[]>()
-  for (let i = 0; i < count; i++) {
-    const k = `${Math.round(posAttr.getX(i) * 1e4)},${Math.round(posAttr.getY(i) * 1e4)},${Math.round(posAttr.getZ(i) * 1e4)}`
-    posKeys[i] = k
-    let bucket = keyToVerts.get(k)
-    if (!bucket) {
-      bucket = []
-      keyToVerts.set(k, bucket)
-    }
-    bucket.push(i)
-  }
-
-  const adj = new Map<string, Set<string>>()
-  const link = (a: string, b: string) => {
-    let s = adj.get(a)
-    if (!s) {
-      s = new Set()
-      adj.set(a, s)
-    }
-    s.add(b)
-  }
-  for (let t = 0; t < idxAttr.count; t += 3) {
-    if (idxAttr.getX(t) >= count || idxAttr.getX(t + 1) >= count || idxAttr.getX(t + 2) >= count) continue
-    const ka = posKeys[idxAttr.getX(t)]
-    const kb = posKeys[idxAttr.getX(t + 1)]
-    const kc = posKeys[idxAttr.getX(t + 2)]
-    link(ka, kb)
-    link(ka, kc)
-    link(kb, ka)
-    link(kb, kc)
-    link(kc, ka)
-    link(kc, kb)
-  }
-
-  const visited = new Set<string>()
-  const builtinPackVerts = new Set<number>()
-  for (const key of keyToVerts.keys()) {
-    if (visited.has(key)) continue
-    visited.add(key)
-    const stack = [key]
-    const compKeys: string[] = [key]
-    while (stack.length) {
-      const cur = stack.pop()!
-      const nbs = adj.get(cur)
-      if (!nbs) continue
-      for (const nb of nbs) {
-        if (!visited.has(nb)) {
-          visited.add(nb)
-          compKeys.push(nb)
-          stack.push(nb)
-        }
-      }
-    }
-    const compVerts: number[] = []
-    let minY = Infinity
-    let onlyPackOrStrap = true
-    let hasPackHex = false
-    for (const ck of compKeys) {
-      for (const vi of keyToVerts.get(ck)!) {
-        compVerts.push(vi)
-        const y = posAttr.getY(vi)
-        if (y < minY) minY = y
-        const hx = vertHex[vi]
-        if (hx === '#66737b') hasPackHex = true
-        else if (hx !== '#343b40') onlyPackOrStrap = false
-      }
-    }
-    if (onlyPackOrStrap && minY >= 1.0 && (hasPackHex || compVerts.length >= 60)) {
-      for (const vi of compVerts) builtinPackVerts.add(vi)
-    }
-  }
-
-  for (let i = 0; i < count; i++) {
-    const hx = vertHex[i]
-    const y = posAttr.getY(i)
-    const bone = skinIdxAttr && skinWgtAttr ? dominantBoneName(skinIdxAttr, skinWgtAttr, bones, i) : ''
-    const isHeadOrNeck = bone === 'head' || bone === 'head_leaf' || y >= 1.51
-    const isArmBone =
-      bone.startsWith('upperarm_') ||
-      bone.startsWith('lowerarm_') ||
-      bone.startsWith('hand_')
-
-    if (builtinPackVerts.has(i)) {
-      zones[i] = OUTFIT_ZONE.BUILTIN_PACK
-    } else if (hx === '#dcb48e') {
-      zones[i] = OUTFIT_ZONE.LOCKED_SKIN
-    } else if (hx === '#1f1b19') {
-      zones[i] = OUTFIT_ZONE.LOCKED_HAIR
-    } else if (isHeadOrNeck) {
-      // Never allow face/head details to fall into TOP_TRIM regardless of hex.
-      zones[i] = OUTFIT_ZONE.LOCKED_SKIN
-    } else if (hx === '#f09a4a') {
-      zones[i] = isArmBone ? OUTFIT_ZONE.TOP_SLEEVE : OUTFIT_ZONE.TOP_PRIMARY
-    } else if (hx === '#c06a2c') {
-      zones[i] = y < 0.3 ? OUTFIT_ZONE.SHOES_ACCENT : OUTFIT_ZONE.TOP_TRIM
-    } else if (hx === '#f2efe8') {
-      zones[i] = y < 0.3 ? OUTFIT_ZONE.SHOES_ACCENT : OUTFIT_ZONE.TOP_INNER
-    } else if (hx === '#55708f') {
-      zones[i] = OUTFIT_ZONE.BOTTOM_MAIN
-    } else if (hx === '#eeeae2') {
-      zones[i] = OUTFIT_ZONE.SHOES_UPPER
-    } else if (hx === '#c49a6c') {
-      zones[i] = OUTFIT_ZONE.SHOES_SOLE
-    } else if (hx === '#343b40') {
-      zones[i] = y < 0.3 ? OUTFIT_ZONE.SHOES_ACCENT : OUTFIT_ZONE.BOTTOM_BELT
-    } else {
-      zones[i] = OUTFIT_ZONE.LOCKED_SKIN
-    }
-  }
-
-  // Sort triangle indices once: body triangles first, BUILTIN_PACK triangles at the tail.
-  const bodyIndices: number[] = []
-  const packIndices: number[] = []
-  for (let t = 0; t < idxAttr.count; t += 3) {
-    const a = idxAttr.getX(t)
-    const b = idxAttr.getX(t + 1)
-    const c = idxAttr.getX(t + 2)
-    if (a >= count || b >= count || c >= count) continue
-    if (
-      zones[a] === OUTFIT_ZONE.BUILTIN_PACK ||
-      zones[b] === OUTFIT_ZONE.BUILTIN_PACK ||
-      zones[c] === OUTFIT_ZONE.BUILTIN_PACK
-    ) {
-      packIndices.push(a, b, c)
-    } else {
-      bodyIndices.push(a, b, c)
-    }
-  }
-
-  const sorted = new Uint16Array(bodyIndices.length + packIndices.length)
-  sorted.set(bodyIndices, 0)
-  sorted.set(packIndices, bodyIndices.length)
-  geom.setIndex(new THREE.BufferAttribute(sorted, 1))
-  geom.setDrawRange(0, sorted.length)
-
-  const names = Object.entries(OUTFIT_ZONE).reduce<Record<number, string>>((acc, [k, v]) => {
-    acc[v] = k
-    return acc
-  }, {})
-  const zoneCounts: Record<string, number> = {}
-  for (let i = 0; i < zones.length; i++) {
-    const name = names[zones[i]] ?? String(zones[i])
-    zoneCounts[name] = (zoneCounts[name] ?? 0) + 1
-  }
-
-  return {
-    zones,
-    originalColors,
-    bodyIndexCount: bodyIndices.length,
-    totalIndexCount: sorted.length,
-    zoneCounts,
-  }
 }
 
 // ---- Procedural single-Mesh accessory builder (0 extra textures, 0 dynamic lights, +1 Draw Call per item) ----
@@ -1382,8 +1120,14 @@ function applySkirtCut(skirt: THREE.Mesh, cut: SkirtCut): void {
  * Handles `+0` Draw Call `COLOR_0` updates, `BUILTIN_PACK` toggling, and cached `head`/`torso` accessories.
  */
 export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig): AvatarOutfitController {
+  return drain(avatarOutfitControllerSteps(figure, rig))
+}
+
+/** createAvatarOutfitController as build steps (build-pacer.ts): the work between two yields stays one block. */
+export function* avatarOutfitControllerSteps(figure: THREE.Group, rig: AvatarRig): Generator<undefined, AvatarOutfitController> {
   const skinned = rig.skinnedMesh
-  const partition = skinned && rig.isSkinned ? partitionCityWalkerGeometry(skinned) : null
+  const partition = skinned && rig.isSkinned ? yield* partitionSteps(skinned) : null
+  yield
   const skirt=figure.getObjectByName('creator-skirt')
   const fullIndex=skinned?.geometry.index
   let skirtIndex:THREE.BufferAttribute|undefined
@@ -1405,6 +1149,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
       : new THREE.Uint32BufferAttribute(new Uint32Array(fullIndex.count + starterDetailMaxIndex(details)), 1)
     : undefined
   let detailIndexKey = ''
+  yield
   // IDOK-674: the 108-vertex sock cuff of figure_m/f (glb #f2efe8 in the shoe band).
   const sockMask = partition
     ? Uint8Array.from(partition.zones, (z, i) => Number(z === OUTFIT_ZONE.SHOES_ACCENT &&
@@ -1416,12 +1161,12 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     ? (() => {
         const n = partition.zones.length
         const key = (i: number) =>
-          `${Math.round(garmentRest.getX(i) * 1e5)},${Math.round(garmentRest.getY(i) * 1e5)},${Math.round(garmentRest.getZ(i) * 1e5)}`
+          weldKey(Math.round(garmentRest.getX(i) * 1e5), Math.round(garmentRest.getY(i) * 1e5), Math.round(garmentRest.getZ(i) * 1e5))
         const shoe = (i: number) => {
           const z = partition.zones[i]
           return !sockMask[i] && (z === OUTFIT_ZONE.SHOES_UPPER || z === OUTFIT_ZONE.SHOES_ACCENT || z === OUTFIT_ZONE.SHOES_SOLE)
         }
-        const welded = new Set<string>()
+        const welded = new Set<number | string>()
         for (let i = 0; i < n; i++) if (garmentRest.getY(i) < .11 && shoe(i)) welded.add(key(i))
         return Uint8Array.from({length: n}, (_, i) => Number(garmentRest.getY(i) < .11 && welded.has(key(i))))
       })()
@@ -1734,6 +1479,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     figure.userData.appliedOutfit = {...effective}
   }
 
+  yield
   render()
 
   return {
