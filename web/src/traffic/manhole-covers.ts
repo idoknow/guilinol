@@ -9,7 +9,7 @@
 // kerb is that a gully belongs against — is read off the street surface here, once per cover.
 import * as THREE from 'three'
 import {mainDetail} from '../look/mirror-layer'
-import {MANHOLE_ATLAS_CELLS, MANHOLE_CORNERS, MANHOLE_INDICES, MANHOLE_VERTICES, manholeCorners, manholes, spacedManholes, writeManhole, type Manhole, type ManholeGraph} from './manhole-layout'
+import {MANHOLE_ATLAS_CELLS, MANHOLE_CORNERS, MANHOLE_INDICES, MANHOLE_VERTICES, manholeCorners, manholeSteps, manholes, spacedManholeSteps, spacedManholes, writeManhole, type Manhole, type ManholeGraph} from './manhole-layout'
 import type {GroundAt} from './parking-bays'
 import type {SurfaceAt} from './signal-approach'
 
@@ -193,6 +193,8 @@ export function manholeCovers(scene: THREE.Scene, groundAt: GroundAt, surfaceAt:
 
   /** Layout per road cell, newest last. */
   const cells = new Map<string, Manhole[]>()
+  /** Bumped whenever `cells` changes: a `prepareGraph` begun before then does its spacing again when it swaps. */
+  let cellsVersion = 0
   let slots = new Map<string, Slot>()
   /** Every cover that has, or may still get, a lid. Each is looked at when its `dueAt` comes, if it is near the player. */
   let active: Slot[] = []
@@ -349,9 +351,28 @@ export function manholeCovers(scene: THREE.Scene, groundAt: GroundAt, surfaceAt:
     return true
   }
 
-  function rebuild() {
+  /** The covers of `cells` after `setGraph(cell, known)`, without touching them. */
+  function keptAfter(cell: string, known: Manhole[]) {
+    const next = new Map(cells)
+    next.delete(cell)
+    next.set(cell, known)
+    for (const old of next.keys()) {
+      if (next.size <= CELLS_KEPT) break
+      next.delete(old)
+    }
+    return [...next.values()]
+  }
+
+  function keep(cell: string, known: Manhole[]) {
+    cells.delete(cell)
+    cells.set(cell, known)
+    while (cells.size > CELLS_KEPT) cells.delete(cells.keys().next().value!)
+    cellsVersion++
+  }
+
+  function rebuild(spaced?: Manhole[]) {
     const lists = [...cells.values()]
-    const covers = lists.length === 1 ? lists[0] : spacedManholes(lists.flat()), before = slots
+    const covers = spaced ?? (lists.length === 1 ? lists[0] : spacedManholes(lists.flat())), before = slots
     if (covers.length > capacity) allocate(covers.length)
     slots = new Map()
     active = []
@@ -380,11 +401,25 @@ export function manholeCovers(scene: THREE.Scene, groundAt: GroundAt, surfaceAt:
      * the street behind the player does not go bare at a cell edge; covers already draped stay put.
      */
     setGraph(cell: string, graph: ManholeGraph) {
-      const known = cells.get(cell) ?? manholes(graph)
-      cells.delete(cell)
-      cells.set(cell, known)
-      while (cells.size > CELLS_KEPT) cells.delete(cells.keys().next().value!)
+      keep(cell, cells.get(cell) ?? manholes(graph))
       rebuild()
+    },
+    /**
+     * `setGraph` in two parts, for traffic/index.ts's per-frame budget: the generator works out the layout of
+     * `graph` and the spacing of the cells that will be kept, a slice per `next()`, and returns the swap.
+     * Swapping gives what `setGraph` would have.
+     */
+    *prepareGraph(cell: string, graph: ManholeGraph): Generator<void, () => void> {
+      const version = cellsVersion
+      const known = cells.get(cell) ?? (yield* manholeSteps(graph))
+      const lists = keptAfter(cell, known)
+      const spaced = lists.length === 1 ? lists[0] : yield* spacedManholeSteps(lists.flat())
+      return () => {
+        // Another cell came in meanwhile: what was spaced is not what is kept now.
+        const current = version === cellsVersion
+        keep(cell, known)
+        rebuild(current ? spaced : undefined)
+      }
     },
     /** The parking bays changed: every cover is checked against them again, drawn or not. */
     recheck() {

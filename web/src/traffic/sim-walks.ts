@@ -491,16 +491,19 @@ export function isPedestrianExcluded(this: Traffic, x: number, z: number, self?:
   }
   return false
 }
-export function buildWalkGraphTracks(
+/** A generator so `Traffic.sliced` can spread it over frames: one walk or alley per `next()`. */
+export function* buildWalkGraphTracks(
   this: Traffic,
   walks: Graph['walks'],
   lanes: Graph['lanes'],
   nodes: Map<number, Node>,
   add: (lane: Lane, walk: boolean, virtual?: boolean, sourceLaneId?: number) => Track | undefined,
-) {
+): Generator<void, void> {
   // Index existing roadside npcWalks for deduplication so arterial sidewalks are never double-populated.
   const existingWalks = new Map<string, Track[]>()
+  let tick = 0
   for (const t of this.allTracks()) {
+    if (++tick % 128 === 0) yield
     if (!t.walk || t.link || t.walkGraph) continue
     const mx = (t.start.x + t.end.x) * 0.5,
       mz = (t.start.z + t.end.z) * 0.5
@@ -527,6 +530,7 @@ export function buildWalkGraphTracks(
   }
   const seenEdges = new Set<string>()
   for (let i = 0; i < walks.length; i++) {
+    yield
     const entry = walks[i]
     if (!entry || entry.length < 2) continue
     const fromId = entry[0],
@@ -684,6 +688,7 @@ export function buildWalkGraphTracks(
   // Pick one canonical lane per undirected edge by smallest global lane.id so synthetic IDs are 100% deterministic across cells.
   const alleyByEdge = new Map<string, Lane>()
   for (let i = 0; i < lanes.length; i++) {
+    if (++tick % 128 === 0) yield
     const lane = lanes[i]
     if (lane.kind !== 'motor' || !lane.street || lane.street.startsWith('@')) continue
     const cls = (lane.cls ?? '').replace(/_link$/, '')
@@ -693,6 +698,7 @@ export function buildWalkGraphTracks(
     if (!prev || lane.id < prev.id) alleyByEdge.set(ek, lane)
   }
   for (const lane of alleyByEdge.values()) {
+    yield
     const a = nodes.get(lane.from),
       b = nodes.get(lane.to)
     if (!a || !b) continue
@@ -852,9 +858,11 @@ export function onwardWalkGraph(this: Traffic, track: Track): {track: Track; dis
 }
 // Each measured walk track learns the track that leads into it (the one onwardWalk would continue from)
 // and how far back on it the nearest >=0.85 m station is, so a walker can back out of a pinch across the joint.
-export function linkCorridors(this: Traffic) {
+export function* linkCorridors(this: Traffic): Generator<void, void> {
   const tolerance = 0.45
+  let tick = 0
   for (const track of this.allTracks()) {
+    if (++tick % 32 === 0) yield
     const corridor = track.corridor
     if (!corridor) continue
     corridor.pair = track.pairTrack?.corridor

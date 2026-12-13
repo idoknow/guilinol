@@ -63,5 +63,6 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 站点候车亭与桂花装扮（`IDOK-1212`）：艺术馆、解放西路、乐群路口、桂林站、桂林北站 5 处固定站 100% 展示桂花主题装扮（前 4 处适配窄分车带采用紧凑候车亭与隔离带净空开槽，桂林站 `144/145` 保持站前雨棚下花艺站牌），其余站点按商圈/走廊/外围三档权重确定性刷新，视觉与合批参数见 [桂林公交站牌与候车亭实拍参考资料](refs/bus-stops/README.md)。
 - 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
+- 车身靠站的横向偏移（`BusRoutePolyline.bayOffsetAt`，`web/src/bus/polyline.ts`）按 64 m 弧长分桶，只算偏移够得着这一段的站（站前 34 m 到站后 28 m），结果与逐站扫描相同；滑行车和近处车每次取位姿都要算三次。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。

@@ -76,11 +76,13 @@ export const NEAR_LAG=.1
  * - Far cars (beyond the physics, read from the drawn ground) are aligned every other update, split into two groups by
  *   update parity; on its off update a car reuses its last correction to the baked pose (height, pitch, roll). A car the
  *   physics reached at its last alignment is aligned every update.
+ * - A car the caller marks `unseen` (out of view and away from the player, traffic/index.ts) reuses its last correction
+ *   on every update and reads no ground; the first update it is seen again aligns it, whatever its group.
  * - The pose a car shows follows the aligned one with bounded vertical acceleration and turn rate (`CORRECTION_*`): where
  *   the ground read under a wheel changes layer, band or kerb between two updates the car eases over instead of jumping.
  */
 export function staggeredWheels(){
-  type Fix={track:object,group:number,far:boolean,valid:boolean,dy:number,dpitch:number,droll:number,
+  type Fix={track:object,group:number,far:boolean,valid:boolean,unseen:boolean,dy:number,dpitch:number,droll:number,
     shown:boolean,fy:number,vy:number,rawY:number,pace:number,cpitch:number,croll:number,tpitch:number,troll:number}
   const fixes=new WeakMap<object,Fix>()
   let tick=0,groups=0,dt=0
@@ -94,15 +96,15 @@ export function staggeredWheels(){
       const fix=owner&&fixes.get(owner)
       return !!fix&&fix.shown&&(Math.abs(fix.fy-fix.rawY)>1e-4||Math.abs(fix.vy)>1e-4||Math.abs(fix.cpitch-fix.tpitch)>1e-5||Math.abs(fix.croll-fix.troll)>1e-5)
     },
-    /** `readFar()` tells whether the alignment just run read the drawn ground (the physics had nothing there). */
-    align(pose:Pose,wheels:readonly Wheel[],ground:Ground,car:boolean,lean:number,owner:object|undefined,track:object|undefined,readFar:()=>boolean):'aligned'|'reused'{
+    /** `readFar()` tells whether the alignment just run read the drawn ground (the physics had nothing there). `unseen`: see above. */
+    align(pose:Pose,wheels:readonly Wheel[],ground:Ground,car:boolean,lean:number,owner:object|undefined,track:object|undefined,readFar:()=>boolean,unseen=false):'aligned'|'reused'{
       let fix=owner&&track?fixes.get(owner):undefined
-      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0,tpitch:0,troll:0})
+      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,unseen:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0,tpitch:0,troll:0})
       if(fix&&fix.track!==track){fix.track=track!;fix.valid=false}
       const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
       // Each write to `rotation` recomputes the quaternion: the pose is set once, at the end.
       let how:'aligned'|'reused'='aligned',raw:number,dpitch:number,droll:number
-      if(fix?.valid&&fix.far&&(tick&1)!==fix.group){
+      if(fix?.valid&&(unseen||fix.far&&!fix.unseen&&(tick&1)!==fix.group)){
         raw=y+fix.dy;dpitch=fix.dpitch;droll=fix.droll
         how='reused'
       }else{
@@ -111,6 +113,7 @@ export function staggeredWheels(){
         if(fix){fix.valid=true;fix.far=readFar();fix.dy=raw-y;fix.dpitch=dpitch;fix.droll=droll}
       }
       if(!fix)return how // 'reused' needs a fix: the pose is already aligned
+      fix.unseen=how==='reused'&&unseen
       // The height shown follows the aligned one: it keeps pace with the aligned height's own speed on a slope (`SLOPE_PACE`) and closes any gap braking to a stop on it, changing speed by at most `CORRECTION_ACCEL`.
       if(!fix.shown||dt<=0||Math.abs(raw-fix.fy)>SNAP_METRES){fix.shown=true;fix.fy=raw;fix.vy=0;fix.pace=0;fix.cpitch=dpitch;fix.croll=droll}
       else{

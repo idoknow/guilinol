@@ -6,6 +6,11 @@ const BUS_WHEELBASE_M = BUS_FRONT_AXLE_Z - BUS_REAR_AXLE_Z
 /** Axle-track bake block length and sample step (m); each block starts from a 30 m lead-in. */
 const AXLE_BLOCK_M = 64
 const AXLE_STEP_M = 0.5
+/** Arc-length bucket (m) of the stop index `bayOffsetAt` reads. */
+const BAY_BUCKET_M = 64
+/** A bay weighs in from 34 m before its stop to 28 m after it (`bayOffsetAt`); the index lists it 1 m wider each way. */
+const BAY_BEFORE_M = 35
+const BAY_AFTER_M = 29
 
 /** IDOK-780: a sideways swerve off the route line (m, positive = right); see detour.ts. */
 export interface BusDetour {
@@ -154,13 +159,48 @@ export class BusRoutePolyline {
     return idx
   }
 
+  /** Per `BAY_BUCKET_M` of arc length (`start[k]..start[k + 1]` in `stops`), the bay stops reaching into it; built on first use. */
+  private bays: { start: Uint32Array; stops: Uint16Array } | undefined
+
+  private indexBays(): { start: Uint32Array; stops: Uint16Array } {
+    const L = this.totalLength
+    const count = Math.max(1, Math.ceil(L / BAY_BUCKET_M))
+    const lists: number[][] = Array.from({ length: count }, () => [])
+    const add = (stop: number, from: number, to: number) => {
+      for (let k = Math.floor(from / BAY_BUCKET_M); k <= Math.min(count - 1, Math.floor(to / BAY_BUCKET_M)); k++) lists[k].push(stop)
+    }
+    // On a short loop the signed distance folds within a bay's reach: every bucket lists every bay (the plain scan).
+    const short = L < 2 * (BAY_BEFORE_M + BAY_AFTER_M + BAY_BUCKET_M)
+    const stops = this.route.stops
+    for (let i = 0; i < stops.length; i++) {
+      if (stops[i].bayOffset <= 0.01) continue
+      const s0 = this.wrap(stops[i].s)
+      const from = s0 - BAY_BEFORE_M
+      const to = s0 + BAY_AFTER_M
+      if (short) add(i, 0, L)
+      else if (from < 0) {
+        add(i, from + L, L)
+        add(i, 0, to)
+      } else if (to >= L) {
+        add(i, from, L)
+        add(i, 0, to - L)
+      } else add(i, from, to)
+    }
+    const start = new Uint32Array(count + 1)
+    for (let k = 0; k < count; k++) start[k + 1] = start[k] + lists[k].length
+    return { start, stops: Uint16Array.from(lists.flat()) }
+  }
+
   /** Smooth curbside bay offset near any stop along the route (pulls in over 28m, pulls out over 24m). */
   bayOffsetAt(sWrapped: number): number {
     let maxBay = 0
     const stops = this.route.stops
-    for (let i = 0; i < stops.length; i++) {
-      const st = stops[i]
-      if (st.bayOffset <= 0.01) continue
+    // Only the stops whose bay reaches this stretch: the rest add nothing.
+    if (!this.bays) this.bays = this.indexBays()
+    const bays = this.bays
+    const k = Math.min(bays.start.length - 2, Math.floor(this.wrap(sWrapped) / BAY_BUCKET_M))
+    for (let j = bays.start[k]; j < bays.start[k + 1]; j++) {
+      const st = stops[bays.stops[j]]
       const rel = this.signedDist(st.s, sWrapped)
       // Approach: [-34, -4] ramps 0 -> 1; dwell plateau [-4, +4] = 1; departure [+4, +28] ramps 1 -> 0.
       if (rel >= -34 && rel <= 28) {

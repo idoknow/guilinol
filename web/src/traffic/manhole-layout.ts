@@ -124,6 +124,54 @@ function priority(a: Manhole, b: Manhole) {
 }
 
 const keyOf = (x: number, z: number, kind: ManholeKind) => `${x.toFixed(1)},${z.toFixed(1)}#${kind}`
+/** One number per grid cell (a string key per lookup was most of the spacing's time); distinct for |row| < 2^21 cells. */
+const cellKey = (column: number, row: number) => column * 4194304 + row
+
+/** Runs a `*Steps` generator to its end. */
+function finish<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const next = steps.next()
+    if (next.done) return next.value
+  }
+}
+
+/**
+ * Stable merge sort a slice at a time (about `SORT_SLICE` comparisons per `next()`): the same order as
+ * `Array.prototype.sort`, which is stable too, with the same comparator. Returns a new array.
+ */
+const SORT_SLICE = 2048
+function* sortSteps<T>(items: readonly T[], compare: (a: T, b: T) => number): Generator<void, T[]> {
+  const count = items.length, RUN = 16
+  let from = items.slice(), into = new Array<T>(count), work = 0
+  // Runs of `RUN` by insertion sort: an item moves left only past greater ones, so equal ones keep their order.
+  for (let start = 0; start < count; start += RUN) {
+    const end = Math.min(start + RUN, count)
+    for (let index = start + 1; index < end; index++) {
+      const item = from[index]
+      let at = index - 1
+      while (at >= start && compare(from[at], item) > 0) { from[at + 1] = from[at]; at-- }
+      from[at + 1] = item
+    }
+    work += RUN * 4
+    if (work >= SORT_SLICE) { work = 0; yield }
+  }
+  for (let width = RUN; width < count; width *= 2) {
+    for (let left = 0; left < count; left += 2 * width) {
+      const middle = Math.min(left + width, count), right = Math.min(left + 2 * width, count)
+      let a = left, b = middle, out = left
+      // The right run goes first only when strictly smaller: stable.
+      while (a < middle && b < right) into[out++] = compare(from[b], from[a]) < 0 ? from[b++] : from[a++]
+      while (a < middle) into[out++] = from[a++]
+      while (b < right) into[out++] = from[b++]
+      work += right - left
+      if (work >= SORT_SLICE) { work = 0; yield }
+    }
+    const swap = from
+    from = into
+    into = swap
+  }
+  return from
+}
 
 /**
  * Drops covers closer than `MANHOLE_MIN_GAP` to one taken before them — covers before gullies, then
@@ -131,27 +179,44 @@ const keyOf = (x: number, z: number, kind: ManholeKind) => `${x.toFixed(1)},${z.
  * A grid of gap-sized cells keeps it linear. Also used on the union of two loaded cells.
  */
 export function spacedManholes<T extends Manhole>(covers: readonly T[]): T[] {
-  const order = [...covers].sort(priority)
-  const cells = new Map<string, T[]>(), kept: T[] = [], gap2 = MANHOLE_MIN_GAP ** 2
+  return finish(spacedManholeSteps(covers))
+}
+
+/** `spacedManholes` a slice at a time (`manhole-covers.ts` spreads a cell change over frames); same result. */
+export function* spacedManholeSteps<T extends Manhole>(covers: readonly T[]): Generator<void, T[]> {
+  const order = yield* sortSteps(covers, priority)
+  const cells = new Map<number, T[]>(), kept: T[] = [], gap2 = MANHOLE_MIN_GAP ** 2
+  let tick = 0
   taking: for (const cover of order) {
+    if (++tick % 256 === 0) yield
     const column = Math.floor(cover.x / MANHOLE_MIN_GAP), row = Math.floor(cover.z / MANHOLE_MIN_GAP)
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      for (const other of cells.get(`${column + dx},${row + dz}`) ?? []) {
+      for (const other of cells.get(cellKey(column + dx, row + dz)) ?? []) {
         if ((other.x - cover.x) ** 2 + (other.z - cover.z) ** 2 < gap2) continue taking
       }
     }
-    const key = `${column},${row}`, cell = cells.get(key)
+    const key = cellKey(column, row), cell = cells.get(key)
     if (cell) cell.push(cover); else cells.set(key, [cover])
     kept.push(cover)
   }
-  return kept.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : priority(a, b))
+  return yield* sortSteps(kept, (a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : priority(a, b))
 }
 
 /** Covers and gully seeds for one road graph, sorted by key. Lanes whose nodes are missing are left out. */
 export function manholes(graph: ManholeGraph): Manhole[] {
+  return finish(manholeSteps(graph))
+}
+
+/** `manholes` a slice at a time (a few lanes per `next()`); same result. */
+export function* manholeSteps(graph: ManholeGraph): Generator<void, Manhole[]> {
+  let tick = 0
   const nodes = new Map<number, ManholeGraph['nodes'][number]>()
-  for (const node of graph.nodes) if (!nodes.has(node.id)) nodes.set(node.id, node)
+  for (const node of graph.nodes) {
+    if (++tick % 512 === 0) yield
+    if (!nodes.has(node.id)) nodes.set(node.id, node)
+  }
   const lanes = graph.lanes.filter(lane => lane.kind === 'motor' && !lane.gradeSeparated && lane.from !== lane.to && nodes.has(lane.from) && nodes.has(lane.to))
+  yield
   // A node with three different neighbours is where roads meet; with two it is only a bend in one road,
   // and a road does not keep its covers away from its own bends.
   const neighbours = new Map<number, Set<number>>()
@@ -162,20 +227,20 @@ export function manholes(graph: ManholeGraph): Manhole[] {
   }
   for (const lane of lanes) { link(lane.from, lane.to); link(lane.to, lane.from) }
   const signalled = new Set<number>()
-  const signalCells = new Map<string, {x: number, z: number}[]>()
+  const signalCells = new Map<number, {x: number, z: number}[]>()
   for (const signal of graph.signals) {
     const node = nodes.get(signal.node)
     if (signalled.has(signal.node)) continue
     signalled.add(signal.node)
     if (!node) continue
-    const key = `${Math.floor(node.x / MANHOLE_SIGNAL_CLEAR)},${Math.floor(node.z / MANHOLE_SIGNAL_CLEAR)}`, cell = signalCells.get(key)
+    const key = cellKey(Math.floor(node.x / MANHOLE_SIGNAL_CLEAR), Math.floor(node.z / MANHOLE_SIGNAL_CLEAR)), cell = signalCells.get(key)
     if (cell) cell.push(node); else signalCells.set(key, [node])
   }
   const junction = (id: number) => signalled.has(id) || (neighbours.get(id)?.size ?? 0) >= 3
   const nearSignal = (x: number, z: number) => {
     const column = Math.floor(x / MANHOLE_SIGNAL_CLEAR), row = Math.floor(z / MANHOLE_SIGNAL_CLEAR)
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      for (const node of signalCells.get(`${column + dx},${row + dz}`) ?? []) {
+      for (const node of signalCells.get(cellKey(column + dx, row + dz)) ?? []) {
         if ((node.x - x) ** 2 + (node.z - z) ** 2 < MANHOLE_SIGNAL_CLEAR ** 2) return true
       }
     }
@@ -186,12 +251,14 @@ export function manholes(graph: ManholeGraph): Manhole[] {
   const roads = new Map<string, ManholeGraph['lanes']>()
   const roadKey = (from: number, to: number) => from < to ? `${from}>${to}` : `${to}>${from}`
   for (const lane of graph.lanes) {
+    if (++tick % 512 === 0) yield
     const key = roadKey(lane.from, lane.to), road = roads.get(key)
     if (road) road.push(lane); else roads.set(key, [lane])
   }
 
   const candidates: Candidate[] = []
   for (const lane of lanes) {
+    if (++tick % 8 === 0) yield
     const start = nodes.get(lane.from)!, end = nodes.get(lane.to)!
     const dx = end.x - start.x, dz = end.z - start.z, length = Math.hypot(dx, dz)
     if (!(length >= MIN_LANE)) continue
@@ -238,8 +305,9 @@ export function manholes(graph: ManholeGraph): Manhole[] {
       place(1, (index + .15 + .7 * manholeHash(lane.id, index, SALT_GRATE_ALONG)) / grates * length, 0, 0, covers + index)
     }
   }
-  candidates.sort((a, b) => priority(a, b) || a.lane - b.lane || a.index - b.index)
-  return spacedManholes(candidates).map(({lane: _lane, index: _index, ...cover}) => cover)
+  const sorted = yield* sortSteps(candidates, (a, b) => priority(a, b) || a.lane - b.lane || a.index - b.index)
+  const spaced = yield* spacedManholeSteps(sorted)
+  return spaced.map(({lane: _lane, index: _index, ...cover}) => cover)
 }
 
 /** Unit along-axis of the quad: the heading, turned by `spin` for a round cover. */

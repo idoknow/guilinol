@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：红绿灯方案生成、求值与时钟唯一真源，路口交规数据，以及车流、灯头、路面设施的验证命令
 > 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`web/src/traffic/signal-glyphs.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/admin-traffic-view.ts`、`web/src/admin-traffic-map.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
-> 最后核对：2026-12-09
+> 最后核对：2026-12-12
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 1、2 节为准（IDOK-1159）。全城红绿灯只有**一份方案、一个求值器、一只时钟**：
 
@@ -233,7 +233,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 | `web/src/traffic/bollards.ts` | 跟着信号灯头取桩位，立到地面上（一个 `InstancedMesh`），并给玩家做碰撞体 |
 | `web/src/traffic/drawn-ground.ts` | 「画出来的地面」高度：街面瓦片的地面网格 + 街面层（人行道、路面），不打射线、不遍历场景，给隔离桩定桩底 |
 | `web/src/traffic/street-furniture-audit.ts` | 只在 `?verify` 下按需加载：往下打射线，量盖子、桩底离画出来的地面多高，盖子下面是不是标线 |
-| `web/src/traffic/index.ts` | 换路网 cell 时交路网给井盖；泊位变化时让井盖重查；每帧把灯头交给隔离桩并调两者的 `update` |
+| `web/src/traffic/index.ts` | 换路网 cell 时交路网给井盖（开局与回放用 `setGraph` 一次算完；运行中换格用 `prepareGraph` 随交通分片算好，最后一步才换上）；泊位变化时让井盖重查；每帧把灯头交给隔离桩并调两者的 `update` |
 
 ## 规则
 
@@ -249,7 +249,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 - **井盖：避让**：
   - 路口端 `MANHOLE_JUNCTION_CLEAR` = 10 m 内（沿车道量）不放。路口指有信号的节点，或连着 3 个以上不同邻点的节点；只连 2 个的是同一条路的折点，不避。
   - 任何信号节点直线 `MANHOLE_SIGNAL_CLEAR` = 18 m 内不放（停止线和斑马线在那一带）。
-  - 任意两个盖子相距不小于 `MANHOLE_MIN_GAP` = 3 m：先井盖后篦子，同类按 key 排序留前一个，所以结果与输入顺序无关。两个已加载 cell 的并集也按这条再筛一遍（`spacedManholes`）。
+  - 任意两个盖子相距不小于 `MANHOLE_MIN_GAP` = 3 m：先井盖后篦子，同类按 key 排序留前一个，所以结果与输入顺序无关。两个已加载 cell 的并集也按这条再筛一遍（`spacedManholes`）。`manholeSteps` / `spacedManholeSteps` 是同一套计算的分片版（生成器，排序用稳定归并），结果与 `manholes` / `spacedManholes` 相同。
 - **井盖：key**：`x,z` 取到 0.1 m 再接 `#种类`（0 圆、1 篦子、2 方），同一份路网下稳定；结果按 key 排序。
 - **井盖：尺寸与贴图**：`MANHOLE_SIZE` 圆 0.8×0.8 m（含混凝土座圈，盖板 0.7 m）、篦子 0.45×0.75 m（横×顺）、方 0.6×0.6 m。一张 1×3 的灰度图集（每格 256 px），篦子只取格子中间 0.6 宽（`MANHOLE_UV_ACROSS`），不拉伸也没有透明边。材质 Lambert、`alphaTest` 0.5、`polygonOffset`，不投影。
 - **井盖：运行时核对**（每个盖子一次）：
@@ -381,7 +381,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 | `sim-types.ts` | 路网、车道、`Actor`、执勤配置与事件的类型，对外常量 |
 | `violations.ts` | 违章种类、掩码、`sampleNpcLaneCompliance`、`pickTwoWheelProfile` |
 | `sim-shared.ts` | 各模块共用的内部常量和小函数（转角参数、`trackHeight`、`ensureActorId`、`actorOwners`） |
-| `sim-walks.ts` | 机动车道网格、步行路面复核、步行网（`walks`）建轨与续接 |
+| `sim-walks.ts` | 机动车道网格、步行路面复核、步行网（`walks`）建轨与续接（建轨、续接是生成器，构造时一口气跑完，换格时随 `Traffic.sliced` 分帧跑） |
 | `sim-junctions.ts` | 行人信号灯、安静区、路口编组、出口选路、路口排队与下游预看 |
 | `sim-lanes.ts` | 路边停车命中、圆角转弯、绕行、落位 `position()`、OBB 碰撞探测 |
 | `sim-spawn.ts` | 补车选点、隐藏刷消门控、生命周期事件、执勤区补车 |
