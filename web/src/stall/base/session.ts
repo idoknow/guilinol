@@ -108,6 +108,18 @@ export function openStallSession(deps: SessionDeps) {
     camera: deps.camera,
     groundAt: deps.groundAt,
     onArrive: cid => arrived.push(cid),
+    passers: () => {
+      if (state !== 'open' || !kind.aura || !wb?.aura) return null
+      const p = deps.player()
+      const at = where()
+      const near = Math.hypot(p.x - at.x, p.z - at.z) < TEND_M
+      return {
+        score,
+        aura: kind.aura,
+        level: wb.aura(),
+        room: near && left() - orders.length - crowd.count() > 0 && crowd.canSpawn(),
+      }
+    },
   })
 
   const bench = createBench({
@@ -223,6 +235,7 @@ export function openStallSession(deps: SessionDeps) {
       zoneId: heat.dominantZoneId,
       demand: kind.demand,
       aura: kind.aura,
+      auraLevel: wb?.aura?.(),
     })
   }
 

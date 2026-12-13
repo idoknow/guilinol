@@ -379,6 +379,8 @@ export interface StallWorkbench {
   onKey?(code: string, down: boolean): boolean
   /** 物品栏点了一件（或滚轮切到它）：换工具，`instant` 的直接用。 */
   onTool?(id: string): void
+  /** 此刻的味浓度 0–1（配合摊种的 `aura`）：底座按它缩放招客倍率，路人闻到的距离和反应也跟着变。不填按 1。 */
+  aura?(): number
   /** 收摊：停音效、移 DOM、释放自己建的 3D。 */
   dispose(): void
 }

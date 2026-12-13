@@ -58,6 +58,7 @@ export const UNIT_TESTS = [
   'web/src/stall/rental/lease.test.mjs',
   'web/src/stall/base/flow.test.mjs',
   'web/src/stall/kinds/suanye/sim.test.mjs',
+  'web/src/stall/kinds/luosifen/sim.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */

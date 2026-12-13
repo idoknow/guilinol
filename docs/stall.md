@@ -46,7 +46,7 @@
 | `StallTourShot` | 摊种 | 开摊 CG 一镜：`{len, eye: [起, 止], at: [起, 止], fov?, title, text, focus?}`，`counter` 局部坐标（同 `StallBenchView`），`len` 秒内缓动；`focus` 是这一镜要跳光圈的 `StallClick` id；CG 期间只画这一个光圈，名牌、准星、HUD 都收起。在 `StallKind.tour` 里给一串，建议 4–6 镜、合计 15–25 s |
 | `StallMark` | 摊种 | 名牌：`{id, at: Object3D, lift?, text, key?}`，底座每帧把 `at` 的世界位置投到屏幕，挂在它上方 `lift` 米 |
 | `StallGuide` | 摊种 | 引导卡：`{step, of, title, text, target?, key?}`；`step` 为 0 时显示「新手」 |
-| `StallWorkbench` | 摊种 | `fixedUpdate?`、`update?`、`onOrder?`、`onCancel?`、`onFocus?`、`onPointer?`（射线已按指针投好；`down` 返回 `false` 表示没点到东西，底座接管拖动环顾，不返回 = 工作台全权处理；触屏主操作键「点圆圈」也走这里，射线在屏幕正中）、`onKey?(code, down)`（返回 true 表示吃掉）、`onTool?(id)`（物品栏点了 / 滚轮切到一件）、`dispose()` |
+| `StallWorkbench` | 摊种 | `fixedUpdate?`、`update?`、`onOrder?`、`onCancel?`、`onFocus?`、`onPointer?`（射线已按指针投好；`down` 返回 `false` 表示没点到东西，底座接管拖动环顾，不返回 = 工作台全权处理；触屏主操作键「点圆圈」也走这里，射线在屏幕正中）、`onKey?(code, down)`（返回 true 表示吃掉）、`onTool?(id)`（物品栏点了 / 滚轮切到一件）、`aura?()`（此刻味浓度 0–1，配合摊种 `aura`，不填按 1）、`dispose()` |
 | `StallBenchView` | 摊种 | 做单机位：`counter` 局部的 `eye`、`at` 和竖直视场 `fov`，按宽高比 1.6 设计，更窄的屏幕底座沿视线往后拉（最多 1.9 倍）。`look?: {yaw, pitch}` 是拖动环顾的上限（弧度，默认 0.9 / 0.35）。不填用底座默认 `eye [0, 0.92, -0.95]`、`at [0, -0.04, 0.12]`、`fov 50` |
 | `StallAura` | 摊种 | `{radius, lure, repel}`：客流分 × `1 + lure − 0.5·repel`（下限 0.2） |
 
@@ -83,6 +83,8 @@
 - `hourly`：摊种 `demand.hourly`（24 个整点、线性插值），不填用默认夜市曲线 `NIGHT_MARKET`。
 - 傍晚加成：17–22 点 ×1.35（`EVENING`）。
 - 雨天：`demand.rain`；热点区偏好：`demand.zones[最近热点区 id]`（id 见 `GUILIN_FLOW_ZONES`）；`demand.base`。
+- `aura`：摊种的 `aura`（`{radius, lure, repel}`）按工作台 `aura()` 给的此刻味浓度 `level`（0–1，不填按 1）缩放：`1 + level × (lure − 0.5 × repel)`；没 `aura` 的摊种（酸嘢）为 1。
+- 过路人（`base/crowd.ts`，只在有 `aura` 的摊种出现）：摊前隔 `passGap` 秒走过一个路人（客流分 1 时 14 s，4–20 s，同时最多 3 个）；走进味道范围（`auraReach`：`radius × (0.35 + 0.35 × level)` 米）抽一次反应（`auraOdds`，嫌味 / 被吸引各不超过 0.6）：嫌味的捂鼻、往外绕、加快脚步；被吸引的站住闻一下，玩家在摊边且还有份数、柜台有空位就拐进来变成顾客，否则说一句走开；其余扭头看一眼。
 - 口碑：`0.6 + 0.8·rep`，`rep` 0–1，开张 0.5；每单 `(星级 − 3) × 0.012`，等不及走掉 −0.03。左上显示为 1–5 分。
 - 第一位客 3.5 s 后到；摊前最多 4 人（`MAX_ORDERS`）。
 - 耐心 = `(makeSeconds × 4.4 + 24) × demand.patience` 秒；队首按全速计时，后面的人按半速。耐心见底先催一声（提示条 + 叹气），再等 `PATIENCE_GRACE_S` = 10 s 才走；这段时间交付照样收钱。
