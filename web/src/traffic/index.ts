@@ -29,8 +29,8 @@ import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
 import {simRandom} from '../sim/random'
-import {hashNumbers} from '../sim/replay'
-import {createLaneHeightIndex,type LaneHeightIndex} from '../bus/lane-height'
+import {hashNumbers,inputTape} from '../sim/replay'
+import {createLaneHeightIndex,laneHeightIndexSteps,type LaneHeightIndex} from '../bus/lane-height'
 
 /** IDOK-653: 无人机挂载扫描用的实体快照。车/电动车/行人都在 BatchedMesh 里按 instance 渲染，
  * 场景中没有逐车 Object3D，所以由 traffic 直接把 sim 的世界坐标暴露给遥控画面。 */
@@ -58,7 +58,11 @@ function trafficRandom(key:string) {
   }
 }
 
-async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt'],actorCap?:number,flowOptions?:CityFlowOptions){
+/**
+ * A cell's road graph, downloaded and parsed, with its signal approaches and random stream. `sample.parseAndIndexMs`
+ * grows by the time the `Traffic` build then takes (all slices together when it is spread over frames).
+ */
+async function fetchGraph(key:string){
   const start=performance.now()
   const response=await fetchWorld(`roads/${key}.json.gz`)
   if(!response.ok||!response.body)throw Error(`traffic graph: ${response.status}`)
@@ -70,11 +74,17 @@ async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic[
   const graph:Graph=JSON.parse(new TextDecoder().decode(decoded))
   citySignals.add(graph.signals)
   const approaches=signalApproaches(graph,LANDMARK_SIGNAL_GROUPS)
-  const cap=actorCap??(touchUi()?MOBILE_ACTORS:MAX_ACTORS)
-  const sim=new Traffic(graph,trafficRandom(key),cap,rules,surfaceAt,flowOptions)
+  const random=trafficRandom(key)
   const timing=performance.getEntriesByName(response.url).at(-1) as PerformanceResourceTiming|undefined
-  return {sim,approaches,graph,sample:{key,encodedBytes:timing?.encodedBodySize||bytes.byteLength,decodedBytes:decoded.byteLength,downloadMs:downloaded-start,parseAndIndexMs:performance.now()-downloaded}}
+  return {graph,approaches,random,sample:{key,encodedBytes:timing?.encodedBodySize||bytes.byteLength,decodedBytes:decoded.byteLength,downloadMs:downloaded-start,parseAndIndexMs:performance.now()-downloaded}}
 }
+type LoadedGraph=Awaited<ReturnType<typeof fetchGraph>>
+
+/**
+ * Per-frame time for building the traffic of a cell the player has just entered while the one left keeps driving
+ * (docs/perf-budget.md: entering a cell has no single long frame). Each piece is far shorter; the work is the same.
+ */
+const SWITCH_SLICE_MS=1.5
 
 /** `sampleGround` serves street furniture, parked cars and people; `vehicleGround` (IDOK-883) the moving cars' centres and wheels. */
 export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boolean,sampleGround?:Traffic['sampleGround'],warm?:(root:THREE.Object3D)=>Promise<void>,surfaceAt?:Traffic['surfaceAt'],vehicleGround:Traffic['sampleGround']=sampleGround,sightBlocked?:(x0:number,y0:number,z0:number,x1:number,y1:number,z1:number)=>boolean){
@@ -178,7 +188,12 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     return drawnForWheels?.(x,z,near,roadOnly,wheelBudget)
   })
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
-  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0,bakedFloor=false,owner?:object,track?:object)=>{
+  // A car out of view and farther than `WHEEL_UNSEEN_MIN` (m) from the player keeps its last wheel correction instead of
+  // reading the ground (`staggeredWheels`); nearer, every car is read: the walker's knock check reads their poses. Within
+  // `WHEEL_VIEW_MARGIN` (m) of the view's edge a car counts as seen.
+  const WHEEL_UNSEEN_MIN=40,WHEEL_VIEW_MARGIN=6,viewSphere=new THREE.Sphere(new THREE.Vector3(),WHEEL_VIEW_MARGIN)
+  const unseenAt=(x:number,y:number,z:number,focus:THREE.Vector3)=>(x-focus.x)**2+(z-focus.z)**2>WHEEL_UNSEEN_MIN**2&&!frustum.intersectsSphere(viewSphere.set(viewSphere.center.set(x,y,z),WHEEL_VIEW_MARGIN))
+  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0,bakedFloor=false,owner?:object,track?:object,unseen=false)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
     if(slotGeometry[slot]!==geometry){batch.setGeometryIdAt(slot,geometryIds[geometry]);slotGeometry[slot]=geometry}
     if(slotPaint[slot]!==variant.paint){batch.setColorAt(slot,variant.paint);slotPaint[slot]=variant.paint}
@@ -192,7 +207,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const alignStart=verify?performance.now():0
       readDrawn=false
       const wheels=models.geometries[variant.geometry].userData.wheels
-      if(ground===wheelGround&&(verify?!mesh.userData.noStagger:true)){if(stagger.align(pose,wheels,ground,motor==='car',lean,owner,track,()=>readDrawn)==='reused')reused++}
+      if(ground===wheelGround&&(verify?!mesh.userData.noStagger:true)){if(stagger.align(pose,wheels,ground,motor==='car',lean,owner,track,()=>readDrawn,unseen)==='reused')reused++}
       else alignWheels(pose,wheels,ground,motor==='car',lean)
       if(verify)alignSpent+=performance.now()-alignStart
       slotAlignedY[slot]=pose.position.y
@@ -349,6 +364,56 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   }
   // IDOK-936 replay: hold the sim still while a replay restores its start state and reloads the cell.
   let replayHeld=false,loadGeneration=0,templatesReady=true
+  /** Makes `next` the running sim (it takes over the actors of the one before) and records the load for ?verify. */
+  function adopt(next:Traffic,loaded:LoadedGraph,heights?:LaneHeightIndex){
+    if(verify){mesh.userData.loads.push(loaded.sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
+    next.sampleGround=vehicleGround
+    next.surfaceAt=surfaceAt
+    if(sim)next.inherit(sim);sim=next;laneHeights=heights??createLaneHeightIndex(loaded.graph);heads?.setApproaches(loaded.approaches)
+  }
+  type CellSwitch={target:string,generation:number,spent:number,swapped:boolean,steps:Generator<unknown,void>}
+  /** The cell change being built, a slice at a time; `continueSwitch` gives it `SWITCH_SLICE_MS` a frame. */
+  let switching:CellSwitch|undefined
+  /**
+   * What the synchronous path above does, in slices: build the sim (`Traffic.sliced`), swap it in, then lay out the
+   * manhole covers and swap those in. A `yield true` ends the frame's slices, so a swap starts a frame of its own.
+   * `before` is a switch whose sim is in but whose covers are not: it finishes first.
+   */
+  function cellSwitch(target:string,generation:number,loaded:LoadedGraph,options:CityFlowOptions,before?:CellSwitch):CellSwitch{
+    const job:CellSwitch={target,generation,spent:0,swapped:false,steps:steps()}
+    function* steps():Generator<unknown,void>{
+      if(before?.swapped&&before.generation===generation){yield* before.steps;job.spent=0}
+      const next=yield* Traffic.sliced(loaded.graph,loaded.random,actorCap,rules,surfaceAt,options)
+      const heights=yield* laneHeightIndexSteps(loaded.graph)
+      yield true
+      loaded.sample.parseAndIndexMs+=job.spent
+      adopt(next,loaded,heights)
+      job.swapped=true
+      if(!covers)return
+      yield true
+      // A failure here must not take the street traffic with it.
+      try{
+        const swap=yield* covers.prepareGraph(target,loaded.graph)
+        yield true
+        swap()
+      }catch(error){console.warn('Manhole covers unavailable',error)}
+    }
+    return job
+  }
+  function continueSwitch(job:CellSwitch){
+    if(job.generation!==loadGeneration||!job.swapped&&key!==job.target){switching=undefined;return}
+    const until=performance.now()+SWITCH_SLICE_MS
+    try{
+      for(;;){
+        const started=performance.now()
+        const next=job.steps.next()
+        const now=performance.now()
+        job.spent+=now-started
+        if(next.done){switching=undefined;return}
+        if(next.value===true||now>=until)return
+      }
+    }catch(error){switching=undefined;console.warn('Traffic cell unavailable',error)}
+  }
   function fixedUpdate(vehicle?:Blocker,player?:THREE.Vector3){
     if(!sim||replayHeld||warming||awaitingRoute||(verify&&mesh.userData.staticOnly))return
     const center=player??camera.position
@@ -383,18 +448,25 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
     if(target!==key){
       key=target
+      // A build not yet swapped in is for a cell left behind; one already swapped in still finishes its manhole covers.
+      if(switching&&!switching.swapped)switching=undefined
       const generation=loadGeneration
-      if(cells.has(key))void loadGraph(key,rules,surfaceAt,actorCap,cityFlowEnabled?{...flowOptions,initialHour:env.hour,initialWeather:env.weather}:flowOptions).then(({sim:next,approaches,graph,sample})=>{
+      const options=cityFlowEnabled?{...flowOptions,initialHour:env.hour,initialWeather:env.weather}:flowOptions
+      if(cells.has(key))void fetchGraph(key).then(loaded=>{
         if(key!==target||generation!==loadGeneration)return
-        if(verify){mesh.userData.loads.push(sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
-        next.sampleGround=vehicleGround
-        next.surfaceAt=surfaceAt
-        if(sim)next.inherit(sim);sim=next;laneHeights=createLaneHeightIndex(graph);heads?.setApproaches(approaches)
+        // A sim is running: build the new one a slice a frame (`continueSwitch`) while that one drives on. A replay keeps
+        // the synchronous build, so the swap waits on nothing but the download (docs/replay.md).
+        if(sim&&inputTape.mode!=='replay'){switching=cellSwitch(target,generation,loaded,options,switching);return}
+        const started=performance.now()
+        const next=new Traffic(loaded.graph,loaded.random,actorCap,rules,surfaceAt,options)
+        loaded.sample.parseAndIndexMs+=performance.now()-started
+        adopt(next,loaded)
         // A failure here must not take the street traffic with it.
-        try{covers?.setGraph(target,graph)}catch(error){console.warn('Manhole covers unavailable',error)}
+        try{covers?.setGraph(target,loaded.graph)}catch(error){console.warn('Manhole covers unavailable',error)}
       }).catch(error=>console.warn('Traffic cell unavailable',error))
       else {sim=undefined;laneHeights=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
+    if(switching)continueSwitch(switching)
     if(!sim){effects.clear();pools.clear();lights.begin(0);lights.end();heads?.update(dt,center);return}
     // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
     if(replayHeld)return
@@ -506,7 +578,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
       if(actor.kind==='car')lights.add(actor,sx,actor.y,sz)
-      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
+      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track,actor.kind!=='person'&&unseenAt(sx,actor.y,sz,liveCenter))
     })
     lights.end()
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
@@ -543,7 +615,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       // them before release (the perf route does the same in prepareRoute).
       templatesReady=false
       void Promise.all([people.prepareTemplates(),riders.prepareTemplates()]).then(()=>{templatesReady=true},()=>{templatesReady=true})
-      replayHeld=true;loadGeneration++;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear();pools.clear()
+      replayHeld=true;loadGeneration++;switching=undefined;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear();pools.clear()
       mesh.count=0;hide(0,STATIC);cadence.reset();stepped=0;npcLag=undefined
     },
     /** True once the cell graph has loaded after `reset`. */

@@ -55,7 +55,7 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 车队接入车辆核心（IDOK-1165）：传入路网或宿主的核心模拟时，每辆公交是核心里的一辆车（固定线路、进站打右灯靠边、出站打左灯让后车，和社会车辆互相可见），见 [服务车辆](traffic-services.md)；下面描述的折线车队只在 rt 还没加载路网时使用。
 - 车队（IDOK-853）：`lib/bus-fleet.mjs` 是唯一的模拟，跑在联机服务端（5 Hz），浏览器只插值（本机验收不连联机服时才跑同一份）。车队只看时刻表、站点、红绿灯（`lib/signal-plans.json` 全城方案，求值器 `lib/traffic-core/signals.mjs`，时钟 = 全服世界时间；车队键带方案版本，见 [红绿灯](traffic-signals.md)）、前方同向的公交车和站在车头前的玩家（最多等 6 秒）；上下车的乘客、车门口有人时多停最多 15 秒。本机的路人车流、路边停的车不进车队，所以不会再把车卡住。
 - 客户端画车（`web/src/bus/follow.ts`）：跟着权威位置走，本机车流挡在前面时最多落后 33 m / 5 s，之后直接穿过去追上；车追上停站位置后才开门。车身位姿用 `BusRoutePolyline.samplePose`：和车辆核心同一个自行车模型（`lib/traffic-core/axles.mjs`），后轴沿线路、转弯时车头外摆、车尾不扫路口内侧路沿，只由弧长 `s` 决定（见 [通用车辆核心](traffic-vehicles.md)「转弯：自行车模型」）。玩家 420 m 内的车逐帧画，其余只记位置（站台倒计时用）。联机时红绿灯时钟对齐全服时间，看到的灯和车队用的是同一个颜色。
-- 远处公交（离玩家超过 500 m 进入滑行，回到 420 m 内唤醒；滑行时不显示）每 8 帧错开刷新一次位置，位置按权威时间换算，跳过的帧不丢进度（`web/src/bus/runtime.ts`）。
+- 远处公交（离玩家超过 500 m 进入滑行，回到 420 m 内唤醒；滑行时不显示）每 8 帧错开刷新一次位置，位置按权威时间换算，跳过的帧不丢进度，也不查询车队状态（`web/src/bus/runtime.ts`）。
 - 广播：服务端每 0.5 s 给每个玩家发 650 m 内的车（`t:'bus'`），每 5 s 附带全城所有车的位置；线路数据指纹（`k`）对不上的旧客户端继续用本机车队。
 - 座位：车上 14 个座位，上车在空座里随机挑；位置包带 `bu = 车序号.座位号.阶段`，旁人据此把乘客画在座位上，两人撞座时后坐下的换座。
 - 运营后台「公交运营」（`?view=bus`）：每条线的车辆分布、状态、准点、乘客，3 秒刷新。
@@ -64,5 +64,6 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
 - 着色器预热：行驶中才换上的材质（刹车、转向、铃灯亮灭，近处玻璃）和每条线路新建的涂装、贴花、LED，由 `web/src/bus/warm-programs.ts` 的 `busProgramVariants()` 交给到达预热在加载画面编好。新增会在行驶中切换的公交材质要加进这里，否则第一次换上时同步链接着色器，出长帧。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
+- 车身靠站的横向偏移（`BusRoutePolyline.bayOffsetAt`，`web/src/bus/polyline.ts`）按 64 m 弧长分桶，只算偏移够得着这一段的站（站前 34 m 到站后 28 m），结果与逐站扫描相同；滑行车和近处车每次取位姿都要算三次。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。

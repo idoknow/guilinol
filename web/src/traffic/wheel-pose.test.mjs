@@ -142,6 +142,31 @@ test('a new lane drops the correction; a car the physics reached is aligned ever
   for (let i = 0; i < 4; i++) {s.next(); assert.equal(once(near, 'lane1', false), 'aligned')}
 })
 
+test('an unseen car keeps its correction and reads no ground; the first update it is seen aligns it, whatever its group', () => {
+  const road = (_x, z) => 10.6 - .1 * z, ground = withDrawnGround(undefined, reader((x, z) => [road(x, z)]))
+  for (const far of [false, true]) {
+    const s = staggeredWheels(), car = {}, lane = {}
+    let reads = 0
+    const once = unseen => {
+      const p = pose(10)
+      return [s.align(p, wheels, (...args) => {reads++; return ground(...args)}, true, 0, car, lane, () => far, unseen), p]
+    }
+    assert.equal(once(false)[0], 'aligned')
+    for (let i = 0; i < 4; i++) {
+      s.next(); reads = 0
+      const [how, p] = once(true)
+      assert.equal(how, 'reused'); assert.equal(reads, 0)
+      assert.ok(Math.abs(p.position.y - 10.6) < 1e-6, `y ${p.position.y}`)
+      assert.ok(Math.abs(p.rotation.x - Math.atan(.1)) < 1e-6)
+    }
+    // Update 5 is a far car's off update (group 0): seen again, it is aligned all the same.
+    s.next(); reads = 0
+    assert.equal(once(false)[0], 'aligned', `far ${far}`); assert.ok(reads > 0)
+    s.next(); assert.equal(once(false)[0], 'aligned')
+    s.next(); assert.equal(once(false)[0], far ? 'reused' : 'aligned')
+  }
+})
+
 test('a 1 m step under a far car is eased: bounded acceleration, no overshoot, settled within a second', async () => {
   const {CORRECTION_ACCEL} = await import('./wheel-pose.ts')
   const s = staggeredWheels(), car = {}, lane = {}, dt = .05

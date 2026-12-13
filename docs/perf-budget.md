@@ -68,7 +68,7 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 | 角色/载具 `player` | 步行/开车/直升机/公交/出租车逻辑（不含物理） | 2 | 1 | 1 |
 | 相机 `camera` | 单列耗时；过渡期与 `player` 共用原额度 | 同上 | 同上 | 同上 |
 | 交通 `traffic` | 交通模拟步进、车辆实例化、信号灯、执勤交通 | 4 | 2 | 2 |
-| 行人/NPC `npc` | 人群和骑手动画、执勤警员 | 2 | 1 | 1 |
+| 行人/NPC `npc` | 人群和骑手动画、执勤警员、路人模板分帧构建 | 2 | 1 | 1 |
 | 流式加载 `stream` | 瓦片/地标调度、城市升级道具同步 | 3 | 1.5 | 1.5 |
 | 玩法 `gameplay` | 成就、新手引导、游玩 HUD 标记与遥控无人机、单机、米粉、饮品、执勤、室内场景、存档节流 | 1.5 | 0.7 | 0.7 |
 | HUD/界面 `ui` | 调试状态行、性能面板（渲染后的 DOM 写入） | 1.5 | 1 | 0.8 |
@@ -79,6 +79,8 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 判定口径：某系统 10 秒窗口的 p95 连续超过分配值即判超支。主循环合计 `main` 的 p95 不得超过"帧时间 − 余量"。
 
 相机没有独立额度。每帧先相加 `player + camera`，再取 10 秒窗口 p95，按原 `player` 额度判定；不是把两项各自的 p95 相加。单列 `camera` 供定位，不改变预算合计。
+
+交通换路网 cell 不许一帧建完：新 cell 的 `Traffic`（含人行网、核心网络 `buildNetworkSteps`）、车道高程和井盖拆成生成器分片，在 `traffic.update` 里每帧最多跑 `SWITCH_SLICE_MS` = 1.5 ms（`web/src/traffic/index.ts`），超出的放到下一帧。node 实测单片最长约 0.4 ms（手机 4 倍降速约 1.5 ms），所以换格期间每帧交通额外开销不超过约 3 ms，整个切换在手机上摊到约 150 帧；改前同一处在手机 4 倍降速下有 117 ms 的长帧。下载、解压和 `JSON.parse` 仍在帧外的异步任务里（约 6 ms，未拆）。新增换格时要建的东西，也写成生成器接进这个分片。
 
 ### 3.2 窗口级上限（依据第 2 节现状）
 
@@ -122,6 +124,19 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 
 同样 600 帧，12 名行人中 8 名距镜头 55 m，稳定步态的 mixer 更新从 4000 次降到 3080 次（−23.0%）。解放桥固定开发世界、38 辆机动车的对照中，车辆批次矩阵写入从 43027 次降到 30602 次（−28.9%），两侧模拟时间一致。交通 tick 合计耗时为 92.2–94.4 ms 与 93.9–95.1 ms，未测出耗时改善。
 
+### 3.6 隐藏和远处的物件
+
+three.js 的 `updateMatrixWorld` 不看 `visible`：藏起来的子树默认每帧照样算一遍矩阵。现行做法：
+
+- 经 `web/src/far-props.ts` 按距离显隐的物件（交警岗、直升机、楼梯井等）藏起时，整棵子树跳过矩阵遍历（`web/src/static-freeze.ts` 的 `skipWhileHidden`）。饮品店的店面、顾客、店员、道具四个槽位同样处理。交警岗藏起时也不摆手势、不闪信标。
+- 饮品店顾客和店员（`web/src/drinks/npc/renderer.ts`）：12 m 内每帧摆骨骼；视锥内 30 m 内、50 m 内、更远分别每 2、3、4 帧摆一次，视锥外每 6 帧，各人错开；攒下的时间下次一次补齐，单次最多 0.25 s。坐下起身、抬手、拿放道具、换人偶的那一帧必摆。某帧既没摆骨骼也没移动，整个人物子树跳过矩阵遍历。新建真实人偶每帧限时 4 ms（至少建 1 个），其余先用占位，后几帧陆续换上。
+- 新加平时藏着的大子树（几十个节点以上），用 `far-props` 或 `skipWhileHidden` 挂上。要读藏起物件的 `matrixWorld`，先调用 `updateWorldMatrix(true, false)`。
+
+### 3.7 每帧的界面写入
+
+- 每帧调用的 HUD 同步只在值变了时写 DOM：同值重设 `hidden` 等属性也会给观察整页的 `MutationObserver` 产生记录。
+- 观察整页属性的 `MutationObserver` 开 `attributeOldValue`，跳过值没变的记录；回调里要量盒子（`getBoundingClientRect`、`getComputedStyle`）的尤其要过滤，否则每帧强制排版一次。例：`web/src/ui/hotbar.ts` 的物品栏定位。
+
 ## 4. 分系统计时字段定义（由 IDOK-928 实现）
 
 本节只定义要采什么、怎么上报。采集由 IDOK-928 的系统注册表实现，避免两张单同时改 `main.ts`。实现时请按本节字段名写，改名或加系统要同步改本节。
@@ -136,7 +151,7 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 | `physics` | 物理 | Rapier `world.step()`（`web/src/walk/rapier-guard.ts`） |
 | `player` | 角色/载具 | 步行/开车/直升机/公交/出租车/拼车 tick（不含 `physics`） |
 | `traffic` | 交通 | 交通模拟步进、车辆实例化、信号灯、执勤交通（不含 `npc`） |
-| `npc` | 行人/NPC | 人群与骑手动画（`traffic/index.ts` 的 `people.animate` / `riders.animate`）、执勤警员 |
+| `npc` | 行人/NPC | 人群与骑手动画（`traffic/index.ts` 的 `people.animate` / `riders.animate`）、执勤警员、路人模板分帧构建（`walk/build-pacer.ts`，每帧预算 0.5 ms，至少一步） |
 | `stream` | 流式加载 | `stream.tick`、`updateLandmarks`、城市升级道具同步 |
 | `gameplay` | 玩法 | 成就、新手引导、游玩 HUD 标记与遥控无人机（要在渲染前改相机和 3D 标记）、单机、米粉、饮品、执勤、室内场景、存档节流 |
 | `ui` | HUD/界面 | 调试状态行与其它渲染后的每帧 DOM 写入 |

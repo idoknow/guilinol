@@ -1,6 +1,7 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {bakedStopLines} from './junction-data.ts'
-import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
+import {CORE_CARS_ENABLED,CoreCars,coreNetworkSteps} from './core-cars.ts'
+import type {Network} from '../../../lib/traffic-core/vehicles.mjs'
 import {CORE_PEDS_ENABLED,CorePeds} from './core-peds.ts'
 import {RtCars} from './rt-cars.ts'
 import {RtPeds} from './rt-peds.ts'
@@ -70,6 +71,8 @@ export class Traffic {
   actors:Actor[]=[]
   /** IDOK-1162: street cars driven by lib/traffic-core (created on the first street step). */
   coreCars?:CoreCars
+  /** Street-car network built ahead by `Traffic.sliced`; the first street step hands it to `CoreCars`. */
+  coreNet?:Network
   corePeds?:CorePeds
   /** IDOK-1164: street cars from rt while online (rt-cars.ts). */
   rtCars?:RtCars
@@ -371,7 +374,8 @@ export class Traffic {
   private sites(camera:Position){return sites.call(this,camera)}
   private rules:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number}
   actorLimit:number
-  constructor(graph:Graph,random=simRandom.stream('traffic'),actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
+  /** `slices` (from `Traffic.sliced`) takes the lane/track build instead of running it here. */
+  constructor(graph:Graph,random=simRandom.stream('traffic'),actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions,slices?:{steps?:Generator<void,void>}){
     this.rules=rules
     this.coreGraph=graph
     this.actorLimit=actorLimit
@@ -390,9 +394,29 @@ export class Traffic {
       if(minZ<this.quietMinZ)this.quietMinZ=minZ
       if(maxZ>this.quietMaxZ)this.quietMaxZ=maxZ
     }
+    const steps=this.buildSteps(graph,rules)
+    if(slices)slices.steps=steps
+    else for(let next=steps.next();!next.done;next=steps.next());
+  }
+  /**
+   * `new Traffic(...)` spread over many calls (docs/traffic-vehicles.md): each `next()` builds a bounded piece (a few
+   * lanes, one walk) and the generator returns the sim the constructor builds, plus the street-car network `CoreCars`
+   * would build on the first street step. traffic/index.ts runs it inside a per-frame budget when the player enters a cell.
+   */
+  static *sliced(graph:Graph,random?:()=>number,actorLimit?:number,rules?:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions):Generator<void,Traffic>{
+    const slices:{steps?:Generator<void,void>}={}
+    const traffic=new Traffic(graph,random,actorLimit,rules,surfaceAt,flowOptions,slices)
+    if(slices.steps)yield* slices.steps
+    if(CORE_CARS_ENABLED)traffic.coreNet=yield* coreNetworkSteps(graph)
+    return traffic
+  }
+  /** Lanes, tracks, walk graph and junction tables of `graph`, in the order the constructor always built them. */
+  private *buildSteps(graph:Graph,rules:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number}):Generator<void,void>{
     const nodes=new Map(graph.nodes.map(node=>[node.id,node]))
+    let tick=0
     // Index every motor/bus lane in the graph (all road classes) to enforce strict pedestrian carriageway exclusion.
     for(const lane of graph.lanes){
+      if(++tick%64===0)yield
       if(lane.kind!=='motor'&&lane.kind!=='bus')continue
       const a=nodes.get(lane.from),b=nodes.get(lane.to)
       if(!a||!b)continue
@@ -428,6 +452,7 @@ export class Traffic {
     const rightmostMotor=new Map<string,Lane>()
     let synthNodeId=-1
     for(const lane of graph.lanes){
+      yield
       if(lane.kind==='nonmotor'){
         const track=add(lane,false,false)
         if(track){
@@ -514,6 +539,7 @@ export class Traffic {
     // Phase 1 fallback: synthesize a virtual right-edge nonmotor track on major motor roads lacking an adjacent cycleway.
     if(realNonmotorCells.size||rightmostMotor.size){
       for(const best of rightmostMotor.values()){
+        if(++tick%32===0)yield
         if(best.gradeSeparated==='jiefang')continue
         const head=nodes.get(best.from),tail=nodes.get(best.to)
         if(!head||!tail)continue
@@ -542,11 +568,13 @@ export class Traffic {
     for(const [node,neighbors] of arms)if(neighbors.size>=3)this.junctions.add(node)
     for(const signal of graph.signals){this.signal.set(signal.node,signal);this.junctions.delete(signal.node)}
     this.signalPlan.add(graph.signals);bakedStopLines(graph.junctions,this.bakedStops)
+    yield
     this.compileJunctionRealism()
+    yield
     this.buildPedestrianSignalIndex(graph,nodes)
-    this.linkCorridors()
+    yield* this.linkCorridors()
     if(this.walkGraphEnabled){
-      this.buildWalkGraphTracks(graph.walks??[],graph.lanes,nodes,add)
+      yield* this.buildWalkGraphTracks(graph.walks??[],graph.lanes,nodes,add)
     }
   }
   private compileJunctionRealism(){return compileJunctionRealism.call(this)}
@@ -941,7 +969,7 @@ export class Traffic {
     }
     const gridded=profile?performance.now():0
     if(CORE_CARS_ENABLED&&!dutyOnly&&this.coreGraph){
-      this.coreCars??=new CoreCars(this.coreGraph,[...this.exits.values()].flat(),this.sampleGround)
+      if(!this.coreCars){this.coreCars=new CoreCars(this.coreGraph,[...this.exits.values()].flat(),this.sampleGround,undefined,this.coreNet);this.coreNet=undefined}
       this.rtCars??=new RtCars([...this.exits.values()].flat(),this.sampleGround)
       const core=this.coreCars
       this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))

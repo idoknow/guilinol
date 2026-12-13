@@ -548,10 +548,12 @@ export class NpcFigure {
    * 1. 走/站：`mixer.update(dt)` 驱动 walk/idle（步速对齐 1.65 m/s）；坐：`rig.joints` + `rig.batch` 成批摆骨盆/腿/上肢
    * 2. 动作：`mixer.update` 之后用 `cameraHoldLayer` 直接覆写右臂骨骼（走路态绝不碰 `rig.joints`）
    * 3. 握杯：拷贝 `bakeDrinkHandFingerPose` 烘焙好的 15 根指骨四元数
+   *
+   * `maxDtSec`：单次补齐的上限。每帧摆用默认 0.1 s；远处降频时 renderer 一次补齐攒下的几帧，传 0.25 s。
    */
-  drive(state: NpcDriveState, dtSec: number): void {
+  drive(state: NpcDriveState, dtSec: number, maxDtSec = 0.1): void {
     if (this.disposed) return
-    const dt = Math.max(0, Math.min(0.1, Number.isFinite(dtSec) ? dtSec : 0))
+    const dt = Math.max(0, Math.min(maxDtSec, Number.isFinite(dtSec) ? dtSec : 0))
     const targetBlend = state.aim ? 1 : 0
     const step = dt > 0 ? dt / ARM_BLEND_SEC : 1
     this.armBlend = targetBlend > this.armBlend ? Math.min(1, this.armBlend + step) : Math.max(0, this.armBlend - step)
@@ -693,6 +695,8 @@ export class DrinksFigurePool {
   private disposed = false
   status: DrinksFigurePoolStatus
   templateDisposeCount = 0
+  /** 累计新建的真实角色数（渲染器按帧限量新建时用） */
+  builtCount = 0
 
   constructor(opts: DrinksFigurePoolOptions) {
     this.accessories = new DrinksNpcAccessories(opts.skin)
@@ -804,17 +808,26 @@ export class DrinksFigurePool {
     return this.templateCount > 0
   }
 
-  /** 有模板则给真实角色（可复用停车位里的同类实例），否则给极轻占位容器 */
-  acquire(kind: NpcFigureKind, variant: number): NpcFigure {
+  /**
+   * 有模板则给真实角色（可复用停车位里的同类实例），否则给极轻占位容器。
+   * `allowNew` 为 false 时不新建（新建一个要克隆骨骼并绑道具，较重），停车位里没有就给占位。
+   */
+  acquire(kind: NpcFigureKind, variant: number, allowNew = true): NpcFigure {
+    return this.tryAcquireFigure(kind, variant, allowNew) ?? createPlaceholderFigure(kind, this.accessories)
+  }
+
+  /** 只给真实角色：没模板、或不许新建且停车位里没有同类时返回 null（不造占位）。 */
+  tryAcquireFigure(kind: NpcFigureKind, variant: number, allowNew = true): NpcFigure | null {
     const template = this.modules ? this.pickTemplate(kind, variant) : null
-    if (!template || !this.modules) return createPlaceholderFigure(kind, this.accessories)
+    if (!template || !this.modules) return null
     const parkedIdx = this.parked.findIndex(f => f.kind === kind && f.templateId === template.id)
     if (parkedIdx >= 0) return this.parked.splice(parkedIdx, 1)[0]!
-    return this.instantiate(kind, template)
+    return allowNew ? this.instantiate(kind, template) : null
   }
 
   private instantiate(kind: NpcFigureKind, template: FigureTemplate): NpcFigure {
     const mods = this.modules!
+    this.builtCount++
     const instance = cloneSkinned(template.scene) as THREE.Group
     const rig = mods.ensureAvatarRig(instance)
     const hand = rig.attachmentAt?.('hand_r') ?? instance.getObjectByName('hand_r') ?? instance

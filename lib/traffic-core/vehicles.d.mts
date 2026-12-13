@@ -278,6 +278,8 @@ export function buildNetwork(input: {
   crosswalks?: {a: [number, number]; b: [number, number]}[]
   busStops?: ({x: number; z: number} | [number, number])[]
 }): Network
+/** `buildNetwork` a slice at a time (network.mjs); the generator returns the same network. */
+export function buildNetworkSteps(input: Parameters<typeof buildNetwork>[0]): Generator<void, Network, void>
 export function mustYield(
   junction: CoreJunction,
   me: CoreConn,

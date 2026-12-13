@@ -1064,10 +1064,16 @@ export function mountJiefangOfficer(
       const stepDt = Math.max(0, dt)
       clock = elapsedSec ?? clock + stepDt
       stepLookYaw(stepDt)
-      applyGesturePose(clock)
-      syncBeacon(clock)
-      flagPivot.rotation.z = Math.sin(clock * 2.8) * 0.06
-      flagPivot.rotation.y = Math.cos(clock * 1.9) * 0.08
+      // 岗亭被 far-props 按距离藏起（或天黑警员下班）时不画，手势、信标、旗子都不摆；
+      // 姿态只由 clock 和状态决定，重新可见那帧照常按当前 clock 摆，画面不跳。
+      if (group.visible) {
+        if (officerRoot.visible) {
+          applyGesturePose(clock)
+          syncBeacon(clock)
+        }
+        flagPivot.rotation.z = Math.sin(clock * 2.8) * 0.06
+        flagPivot.rotation.y = Math.cos(clock * 1.9) * 0.08
+      }
 
       groundTimer -= stepDt
       if (groundAt && groundTimer <= 0) {

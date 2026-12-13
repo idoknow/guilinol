@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：模拟用的带种子随机数、每帧输入录制、`?replay=` 确定性回放
 > 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`web/src/sim/replay-guard.ts`、`web/src/sim/physics-order.ts`、`web/src/ui/feedback-replay.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-12
 
 线上反馈里涉及交通、角色物理的问题，靠 `?view=` 跳到坐标往往复现不了。本模块让模拟可重复：模拟里的随机数都来自一个会话种子，客户端始终在内存里录着最近约 60 秒的输入；把录制文件交给 `?replay=`，同一构建、同一世界包上会按同样的输入走出同样的结果。
 
@@ -30,7 +30,7 @@ __glolReplay.export()     // 返回同样内容的对象
 
 可选参数：`replaySpeed=2|4|8`（每 n 帧只画一帧，模拟照常逐帧推进，用于 SwiftShader 加速）、`replayPaused`（就绪后先暂停）。也可以在已加载的页面里执行 `__glolReplay.load(file)`。
 
-回放先把角色放到起点、恢复天色和红绿灯时钟、按录制的种子重新加载当前交通格，然后逐帧喂回录制的帧时间和输入。左上角的回放条：
+回放先把角色放到起点、恢复天色和红绿灯时钟、按录制的种子重新加载当前交通格，然后逐帧喂回录制的帧时间和输入。平时跨交通格时新格的 `Traffic` 分帧建好再换上（[主循环](game-loop.md)），换上的那一帧取决于机器快慢；放带时（`inputTape.mode === 'replay'`）跨格仍和以前一样，路网下载完当场整份建好换上，不再多出分帧这一段时差。左上角的回放条：
 
 | 操作 | 按钮 | 键盘 |
 |---|---|---|

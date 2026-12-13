@@ -1325,23 +1325,39 @@ export function streetShading(material: T.MeshStandardMaterial, garment = false,
   }
 }
 
+/** Weld key of a position already rounded to 0.1 mm: one exact integer while |x|, |y|, |z| < 6.5 m, else the old string. */
+const weldKey = (x: number, y: number, z: number): number | string =>
+  Math.abs(x) < 65536 && Math.abs(y) < 65536 && Math.abs(z) < 65536
+    ? ((x + 65536) * 131072 + y + 65536) * 131072 + z + 65536
+    : `${x},${y},${z}`
 /** Compute position-welded smooth normals so inverted-hull outlines never crack open along color seams (ankles/waist). */
 function ensureWeldedOutlineNormals(geometry: T.BufferGeometry) {
   if (geometry.hasAttribute('aOutlineNormal')) return
   const pos = geometry.getAttribute('position')
   if (!pos) return
   const count = pos.count
-  const accum = new Map<string, [number, number, number]>()
-  const keys = new Array<string>(count)
+  // one bucket per welded position; runs for every built character, so no per-vertex strings or arrays
+  const ids = new Map<number | string, number>()
+  const slot = new Int32Array(count)
   for (let i = 0; i < count; i++) {
-    const k = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`
-    keys[i] = k
-    if (!accum.has(k)) accum.set(k, [0, 0, 0])
+    const k = weldKey(Math.round(pos.getX(i) * 1e4), Math.round(pos.getY(i) * 1e4), Math.round(pos.getZ(i) * 1e4))
+    let id = ids.get(k)
+    if (id === undefined) {
+      id = ids.size
+      ids.set(k, id)
+    }
+    slot[i] = id * 3
   }
+  const accum = new Float64Array(ids.size * 3)
   const index = geometry.getIndex()
   const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
   const ab = new T.Vector3(), ac = new T.Vector3(), fn = new T.Vector3()
   const triCount = index ? index.count : count
+  const add = (q: number) => {
+    accum[q] += fn.x
+    accum[q + 1] += fn.y
+    accum[q + 2] += fn.z
+  }
   for (let t = 0; t + 2 < triCount; t += 3) {
     const ia = index ? index.getX(t) : t
     const ib = index ? index.getX(t + 1) : t + 1
@@ -1353,22 +1369,19 @@ function ensureWeldedOutlineNormals(geometry: T.BufferGeometry) {
     ac.subVectors(c, a)
     fn.crossVectors(ab, ac)
     if (fn.lengthSq() < 1e-14) continue
-    for (const vi of [ia, ib, ic]) {
-      const bucket = accum.get(keys[vi])!
-      bucket[0] += fn.x
-      bucket[1] += fn.y
-      bucket[2] += fn.z
-    }
+    add(slot[ia])
+    add(slot[ib])
+    add(slot[ic])
   }
   const out = new Float32Array(count * 3)
   const fallback = geometry.getAttribute('normal')
   for (let i = 0; i < count; i++) {
-    const bucket = accum.get(keys[i])!
-    const len = Math.hypot(bucket[0], bucket[1], bucket[2])
+    const q = slot[i]
+    const len = Math.hypot(accum[q], accum[q + 1], accum[q + 2])
     if (len > 1e-8) {
-      out[i * 3] = bucket[0] / len
-      out[i * 3 + 1] = bucket[1] / len
-      out[i * 3 + 2] = bucket[2] / len
+      out[i * 3] = accum[q] / len
+      out[i * 3 + 1] = accum[q + 1] / len
+      out[i * 3 + 2] = accum[q + 2] / len
     } else if (fallback) {
       out[i * 3] = fallback.getX(i)
       out[i * 3 + 1] = fallback.getY(i)

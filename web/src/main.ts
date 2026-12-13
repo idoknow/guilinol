@@ -73,6 +73,7 @@ import {mountHotkeys} from './ui/hotkeys'
 import type {TrafficDutyController} from './traffic-duty'
 import {applyTrafficCommands} from './traffic/contact'
 import {isDown as isKnockdownDown} from './walk/knockdown'
+import {pumpPacedBuilds} from './walk/build-pacer'
 import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
 import {mountLazyMerryland,type LazyMerrylandHandle} from './merryland/entry'
@@ -677,6 +678,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       persistView?.()
     }},
     npc:{update(dt){
+      pumpPacedBuilds()
       if(trafficFrame)trafficTick?.presentNpcs(dt)
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
     }},
