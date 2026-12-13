@@ -253,9 +253,12 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       seen.add(bin); mg.moveTo(x+r,y); mg.arc(x,y,r,0,Math.PI*2)
     }
     mg.fill()
+    // 模糊在离屏层上原地做完再贴（逐像素和直接在主画布上加 filter 一样）：给挂在页面里的主画布设 filter
+    // 会逼浏览器当场重算一遍样式，手机上一次 5–12 ms。
+    mg.globalCompositeOperation = 'copy'; mg.filter = 'blur(2px)'; mg.drawImage(fogLayer,0,0); mg.filter = 'none'
     mg.globalCompositeOperation = 'source-over'
     g.save(); g.setTransform(1,0,0,1,0,0)
-    g.filter = 'blur(2px)'; g.drawImage(fogLayer,-pad,-pad); g.filter = 'none'
+    g.drawImage(fogLayer,-pad,-pad)
     g.restore()
   }
 

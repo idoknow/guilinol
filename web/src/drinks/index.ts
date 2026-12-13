@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { skipWhileHidden } from '../static-freeze.ts'
 import type { Walker } from '../play/host.ts'
 import { setCrowdThinningZone } from '../traffic/crowd-thinning.ts'
 import type { ObstacleBox, ObstacleVolumeSpec } from '../walk/obstacle-volumes.ts'
@@ -439,6 +440,8 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
   propsSlot.name = 'drinks_slot_props'
   propsSlot.visible = false
   rootGroup.add(shopSlot, npcSlot, staffSlot, propsSlot)
+  // 远处 LOD 把四个槽整组藏起时连矩阵也不遍历（约 250 个节点，全城每帧都省）
+  for (const slot of [shopSlot, npcSlot, staffSlot, propsSlot]) skipWhileHidden(slot)
 
   const slots: DrinksMountSlots = Object.freeze({
     root: rootGroup,

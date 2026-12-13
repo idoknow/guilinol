@@ -737,13 +737,16 @@ export function createCityBusSystem(options: CityBusOptions) {
     for (let i = 0; i < units.length; i++) {
       const u = units[i]
       const agent = u.agent
-      const a = authority.get(u.index)
       const isActive = u === activeUnit
       const dSq = (agent.pose.x - focusX) ** 2 + (agent.pose.z - focusZ) ** 2
       const awake = isActive || dSq <= (agent.coasting ? WAKE_DIST_SQ : SLEEP_DIST_SQ)
+      // perf: a coasting bus is far away and not drawn; its pose only feeds the wake check and stop countdowns.
+      // Its off frames skip before asking the authority, so most of the fleet costs nothing per frame.
+      const coastSkip = agent.coasting && (coastFrame + i) % 8 !== 0
+      if (!awake && coastSkip) continue
+      const a = authority.get(u.index)
       if (!a || !awake) {
-        // perf: a coasting bus is far away and not drawn; its pose only feeds the wake check and stop countdowns.
-        if (agent.coasting && (coastFrame + i) % 8 !== 0) continue
+        if (coastSkip) continue
         const sNow = authority.sAt(u.index, nowMs)
         coastTo(agent, sNow, a?.next ?? agent.polyline.nextStopIndex(sNow, 0.5))
         continue
