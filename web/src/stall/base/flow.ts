@@ -51,6 +51,8 @@ export interface FlowInput {
   zoneId: string | null
   demand?: StallDemand
   aura?: StallAura
+  /** 此刻的味浓度 0–1（工作台 `aura()`）：招人和劝退都按它缩放。不填按 1（摊种的 aura 原样生效）。 */
+  auraLevel?: number
 }
 
 const fin = (v: number, d: number) => (Number.isFinite(v) ? v : d)
@@ -64,7 +66,8 @@ export function flowScore(f: FlowInput): number {
   const rain = f.rain ? fin(d.rain ?? 1, 1) : 1
   const zone = f.zoneId && d.zones ? fin(d.zones[f.zoneId] ?? 1, 1) : 1
   const rep = 0.6 + 0.8 * Math.min(1, Math.max(0, fin(f.rep, REP_START)))
-  const aura = f.aura ? 1 + Math.max(0, f.aura.lure) - 0.5 * Math.max(0, f.aura.repel) : 1
+  const level = Math.min(1, Math.max(0, fin(f.auraLevel ?? 1, 1)))
+  const aura = f.aura ? 1 + level * (Math.max(0, f.aura.lure) - 0.5 * Math.max(0, f.aura.repel)) : 1
   const s =
     Math.max(0, fin(f.heat, 1)) *
     Math.max(0, fin(f.tide, 1)) *
@@ -112,6 +115,27 @@ export function serveOutcome(price: number, serve: StallServe, waited: number): 
 }
 
 /** 口碑：每单按星级挪一点，等不及走掉的扣得多。 */
+const clamp01 = (v: number) => Math.min(1, Math.max(0, fin(v, 0)))
+
+/** 过路人闻到味的距离（米）：味越浓飘得越远，浓度 0 时 0.35 倍半径，满浓度 0.7 倍。 */
+export function auraReach(aura: StallAura, level: number): number {
+  return Math.max(0, fin(aura.radius, 0)) * (0.35 + 0.35 * clamp01(level))
+}
+
+/** 过路人闻到味后掉头嫌弃、被吸引的概率（各不超过 0.6）：味越浓两头的人都越多。 */
+export function auraOdds(aura: StallAura, level: number): {repel: number; lure: number} {
+  const k = 0.6 + 1.2 * clamp01(level)
+  return {
+    repel: Math.min(0.6, Math.max(0, fin(aura.repel, 0)) * k),
+    lure: Math.min(0.6, Math.max(0, fin(aura.lure, 0)) * k),
+  }
+}
+
+/** 过路人平均间隔（秒）：分数 1 时 14 s，越旺越密，4–20 s。 */
+export function passGap(score: number): number {
+  return Math.min(20, Math.max(4, 14 / Math.sqrt(Math.max(0.2, fin(score, 1)))))
+}
+
 export function repAfter(rep: number, stars: number | 'walkout'): number {
   const r = Math.min(1, Math.max(0, fin(rep, REP_START)))
   const d = stars === 'walkout' ? -0.03 : (Math.min(5, Math.max(1, stars)) - 3) * 0.012

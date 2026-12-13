@@ -1,0 +1,285 @@
+/* 摊位制作面板（螺蛳粉、烧烤共用）：底中分区，一排订单小票 + 一行提示 + 出餐键。令牌见 ui/theme.css。 */
+.stc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* 底座的面板容器常是 left:50% + translateX(-50%)，按内容定宽，免得被挤到半屏宽 */
+  width: max-content;
+  max-width: 96vw;
+  gap: var(--ui-s-2);
+  font-family: var(--ui-sans);
+  color: var(--ui-text);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stc-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-s-2);
+  max-width: min(96vw, 860px);
+}
+.stc-ticket {
+  pointer-events: auto;
+  position: relative;
+  min-width: 132px;
+  max-width: 196px;
+  padding: 9px 12px 11px;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-float);
+  box-shadow: inset 0 0 0 1px var(--ui-line);
+  transition:
+    transform var(--ui-slow) var(--ui-ease),
+    opacity var(--ui-slow) var(--ui-ease),
+    box-shadow var(--ui-fast) var(--ui-ease);
+  cursor: pointer;
+}
+.stc-ticket.is-new {
+  opacity: 0;
+  transform: translateY(var(--ui-rise));
+}
+.stc-ticket.is-target {
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1.5px var(--ui-line-hover);
+}
+.stc-ticket.is-gone {
+  opacity: 0;
+  transform: translateY(calc(var(--ui-rise) * -1));
+}
+.stc-ticket-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-s-2);
+}
+.stc-label {
+  font-size: var(--ui-fs-md);
+  font-weight: 600;
+  letter-spacing: var(--ui-track-body);
+  line-height: var(--ui-lh-tight);
+  text-wrap: balance;
+}
+.stc-price {
+  font-family: var(--ui-num);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.stc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+.stc-chip {
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-fill);
+  color: var(--ui-text-2);
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    color var(--ui-fast) var(--ui-ease);
+}
+.stc-chip.is-done {
+  background: rgba(127, 216, 176, 0.18);
+  color: var(--ui-ok);
+}
+.stc-chip.is-bad {
+  background: rgba(255, 157, 146, 0.18);
+  color: var(--ui-error);
+}
+.stc-wait {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 5px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ui-line);
+  overflow: hidden;
+}
+.stc-wait > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--ui-text-2);
+}
+.stc-ticket.is-hurry .stc-wait > i {
+  background: var(--ui-warn);
+}
+.stc-ticket.is-leaving .stc-wait > i {
+  background: var(--ui-error);
+}
+.stc-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-s-3);
+}
+.stc-hint {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-2);
+  padding: 6px 10px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  white-space: nowrap;
+}
+.stc-hint:empty {
+  display: none;
+}
+.stc-serve {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ui-h-lg);
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-sans);
+  letter-spacing: var(--ui-track);
+  cursor: pointer;
+  transition:
+    transform var(--ui-press-t) var(--ui-ease-press),
+    box-shadow var(--ui-fast) var(--ui-ease),
+    opacity var(--ui-fast) var(--ui-ease);
+}
+.stc-serve svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.stc-serve:hover {
+  box-shadow: inset 0 0 0 1px var(--ui-line-hover);
+}
+.stc-serve:active {
+  transform: scale(var(--ui-press));
+}
+.stc-serve:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.stc-serve .stc-amt {
+  font-family: var(--ui-num);
+  font-weight: 500;
+  color: var(--ui-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.stc-key {
+  font: 500 11px/1 var(--ui-num);
+  padding: 3px 5px;
+  border-radius: var(--ui-r-xs);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
+  color: var(--ui-text-3);
+}
+html[data-input-mode="touch"] .stc-key {
+  display: none;
+}
+html[data-input-mode="touch"] .stc-ticket {
+  min-height: 42px;
+}
+@media (max-width: 640px) {
+  .stc-ticket {
+    min-width: 96px;
+    padding: 7px 9px 10px;
+  }
+  .stc-label {
+    font-size: var(--ui-fs-sm);
+  }
+  .stc-ticket:nth-child(n + 4) {
+    display: none;
+  }
+}
+/* 矮屏（手机横屏）：小票和出餐并成一行，提示叠在出餐键上方，面板只占底部一条，不挡台面上的碗和串。 */
+@media (max-height: 520px) {
+  .stc {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: var(--ui-s-2);
+  }
+  .stc-foot {
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .stc-hint {
+    font-size: var(--ui-fs-xs);
+    padding: 4px 8px;
+  }
+  .stc-serve {
+    white-space: nowrap;
+  }
+  .stc-ticket {
+    flex: none;
+    min-width: 0;
+    max-width: none;
+    padding: 6px 9px 9px;
+  }
+  .stc-label {
+    font-size: var(--ui-fs-sm);
+    white-space: nowrap;
+  }
+  .stc-chips {
+    margin-top: 5px;
+  }
+  .stc-chip {
+    padding: 3px 5px;
+  }
+  .stc-ticket:nth-child(n + 4) {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (max-width: 720px) {
+  .stc-ticket:nth-child(n + 3) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stc-ticket,
+  .stc-serve {
+    transition: none;
+  }
+}
+/* 左列模式（底座给了 host.side）：小票竖排，台面中下部让给手上的活。 */
+.stc.is-side {
+  align-items: stretch;
+  width: auto;
+  max-width: none;
+  flex-direction: column;
+}
+.stc.is-side .stc-row {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: none;
+  gap: 6px;
+}
+.stc.is-side .stc-ticket {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+.stc.is-side .stc-ticket.is-new {
+  transform: translateX(calc(var(--ui-rise) * -1));
+}
+.stc.is-side .stc-ticket.is-gone {
+  transform: translateX(calc(var(--ui-rise) * -1));
+}
+.stc.is-side .stc-ticket:nth-child(n + 4) {
+  display: none;
+}
+html[data-input-mode="touch"] .stc.is-side .stc-ticket {
+  min-height: 0;
+  padding: 6px 9px 9px;
+}
+html[data-input-mode="touch"] .stc.is-side .stc-label {
+  font-size: var(--ui-fs-sm);
+}
+html[data-input-mode="touch"] .stc.is-side .stc-chips {
+  margin-top: 4px;
+}
