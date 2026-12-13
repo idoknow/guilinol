@@ -198,6 +198,34 @@ export function rewardRuleFor(refId: string, rules: Readonly<Record<string, Rewa
   return rules[`${source}:${rest}`] ?? rules[source] ?? null
 }
 
+/** 排队时在最短间隔上多等的时间：两次提交的网络延迟不一样，卡着间隔交可能刚好差几毫秒被判太快。 */
+const GAP_SLACK_MS = 2_000
+
+/**
+ * 客户端提交前按最短间隔排队：一笔奖励离同一 refId 上次提交不到 `minGapMs`，它和它后面的交易都留到下一轮
+ * （同一批里的第二笔会被服务端判 TOO_SOON；后面的一起等是为了保持先后顺序，免得花钱的先于这笔进账被判余额不足）。
+ * 返回这一轮能交的前几笔个数；`sentAt`（refId → 本机上次提交时间）同时记上这一轮要交的。
+ */
+export function gapReadyCount(
+  txs: readonly Pick<SettleTx, 'kind' | 'refId'>[],
+  sentAt: Map<string, number>,
+  now: number,
+  rules: Readonly<Record<string, RewardRule>> = REWARD_RULES,
+): number {
+  const next = new Map(sentAt)
+  let n = 0
+  for (; n < txs.length; n++) {
+    const {kind, refId} = txs[n]
+    const gap = kind === 'reward' ? rewardRuleFor(refId, rules)?.minGapMs : undefined
+    if (!gap) continue
+    const last = next.get(refId)
+    if (last !== undefined && now - last < gap + GAP_SLACK_MS) break
+    next.set(refId, now)
+  }
+  for (const [refId, at] of next) sentAt.set(refId, at)
+  return n
+}
+
 /** 任务定义里结算要用到的字段（web/src/missions/*.json）。 */
 export interface MissionLike {
   id: string

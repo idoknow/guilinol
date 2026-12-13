@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {readFileSync, readdirSync} from 'node:fs'
 import {
   ECONOMY_MAX_MONEY, ECONOMY_START_MONEY, SETTLE_BATCH_MAX,
-  judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, settleSafeId, shanghaiDay,
+  gapReadyCount, judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, settleSafeId, shanghaiDay,
 } from '../lib/economy.ts'
 import {computeMissionPayout} from '../web/src/game/commerce.ts'
 
@@ -164,5 +164,48 @@ test('parseSettleBatch: world witnesses (联机时辰/天气见证) are parsed s
   for (const world of [[], [{id: 'x', ms: 1.5}], [{id: 'x', ms: NOW, r: 'qixing'}], [{id: 'x', ms: NOW, w: 'snow'}], 'nope',
     Array.from({length: 65}, () => ({id: 'x', ms: NOW}))]) {
     assert.equal(parseSettleBatch({txs: [tx({evidence: {world}})]}).ok, false, JSON.stringify(world).slice(0, 40))
+  }
+})
+
+test('gapReadyCount: 同一来源的奖励没到最短间隔，它和后面的交易都留到下一轮', () => {
+  const stall = {kind: 'reward', refId: 'mission_errand:stall_suanye'}
+  const fine = {kind: 'fine', refId: 'shared_ebike_ride'}
+  const sent = new Map()
+  assert.equal(gapReadyCount([stall, fine, stall, fine], sent, 1_000_000), 2, '同一批第二笔结算和它后面的都等')
+  assert.equal(sent.get('mission_errand:stall_suanye'), 1_000_000)
+  assert.equal(gapReadyCount([stall, fine], sent, 1_020_000), 0, '离上次提交不到 30 s + 余量')
+  assert.equal(gapReadyCount([stall, fine], sent, 1_032_000), 2)
+  assert.equal(gapReadyCount([fine, {kind: 'reward', refId: 'mission_errand:stall_bbq'}, fine], new Map(), 0), 3, '不同来源、扣款不排队')
+})
+
+test('settleEconomy: 摆摊结算被判太快不标已处理，过了间隔再交；同一批第二笔先不交', async () => {
+  const store = new Map()
+  globalThis.localStorage = {getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)}
+  const {settleEconomy} = await import('../web/src/game/economy-sync.ts')
+  const {SAVE_STORAGE_KEY} = await import('../web/src/game/save.ts')
+  const at = Date.now()
+  const ring = [
+    {idempotencyKey: 'stall:suanye:box:0:1:300', kind: 'reward', delta: 300, refId: 'mission_errand:stall_luosifen', at},
+    {idempotencyKey: 'fine-a', kind: 'fine', delta: -2, refId: 'shared_ebike_ride', at: at + 1},
+    {idempotencyKey: 'stall:suanye:box:300:2:80', kind: 'reward', delta: 80, refId: 'mission_errand:stall_luosifen', at: at + 2},
+  ]
+  store.set(SAVE_STORAGE_KEY, JSON.stringify({economy: {txHistoryRing: ring}}))
+  store.set('glol.economy.acked.u2', '[]')
+  const posted = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (_path, init) => {
+    const body = JSON.parse(init.body)
+    posted.push(body)
+    // 服务端：这个来源上一笔刚入过账（另一台设备），第一笔判太快
+    return new Response(JSON.stringify({results: body.txs.map(tx => (tx.delta === 300 ? {key: tx.key, status: 'rejected', code: 'TOO_SOON'} : {key: tx.key, status: 'ok'}))}), {status: 200})
+  }
+  try {
+    assert.equal(await settleEconomy('u2', {}, new AbortController().signal), 'settled')
+    assert.deepEqual(posted[0].txs.map(tx => tx.key), ['stall:suanye:box:0:1:300', 'fine-a'], '第二笔结算和它后面的留到下一轮')
+    assert.deepEqual(JSON.parse(store.get('glol.economy.acked.u2')), ['fine-a'], '太快的那笔不标已处理')
+    assert.equal(await settleEconomy('u2', {}, new AbortController().signal), 'idle', '间隔没到不再提交')
+    assert.equal(posted.length, 1)
+  } finally {
+    globalThis.fetch = realFetch
   }
 })

@@ -5,7 +5,7 @@
  *
  * 只在登录后由 cloud-session 调用。没有游客账户，本地存档里的钱和物品不会入账（IDOK-1117 删除了游客合并）。
  */
-import {SETTLE_BATCH_MAX, parseSettleBatch, settleSafeId, type SettleEvidence, type SettleTx} from '../../../lib/economy'
+import {SETTLE_BATCH_MAX, gapReadyCount, parseSettleBatch, rewardRuleFor, settleSafeId, type SettleEvidence, type SettleTx} from '../../../lib/economy'
 import {SAVE_STORAGE_KEY} from './save'
 
 const ACK_PREFIX = 'glol.economy.acked.'
@@ -14,6 +14,8 @@ const EVIDENCE_KEY = 'glol.economy.evidence'
 export const LEGACY_GUEST_MERGE_KEY = 'glol.economy.guest'
 const ACK_LIMIT = 512
 const EVIDENCE_LIMIT = 64
+/** 本机上次提交各 refId 奖励的时间（按最短间隔排队用，见 `gapReadyCount`）。 */
+const sentAt = new Map<string, number>()
 
 type RingTx = {idempotencyKey: string; kind: SettleTx['kind']; delta: number; refId: string; at: number}
 
@@ -68,14 +70,33 @@ export interface RejectedTx {
 /** 服务端裁定后被拒绝的交易事件：成就引擎据此撤回「已领取」标记，让玩家可以重领（IDOK-1147）。 */
 export const ECONOMY_REJECTED_EVENT = 'glol:economy-rejected'
 
-function reportRejected(batch: SettleTx[], body: unknown): void {
+type SettleResult = {key?: unknown; status?: unknown; code?: unknown}
+const resultsOf = (body: unknown): SettleResult[] => {
   const results = (body as {results?: unknown} | null)?.results
-  if (!Array.isArray(results) || typeof window === 'undefined') return
+  return Array.isArray(results) ? (results as SettleResult[]) : []
+}
+
+/**
+ * 有最短间隔规则的奖励被判「太快」(TOO_SOON) 不算定局：不标已处理、不当拒绝上报，过了间隔下一轮再交
+ * （离线攒了两次摆摊结算、一批交上去时第二笔会撞上；以前照样标已处理，这笔钱随后被服务端余额盖掉）。
+ */
+function tooSoonKeys(batch: SettleTx[], body: unknown): Set<string> {
+  const byKey = new Map(batch.map(tx => [tx.key, tx]))
+  const keys = new Set<string>()
+  for (const r of resultsOf(body)) {
+    const tx = typeof r?.key === 'string' ? byKey.get(r.key) : undefined
+    if (tx && r.status === 'rejected' && r.code === 'TOO_SOON' && rewardRuleFor(tx.refId)?.minGapMs) keys.add(tx.key)
+  }
+  return keys
+}
+
+function reportRejected(batch: SettleTx[], body: unknown, later: Set<string>): void {
+  if (typeof window === 'undefined') return
   const byKey = new Map(batch.map(tx => [tx.key, tx]))
   const rejected: RejectedTx[] = []
-  for (const r of results as {key?: unknown; status?: unknown; code?: unknown}[]) {
+  for (const r of resultsOf(body)) {
     const tx = typeof r?.key === 'string' ? byKey.get(r.key) : undefined
-    if (!tx || r.status !== 'rejected') continue
+    if (!tx || r.status !== 'rejected' || later.has(tx.key)) continue
     rejected.push({key: tx.key, refId: tx.refId, code: String(r.code ?? ''), ...(tx.evidence ? {evidence: tx.evidence} : {})})
   }
   if (rejected.length) window.dispatchEvent(new CustomEvent(ECONOMY_REJECTED_EVENT, {detail: {rejected}}))
@@ -107,6 +128,8 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
       ringKeyOf.set(settle.key, tx.idempotencyKey)
     } else acked.add(tx.idempotencyKey)
   }
+  // 同一来源的奖励按最短间隔排队：没到间隔的那笔和它后面的留到下一轮（不提交、不标已处理）
+  pending.length = gapReadyCount(pending, sentAt, Date.now())
   let outcome: SettleOutcome = pending.length ? 'settled' : 'idle'
   for (let i = 0; i < pending.length; i += SETTLE_BATCH_MAX) {
     const batch = pending.slice(i, i + SETTLE_BATCH_MAX)
@@ -114,8 +137,10 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
     if (res.status === 503) { outcome = 'disabled'; break }
     // 瞬时失败（5xx/429）与服务端永久拒绝（其余 4xx）分开：前者跳过本轮对账稍后重试，后者照常对账、不永久阻塞同步。
     if (!res.ok) { outcome = res.status >= 500 || res.status === 429 ? 'transient' : 'failed'; break }
-    for (const tx of batch) acked.add(ringKeyOf.get(tx.key) ?? tx.key)
-    reportRejected(batch, await res.json().catch(() => null))
+    const body = await res.json().catch(() => null)
+    const later = tooSoonKeys(batch, body)
+    for (const tx of batch) if (!later.has(tx.key)) acked.add(ringKeyOf.get(tx.key) ?? tx.key)
+    reportRejected(batch, body, later)
   }
   localStorage.setItem(ackKey, JSON.stringify([...acked].slice(-ACK_LIMIT)))
   return outcome

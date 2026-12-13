@@ -1,14 +1,16 @@
 /**
  * 摆摊的钱（docs/stall.md「结算」）：开摊进货扣本钱（service，refId `stall_stock:<id>`）；收的钱先进钱箱（存档 stall.pending），
  * 收摊或每 3 分钟按 `mission_errand:stall_<id>` 结进主钱包（服务端按 lib/economy.ts REWARD_RULES 裁定）。
- * 钱箱、口碑、单数都在存档 stall 块里，刷新页面不丢；结算幂等键带钱箱时间戳，写盘中途失败重试不会重复入账。
+ * 钱箱、口碑、单数都在存档 stall 块里，刷新页面不丢。结算时入账和扣钱箱是同一次写盘；幂等键带钱箱累计出账数，
+ * 写盘失败重试、另一台设备拿同一个旧钱箱再结，都只入一次账。
  */
 import {commitWalletBalance, creditReward} from '../../game/commerce'
 import {cloneSave, getActiveSaveSnapshot, persistSaveSync} from '../../game/save'
 import {emit} from '../../game/state'
 import type {StallKindMeta} from '../contract'
 import {currentStall, patchStall} from '../rental/wallet'
-import {beijingDay, REP_START, repAfter, settleAmount} from './flow'
+import {readStall, type StallSave} from '../save-block'
+import {beijingDay, REP_START, repAfter, SETTLE, settleAmount} from './flow'
 
 let seq = 0
 
@@ -57,20 +59,20 @@ export function boxOf(): {pending: number; kind: string} {
 }
 
 /**
- * 记一单：钱进钱箱、口碑按星级挪、单数 +1，一次写盘。
- * 钱箱里压着别的摊种的钱（换摊没结完）时先不收，返回 false，调用方先结算。
+ * 记一单：钱进钱箱、口碑按星级挪、单数 +1，一次写盘；返回是否写上（没写上调用方别算交付）。
+ * 钱箱里压着别的摊种的钱（换摊没结完）时新收的钱一起放进去，按钱箱原来的摊种结（三摊结算规则相同），钱不丢。
  */
 export function recordSale(kindId: string, cash: number, stars: number | 'walkout', now = Date.now()): boolean {
   return patchStall(s => {
     const rep = repAfter(s.rep[kindId] == null ? REP_START : s.rep[kindId] / 1000, stars)
     const add = stars === 'walkout' ? 0 : Math.max(0, Math.round(cash))
-    const sameKind = !s.pendingKind || s.pendingKind === kindId || s.pending === 0
     return {
       ...s,
       rep: {...s.rep, [kindId]: Math.round(rep * 1000)},
       served: s.served + (stars === 'walkout' ? 0 : 1),
-      pending: sameKind ? s.pending + add : s.pending,
-      pendingKind: sameKind && add > 0 ? kindId : s.pendingKind,
+      pending: s.pending + add,
+      pendingKind: s.pendingKind || (add > 0 ? kindId : ''),
+      boxIn: s.boxIn + add,
       boxAt: add > 0 ? now : s.boxAt,
     }
   }, now)
@@ -86,34 +88,41 @@ export function settleBox(settleRef: (kindId: string) => string, now = Date.now(
   const s = currentStall()
   if (s.pending <= 0 || !s.pendingKind) return {code: 'EMPTY', amount: 0}
   const {amount, capped} = settleAmount(s, now)
+  const day = beijingDay(now)
   if (amount <= 0) {
-    if (capped || s.paidToday >= 6_000) {
-      patchStall(b => ({...b, pending: 0, pendingKind: '', boxAt: now}), now)
+    if (capped || (s.paidDay === day && s.paidToday >= SETTLE.maxPerDay)) {
+      patchStall(b => ({...b, pending: 0, pendingKind: '', boxOut: b.boxIn, boxAt: now}), now)
       return {code: 'CAPPED', amount: 0}
     }
     return {code: 'WAIT', amount: 0}
+  }
+  // 扣钱箱：结掉 amount；今天到顶时剩下的一并作废
+  const drain = (b: StallSave): StallSave => {
+    const out = capped ? b.pending : Math.min(b.pending, amount)
+    const left = b.pending - out
+    return {
+      ...b,
+      pending: left,
+      pendingKind: left > 0 ? b.pendingKind : '',
+      boxOut: b.boxOut + out,
+      boxAt: now,
+      paidAt: now,
+      paidDay: day,
+      paidToday: (b.paidDay === day ? b.paidToday : 0) + amount,
+    }
   }
   const res = creditReward({
     source: 'mission_errand',
     refId: settleRef(s.pendingKind),
     amount,
-    idempotencyKey: `stall:${s.pendingKind}:box:${s.boxAt}:${s.paidAt}:${amount}`,
+    idempotencyKey: `stall:${s.pendingKind}:box:${s.boxOut}:${s.boxAt}:${amount}`,
+    patchSave: next => {
+      next.stall = drain(readStall(next.stall))
+    },
   })
-  if (!res.ok && res.code !== 'IDEMPOTENT_REPLAY') return {code: 'FAILED', amount: 0}
-  const day = beijingDay(now)
-  const ok = patchStall(b => {
-    const left = Math.max(0, b.pending - amount)
-    const today = (b.paidDay === day ? b.paidToday : 0) + amount
-    return {
-      ...b,
-      pending: capped ? 0 : left,
-      pendingKind: capped || left === 0 ? '' : b.pendingKind,
-      boxAt: now,
-      paidAt: now,
-      paidDay: day,
-      paidToday: today,
-    }
-  }, now)
-  if (!ok) return {code: 'FAILED', amount: 0}
+  if (res.code === 'IDEMPOTENT_REPLAY') {
+    // 这笔早就入过账（旧版本入账和扣钱箱分两次写盘，中途断过）：只补扣钱箱
+    if (!patchStall(drain, now)) return {code: 'FAILED', amount: 0}
+  } else if (!res.ok) return {code: 'FAILED', amount: 0}
   return {code: capped ? 'CAPPED' : 'OK', amount: res.credited || amount}
 }

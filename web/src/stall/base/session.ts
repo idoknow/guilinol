@@ -155,13 +155,18 @@ export function openStallSession(deps: SessionDeps) {
   function serve(orderId: string, result: StallServe): StallServeOutcome | null {
     const i = orders.findIndex(o => o.id === orderId)
     if (i < 0) return null
-    const [o] = orders.splice(i, 1)
+    const o = orders[i]
     const ratio = Math.min(1, (waited.get(o.id) ?? 0) / Math.max(1, o.patience))
+    const out = serveOutcome(o.price, result, ratio)
+    // 先记账：存档写不进（存储满）这单不算交付，单子留着、份数不扣，可以再递一次
+    if (!recordSale(id, out.paid + out.tip, out.stars)) {
+      host.toast('这单没记上账（存档写不进去），再递一次', 3200)
+      return null
+    }
+    orders.splice(i, 1)
     waited.delete(o.id)
     urged.delete(o.id)
-    const out = serveOutcome(o.price, result, ratio)
     sold++
-    recordSale(id, out.paid + out.tip, out.stars)
     let item: THREE.Object3D | null = null
     try {
       item = kind.takeaway?.(o.spec) ?? null
@@ -403,7 +408,7 @@ export function openStallSession(deps: SessionDeps) {
         const box = boxOf()
         const l = left()
         bench.stats(
-          `钱箱 ¥${box.kind === id ? box.pending : 0} · ${Number.isFinite(l) ? `剩 ${l} 份 · ` : ''}口碑 ${(1 + repOf(id) * 4).toFixed(1)}`,
+          `钱箱 ¥${box.pending} · ${Number.isFinite(l) ? `剩 ${l} 份 · ` : ''}口碑 ${(1 + repOf(id) * 4).toFixed(1)}`,
         )
       }
     },

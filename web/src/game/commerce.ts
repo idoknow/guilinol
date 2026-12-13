@@ -126,6 +126,8 @@ export interface RewardRequest {
   amount: number
   firstClearOnly?: boolean
   idempotencyKey: string
+  /** 同一次写盘里顺带改存档别的块（摆摊结钱箱时扣钱箱）：入账和这处改动要么都写上，要么都没写。 */
+  patchSave?: (next: LocalSaveV1) => void
 }
 
 export interface RewardResult {
@@ -710,6 +712,7 @@ export function creditReward(req: RewardRequest): RewardResult {
     refId: `${req.source}:${req.refId}`,
     at: nowMs,
   })
+  req.patchSave?.(nextSave)
 
   if (!persistSaveSync(nextSave)) {
     return {ok: false, code: 'PERSIST_FAILED', credited: 0, balanceAfter: baseSave.money}

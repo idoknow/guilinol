@@ -57,7 +57,7 @@
 一张订单的生命周期：
 
 1. 顾客走到摊前 → 底座调 `kind.order({rng, hour, rain, rep})` 得到 `{price, label, makeSeconds, spec}`，补上 `id`、`customerId`、`patience`、`placedAt`，推进 `host.orders()` 并回调 `workbench.onOrder`。
-2. 摊种在工作台里做（可以挑单、并行做），做好调 `host.serve(orderId, {quality, remark?, charge?})`；底座算实收、小费、星级，顾客拿 `takeaway(spec)` 走人，钱进钱箱。
+2. 摊种在工作台里做（可以挑单、并行做），做好调 `host.serve(orderId, {quality, remark?, charge?})`（存档写不进时返回 null，单子还在，可以再递）；底座算实收、小费、星级，顾客拿 `takeaway(spec)` 走人，钱进钱箱。
 3. 等太久顾客叹气离开，底座回调 `onCancel`，口碑下降。
 
 摊种的约束：
@@ -93,6 +93,8 @@
 ### 钱（`base/money.ts`）
 
 - 顾客付的钱先进钱箱（存档 `stall.pending`），开着摊每 3 分钟（`BOX_EVERY_MS`）或收摊时调 `creditReward({source: 'mission_errand', refId: 'stall_<id>'})` 结算进主钱包。两次结算至少隔 30 s，单笔 ≤ ¥800，当天（北京时间）≤ ¥6000；没结完的留在钱箱，30 s 后再试。
+- 入账和扣钱箱是同一次写盘（`creditReward` 的 `patchSave`），写不进就两边都不动。幂等键 `stall:<摊种>:box:<累计出账>:<boxAt>:<金额>`：重试、另一台设备拿同一个旧钱箱再结，都只入一次账。
+- 一单先记账再算交付：存档写不进时 `host.serve` 返回 null，单子和份数都留着，可以再递。换摊时钱箱没结完，新收的钱并进钱箱，按钱箱原来的摊种结（三摊结算规则相同）。
 - 进货本钱开摊时扣，记 `service`、refId `stall_stock:<id>`；份数卖完提示收摊。
 - `REWARD_RULES`：`mission_errand:stall_suanye` / `stall_luosifen` / `stall_bbq` 各单笔 ¥800、每天 ¥6000、间隔 30 s。
 
@@ -112,7 +114,7 @@
 
 ### 存档
 
-`stall` 块（`lib/save-schema.ts` 登记，可选字段，`web/src/stall/save-block.ts` 读写与云合并）：三轮车租约 `lease`（见[三轮车租赁](tricycle-rental.md)）、各摊种口碑 `rep`（千分比）、累计单数 `served`、钱箱 `pending` / `pendingKind` / `boxAt`、结算记录 `paidAt` 和当天已结。
+`stall` 块（`lib/save-schema.ts` 登记，可选字段，`web/src/stall/save-block.ts` 读写与云合并）：三轮车租约 `lease`（见[三轮车租赁](tricycle-rental.md)）、各摊种口碑 `rep`（千分比）、累计单数 `served`、钱箱 `pending` / `pendingKind` / `boxAt`、钱箱累计进出账 `boxIn` / `boxOut`（只增不减，`pending` = 两者之差）、结算记录 `paidAt` 和当天已结。云合并时钱箱按 `boxIn` / `boxOut` 对账（两端各取大的再相减）：一台设备结过的钱不会被另一台的旧钱箱拉回来再结；两端各自新收的钱只留多的那份，宁可少算不重复结。旧档没有这两个数时以钱箱为准、出账从 0 记。
 
 ### 联机
 
