@@ -9,6 +9,7 @@ import numpy as np
 from shapely import STRtree
 from shapely.geometry import Point, LineString, Polygon
 from shapely.ops import unary_union
+from road_smooth import smooth_centerline
 
 from common import CHUNK, ll2xz, load_osm
 from features import area, points, polygons
@@ -49,7 +50,7 @@ def extract_road_network(frontage_footprints):
                     ped_areas.append(poly)
                 continue
             if kind in RULES['defaultWidth'] and tags.get('bridge', 'no') == 'no' and tags.get('tunnel', 'no') == 'no':
-                roads.append(profile(LineString(coords), tags, facades, elem['id']))
+                roads.append(profile(smooth_centerline(LineString(coords)), tags, facades, elem['id']))
         elif tags.get('water') or tags.get('natural') == 'water' or tags.get('waterway') == 'riverbank':
             for poly in polygons(area(elem)):
                 banks.append((poly, tags.get('name', ''), tags.get('water', '')))

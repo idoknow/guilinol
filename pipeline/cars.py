@@ -16,6 +16,7 @@ from shapely.ops import unary_union
 
 from common import ll2xz, load_osm
 from features import points
+from road_smooth import smooth_centerline
 from landmarks.jiefang_layout import motor_carriageways
 from road_profile import RULES, Road, facade_gap, pair_carriageways
 
@@ -125,7 +126,7 @@ def plan_cars(bounds, surface, buildings, sample, existing_bikes=(), docks=None,
         pts = points(el)
         if len(pts) < 2:
             continue
-        line = LineString(pts)
+        line = smooth_centerline(LineString(pts))
         if not bounds.intersects(line):
             continue
         is_bridge = tags.get('bridge', 'no') != 'no'

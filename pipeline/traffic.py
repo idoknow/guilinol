@@ -2,8 +2,8 @@ import gzip
 import json
 import math
 import re
-from itertools import chain
-from collections import defaultdict
+from itertools import chain, count as icount
+from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,6 +13,7 @@ from shapely.ops import unary_union
 from shapely.prepared import prep
 
 from common import OUT, ll2xz, load_osm
+from road_smooth import smooth_way_chain
 from traffic_parking import allowed, bake_parking
 from landmarks.jiefang_layout import SPAN_WAYS, deck_level
 
@@ -173,7 +174,11 @@ def bake(output, manifest, rendered_roads=None):
     # pre-existing lane keeps its ID in graph.json.gz and all streaming cells.
     existing = (way for way in elements if way.get('tags', {}).get('highway')
                 not in ('motorway', 'motorway_link'))
-    for way in chain(existing, motorway_sections(elements), graded_motorways(elements)):
+    all_ways = list(chain(existing, motorway_sections(elements), graded_motorways(elements)))
+    ref_counts = Counter(ref for way in all_ways if way['type'] == 'way' for ref in way.get('nodes', []))
+    shared_refs = {ref for ref, n in ref_counts.items() if n > 1}
+    synth_ids = icount(-1, -1)
+    for way in all_ways:
         tags = way.get('tags', {})
         linear = way['id'] not in SPAN_WAYS and any(tags.get(key,'no')!='no' for key in ('bridge','tunnel'))
         is_shizijie_ug = way['id'] in underpass_way_set
@@ -184,6 +189,8 @@ def bake(output, manifest, rendered_roads=None):
             continue
         refs = way['nodes']
         coords = [ll2xz(pt['lat'], pt['lon']) if pt else None for pt in way['geometry']]
+        if not is_shizijie_ug:
+            coords, refs = smooth_way_chain(coords, refs, shared_refs, synth_ids)
         direction = tags.get('oneway', 'yes' if tags.get('junction') == 'roundabout' else 'no')
         single = direction in ('yes', '1', 'true', '-1')
         bridge_motor = way['id'] in SPAN_WAYS and kind in MOTOR
