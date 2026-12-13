@@ -75,6 +75,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 | `street-show` | — | `web/src/mod-garage/street-show.ts` | 改装台「出街炸街」进入；收工、骑走、超时或离开交车位退出 | 主画布；热点标记与彩纸几何、材质、贴图和 HUD DOM，`dispose` 全部释放 |
 | `youcha-shop` | — | `web/src/youcha/index.ts` | 金龍寨门口按 `F` 进店进入；离店退出 | 自建 WebGLRenderer、店内场景、客人、音效与 DOM；`dispose` 全部释放并 `forceContextLoss` |
 | `fine-terminal` | — | `web/src/traffic-duty/fine-terminal/ui.ts` | 罚单终端打开时进入；会话结束（`session.result` 落定）或取消时退出 | 终端模型，`dispose` 时释放 |
+| `stall-session` | `stall` | `web/src/stall/base/session.ts` | 租着的三轮车旁按 `F` 出摊、选好摊种进货后进入；收摊、骑走、离摊 60 m、租期到、货卖完或车被收回时退出 | 主画布；顾客人形（路人模板共享，实例自己释放）、摊种道具、做单视图与气泡 DOM、音效；`dispose` 释放实例与 DOM |
 
 无人机、直升机、米粉店、吸烟、交警执勤主流程目前没有自己的动画循环，仍由 `main.ts` 直接按帧调用（`heli.tick`、`mifen.step`、`drinks.step`、`trafficDuty.step` 等），之后迁成 `PlayModule` 时登记到这张表。
 

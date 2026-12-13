@@ -3,8 +3,9 @@
  * 拍照、室内、无人机这类长期锁跟着各自的玩法开关；商店、相机包、牌桌、修无人机这类界面锁是瞬态的，退出步行时一并清掉，
  * 免得面板在步行模式外关闭、回来后角色永久卡住。
  */
-export type HoldSource = 'shop' | 'rack' | 'cards' | 'repair' | 'photo' | 'indoor' | 'drone'
-export const TRANSIENT_HOLDS: readonly HoldSource[] = ['shop', 'rack', 'cards', 'repair']
+export type HoldSource = 'shop' | 'rack' | 'cards' | 'repair' | 'photo' | 'indoor' | 'drone' | 'stall'
+/** 'stall'：三轮车摊位的做单视图（stall/base/bench.ts）。 */
+export const TRANSIENT_HOLDS: readonly HoldSource[] = ['shop', 'rack', 'cards', 'repair', 'stall']
 
 export function createHoldLocks() {
   const sources = new Set<HoldSource>()

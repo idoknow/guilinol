@@ -1,5 +1,6 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
 import {ride} from './carpool/state'
+import {createTrikeMesh,isTrikePaint} from './stall/trike/model'
 import {createCorrectionSet} from './net-correction'
 import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
@@ -211,7 +212,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       view.bike.visible=draws
       if(draws){
         const look=kind+':'+(player.vp??0)
-        if(view.craft!==look){view.craft=look;const next=vehicleModel(kind==='sbike'?'bike':kind,player.vp??0,{shared:kind==='sbike',kickstand:false});view.bike.geometry=next.geometry;view.bike.clear();view.bike.add(...next.children)}
+        if(view.craft!==look){view.craft=look;const next=kind==='bike'&&isTrikePaint(player.vp)?createTrikeMesh({lid:true}).mesh:vehicleModel(kind==='sbike'?'bike':kind,player.vp??0,{shared:kind==='sbike',kickstand:false});view.bike.geometry=next.geometry;view.bike.clear();view.bike.add(...next.children)}
         view.bike.position.set(craft!.x,craft!.y,craft!.z)
         view.bike.rotation.set(craft!.pitch,craft!.yaw,craft!.lean,'YXZ')
         if(player.kd&&kind!=='car'){view.bike.rotation.z=1.4;view.bike.position.y+=.19}

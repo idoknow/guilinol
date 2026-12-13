@@ -60,7 +60,7 @@ sequenceDiagram
 
 - **扣款**（`purchase` / `service` / `fine`）：`delta` 必须为负。余额不够时，罚款扣到 0，购买和服务拒绝（`INSUFFICIENT_FUNDS`）。
 - **购买核价**：`outfit_item` / `outfit_preset` / `ebike_model` / `ebike_upgrade` / `ebike_visual` / `title` 按商品目录（`server/economy-catalog.mjs` 读 `web/src/game/catalog.ts`、`web/src/achievements/titles.ts`）查价：付得比目录价少拒绝（`PRICE_MISMATCH`），目录里没有的商品拒绝（`UNKNOWN_ITEM`），多付照实际扣。香烟、饮品、渔具、牌局、服务类不核价（价格在运行时决定或不产生物品），只核余额。
-- **退款**（`refund`）：客户端只能退饮品（`drink:`，`CLIENT_REFUND_SOURCES`），其它来源一律 `NO_PURCHASE`；金额不能超过同一 `refId` 已扣、未退的金额（`OVER_TX_CAP`）。服务端退款（直升机未登机）直接记账。
+- **退款**（`refund`）：客户端只能退饮品（`drink:`）和三轮车押金（`trike_deposit:`，[三轮车行](tricycle-rental.md)），即 `CLIENT_REFUND_SOURCES`，其它来源一律 `NO_PURCHASE`；金额不能超过同一 `refId` 已扣、未退的金额（`OVER_TX_CAP`）。服务端退款（直升机未登机）直接记账。
 - **调试造钱**：`cards:debug`、`achievement:verify_fund` 等（`isDebugRef`）线上一律拒收，只有本地验收服务端开 `GLOL_ECONOMY_DEBUG=1` 才放行。
 - **实际入账为 0**（罚款时余额已为 0、余额已到上限）也记一行流水，占住幂等键，重交按 `replay` 返回。
 - **任务奖励**（来源 `mission_delivery` / `mission_errand` / `mission_taxi` / `mission_race` / `mission_first_clear`，引用为 `web/src/missions/*.json` 的任务 id）：
@@ -79,6 +79,7 @@ sequenceDiagram
 | `mission_errand:mixue_staff_shift` | 180 | 5400 | 1 分钟 |
 | `mission_errand:traffic_duty_jiefang` | 3000 | 15000 | 1 分钟 |
 | `mission_errand:lishang_street_snap` | 300 | 3600 | 1 分钟 |
+| `mission_errand:stall_suanye` / `stall_luosifen` / `stall_bbq` | 800 | 6000 | 30 秒 |
 | `mission_errand:youcha_jinlongzhai` | 300 | 8000 | 15 秒 |
 
   "每天"按北京时间自然日（`shanghaiDay`）。不在表里的正数来源一律拒绝（`UNKNOWN_SOURCE`）。新玩法要发钱，先在这张表或任务表里登记。

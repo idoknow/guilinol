@@ -62,6 +62,9 @@ export function buildInteractionContext(ctx: WalkCtx) {
   // 解放西路金龍寨打油茶（docs/youcha.md）
   const youchaCand =
     !shopHit && !drinksCand && !mldCand && !ctx.cigarette.active ? youchaDoorCandidate(pos.x, pos.z, footY) : null
+  // 三多路三轮车行柜台：租车 / 还车（docs/tricycle-rental.md）
+  const stallCand =
+    !shopHit && !drinksCand && !mldCand && !youchaCand ? (ctx.stall?.candidate(pos.x, pos.z, footY) ?? null) : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
@@ -98,7 +101,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
             displayName: mldCand.displayName,
             distance: mldCand.distance,
           }
-        : youchaCand
+        : (youchaCand ?? stallCand)
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
   const nearServiceBay = serviceHit
     ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
@@ -172,6 +175,7 @@ export function makeInteractArbiter(ctx: WalkCtx) {
         enterYouchaDoor()
         return
       }
+      if (ctx.stall?.interact(shopId)) return
       const shop = getShop(shopId)
       if (!shop) return
       if (shop.kind === 'smoke') {

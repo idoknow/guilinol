@@ -42,6 +42,8 @@ export interface EbikeUpgradeMods {
   capacityScale?: number
   drainMul?: number
   maxCapKmh?: number
+  /** 商用三轮（docs/tricycle-rental.md）：不侧倾、不翘头、不自动摔车，极速封顶 TRIKE_MAX_KMH。 */
+  upright?: boolean
 }
 
 export interface NormalizedEbikeUpgrades {
@@ -77,9 +79,13 @@ export interface ResolvedEbikeProfile {
   gripMul?: number
   brakeMul?: number
   launchMul?: number
+  /** 三轮：ride.ts 据此不侧倾、不自动摔车。 */
+  upright?: boolean
 }
 
 export const EBIKE_COMPLIANT_CAP_KMH = 25
+/** 商用三轮的极速（km/h）：后斗满载，比两轮慢。 */
+export const TRIKE_MAX_KMH = 28
 export const EBIKE_DEFAULT_GEAR = 2
 export const BICYCLE_DEFAULT_GEAR = 2
 export const EBIKE_STANDARD_MAX_KMH = 50
@@ -196,12 +202,13 @@ export function resolveEbikeProfile(vehicleType: EbikeVehicleType, mods?: EbikeU
     ? Math.max(base.stockMaxKmh, Math.min(EBIKE_UPGRADE_MAX_KMH, mods!.maxCapKmh!))
     : EBIKE_UPGRADE_MAX_KMH
   const extraKmh = motorLevel * 6 + controllerLevel * 7 + topKmhBonus
-  const tierMaxKmh = Math.min(ceiling, base.stockMaxKmh + extraKmh)
+  const upright = mods?.upright === true
+  const tierMaxKmh = Math.min(ceiling, base.stockMaxKmh + extraKmh, upright ? TRIKE_MAX_KMH : Infinity)
   const d3Extra = Math.max(0, tierMaxKmh - base.stockMaxKmh) * .45
   const gears: EbikeGearProfile[] = base.gears.map(g =>
     g.id === 4 ? {...g, maxKmh: tierMaxKmh}
       : g.id === 3 && d3Extra > 0 ? {...g, maxKmh: +(g.maxKmh + d3Extra).toFixed(1)}
-        : g,
+        : upright ? {...g, maxKmh: Math.min(g.maxKmh, tierMaxKmh)} : g,
   )
   const upgraded = motorLevel > 0 || controllerLevel > 0 || batteryLevel > 0 || topKmhBonus > 0
   return {
@@ -215,6 +222,7 @@ export function resolveEbikeProfile(vehicleType: EbikeVehicleType, mods?: EbikeU
     compliantCapKmh: EBIKE_COMPLIANT_CAP_KMH,
     defaultGear: EBIKE_DEFAULT_GEAR,
     allowUpgrades: true,
+    ...(upright ? {allowWheelie: false, upright} : {}),
     capacityScale,
     accelMul,
     drainMul: Math.max(.55, drainMul),

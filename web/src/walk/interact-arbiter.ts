@@ -44,6 +44,8 @@ export interface VehicleCandidateSnapshot {
   alreadyUnlocked?: boolean
   /** Another room player's parked personal e-bike: shown, never rideable. */
   foreign?: boolean
+  /** 三多路车行租来的商用三轮（docs/tricycle-rental.md）。 */
+  trike?: boolean
 }
 
 export interface BoatCandidateSnapshot {
@@ -61,6 +63,8 @@ export interface ShopCandidateSnapshot {
   anyMode?: boolean
   /** The player is outside a walk-in shop (Wangcheng drinks): any rideable vehicle within reach wins over the door. */
   yieldsToVehicle?: boolean
+  /** `displayName` is the whole [F] label (三轮车行「租三轮车」「还车 · 退押金」), not a shop name to wrap in 「进店 · 」. */
+  rawLabel?: boolean
 }
 
 export interface ServiceBayCandidateSnapshot {
@@ -246,6 +250,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     const dn = ctx.nearShop.displayName
     const label =
       merrylandStop ||
+      ctx.nearShop.rawLabel ||
       dn.startsWith('取杯') ||
       dn.startsWith('点单') ||
       dn.startsWith('应聘') ||
@@ -286,7 +291,9 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
           : '开车'
         : v.kind === 'bicycle'
           ? '骑单车'
-          : v.foreign
+          : v.trike
+            ? '骑三轮车'
+            : v.foreign
             ? '别人的电动车'
             : v.ownership === 'personal'
             ? '骑我的电摩'

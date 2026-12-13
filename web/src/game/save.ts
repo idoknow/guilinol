@@ -118,6 +118,7 @@ import {emptyAchievements, mergeAchievements, readAchievements, type Achievement
 import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 import {emptyStreetShow, mergeStreetShow, readStreetShow, recordShow, type StreetShowSave} from '../mod-garage/save-block'
 import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
+import {emptyStall, mergeStall, readStall, type StallSave} from '../stall/save-block'
 import {
   emptyCheckpoints,
   mergeCheckpoints,
@@ -135,6 +136,8 @@ export interface LocalSaveV1 {
   cards: CardsSave
   /** 乐群路改装店「炸街」战绩（docs/emoto-mod.md）。 */
   streetShow?: StreetShowSave
+  /** 三多路三轮车租约与摆摊钱箱、口碑（docs/stall.md）。 */
+  stall?: StallSave
   /** 新手引导（IDOK-903）：只有新角色才有；没有 = 老玩家，Guilin Pass 默认已持有。 */
   onboarding?: OnboardingSave
   [AVATAR_KEY]?: Avatar
@@ -385,6 +388,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
     achievements: emptyAchievements(),
     cards: emptyCards(),
     streetShow: emptyStreetShow(),
+    stall: emptyStall(),
     schemaVersion: SAVE_SCHEMA_VERSION,
     packs: [],
     money: DEFAULT_START_MONEY,
@@ -431,6 +435,7 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
     achievements: structuredClone(save.achievements ?? emptyAchievements()),
     cards: readCards(save.cards),
     streetShow: readStreetShow(save.streetShow),
+    stall: readStall(save.stall),
     ...(save.onboarding ? {onboarding: {...save.onboarding}} : {}),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
@@ -622,6 +627,7 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
     achievements: readAchievements(raw.achievements),
     cards: readCards(raw.cards),
     streetShow: readStreetShow(raw.streetShow),
+    stall: readStall(raw.stall),
     ...(readOnboarding(raw.onboarding) ? {onboarding: readOnboarding(raw.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
@@ -995,6 +1001,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     achievements: mergeAchievements(local.achievements, cloud.achievements),
     cards: mergeCards(readCards(local.cards), readCards(cloud.cards)),
     streetShow: mergeStreetShow(readStreetShow(local.streetShow), readStreetShow(cloud.streetShow)),
+    stall: mergeStall(readStall(local.stall), readStall(cloud.stall)),
     ...(mergeOnboarding(local.onboarding, cloud.onboarding) ? {onboarding: mergeOnboarding(local.onboarding, cloud.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
