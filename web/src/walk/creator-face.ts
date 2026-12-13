@@ -58,27 +58,90 @@ function laughTexture(): T.CanvasTexture | undefined {
 }
 
 // Match the contours of the selected face, including the square/oval jaw morph.
+// One street build sends ~1.5k depth probes down -z. A probe can only hit a triangle whose xy box holds it, so the
+// face triangles are binned once on a 5 mm xy grid (boxes padded far past rounding) and each probe tests only the few
+// in its cell with the same Ray.intersectTriangle: the same hits, the same depth. A triangle with a non-finite xy
+// corner (and any non-finite probe) still goes through the full list.
+const FACE_CELL = 0.005,
+  FACE_PAD = 1e-5
 function frontOfFace(geometry: T.BufferGeometry) {
   const positions = geometry.getAttribute('position'),
     index = geometry.index!
   const triangles: T.Triangle[] = []
   for (let i = 0; i < index.count; i += 3) {
-    const a = new T.Vector3().fromBufferAttribute(positions, index.getX(i))
-    if (a.y < 1.54 || a.y > 1.69 || Math.abs(a.x) > 0.11 || a.z < 0) continue
+    const first = index.getX(i),
+      ax = positions.getX(first),
+      ay = positions.getY(first),
+      az = positions.getZ(first)
+    if (ay < 1.54 || ay > 1.69 || Math.abs(ax) > 0.11 || az < 0) continue
     triangles.push(
       new T.Triangle(
-        a,
+        new T.Vector3(ax, ay, az),
         new T.Vector3().fromBufferAttribute(positions, index.getX(i + 1)),
         new T.Vector3().fromBufferAttribute(positions, index.getX(i + 2)),
       ),
     )
   }
+  const boxes = new Float64Array(triangles.length * 4),
+    wild: number[] = []
+  let gx = Infinity,
+    gy = Infinity,
+    hx = -Infinity,
+    hy = -Infinity
+  triangles.forEach((t, k) => {
+    const x0 = Math.min(t.a.x, t.b.x, t.c.x) - FACE_PAD,
+      y0 = Math.min(t.a.y, t.b.y, t.c.y) - FACE_PAD,
+      x1 = Math.max(t.a.x, t.b.x, t.c.x) + FACE_PAD,
+      y1 = Math.max(t.a.y, t.b.y, t.c.y) + FACE_PAD
+    if (![x0, y0, x1, y1].every(Number.isFinite)) {
+      wild.push(k)
+      return
+    }
+    boxes.set([x0, y0, x1, y1], k * 4)
+    gx = Math.min(gx, x0)
+    gy = Math.min(gy, y0)
+    hx = Math.max(hx, x1)
+    hy = Math.max(hy, y1)
+  })
+  const nx = gx < hx ? Math.floor((hx - gx) / FACE_CELL) + 1 : 0,
+    ny = gy < hy ? Math.floor((hy - gy) / FACE_CELL) + 1 : 0
+  const start = new Int32Array(nx * ny + 1)
+  const cells = (k: number, visit: (cell: number) => void) => {
+    const q = k * 4,
+      cx0 = Math.floor((boxes[q] - gx) / FACE_CELL),
+      cy0 = Math.floor((boxes[q + 1] - gy) / FACE_CELL),
+      cx1 = Math.floor((boxes[q + 2] - gx) / FACE_CELL),
+      cy1 = Math.floor((boxes[q + 3] - gy) / FACE_CELL)
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) visit(cy * nx + cx)
+  }
+  const binned = triangles.map((_, k) => k).filter((k) => !wild.includes(k))
+  for (const k of binned) cells(k, (cell) => start[cell + 1]++)
+  for (let c = 0; c < nx * ny; c++) start[c + 1] += start[c]
+  const items = new Int32Array(start[nx * ny]),
+    fill = start.slice(0, nx * ny)
+  for (const k of binned) cells(k, (cell) => (items[fill[cell]++] = k))
   const ray = new T.Ray(new T.Vector3(), new T.Vector3(0, 0, -1)),
     hit = new T.Vector3()
   return (x: number, y: number) => {
     ray.origin.set(-x, 1.56849 + y, 0.3)
     let z = 0
-    for (const t of triangles) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) z = Math.max(z, hit.z)
+    const ox = ray.origin.x,
+      oy = ray.origin.y
+    if (!Number.isFinite(ox) || !Number.isFinite(oy)) {
+      for (const t of triangles) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) z = Math.max(z, hit.z)
+      return 0.0114245 - z
+    }
+    const cx = Math.floor((ox - gx) / FACE_CELL),
+      cy = Math.floor((oy - gy) / FACE_CELL)
+    if (cx >= 0 && cy >= 0 && cx < nx && cy < ny)
+      for (let j = start[cy * nx + cx], end = start[cy * nx + cx + 1]; j < end; j++) {
+        const t = triangles[items[j]]
+        if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) z = Math.max(z, hit.z)
+      }
+    for (const k of wild) {
+      const t = triangles[k]
+      if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) z = Math.max(z, hit.z)
+    }
     return 0.0114245 - z
   }
 }

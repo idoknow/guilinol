@@ -3,7 +3,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
 import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
-import {createAvatarOutfitController, type VisualOutfitOptions} from './outfits'
+import {avatarOutfitControllerSteps, type VisualOutfitOptions} from './outfits'
+import {drain, runPaced} from './build-pacer'
 import {withMascotSuit} from './mascot-suit'
 import {sculptWeights} from '../../../lib/face-sculpt'
 import {facialFeatures} from './creator-face'
@@ -137,27 +138,87 @@ function refineProportions(scene: T.Object3D) {
   head?.position.multiplyScalar(0.94)
 }
 const models = new Map<string, ReturnType<GLTFLoader['loadAsync']>>()
-export async function characterModel(a: Avatar) {
+/** The body glb and the hair library, loaded once and shared by every build. */
+function characterAssets(a: Avatar) {
   let pending = models.get(a.body)
   if (!pending) {
     pending = new GLTFLoader().loadAsync('./avatar/figure_' + a.body + '.glb')
     models.set(a.body, pending)
     pending.catch(() => models.delete(a.body))
   }
-  const [model, hair] = await Promise.all([pending, hairLibrary()])
+  return Promise.all([pending, hairLibrary()])
+}
+export async function characterModel(a: Avatar) {
+  return drain(modelSteps(a, await characterAssets(a)))
+}
+/** Triangles per step of vertexNormalSteps: the 5040-triangle body takes three. */
+const NORMAL_CHUNK = 1800
+/**
+ * geometry.computeVertexNormals() as build steps: three r180's own code for an indexed geometry, the same calls in
+ * the same order, so the normals come out bit for bit the same. Without an index or position it is three's call.
+ */
+function* vertexNormalSteps(geometry: T.BufferGeometry) {
+  const index = geometry.index,
+    position = geometry.getAttribute('position')
+  if (!index || !position) {
+    geometry.computeVertexNormals()
+    return
+  }
+  let normal = geometry.getAttribute('normal')
+  if (normal === undefined) {
+    normal = new T.BufferAttribute(new Float32Array(position.count * 3), 3)
+    geometry.setAttribute('normal', normal)
+  } else {
+    for (let i = 0, il = normal.count; i < il; i++) normal.setXYZ(i, 0, 0, 0)
+  }
+  const pA = new T.Vector3(), pB = new T.Vector3(), pC = new T.Vector3()
+  const nA = new T.Vector3(), nB = new T.Vector3(), nC = new T.Vector3()
+  const cb = new T.Vector3(), ab = new T.Vector3()
+  for (let i = 0, il = index.count; i < il; i += 3) {
+    if (i && i % (NORMAL_CHUNK * 3) === 0) yield
+    const vA = index.getX(i), vB = index.getX(i + 1), vC = index.getX(i + 2)
+    pA.fromBufferAttribute(position, vA)
+    pB.fromBufferAttribute(position, vB)
+    pC.fromBufferAttribute(position, vC)
+    cb.subVectors(pC, pB)
+    ab.subVectors(pA, pB)
+    cb.cross(ab)
+    nA.fromBufferAttribute(normal, vA)
+    nB.fromBufferAttribute(normal, vB)
+    nC.fromBufferAttribute(normal, vC)
+    nA.add(cb)
+    nB.add(cb)
+    nC.add(cb)
+    normal.setXYZ(vA, nA.x, nA.y, nA.z)
+    normal.setXYZ(vB, nB.x, nB.y, nB.z)
+    normal.setXYZ(vC, nC.x, nC.y, nC.z)
+  }
+  geometry.normalizeNormals()
+  normal.needsUpdate = true
+}
+/** characterModel as build steps (build-pacer.ts): the work between two yields stays one block. */
+function* modelSteps(a: Avatar, [model, hair]: Awaited<ReturnType<typeof characterAssets>>) {
   const scene = clone(model.scene) as T.Group
   refineProportions(scene)
+  yield
   scene.userData.creatorHair = hairstyle(a, hair.scene)
+  yield
+  const bodies: T.SkinnedMesh<T.BufferGeometry, T.MeshStandardMaterial>[] = []
   scene.traverse((node) => {
-    if (node instanceof T.SkinnedMesh) {
-      node.geometry = node.geometry.clone()
-      rememberHead(node)
-      shapeHead(node.geometry, a)
-      node.geometry.computeVertexNormals()
-      node.material = node.material.clone()
-      streetShading(node.material, true)
-    }
+    if (node instanceof T.SkinnedMesh) bodies.push(node)
   })
+  for (const node of bodies) {
+    node.geometry = node.geometry.clone()
+    rememberHead(node)
+    yield
+    shapeHead(node.geometry, a)
+    yield
+    yield* vertexNormalSteps(node.geometry)
+    yield
+    node.material = node.material.clone()
+    streetShading(node.material, true)
+    yield
+  }
   return {...model, scene}
 }
 
@@ -204,17 +265,25 @@ export function hairstyle(a: Avatar, library: T.Object3D) {
   return hair
 }
 export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
+  return drain(styleSteps(scene, rig, a))
+}
+/** styleCharacter as build steps (build-pacer.ts). */
+function* styleSteps(scene: T.Group, rig: AvatarRig, a: Avatar) {
   const head = rig.attachments.head!
   scene.userData.characterSkin = skinTones[a.skin]
   // IDOK-674 R4a: 3D hood / collar pieces join the body geometry (+0 draws) before the ink hull reads its normals.
   // (the handle lives in a WeakMap off the geometry: scene.userData is JSON-copied by Object3D.clone)
   bakeStarterDetails(rig.skinnedMesh!, a)
+  yield
   addOutline(rig.skinnedMesh!, 0.008)
+  yield
   addOutline(scene.userData.creatorHair, 0.004)
   head.add(scene.userData.creatorHair)
   delete scene.userData.creatorHair
   scene.userData.creatorBody = a.body
+  yield
   head.add(facialFeatures(rig.skinnedMesh!.geometry, a))
+  yield
   if (a.body === 'f') {
     const base = rig.skinnedMesh!,
       skeleton = base.skeleton
@@ -279,7 +348,8 @@ export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
     base.parent!.add(skirt)
     skirt.bind(skeleton, base.bindMatrix)
   }
-  return withMascotSuit(createAvatarOutfitController(scene, rig), scene, rig.skinnedMesh)
+  const outfitController = yield* avatarOutfitControllerSteps(scene, rig)
+  return withMascotSuit(outfitController, scene, rig.skinnedMesh)
 }
 /**
  * IDOK-674 R3 skirt cloth: plain A-line / knife pleats / pleated check, drawn in the skirt's own rest frame
@@ -383,11 +453,18 @@ export function shareNpcCraft(scene: T.Object3D) {
   })
 }
 
-export async function previewCharacter(a: Avatar & {npc?: boolean}, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>) {
-  const model = await characterModel(a),
+/** @param paced build from the main loop, a step per frame budget (build-pacer.ts), instead of in one block */
+export async function previewCharacter(a: Avatar & {npc?: boolean}, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>, paced = false) {
+  const steps = previewSteps(a, await characterAssets(a), outfit, options)
+  return paced ? runPaced(steps) : drain(steps)
+}
+function* previewSteps(a: Avatar & {npc?: boolean}, assets: Awaited<ReturnType<typeof characterAssets>>, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>) {
+  const model = yield* modelSteps(a, assets),
     rig = ensureAvatarRig(model.scene)
   if (a.npc) shareNpcCraft(model.scene)
-  const outfitController = styleCharacter(model.scene, rig, a)
+  yield
+  const outfitController = yield* styleSteps(model.scene, rig, a)
+  yield
   outfitController.applyEquipped(resolveAvatarOutfit(a, outfit),options)
   return {...model, outfitController}
 }

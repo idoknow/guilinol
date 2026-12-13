@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：注册后捏人页（体型、样貌、发型、首套穿搭）的流程、界面、存档字段和路人复用
-> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/walk/mascot-suit.ts`、`web/src/traffic/crowd.ts`、`web/src/traffic/street-wardrobe.ts`
-> 最后核对：2026-12-10
+> 代码入口：`web/src/ui/creator.ts`、`lib/avatar.ts`、`web/src/walk/character.ts`、`web/src/walk/build-pacer.ts`、`web/src/walk/outfit-partition.ts`、`web/src/walk/mascot-suit.ts`、`web/src/traffic/crowd.ts`、`web/src/traffic/street-wardrobe.ts`
+> 最后核对：2026-12-12
 
 Rock 2026-11-22: the default look should be simple. After registering, players enter a page where they
 customise their character. Make the people look Chinese and dress them in what young people in China
@@ -20,7 +20,7 @@ actually wear today.
 
 **谁在用：**
 
-- 主城街上（`crowd.ts`）：带骨骼的路人用 28 个模板槽（桌面）/ 21 个（触屏，按需构建，一次一个）。行人 ID 哈希到「家」槽；家槽已有人在视野里时改用下一个空闲槽，不出现并排走的双胞胎。没人用的槽每 2.5 s（触屏 6 s）换一套搭配册里的下一套（只改顶点色和 uniform，在 `backgroundSlot` 空档里做；该槽回收池里的旧克隆先丢弃）。每个模板约 2 MB、1.9 万三角形：桌面 28 个比原来的 21 个多约 14 MB，触屏仍是 21 个。换一次装 0.3 ms；桌面街口 1200 帧开 / 关轮换对比，超过 50 ms 的帧 42–43 帧、长任务总时长 3.2–3.7 s，差别在噪声内（本机 Metal 无头浏览器测的，不代表真机）。
+- 主城街上（`crowd.ts`）：带骨骼的路人用 28 个模板槽（桌面）/ 21 个（触屏，按需构建，一次一个）。模板分帧构建：`buildPasserby(…, paced=true)` → `previewCharacter(…, paced)` 把建模、描边、五官、衣服分区、书包等拆成约 20 步，由主循环 `npc` 更新每帧推进一小段（预算 0.5 ms，至少一步，见[主循环](game-loop.md)），建完才替换批量小人；其它调用方（捏人页、封面、联机玩家、园区、店内客人）照旧一次建完，结果逐字节相同。行人 ID 哈希到「家」槽；家槽已有人在视野里时改用下一个空闲槽，不出现并排走的双胞胎。没人用的槽每 2.5 s（触屏 6 s）换一套搭配册里的下一套（只改顶点色和 uniform，在 `backgroundSlot` 空档里做；该槽回收池里的旧克隆先丢弃）。每个模板约 2 MB、1.9 万三角形：桌面 28 个比原来的 21 个多约 14 MB，触屏仍是 21 个。换一次装 0.3 ms；桌面街口 1200 帧开 / 关轮换对比，超过 50 ms 的帧 42–43 帧、长任务总时长 3.2–3.7 s，差别在噪声内（本机 Metal 无头浏览器测的，不代表真机）。
 - 所有走 `randomPasserby` 的 NPC（奶茶店顾客、米粉店食客、牌局对手、医院访客、小香港街坊、无人机镜头里的人）都从当季搭配册随机拿一套；医院职员、急救员等制服照旧覆盖。
 - 电驴骑手（`rider-pool.ts`）：孩子取学生册，大人青年 / 中年交替，头盔照旧。
 - 富甲天下的十个对手按角色从目录里挑款式族和颜色（竹筏老汉穿麻布对襟衫配灯笼裤、木匠穿斜纹工装衬衫配木工裤……）。

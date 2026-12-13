@@ -68,7 +68,7 @@ firstFrame 和 playable 从导航起点开始计时，包含玩家停在封面�
 | 角色/载具 `player` | 步行/开车/直升机/公交/出租车逻辑（不含物理） | 2 | 1 | 1 |
 | 相机 `camera` | 单列耗时；过渡期与 `player` 共用原额度 | 同上 | 同上 | 同上 |
 | 交通 `traffic` | 交通模拟步进、车辆实例化、信号灯、执勤交通 | 4 | 2 | 2 |
-| 行人/NPC `npc` | 人群和骑手动画、执勤警员 | 2 | 1 | 1 |
+| 行人/NPC `npc` | 人群和骑手动画、执勤警员、路人模板分帧构建 | 2 | 1 | 1 |
 | 流式加载 `stream` | 瓦片/地标调度、城市升级道具同步 | 3 | 1.5 | 1.5 |
 | 玩法 `gameplay` | 成就、新手引导、游玩 HUD 标记与遥控无人机、单机、米粉、饮品、执勤、室内场景、存档节流 | 1.5 | 0.7 | 0.7 |
 | HUD/界面 `ui` | 调试状态行、性能面板（渲染后的 DOM 写入） | 1.5 | 1 | 0.8 |
@@ -132,7 +132,7 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 | `physics` | 物理 | Rapier `world.step()`（`web/src/walk/rapier-guard.ts`） |
 | `player` | 角色/载具 | 步行/开车/直升机/公交/出租车/拼车 tick（不含 `physics`） |
 | `traffic` | 交通 | 交通模拟步进、车辆实例化、信号灯、执勤交通（不含 `npc`） |
-| `npc` | 行人/NPC | 人群与骑手动画（`traffic/index.ts` 的 `people.animate` / `riders.animate`）、执勤警员 |
+| `npc` | 行人/NPC | 人群与骑手动画（`traffic/index.ts` 的 `people.animate` / `riders.animate`）、执勤警员、路人模板分帧构建（`walk/build-pacer.ts`，每帧预算 0.5 ms，至少一步） |
 | `stream` | 流式加载 | `stream.tick`、`updateLandmarks`、城市升级道具同步 |
 | `gameplay` | 玩法 | 成就、新手引导、游玩 HUD 标记与遥控无人机（要在渲染前改相机和 3D 标记）、单机、米粉、饮品、执勤、室内场景、存档节流 |
 | `ui` | HUD/界面 | 调试状态行与其它渲染后的每帧 DOM 写入 |

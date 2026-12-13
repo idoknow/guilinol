@@ -1,4 +1,5 @@
 import {backgroundSlot} from '../after-entry'
+import {drain,runPaced,withoutPacing} from '../walk/build-pacer'
 import {worldNow} from '../global-time'
 import {streetLook,streetSeason,streetTemplateIndex,type StreetAge} from './street-wardrobe'
 import type {AvatarOutfit} from '../../../lib/avatar'
@@ -99,8 +100,8 @@ function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
   return s
 }
 
-/** Builds a rounded, multi-segment low-poly student backpack (1 merged mesh / 1 draw call, zero BoxGeometry). */
-function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
+/** Builds a rounded, multi-segment low-poly student backpack (1 merged mesh / 1 draw call, zero BoxGeometry), in two build steps (walk/build-pacer.ts). */
+function* roundedBackpackSteps(paletteIdx: number): Generator<undefined, THREE.Mesh> {
   const pal = BACKPACK_PALETTES[paletteIdx % BACKPACK_PALETTES.length]
   const rawParts: THREE.BufferGeometry[] = []
   const push = (geom: THREE.BufferGeometry, hex: number) => {
@@ -135,6 +136,7 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
   const handle = new THREE.TorusGeometry(0.032, 0.009, 4, 8, Math.PI)
   handle.translate(0, 0.19, 0.175)
   push(handle, pal.trim)
+  yield
 
   for (const s of [-1, 1]) {
     // Full over-shoulder strap contour hugging attach_torso chest/coat shoulders cleanly
@@ -158,11 +160,11 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
   return mesh
 }
 
-/** One street passer-by model: rigged character with its age look (hair tint, height and girth, student backpack). The street crowd and 小香港 B1 both build theirs here. */
-export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>):Promise<PasserbyTemplate>{
+/** One street passer-by model: rigged character with its age look (hair tint, height and girth, student backpack). The street crowd and 小香港 B1 both build theirs here. `paced`: the build runs a few ms per frame from the main loop (walk/build-pacer.ts). */
+export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>,paced=false):Promise<PasserbyTemplate>{
   const mod=await import('../walk/character')
   await backgroundSlot()
-  const model=await mod.previewCharacter({...look,npc:true},undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'})
+  const model=await mod.previewCharacter({...look,npc:true},undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'},paced)
   const hairMesh=model.scene.userData.creatorHair as THREE.Object3D|undefined
   // userData is emptied so clones don't JSON-copy the hair library; re-dressing needs the skin and body back for a moment.
   const {characterSkin,creatorBody}=model.scene.userData
@@ -178,7 +180,10 @@ export async function buildPasserby(look:ReturnType<typeof randomPasserby>,rando
   model.scene.scale.set(look.girth*look.height,look.height,look.girth*look.height)
   if(look.age==='student'){
     const torso=model.scene.getObjectByName('attach_torso')
-    if(torso)torso.add(createRoundedBackpack(Math.floor(random()*BACKPACK_PALETTES.length)))
+    if(torso){
+      const pack=(function*(){torso.add(yield* roundedBackpackSteps(Math.floor(random()*BACKPACK_PALETTES.length)))})()
+      if(paced)await runPaced(pack);else drain(pack)
+    }
   }
   await warm?.(model.scene)
   return {scene:model.scene,clips:model.animations,dress}
@@ -244,7 +249,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       const age=weighted({student:2,young:4,middle:3,elder:2},random())
       slotAge[index]=age
       const look={...randomPasserby(random,age),outfit:{...streetLook(age,season,index)}}
-      templates[index]=buildPasserby(look,random,warm).then(t=>(ready[index]=t)).finally(()=>{buildingMobileTemplate=false})
+      // Paced: a template is built over a few frames and only used once whole; until then the walker stays a batch figure.
+      templates[index]=buildPasserby(look,random,warm,true).then(t=>(ready[index]=t)).finally(()=>{buildingMobileTemplate=false})
       templates[index]!.catch(error=>{templates[index]=undefined;console.warn('passer-by unavailable',error)})
     }
     return ready[index]
@@ -436,8 +442,11 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       }
     },
     async prepareTemplates(){
-      if(!mobile)for(let i=0;i<POOL;i++) template(i)
-      await Promise.all(templates)
+      // Waits on every template at once (perf / verify route setup): build them whole, as before pacing.
+      await withoutPacing(async()=>{
+        if(!mobile)for(let i=0;i<POOL;i++) template(i)
+        await Promise.all(templates)
+      })
     },
     clear(){
       for(const [walker,view] of active)release(walker,view,false)
