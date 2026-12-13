@@ -14,7 +14,7 @@ import {trackPlayFunnel} from './play-funnel'
 import {trackMissions} from './mission-telemetry'
 import * as THREE from 'three'
 import {captureError} from './sentry'
-import {isRendererContextLost,warmShaders,type WarmBudget} from './shader-warmup'
+import {compileStateReady,isRendererContextLost,warmShaders,type WarmBudget} from './shader-warmup'
 import {bytes, measureFirstWorldBytes, openingTerrain, type Manifest} from './world'
 import {Stream} from './stream'
 import {flightFocus} from './flight-focus'
@@ -176,9 +176,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cabinCruise=false
   function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(cinemaRig?.focus??(walker?.active?walker.position:camera.position),cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   const quickWarmBudget=(ms=900):WarmBudget=>({signal:AbortSignal.timeout(ms),progress(){}})
-  let arrivalPromise:Promise<void>|undefined
-  const warmArrival=()=>(arrivalPromise??=import('./arrival-programs')
-    .then(module=>warmPrograms(assertModuleExports<typeof import('./arrival-programs')>(module,'./arrival-programs',['arrivalPrograms']).arrivalPrograms(),quickWarmBudget(900)))
+  let arrivalPromise:Promise<void>|undefined,arrivalModule:Promise<typeof import('./arrival-programs')>|undefined
+  const loadArrival=()=>(arrivalModule??=import('./arrival-programs').then(module=>assertModuleExports<typeof import('./arrival-programs')>(module,'./arrival-programs',['arrivalPrograms'])))
+  // 到达批次要按真实绘制的状态编：等显示通道（look/post）登记色调映射、再画完一帧（阴影开关、IBL 环境贴图就位）。
+  // 启动时只预载模块：那时编出的程序键对不上（无色调映射、无环境贴图），行驶中公交换灯、隧道进场照样在绘制里同步链接
+  const warmArrival=()=>(arrivalPromise??=loadArrival()
+    .then(async ({arrivalPrograms})=>{await compileStateReady(renderer,3000);await nextFrame();return warmPrograms(arrivalPrograms(),quickWarmBudget(900))})
     .catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})}))
   const [left,top,width,depth] = bounds.extent
   scene.add(freezeStatic(outerGround(bounds.extent)))
@@ -216,7 +219,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       .catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error,{force:isChunkLoadError(error)});throw error})
     return walkModPromise
   }
-  if(soloStart||params.get('mode')==='walk'||params.has('spawn')){void preloadQuietly('prefetchWalk',prefetchWalk);void preloadQuietly('warmArrival',warmArrival)}
+  if(soloStart||params.get('mode')==='walk'||params.has('spawn')){void preloadQuietly('prefetchWalk',prefetchWalk);void preloadQuietly('loadArrival',loadArrival)}
   const controls = flight(camera,renderer.domElement,bounds.extent,()=>getPlayMode()==='tour'&&!paused&&!walker?.active&&!switching&&!cinema)
   // Apply the opening pose here, after flight() has set rotation.order='YXZ'. lookAt()/rotation.set()
   // before that line would be recomputed in the wrong Euler order and leave a permanent roll.

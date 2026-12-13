@@ -356,8 +356,15 @@ const decalCache = new Map<string, THREE.MeshStandardMaterial>()
 export function decalMaterial(routeCode: string): THREE.MeshStandardMaterial {
   const hit = decalCache.get(routeCode)
   if (hit) return hit
+  const m = decalShading(createDecalTexture(routeCode))
+  decalCache.set(routeCode, m)
+  return m
+}
+
+/** 贴花材质本体（参数、着色补丁、缓存键）；预热代理与线路贴花共用这一份，程序才对得上。 */
+export function decalShading(map: THREE.Texture): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({
-    map: createDecalTexture(routeCode),
+    map,
     roughness: 0.5,
     metalness: 0,
     alphaTest: 0.45,
@@ -375,7 +382,6 @@ export function decalMaterial(routeCode: string): THREE.MeshStandardMaterial {
       )
   }
   m.customProgramCacheKey = () => 'guilin-bus-decal'
-  decalCache.set(routeCode, m)
   return m
 }
 

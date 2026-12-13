@@ -199,6 +199,23 @@ test('warm-ups compile inside the display state the scene is drawn in (IDOK-781)
   assert.deepEqual(seen,[0,7,0])
 })
 
+test('a warm-up started before the display pass registers waits for its state, or gives up after the timeout',async()=>{
+  const {setCompileState,compileStateReady}=await import('../web/src/shader-warmup.ts')
+  const renderer={toneMapping:0,info:{programs:[]},compile(){}}
+  let woke=false
+  const waiting=compileStateReady(renderer,60_000).then(()=>{woke=true})
+  await new Promise(resolve=>setTimeout(resolve,5))
+  assert.equal(woke,false,'still waiting for the display pass')
+  setCompileState(renderer,compile=>compile())
+  await waiting
+  assert.equal(woke,true,'registration wakes the waiting warm-up')
+  await compileStateReady(renderer,60_000)
+  setCompileState(renderer,null)
+  const started=performance.now()
+  await compileStateReady(renderer,20)
+  assert.ok(performance.now()-started>=15,'without a display pass the bare renderer is the real state')
+})
+
 test('IDOK-784: isRendererContextLost treats null getContext() and null getContextAttributes() as lost', () => {
   assert.equal(isRendererContextLost(null), false)
   assert.equal(isRendererContextLost({ getContext: () => null }), true)

@@ -1,6 +1,6 @@
 import {record} from './telemetry'
 import * as THREE from 'three'
-import {createWarmBudget,isRendererContextLost,warmShaders} from './shader-warmup'
+import {createWarmBudget,drawVariant,isRendererContextLost,warmProxy,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 import {batchRiverBridgePaving} from './river-bridge-paving'
@@ -58,8 +58,19 @@ interface LandmarkState {
   fading: boolean
   fadeReady: boolean
   fadeCompiling: boolean
+  /** Fade-variant warmups still queued or waiting on the driver; fadeReady flips when this reaches 0. */
+  fadePending: number
   bindings: MaterialBinding[]
   fadeMaterials: Set<THREE.Material>
+}
+
+/** One landmark material to warm on its own drain slot (see queueMaterialWarm). */
+interface MaterialWarm {
+  state: LandmarkState
+  mesh: THREE.Mesh
+  material: THREE.Material
+  fade: boolean
+  urgent: boolean
 }
 
 interface FetchedEntry {
@@ -297,20 +308,22 @@ export function landmarkStream(
   let parsing=false
   let compiling=false
   let networkInFlight=0
-  let fadeCompileInFlight=false
+  let materialWarmQueue:MaterialWarm[]=[]
   let pumpScheduled=false
   let lastDrainAt=-Infinity
 
+  const queued=()=>attachQueue.length||decodedQueue.length||fetchedQueue.length||materialWarmQueue.length
+
   function schedulePump(){
     if(pumpScheduled)return
-    if(!attachQueue.length&&!decodedQueue.length&&!fetchedQueue.length)return
+    if(!queued())return
     pumpScheduled=true
     requestAnimationFrame(()=>{
       pumpScheduled=false
       if(!Number.isFinite(lastEye.x))return
       const metrics=options?.getMetrics?.()??fallbackMetrics
       drainOnePerFrame(lastEye,metrics,metrics.spawnRingEdge+48)
-      if(attachQueue.length||decodedQueue.length||fetchedQueue.length)schedulePump()
+      if(queued())schedulePump()
     })
   }
 
@@ -327,6 +340,7 @@ export function landmarkStream(
         }
       }
       for(const mat of resolvedState.fadeMaterials)assets.add(mat)
+      if(materialWarmQueue.length)materialWarmQueue=materialWarmQueue.filter(item=>item.state!==resolvedState)
     }
     root.traverse(node=>{if(node instanceof THREE.Mesh){if(node instanceof THREE.InstancedMesh)node.dispose();assets.add(node.geometry)
       for(const material of [node.material].flat()) {if(material===streetSurfaceMat)continue;assets.add(material);for(const value of Object.values(material))if(value instanceof THREE.Texture)assets.add(value)}
@@ -453,42 +467,69 @@ export function landmarkStream(
     return {load,fadeCutoff,unload,pendingLimit:unload}
   }
 
-  function precompileFade(state:LandmarkState){
-    if(state.fadeReady||state.fadeCompiling)return
+  // Landmark materials not bound at decode (fade variants; opaque ones for landmarks that arrive mid-fade)
+  // warm one material per drain slot, right after the landmark's own warmup, instead of all at once when it
+  // first nears the fade band: a burst of new programs never lands on one frame, and the first dithered draw
+  // finds its program linked. Each (material, draw variant) pair gets its own proxy, so an InstancedMesh
+  // sharing a material with a plain Mesh compiles its instanced program here, not mid-draw.
+  function queueMaterialWarm(state:LandmarkState,fade:boolean,urgent:boolean){
+    const seen=new Set<string>(), items:MaterialWarm[]=[]
+    for(const binding of state.bindings){
+      const variant=drawVariant(binding.mesh)
+      for(const material of [fade?binding.fade!:binding.opaque].flat()){
+        const key=material.uuid+variant
+        if(material===streetSurfaceMat||seen.has(key))continue
+        seen.add(key)
+        items.push({state,mesh:binding.mesh,material,fade,urgent})
+      }
+    }
+    if(urgent)materialWarmQueue.unshift(...items);else materialWarmQueue.push(...items)
+    if(items.length)schedulePump()
+    return items.length
+  }
+
+  function queueFadeWarm(state:LandmarkState,urgent:boolean){
+    if(state.fadeReady)return
+    if(state.fadeCompiling){
+      // Already queued behind other landmarks: move this one's slots to the front once it nears the band.
+      if(urgent&&materialWarmQueue[0]?.state!==state){
+        const mine=materialWarmQueue.filter(item=>item.state===state)
+        for(const item of mine)item.urgent=true
+        if(mine.length)materialWarmQueue=[...mine,...materialWarmQueue.filter(item=>item.state!==state)]
+      }
+      return
+    }
     ensureFadeMaterials(state)
-    const camera=options?.camera
-    if(!camera||typeof renderer.compileAsync!=='function'||!state.fadeMaterials.size){
+    if(!options?.camera||typeof renderer.compileAsync!=='function'||!state.fadeMaterials.size){
       state.fadeReady=true
       return
     }
-    if(fadeCompileInFlight)return
     state.fadeCompiling=true
-    fadeCompileInFlight=true
-    const proxy=new THREE.Group()
-    const seen=new Set<THREE.Material>()
-    for(const binding of state.bindings){
-      const mats=[binding.fade!].flat()
-      for(const mat of mats){
-        if(mat===streetSurfaceMat||seen.has(mat))continue
-        seen.add(mat)
-        const dummy=binding.mesh instanceof THREE.InstancedMesh
-          ? new THREE.InstancedMesh(binding.mesh.geometry,mat,1)
-          : new THREE.Mesh(binding.mesh.geometry,mat)
-        proxy.add(dummy)
-      }
-    }
-    void warmShaders(renderer,proxy,camera,scene).finally(()=>{
-      for(const child of proxy.children)if(child instanceof THREE.InstancedMesh)child.dispose()
+    state.fadePending=queueMaterialWarm(state,true,urgent)
+    if(!state.fadePending){
       state.fadeCompiling=false
       state.fadeReady=true
-      fadeCompileInFlight=false
+    }
+  }
+
+  function pumpMaterialWarm(){
+    const camera=options?.camera, item=materialWarmQueue.shift()
+    if(!item||!camera)return false
+    const {state,mesh,material,fade}=item, proxy=warmProxy(mesh,material)
+    void warmShaders(renderer,proxy,camera,scene).catch(()=>{}).finally(()=>{
+      if(proxy instanceof THREE.InstancedMesh)proxy.dispose()
+      if(fade&&--state.fadePending===0){
+        state.fadeCompiling=false
+        state.fadeReady=true
+      }
     })
+    return true
   }
 
   function applyCoverage(state:LandmarkState, distance:number, fadeCutoff:number){
     const nextCoverage=1-THREE.MathUtils.smoothstep(distance,fadeCutoff-60,fadeCutoff)
     const approachingFade=distance>fadeCutoff-100
-    if(approachingFade&&!state.fadeReady)precompileFade(state)
+    if(approachingFade&&!state.fadeReady)queueFadeWarm(state,true)
     const wantFading=nextCoverage<1&&state.fadeReady
     if(state.fading!==wantFading){
       state.fading=wantFading
@@ -592,7 +633,7 @@ export function landmarkStream(
       if(Array.isArray(mat)&&mat.every(m=>m===streetSurfaceMat))return
       bindings.push({mesh:node,opaque:mat})
     })
-    const state:LandmarkState={coverage:{value:1},fading:false,fadeReady:false,fadeCompiling:false,bindings,fadeMaterials:new Set()}
+    const state:LandmarkState={coverage:{value:1},fading:false,fadeReady:false,fadeCompiling:false,fadePending:0,bindings,fadeMaterials:new Set()}
     states.set(group,state)
 
     // Pre-upload unique textures for this single landmark so turning the camera never stalls on texStorage2D.
@@ -612,6 +653,9 @@ export function landmarkStream(
       void warmShaders(renderer,group,camera,scene,budget).catch(()=>{}).finally(()=>{
         budget.dispose()
         compiling=false
+        // The group warmup compiled what is bound now; queue the other set (fade variants, or the opaque
+        // materials when it arrived mid-fade) for the one-per-drain slots.
+        if(state.fading)queueMaterialWarm(state,false,false);else queueFadeWarm(state,false)
         attachQueue.push({entry,group,state,isPriority})
         schedulePump()
       })
@@ -675,6 +719,8 @@ export function landmarkStream(
       }
       didWork=true
     }
+    // Warm one queued landmark material; a landmark already nearing its fade band goes even after other work.
+    if(materialWarmQueue.length&&(!didWork||materialWarmQueue[0].urgent)&&pumpMaterialWarm())didWork=true
     // Gate GLB/Meshopt parse to at most 1 per frame, and give large GLBs (>1MB) their own clean frame.
     if(!parsing&&fetchedQueue.length&&(!didWork||performance.now()-frameStart<4)){
       const peek=popBest(fetchedQueue,eye)!

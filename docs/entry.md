@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：从点「开始游览」或深链接进入，到玩家可操作之间的加载阶段、失败时的文案与重试入口
 > 代码入口：`web/src/entry.ts`、`web/src/entry-trace.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/lib/entry-failure.ts`、`web/src/lib/gpu-probe.ts`、`web/src/ui/gl-lost.ts`、`web/src/shader-warmup.ts`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-12
 
 页面入口 `web/src/entry.ts` 把玩家送进世界：分阶段加载（清单 → 地标 → 首瓦片 → 可操作）、落地、着色器预热；失败时给一句话说明并允许重试。
 
@@ -46,8 +46,17 @@ three ≥ r163 只用 WebGL 2 渲染，Chrome < 105 一类老内核和部分老�
 - `createEntryTrace(deps?)`：进场卡顿与阶段打点跟踪器（Chromium 用 `PerformanceObserver('longtask')`，Safari 回落 100 ms 心跳）。全量剔除 `document.visibilityState !== 'visible'` 期间的时长与跨越隐藏区间的长任务，切后台即丢弃活跃累计窗并在 `finishEntry()` 时暂停 `TAIL_MS`（8000 ms）尾窗计时；到达 `settled` 后快照 `elapsed` 冻结，`entryAgeMs()` 保留墙钟耗时供 WebGL 恢复看门狗判定。
 - 阈值分档：`signalThresholdForPhase(phase)` 对入场前阶段维持 `SIGNAL_MS = 2000` ms，对 `POST_ENTRY_PHASES`（`loop` / `playable` / `settled`）提升至 `POST_ENTRY_SIGNAL_MS = 5000` ms，保留每阶段 `worst` 与信号候选不受 64 条展示压缩淘汰影响；`disposeEntryTrace()` 释放监听与定时器（供测试或重启切换使用）。
 
+`web/src/shader-warmup.ts`（着色器预热）：
+
+- `warmShaders(renderer, root, camera, scene, budget?, state?)`：在真实绘制的渲染状态里 `renderer.compile`，再按帧切片等驱动链接完、取 uniform，免得第一次绘制时同步链接。`state` 缺省取 `look/post.ts` 用 `setCompileState` 登记的显示状态；画到别处的（例如画进渲染目标）传自己的状态。
+- `drawVariant(mesh)` / `warmProxy(mesh, material)`：程序键里由物体决定的部分（实例化与实例颜色、蒙皮、顶点颜色位数、切线、uv1–3、变形目标），以及编出同一程序的代理网格，用于逐个材质预热。
+- `compileStateReady(renderer, timeoutMs)`：等 `look/post.ts` 登记显示状态，超时就按裸渲染器算（没有显示通道时它就是真实状态）。在登记之前编的程序没有色调映射，真实绘制用不上。
+- 到达预热 `web/src/arrival-programs.ts` 在加载画面编好游戏中途才换上的材质：隧道顶棚和灯带（双面 MeshBasic / MeshStandard）、公交换灯与近处玻璃、线路涂装 / 贴花 / LED（`web/src/bus/warm-programs.ts`）。单人开局启动时只预载这个模块；真正编译在收尾加载（`finishLoading`）里，先等显示状态登记（最多 3 s），再等主循环画完一帧（阴影开关、IBL 环境贴图就位），程序键才和行驶中的绘制一致。这一步是一整段同步的 `renderer.compile`，加载画面要等它编完（手机档 4× CPU 降速约 0.8–1 s），换来落地后和行驶中这些材质不再在绘制时同步链接。
+- 地标（`web/src/landmarks.ts`）：基础材质组照旧整组预热；淡入淡出变体和实例化变体改为每帧一个材质排队预热，快要开始淡入的地标插队，全部编好才允许淡入。
+
 ## 约束
 
+- 游戏中途第一次出现的材质或变体要先进预热（到达预热或所属模块的分帧预热），否则第一次绘制时同步链接着色器，手机一帧 60–106 ms。
 - 文案是给玩家的最后一句话：不写内部错误名，不指向会被加载遮罩挡住的控件（遮罩会拦住其后的按钮）。
 - 只有真正的网络或资源失败才归咎网络；超时、显卡、模块过期各有各的说法。
 
@@ -57,6 +66,7 @@ three ≥ r163 只用 WebGL 2 渲染，Chrome < 105 一类老内核和部分老�
 node --import tsx --test --test-name-pattern='landingFailureMessage' scripts/test-runtime-guards.mjs
 node --import tsx --test scripts/test-entry-trace.mjs
 node --import tsx --test scripts/test-gpu-probe.mjs   # supportsWebGL2 的判据与缓存
+node --import tsx --test scripts/test-shader-warmup.mjs   # 预热排队、失去上下文、编译状态
 ```
 
 每档都有用例：传输层失败与 `HTTP 503` / `WASM returned HTML` / `truncated response` / `JsonError(504)` 等资源失败 → 网络文案；`Landing timed out` / `加载超时` → 超时文案（反例，确认不被网络档吃掉）；chunk 过期不被网络分支抢走；WebGL；街区原样；TDZ 与未知错误 → 通用文案。

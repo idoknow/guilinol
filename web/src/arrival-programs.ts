@@ -3,6 +3,7 @@ import {fadeMaterial} from './landmarks'
 import {nightLit} from './look/night'
 import {streetShading} from './walk/creator-ink'
 import {shopProgramVariants} from './mifen/warm-programs'
+import {busProgramVariants} from './bus/warm-programs'
 
 export function arrivalPrograms(){
   const batch=shopProgramVariants(), geometry=new THREE.BufferGeometry(), map=new THREE.Texture()
@@ -29,5 +30,7 @@ export function arrivalPrograms(){
   const parked=new THREE.InstancedMesh(geometry,new THREE.MeshStandardMaterial(),1)
   parked.setColorAt(0,new THREE.Color(0xffffff));batch.add(parked)
   const skirt=new THREE.MeshStandardMaterial(double);streetShading(skirt);batch.add(new THREE.SkinnedMesh(geometry,skirt))
+  // 隧道随分块流式进场（顶棚、灯带是双面 MeshBasic），公交换灯与近处玻璃：都在加载画面编好，免得行驶中绘制时同步链接
+  batch.add(new THREE.Mesh(geometry,new THREE.MeshBasicMaterial(double)),new THREE.Mesh(geometry,new THREE.MeshStandardMaterial(double)),busProgramVariants())
   return batch
 }

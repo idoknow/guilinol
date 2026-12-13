@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：公交线路数据来源、生成脚本、车队模拟与客户端运行
 > 代码入口：`pipeline/bus-routes/source.json`、`scripts/bake-bus-routes.mjs`、`lib/bus-fleet.mjs`、`web/src/bus/`、`web/src/traffic/bus-stop-osmanthus.ts`
-> 最后核对：2026-12-10
+> 最后核对：2026-12-12
 
 游戏里的公交按桂林现实线路跑：线路号、站序、起终点用真实数据，只保留开放区域内的部分。
 
@@ -62,6 +62,7 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 加线、改线或世界重烘焙后重跑 `node scripts/export-signal-plans.mjs <world>` 更新 `lib/signal-plans.json`（必须是完整世界）；漏跑时 `test-bus-fleet.mjs` 会报缺配时的路口，`npm run test:signal-plans` 会报版本不一致。
 - 站点候车亭与桂花装扮（`IDOK-1212`）：艺术馆、解放西路、乐群路口、桂林站、桂林北站 5 处固定站 100% 展示桂花主题装扮（前 4 处适配窄分车带采用紧凑候车亭与隔离带净空开槽，桂林站 `144/145` 保持站前雨棚下花艺站牌），其余站点按商圈/走廊/外围三档权重确定性刷新，视觉与合批参数见 [桂林公交站牌与候车亭实拍参考资料](refs/bus-stops/README.md)。
 - 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
+- 着色器预热：行驶中才换上的材质（刹车、转向、铃灯亮灭，近处玻璃）和每条线路新建的涂装、贴花、LED，由 `web/src/bus/warm-programs.ts` 的 `busProgramVariants()` 交给到达预热在加载画面编好。新增会在行驶中切换的公交材质要加进这里，否则第一次换上时同步链接着色器，出长帧。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。
