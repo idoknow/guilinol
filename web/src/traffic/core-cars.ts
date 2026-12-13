@@ -8,9 +8,11 @@
 import {worldHour} from '../../../lib/traffic-core/signals.mjs'
 import {
   type CoreLane,
+  type Network,
   type Vehicle,
   type VehicleSim,
   buildNetwork,
+  buildNetworkSteps,
   createVehicleSim,
 } from '../../../lib/traffic-core/vehicles.mjs'
 import {createTaxiLayer} from '../../../lib/traffic-core/taxi.mjs'
@@ -26,6 +28,11 @@ export const CORE_CARS_ENABLED =
   typeof location === 'undefined'
     ? (globalThis as {process?: {env?: Record<string, string | undefined>}}).process?.env?.GLOL_VEHICLES !== 'legacy'
     : new URLSearchParams(location.search).get('vehicles') !== 'legacy'
+
+/** The network `CoreCars` builds for `graph`, a slice per `next()` (lib/traffic-core/network.mjs `buildNetworkSteps`). */
+export function coreNetworkSteps(graph: Graph) {
+  return buildNetworkSteps({nodes: graph.nodes, lanes: graph.lanes, junctions: graph.junctions ?? []})
+}
 
 export class CoreCars {
   readonly sim: VehicleSim
@@ -51,11 +58,13 @@ export class CoreCars {
     tracks: Iterable<Track>,
     sampleGround?: (x: number, z: number, reference: number, car: boolean) => number | undefined,
     seed = 1162,
+    /** The cell's network from `coreNetworkSteps(graph)`, built ahead in slices; without it the constructor builds it. */
+    prebuilt?: Network,
   ) {
     this.sampleGround = sampleGround
     for (const track of tracks)
       if (!track.walk && !track.virtual && !this.tracks.has(track.id)) this.tracks.set(track.id, track)
-    const net = buildNetwork({nodes: graph.nodes, lanes: graph.lanes, junctions: graph.junctions ?? []})
+    const net = prebuilt ?? buildNetwork({nodes: graph.nodes, lanes: graph.lanes, junctions: graph.junctions ?? []})
     this.sim = createVehicleSim(net, {
       seed,
       signalColor: (node, lane) => citySignalColor(node, lane),

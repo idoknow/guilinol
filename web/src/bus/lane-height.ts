@@ -80,14 +80,25 @@ export function sampleLaneProfileHeight(
 }
 
 export function createLaneHeightIndex(graph: LaneHeightGraph): LaneHeightIndex {
+  const steps = laneHeightIndexSteps(graph)
+  for (;;) {
+    const next = steps.next()
+    if (next.done) return next.value
+  }
+}
+
+/** `createLaneHeightIndex` a few hundred lanes per `next()` (traffic/index.ts builds it while entering a cell); same index. */
+export function* laneHeightIndexSteps(graph: LaneHeightGraph): Generator<void, LaneHeightIndex> {
   const nodes = new Map<number, LaneHeightNode>()
   for (let i = 0; i < graph.nodes.length; i++) {
+    if ((i & 1023) === 1023) yield
     const n = graph.nodes[i]
     nodes.set(n.id, n)
   }
 
   const bins = new Map<number, IndexedLane[]>()
   for (let i = 0; i < graph.lanes.length; i++) {
+    if ((i & 255) === 255) yield
     const l = graph.lanes[i]
     if (l.kind !== 'motor' && l.kind !== 'bus') continue
     const hasFloor = typeof l.floor === 'string' && l.floor.length > 0

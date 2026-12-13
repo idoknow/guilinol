@@ -64,5 +64,6 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
 - 着色器预热：行驶中才换上的材质（刹车、转向、铃灯亮灭，近处玻璃）和每条线路新建的涂装、贴花、LED，由 `web/src/bus/warm-programs.ts` 的 `busProgramVariants()` 交给到达预热在加载画面编好。新增会在行驶中切换的公交材质要加进这里，否则第一次换上时同步链接着色器，出长帧。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
+- 车身靠站的横向偏移（`BusRoutePolyline.bayOffsetAt`，`web/src/bus/polyline.ts`）按 64 m 弧长分桶，只算偏移够得着这一段的站（站前 34 m 到站后 28 m），结果与逐站扫描相同；滑行车和近处车每次取位姿都要算三次。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。
