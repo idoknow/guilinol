@@ -58,6 +58,7 @@ export const UNIT_TESTS = [
   'web/src/stall/rental/lease.test.mjs',
   'web/src/stall/base/flow.test.mjs',
   'web/src/stall/kinds/suanye/sim.test.mjs',
+  'web/src/stall/kinds/bbq/sim.test.mjs',
   'web/src/stall/kinds/luosifen/sim.test.mjs',
 ]
 

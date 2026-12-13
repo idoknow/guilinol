@@ -30,6 +30,7 @@ export type GameplayCategoryId =
   | 'drinks'
   | 'youcha'
   | 'stall_luosifen'
+  | 'stall_bbq'
   | 'stall_suanye'
   | 'trike_rental'
   | 'ebike_shop'
@@ -219,6 +220,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/stall/kinds/luosifen',
     actionHint: '租车摆摊',
     keywords: '螺蛳粉 摆摊 三轮车 夜宵 酸笋 夜市',
+  }),
+  cat({
+    id: 'stall_bbq',
+    family: 'food_work',
+    iconId: 'stall_bbq',
+    label: '三轮车烧烤摊',
+    shortLabel: '烧烤',
+    tier: 2,
+    placement: 'anywhere',
+    money: ['earn'], // 出餐收钱 mission_errand:stall_bbq
+    modulePath: 'web/src/stall/kinds/bbq',
+    actionHint: '租车摆摊',
+    keywords: '烧烤 烤串 撸串 羊肉串 摆摊 三轮车 夜宵 夜市',
   }),
   cat({
     id: 'stall_suanye',
@@ -615,7 +629,7 @@ export interface GameplayPin {
 }
 
 export interface GameplayAnywhereEntry {
-  id: 'drone' | 'taxi_ride' | 'stall_luosifen' | 'stall_suanye'
+  id: 'drone' | 'taxi_ride' | 'stall_luosifen' | 'stall_bbq' | 'stall_suanye'
   category: GameplayCategoryId
   family: GameplayFamilyId
   iconId: GameplayIconId
@@ -958,7 +972,7 @@ export const GAMEPLAY_FIXED_PINS: readonly GameplayPin[] = buildGameplayFixedPin
 export const GAMEPLAY_PIN_BY_ID: ReadonlyMap<string, GameplayPin> = new Map(GAMEPLAY_FIXED_PINS.map(p => [p.id, p]))
 
 export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
-  ['drone', 'taxi_ride', 'stall_luosifen', 'stall_suanye'] as const
+  ['drone', 'taxi_ride', 'stall_luosifen', 'stall_bbq', 'stall_suanye'] as const
 ).map(id => {
   const c = GAMEPLAY_CATEGORY_BY_ID[id]
   return {
