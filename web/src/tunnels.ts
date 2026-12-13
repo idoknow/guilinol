@@ -378,9 +378,10 @@ export function cutPortalStreets(tile:Tile,tunnels:Tunnel[],streets:{road:Float3
   streets.sidewalk=trim(streets.sidewalk)
   if(streets.surface)streets.surface=carvePaving(streets.surface,cuts)
 }
-/** Open the street surface and walk soups over landmark stairwells (ground-stairwells.ts). */
-export function cutStairwellStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
-  wells?.cutStreets(tile,streets)
+/** Open the street surface and walk soups over landmark stairwells (ground-stairwells.ts). A promise back means the cut
+ * is running in slices paced by `slot`; await it before using `streets`. */
+export function cutStairwellStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null},slot?:()=>Promise<void>,signal?:AbortSignal){
+  return wells?.cutStreets(tile,streets,slot,signal)
 }
 
 export function carvePaving(surface:THREE.BufferGeometry,cuts:Plane[][],paint?:{planes:Plane[],height:(point:Point)=>number}[]){

@@ -192,6 +192,7 @@ function atlasStreetMesh(source:THREE.Mesh, indices:number[], role:string){
 
 function batchRepeatedMeshes(root:THREE.Group){
   root.updateMatrixWorld(true)
+  const matrix=new THREE.Matrix4()
   for(const name of ['lod0','lod1','lod2']){
     const layer=root.getObjectByName(name)
     if(!layer)continue
@@ -203,21 +204,39 @@ function batchRepeatedMeshes(root:THREE.Group){
       const group=batches.get(key)??[];group.push(node);batches.set(key,group)
     })
     const inverse=layer.matrixWorld.clone().invert()
+    // perf: removeFromParent is an indexOf + splice per node, quadratic when one parent holds thousands of children
+    // (~50 ms on a single landmark). Count what leaves each parent, then rebuild every touched child list once.
+    const leaving=new Set<THREE.Object3D>()
+    const remaining=new Map<THREE.Object3D,number>()
+    const leave=(node:THREE.Object3D)=>{
+      const parent=node.parent
+      if(!parent)return
+      leaving.add(node)
+      const left=(remaining.get(parent)??parent.children.length)-1
+      remaining.set(parent,left)
+      // IDOK-672: prune wrapper groups emptied by instancing so Three.js projectObject does not walk thousands of empty nodes.
+      if(left===0&&parent!==layer)leave(parent)
+    }
     for(const meshes of batches.values()){
       if(meshes.length<2)continue
       const batch=new THREE.InstancedMesh(meshes[0].geometry,meshes[0].material,meshes.length)
       meshes.forEach((mesh,index)=>{
-        batch.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld))
-        let ancestor=mesh.parent
-        mesh.removeFromParent()
-        // IDOK-672: prune wrapper groups emptied by instancing so Three.js projectObject does not walk thousands of empty nodes.
-        while(ancestor&&ancestor!==layer&&ancestor.children.length===0){
-          const next=ancestor.parent
-          ancestor.removeFromParent()
-          ancestor=next
-        }
+        batch.setMatrixAt(index,matrix.multiplyMatrices(inverse,mesh.matrixWorld))
+        leave(mesh)
       })
       layer.add(batch)
+    }
+    for(const parent of remaining.keys()){
+      const children=parent.children
+      let kept=0
+      for(let i=0;i<children.length;i++){
+        const child=children[i]
+        if(!leaving.has(child)){children[kept++]=child;continue}
+        child.parent=null
+        child.dispatchEvent({type:'removed'})
+        parent.dispatchEvent({type:'childremoved',child})
+      }
+      children.length=kept
     }
   }
 }
@@ -616,6 +635,8 @@ export function landmarkStream(
       if(!(node instanceof THREE.Mesh))return
       live.add(node.geometry)
       for(const mat of [node.material].flat()){
+        // Thousands of meshes share a few materials: list each material's textures once.
+        if(live.has(mat))continue
         live.add(mat)
         for(const value of Object.values(mat))if(value instanceof THREE.Texture)live.add(value)
       }
