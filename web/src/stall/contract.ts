@@ -229,7 +229,7 @@ export interface StallHost<Spec = unknown> {
   readonly rng: () => number
   /** 排队中的订单，队首在前。 */
   orders(): readonly StallOrder<Spec>[]
-  /** 交付一单。订单已不在（顾客走了）返回 null。 */
+  /** 交付一单。订单已不在（顾客走了）或没记上账（存档写不进）返回 null；没记上账时单子还在，可以再递。 */
   serve(orderId: string, result: StallServe): StallServeOutcome | null
   /** 进入 / 退出制作视图（镜头推到台面、锁住走动、指针交给工作台）。 */
   focus(on: boolean): void

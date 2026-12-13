@@ -27,9 +27,15 @@ export interface StallSave {
   served: number
   /** 钱箱里还没结算进钱包的钱。 */
   pending: number
-  /** 钱箱的钱属于哪个摊种（结算 refId 用）。 */
+  /** 钱箱的钱按哪个摊种结算（结算 refId 用；换摊没结完时新收的钱也并进来，按原摊种结）。 */
   pendingKind: string
-  /** 钱箱最后变动的时间（云合并取新的一端）。 */
+  /**
+   * 钱箱累计进账、累计出账（结进钱包或封顶作废），只增不减，`pending` = 两者之差。
+   * 云合并按这两个数对账：另一台设备已经结掉的钱不会被旧档拉回钱箱。
+   */
+  boxIn: number
+  boxOut: number
+  /** 钱箱最后变动的时间。 */
   boxAt: number
   /** 最后一笔结算的时间。 */
   paidAt: number
@@ -49,6 +55,8 @@ export function emptyStall(): StallSave {
     served: 0,
     pending: 0,
     pendingKind: '',
+    boxIn: 0,
+    boxOut: 0,
     boxAt: 0,
     paidAt: 0,
     paidDay: 0,
@@ -88,6 +96,9 @@ export function readStall(raw: unknown): StallSave {
   out.pending = count(d.pending)
   out.pendingKind = typeof d.pendingKind === 'string' && KIND.test(d.pendingKind) ? d.pendingKind : ''
   if (!out.pendingKind) out.pending = 0
+  // 计数和钱箱对不上（旧档、旧版本改过钱箱）以钱箱为准、出账从 0 记：合并时宁可少算，不会重复结
+  out.boxOut = count(d.boxOut)
+  out.boxIn = count(d.boxIn) - out.boxOut === out.pending ? count(d.boxIn) : out.boxOut + out.pending
   out.boxAt = count(d.boxAt)
   out.paidAt = count(d.paidAt)
   out.paidDay = count(d.paidDay)
@@ -106,11 +117,17 @@ function mergeLease(a: TrikeLease | null, b: TrikeLease | null): TrikeLease | nu
   return FINAL[a.state] >= FINAL[b.state] ? a : b
 }
 
-/** 云合并：计数只增不减；钱箱整组取后变动的一端（防两端各结一次）；比 `now` 还新的时间先丢掉。 */
+/**
+ * 云合并：计数只增不减；钱箱按累计进出账对账（两端各取大的再相减）：一端结过的钱不会被另一端的旧钱箱拉回来再结一次，
+ * 两端各自新收的钱只留多的那份（宁可少算不重复结）。比 `now` 还新的时间先丢掉。
+ */
 export function mergeStall(local: StallSave, cloud: StallSave, now = Date.now()): StallSave {
-  const box = (local.boxAt <= now ? local.boxAt : 0) >= (cloud.boxAt <= now ? cloud.boxAt : 0) ? local : cloud
+  const boxIn = Math.max(local.boxIn, cloud.boxIn)
+  const boxOut = Math.max(local.boxOut, cloud.boxOut)
+  const pending = boxIn - boxOut
+  const [kindFrom, kindElse] = local.boxIn >= cloud.boxIn ? [local, cloud] : [cloud, local]
   const repFrom = local.served >= cloud.served ? local : cloud
-  const at = (b: StallSave) => (b.paidAt <= now ? b.paidAt : 0)
+  const t = (v: number) => (v <= now ? v : 0)
   const l = local.paidDay,
     c = cloud.paidDay
   return {
@@ -118,10 +135,12 @@ export function mergeStall(local: StallSave, cloud: StallSave, now = Date.now())
     lease: mergeLease(local.lease, cloud.lease),
     rep: {...(repFrom === local ? cloud.rep : local.rep), ...repFrom.rep},
     served: Math.max(local.served, cloud.served),
-    pending: box.pending,
-    pendingKind: box.pendingKind,
-    boxAt: box.boxAt <= now ? box.boxAt : 0,
-    paidAt: Math.max(at(local), at(cloud)),
+    pending,
+    pendingKind: pending > 0 ? kindFrom.pendingKind || kindElse.pendingKind : '',
+    boxIn,
+    boxOut,
+    boxAt: Math.max(t(local.boxAt), t(cloud.boxAt)),
+    paidAt: Math.max(t(local.paidAt), t(cloud.paidAt)),
     paidDay: Math.max(l, c),
     paidToday: Math.max(l >= c ? local.paidToday : 0, c >= l ? cloud.paidToday : 0),
     leases: Math.max(local.leases, cloud.leases),

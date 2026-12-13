@@ -437,13 +437,16 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
     const pk = s.packing
     if (!pk) return
     const o = orders().find(x => x.id === pk.orderId) ?? selected()
-    if (!o) {
-      toast('客人走了，这袋留给下一位')
+    // 没递出去：解开袋口，袋里的留着（给下一位，或记账没写上时再递一次）
+    const untie = () => {
       w.bagOpen.visible = true
       w.bagTied.visible = false
       w.picks.visible = false
       s.packing = null
-      return
+    }
+    if (!o) {
+      toast('客人走了，这袋留给下一位')
+      return untie()
     }
     const bag = s.bag
     const score = scoreServe(o.spec, {
@@ -453,17 +456,16 @@ export function openSuanyeBench(host: StallHost<SuanyeSpec>, w: BoothWork): Stal
       grams: bag.grams,
     })
     const out = host.serve(o.id, score)
+    if (!out) return untie()
     pk.served = true
-    if (out) {
-      const head = score.exact ? '刚刚好！' : ''
-      toast(`${head}${score.remark} · 收 ¥${out.paid}${out.tip ? ` · 小费 ¥${out.tip}` : ''}`, 2800)
-      if (tutor) {
-        tutor = false
-        host.graduate?.()
-        host.guide?.(null)
-        host.calm?.(false)
-        gradIn = 2.9
-      }
+    const head = score.exact ? '刚刚好！' : ''
+    toast(`${head}${score.remark} · 收 ¥${out.paid}${out.tip ? ` · 小费 ¥${out.tip}` : ''}`, 2800)
+    if (tutor) {
+      tutor = false
+      host.graduate?.()
+      host.guide?.(null)
+      host.calm?.(false)
+      gradIn = 2.9
     }
     waited.delete(o.id)
     if (sel === o.id) pickHead()

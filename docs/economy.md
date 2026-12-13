@@ -37,7 +37,7 @@ sequenceDiagram
   S-->>C: 存档 money = 钱包余额（客户端提交的 money 被忽略）
 ```
 
-`web/src/game/cloud-session.ts` 每次同步先调 `settleEconomy`（`web/src/game/economy-sync.ts`），再读写云存档。已提交的幂等键记在 `localStorage['glol.economy.acked.<账号>']`（最近 512 个）；这台设备第一次为某账号同步时，现有账本只记为基线、不重复提交（它们已体现在云存档余额里，并作为期初导入）。
+`web/src/game/cloud-session.ts` 每次同步先调 `settleEconomy`（`web/src/game/economy-sync.ts`），再读写云存档。已提交的幂等键记在 `localStorage['glol.economy.acked.<账号>']`（最近 512 个）；这台设备第一次为某账号同步时，现有账本只记为基线、不重复提交（它们已体现在云存档余额里，并作为期初导入）。提交前按最短间隔排队（`lib/economy.ts` 的 `gapReadyCount`）：有 `minGapMs` 的奖励离同一 refId 上次提交不到间隔 + 2 s，它和它后面的交易都留到下一轮（保持先后顺序）；这类奖励被判 `TOO_SOON` 不标已处理、不当拒绝上报，过了间隔再交。离线攒下的两次摆摊结算一起提交时，第二笔不会再被拒收丢掉。
 
 ## 设计与接口
 
