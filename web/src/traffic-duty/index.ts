@@ -50,6 +50,7 @@
  */
 
 import {createTrafficDutyController} from './controller.ts'
+import {setDutyPortraitRenderer} from './story/portraits.ts'
 import type {TrafficDutyController, TrafficDutyHost} from './types.ts'
 import {mountTrafficDutyUi} from './ui.ts'
 
@@ -97,5 +98,7 @@ export {
 export {createTrafficDutyController} from './controller.ts'
 
 export function createTrafficDuty(host: TrafficDutyHost): TrafficDutyController {
+  // 剧情头像画进主渲染器的渲染目标，不另建 WebGL 上下文
+  setDutyPortraitRenderer(host.renderer)
   return createTrafficDutyController(host, {mountUi: mountTrafficDutyUi})
 }

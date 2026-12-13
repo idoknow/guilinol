@@ -14,6 +14,7 @@ import {getState} from '../../game/state'
 import {characterModel, currentAvatar, disposeCharacterParts, styleCharacter} from '../../walk/character'
 import {setCreatorExpression} from '../../walk/creator-face'
 import {ensureAvatarRig} from '../../walk/avatar-rig'
+import {drawVariant, isRendererContextLost, warmProxy, warmShaders} from '../../shader-warmup'
 import {
   buildOfficerPortraitModel,
   normalizeOfficerExpression,
@@ -624,23 +625,41 @@ function buildStudioScene(): {
 }
 
 type StudioRenderer = {
-  render(scene: THREE.Scene, camera: THREE.Camera, rimDirX: number): string
+  render(scene: THREE.Scene, camera: THREE.Camera, rimDirX: number): Promise<string>
   dispose(): void
 }
 
 // IDOK-747: 进入联机时交警剧情会生成头像。以前每张头像都 new 一个 1024×1152、MSAA、
 // high-performance 的 WebGL 上下文再 forceContextLoss，和主画面抢 GPU（双显卡笔记本会触发
 // 切卡），整段同步渲染 + PNG 编码一次占住主线程几十秒，表现为「点联机整个浏览器卡死」。
-// 现在：全模块共用一个离屏上下文（不要求独显、不开 MSAA——已经 2× 超采样），空闲 15 秒后释放；
-// 每张头像之间让出主线程。
+// 后来全模块共用一个离屏上下文，但它仍是游戏中途新建的第二个 WebGL 上下文：建上下文、同步链接着色器、
+// toDataURL 同步编码 PNG，每次 100–450 ms 长帧。现在头像由主渲染器画进一张 2× 超采样的渲染目标：
+// 着色器逐个材质在帧间编好、等驱动链接完再画，像素异步读回，二维合成后 toBlob 异步编码。
+// 渲染目标空闲 15 秒后释放。
 const STUDIO_IDLE_RELEASE_MS = 15_000
+let mainRenderer: THREE.WebGLRenderer | null = null
 let sharedStudio: StudioRenderer | null = null
+let sharedStudioOwner: THREE.WebGLRenderer | null = null
 let sharedStudioUsers = 0
 let sharedStudioTimer: ReturnType<typeof setTimeout> | null = null
 
-async function acquireStudioRenderer(): Promise<StudioRenderer | null> {
+/** 登记默认画法用的主渲染器（createTrafficDuty 登记）。没登记时生成不了头像，剧情沿用占位图。 */
+export function setDutyPortraitRenderer(renderer: THREE.WebGLRenderer | null | undefined): void {
+  mainRenderer = renderer ?? null
+}
+
+function acquireStudioRenderer(renderer: THREE.WebGLRenderer | null): StudioRenderer | null {
+  if (!renderer) return null
   if (sharedStudioTimer) { clearTimeout(sharedStudioTimer); sharedStudioTimer = null }
-  if (!sharedStudio) sharedStudio = await createOffscreenStudioRenderer()
+  if (sharedStudio && sharedStudioOwner !== renderer) {
+    if (sharedStudioUsers > 0) return null
+    sharedStudio.dispose()
+    sharedStudio = null
+  }
+  if (!sharedStudio) {
+    sharedStudio = createStudioRenderer(renderer)
+    sharedStudioOwner = sharedStudio ? renderer : null
+  }
   if (sharedStudio) sharedStudioUsers++
   return sharedStudio
 }
@@ -654,6 +673,7 @@ function releaseStudioRenderer(): void {
     if (sharedStudioUsers > 0) return
     sharedStudio?.dispose()
     sharedStudio = null
+    sharedStudioOwner = null
   }, STUDIO_IDLE_RELEASE_MS)
 }
 
@@ -663,67 +683,221 @@ const yieldToMain = () => new Promise<void>(resolve => {
   else setTimeout(resolve, 0)
 })
 
-async function createOffscreenStudioRenderer(): Promise<StudioRenderer | null> {
-  if (typeof document === 'undefined') return null
+/** 分段跑完 total 步：每段约 4 ms，段间让出主线程。 */
+async function inSlices(total: number, step: (from: number, to: number) => void): Promise<void> {
+  for (let from = 0; from < total;) {
+    const deadline = performance.now() + 4
+    do {
+      const to = Math.min(total, from + 32)
+      step(from, to)
+      from = to
+    } while (from < total && performance.now() < deadline)
+    if (from < total) await yieldToMain()
+  }
+}
+
+/** readPixels 的行序自下而上、颜色按透明度预乘；ImageData 自上而下、不预乘：就地翻转并还原。 */
+async function unpackStudioPixels(data: Uint8ClampedArray, width: number, height: number): Promise<void> {
+  const row = width * 4
+  const spare = new Uint8ClampedArray(row)
+  await inSlices(height >> 1, (from, to) => {
+    for (let y = from; y < to; y++) {
+      const top = y * row
+      const bottom = (height - 1 - y) * row
+      spare.set(data.subarray(top, top + row))
+      data.copyWithin(top, bottom, bottom + row)
+      data.set(spare, bottom)
+    }
+  })
+  // 只有透明材质叠在空背景上才有半透明像素：还原成不预乘，和原来 drawImage(WebGL 画布) 合成的结果一致
+  await inSlices(height, (from, to) => {
+    for (let i = from * row + 3, end = to * row; i < end; i += 4) {
+      const alpha = data[i]
+      if (alpha === 0 || alpha === 255) continue
+      const scale = 255 / alpha
+      data[i - 3] *= scale
+      data[i - 2] *= scale
+      data[i - 1] *= scale
+    }
+  })
+}
+
+/**
+ * 异步读回渲染目标。three 自带的 readRenderTargetPixelsAsync 在等待 GPU 的几帧里一直绑着 PIXEL_PACK_BUFFER，
+ * 期间别处的同步 readRenderTargetPixels（如 traffic/visibility-probe）会读失败；这里发出读取后立刻解绑。
+ */
+async function readStudioPixels(
+  renderer: THREE.WebGLRenderer,
+  target: THREE.WebGLRenderTarget,
+  out: Uint8ClampedArray,
+): Promise<void> {
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const buffer = gl.createBuffer()
+  const previous = renderer.getRenderTarget()
+  renderer.setRenderTarget(target)
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, out.byteLength, gl.STREAM_READ)
+  gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+  renderer.setRenderTarget(previous)
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+  gl.flush()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const probe = () => {
+        const status = sync ? gl.clientWaitSync(sync, 0, 0) : gl.WAIT_FAILED
+        if (status === gl.TIMEOUT_EXPIRED) setTimeout(probe, 4)
+        else if (status === gl.WAIT_FAILED) reject(new Error('Portrait readback failed'))
+        else resolve()
+      }
+      setTimeout(probe, 4)
+    })
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+  } finally {
+    if (sync) gl.deleteSync(sync)
+    gl.deleteBuffer(buffer)
+  }
+}
+
+/** 头像着色补丁改过的材质，程序键各自独有：画完要释放，程序才不留在主渲染器里。 */
+function studioShadedMaterials(root: THREE.Object3D): THREE.Material[] {
+  const found = new Set<THREE.Material>()
+  root.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return
+    for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (mat.userData._portraitStudioShaded) found.add(mat)
+    }
+  })
+  return [...found]
+}
+
+function createStudioRenderer(renderer: THREE.WebGLRenderer): StudioRenderer | null {
+  if (typeof document === 'undefined' || isRendererContextLost(renderer)) return null
   const glW = PORTRAIT_W * PORTRAIT_SSAA
   const glH = PORTRAIT_H * PORTRAIT_SSAA
+  // 合成函数从画布取渲染结果：读回的像素放进这张二维画布
   const glCanvas = document.createElement('canvas')
   glCanvas.width = glW
   glCanvas.height = glH
+  const glCtx = glCanvas.getContext('2d')
 
   const outCanvas = document.createElement('canvas')
   outCanvas.width = PORTRAIT_W
   outCanvas.height = PORTRAIT_H
   const outCtx = outCanvas.getContext('2d')
-  if (!outCtx) return null
+  if (!glCtx || !outCtx) return null
   outCtx.imageSmoothingEnabled = true
   outCtx.imageSmoothingQuality = 'high'
 
-  let renderer: THREE.WebGLRenderer | null = null
-  try {
-    renderer = new THREE.WebGLRenderer({
-      canvas: glCanvas,
-      alpha: true,
-      antialias: false,
-      preserveDrawingBuffer: true,
-    })
-  } catch {
-    return null
+  // 不开 MSAA（已经 2× 超采样），和原来的离屏画布一样。
+  const target = new THREE.WebGLRenderTarget(glW, glH, {depthBuffer: true, stencilBuffer: false})
+  const image = glCtx.createImageData(glW, glH)
+  const clearColor = new THREE.Color()
+  const warmed = new WeakMap<THREE.Material, Set<string>>()
+  let busy: Promise<unknown> = Promise.resolve()
+
+  // 原来的离屏上下文直接画到画布，Neutral 色调映射和 sRGB 编码都在着色器里做；画到渲染目标时 three 默认两样都不做。
+  // 这里临时把目标标成呈现目标（同 look/post.ts 的 DisplayScenePass），程序和像素都和原来一致，用完全部复原。
+  // 存储要先按默认色彩空间分配成 RGBA8，否则标了 sRGB 会分配成 SRGB8_ALPHA8，写入时又转一次色。
+  function drawInStudio(draw: () => void): void {
+    const presentation = target as THREE.WebGLRenderTarget & {isXRRenderTarget?: boolean}
+    const previousTarget = renderer.getRenderTarget()
+    const wasPresentation = presentation.isXRRenderTarget
+    const colorSpace = target.texture.colorSpace
+    const toneMapping = renderer.toneMapping
+    const exposure = renderer.toneMappingExposure
+    const {autoClear, autoClearColor, autoClearDepth, autoClearStencil} = renderer
+    const clearAlpha = renderer.getClearAlpha()
+    renderer.getClearColor(clearColor)
+    renderer.initRenderTarget(target)
+    try {
+      presentation.isXRRenderTarget = true
+      target.texture.colorSpace = THREE.SRGBColorSpace
+      renderer.toneMapping = THREE.NeutralToneMapping
+      renderer.toneMappingExposure = PORTRAIT_STUDIO_CONFIG.exposure
+      // 和原来的画布一样由 render 清成全透明：three 清屏前会先打开深度、颜色写入，手动 clear 不会
+      renderer.autoClear = renderer.autoClearColor = renderer.autoClearDepth = renderer.autoClearStencil = true
+      renderer.setClearColor(0x000000, 0)
+      renderer.setRenderTarget(target)
+      draw()
+    } finally {
+      presentation.isXRRenderTarget = wasPresentation
+      target.texture.colorSpace = colorSpace
+      renderer.toneMapping = toneMapping
+      renderer.toneMappingExposure = exposure
+      Object.assign(renderer, {autoClear, autoClearColor, autoClearDepth, autoClearStencil})
+      renderer.setClearColor(clearColor, clearAlpha)
+      renderer.setRenderTarget(previousTarget)
+    }
   }
-  // 头像只用固定的几种材质，出错也只影响头像；关掉同步的着色器报错检查，避免每个程序都强制阻塞编译
-  renderer.debug.checkShaderErrors = false
-  renderer.setClearColor(0x000000, 0)
-  renderer.setPixelRatio(1)
-  renderer.setSize(glW, glH, false)
-  renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.NeutralToneMapping
-  renderer.toneMappingExposure = PORTRAIT_STUDIO_CONFIG.exposure
+
+  // 头像材质的程序键各不相同，每次生成头像都要新编：逐个材质在帧间编好、等驱动链接完，绘制时就不再同步链接。
+  // 只编这一帧真画的网格；换表情后新露出来的网格、改过的材质下次绘制前补编。
+  async function warmStudio(scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    const proxies: THREE.Mesh[] = []
+    scene.traverseVisible(node => {
+      if (!(node instanceof THREE.Mesh)) return
+      const variant = drawVariant(node)
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (!material.visible) continue
+        let seen = warmed.get(material)
+        if (!seen) {
+          seen = new Set()
+          warmed.set(material, seen)
+        }
+        const key = `${variant}:${material.version}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        proxies.push(warmProxy(node, material))
+      }
+    })
+    for (const proxy of proxies) {
+      await yieldToMain()
+      if (isRendererContextLost(renderer)) return
+      await warmShaders(renderer, proxy, camera, scene, undefined, drawInStudio)
+      if (proxy instanceof THREE.InstancedMesh) proxy.dispose()
+    }
+  }
+
+  const renderOnce = async (scene: THREE.Scene, camera: THREE.Camera, rimDirX: number): Promise<string> => {
+    await warmStudio(scene, camera)
+    await yieldToMain()
+    if (isRendererContextLost(renderer)) throw new Error('Portrait renderer context lost')
+    drawInStudio(() => renderer.render(scene, camera))
+    await readStudioPixels(renderer, target, image.data)
+    await unpackStudioPixels(image.data, glW, glH)
+    glCtx.putImageData(image, 0, 0)
+    await yieldToMain()
+    compositePortraitWithGoldenRimAndInk(glCanvas, rimDirX, outCtx)
+    // toBlob 异步编码（原来的 toDataURL 在主线程同步编码 PNG）
+    const blob = await new Promise<Blob | null>(resolve => outCanvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('Portrait encode failed')
+    return URL.createObjectURL(blob)
+  }
 
   return {
     render(scene, camera, rimDirX) {
-      renderer!.render(scene, camera)
-      compositePortraitWithGoldenRimAndInk(glCanvas, rimDirX, outCtx)
-      return outCanvas.toDataURL('image/png')
+      // 读回和合成之间会让出主线程，共用的像素缓冲一次只给一张头像用
+      const next = busy.then(() => renderOnce(scene, camera, rimDirX))
+      busy = next.catch(() => undefined)
+      return next
     },
     dispose() {
-      try {
-        renderer?.dispose()
-        renderer?.forceContextLoss()
-      } catch {
-        // ignore GL context teardown error
-      }
-      renderer = null
+      target.dispose()
     },
   }
 }
 
 async function renderOfficerPortraitsWebgl(): Promise<Record<OfficerPortraitExpression, string>> {
-  const gl = await acquireStudioRenderer()
-  if (!gl) throw new Error('Offscreen WebGL portrait renderer unavailable')
+  const gl = acquireStudioRenderer(mainRenderer)
+  if (!gl) throw new Error('Portrait renderer unavailable')
   const studio = buildStudioScene()
-  const model = await buildOfficerPortraitModel()
+  let model: Awaited<ReturnType<typeof buildOfficerPortraitModel>> | null = null
   let revertShading: (() => void) | null = null
   try {
+    model = await buildOfficerPortraitModel()
     model.group.rotation.y = 0.26
     revertShading = applyPortraitStudioShading(model.group)
     studio.scene.add(model.group)
@@ -750,33 +924,35 @@ async function renderOfficerPortraitsWebgl(): Promise<Record<OfficerPortraitExpr
       studio.camera.position.set(pose.position[0], pose.position[1], pose.position[2])
       studio.camera.lookAt(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
       studio.camera.updateProjectionMatrix()
-      result[expr] = gl.render(studio.scene, studio.camera, +1)
+      result[expr] = await gl.render(studio.scene, studio.camera, +1)
     }
     return result
   } finally {
     revertShading?.()
-    model.dispose()
+    if (model) {
+      const shaded = studioShadedMaterials(model.group)
+      model.dispose()
+      for (const material of shaded) material.dispose()
+    }
     studio.dispose()
     releaseStudioRenderer()
   }
 }
 
-async function renderPlayerPortraitWebgl(
-  _outfitKey: string,
-  avatar: Avatar,
-  equipped: EquippedOutfit,
-): Promise<string> {
-  const gl = await acquireStudioRenderer()
-  if (!gl) throw new Error('Offscreen WebGL player portrait renderer unavailable')
+async function renderPlayerPortraitWebgl(avatar: Avatar, equipped: EquippedOutfit): Promise<string> {
+  const gl = acquireStudioRenderer(mainRenderer)
+  if (!gl) throw new Error('Player portrait renderer unavailable')
   const studio = buildStudioScene()
-  const loaded = await characterModel(avatar)
-  const fig = loaded.scene
+  let fig: THREE.Group | null = null
   let revertShading: (() => void) | null = null
   try {
+    fig = (await characterModel(avatar)).scene
     fig.name = 'player_portrait_rig'
     const rig = ensureAvatarRig(fig)
     const outfitCtrl = styleCharacter(fig, rig, avatar)
     outfitCtrl.applyEquipped(equipped, {ridingEbike: false, autoHelmetOnRide: false})
+    // 换装和表情各占一段主线程（手机档约 50 ms + 15 ms），分开到两帧
+    await yieldToMain()
     setCreatorExpression(fig, 'smile')
 
     rig.joints.Hips?.rotation.set(0, 0, 0)
@@ -805,11 +981,21 @@ async function renderPlayerPortraitWebgl(
     studio.camera.lookAt(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
     studio.camera.updateProjectionMatrix()
     await yieldToMain()
-    return gl.render(studio.scene, studio.camera, -1)
+    return await gl.render(studio.scene, studio.camera, -1)
   } finally {
     revertShading?.()
-    fig.removeFromParent()
-    disposeCharacterParts(fig)
+    if (fig) {
+      const shaded = studioShadedMaterials(fig)
+      const skeletons = new Set<THREE.Skeleton>()
+      fig.traverse(node => {
+        if (node instanceof THREE.SkinnedMesh) skeletons.add(node.skeleton)
+      })
+      fig.removeFromParent()
+      disposeCharacterParts(fig)
+      for (const material of shaded) material.dispose()
+      // 骨骼贴图原来留在头像自己的上下文里随上下文销毁；现在在主渲染器里，用完释放
+      for (const skeleton of skeletons) skeleton.dispose()
+    }
     studio.dispose()
     releaseStudioRenderer()
   }
@@ -825,6 +1011,24 @@ export function createDutyStoryPortraitManager(hooks: PortraitRendererHooks = {}
   const listeners = new Set<(bundle: DutyPortraitBundle) => void>()
   let disposed = false
   let queue: Promise<unknown> = Promise.resolve()
+  // 默认画法给出的是 blob: 地址，替换和销毁时收回；注入的画法自己管理地址
+  const ownedUrls = new Set<string>()
+  const own = (url: string) => {
+    if (disposed) URL.revokeObjectURL(url)
+    else ownedUrls.add(url)
+    return url
+  }
+  const revoke = (url: string | undefined) => {
+    if (url && ownedUrls.delete(url)) URL.revokeObjectURL(url)
+  }
+  const renderOfficer = hooks.renderOfficerPortraits ?? (async () => {
+    const urls = await renderOfficerPortraitsWebgl()
+    for (const url of Object.values(urls)) own(url)
+    return urls
+  })
+  const renderPlayer = hooks.renderPlayerPortrait ??
+    (async (_outfitKey: string, avatar: Avatar, equipped: EquippedOutfit) =>
+      own(await renderPlayerPortraitWebgl(avatar, equipped)))
 
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task)
@@ -850,8 +1054,7 @@ export function createDutyStoryPortraitManager(hooks: PortraitRendererHooks = {}
   async function ensureOfficer(): Promise<Record<OfficerPortraitExpression, string>> {
     if (officerUrls) return officerUrls
     if (!officerPromise) {
-      const fn = hooks.renderOfficerPortraits ?? renderOfficerPortraitsWebgl
-      officerPromise = enqueue(fn)
+      officerPromise = enqueue(renderOfficer)
         .then(res => {
           officerUrls = res
           return res
@@ -871,9 +1074,10 @@ export function createDutyStoryPortraitManager(hooks: PortraitRendererHooks = {}
       const hit = playerCache.get(app.outfitKey)
       if (hit) return hit
     }
-    const fn = hooks.renderPlayerPortrait ?? renderPlayerPortraitWebgl
-    const url = await enqueue(() => fn(app.outfitKey, app.avatar, app.equipped))
+    const url = await enqueue(() => renderPlayer(app.outfitKey, app.avatar, app.equipped))
+    const previous = playerCache.get(app.outfitKey)
     playerCache.set(app.outfitKey, url)
+    if (previous !== url) revoke(previous)
     return url
   }
 
@@ -918,6 +1122,8 @@ export function createDutyStoryPortraitManager(hooks: PortraitRendererHooks = {}
       playerCache.clear()
       officerUrls = null
       lastBundle = null
+      for (const url of ownedUrls) URL.revokeObjectURL(url)
+      ownedUrls.clear()
     },
   }
 }

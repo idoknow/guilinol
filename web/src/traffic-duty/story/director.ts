@@ -488,8 +488,8 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
   let warmupTimer: ReturnType<typeof setTimeout> | null = null
   let warmupIdle: number | null = null
   function schedulePortraitWarmup(): void {
-    // perf: the warmup built a second WebGL context mid-game, compiled its shaders synchronously and PNG-encoded
-    // 512×576 frames: 100–450 ms hitches each. Portraits now render when a duty story actually opens.
+    // 头像已改由主渲染器分帧生成（portraits.ts），不再建第二个 WebGL 上下文；但每个进游戏的玩家都会挂 director，
+    // 预热一开，不玩执勤的人约 30 s 后也要付一次生成。所以仍留到剧情真正打开时按需生成。
     if (PORTRAIT_WARMUP_DISABLED) return
     if (warmupTimer || warmupIdle !== null) return
     warmupTimer = setTimeout(() => {
@@ -521,7 +521,7 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
         if (!disposed) syncPortraitImgs(currentLine())
       })
       .catch(() => {
-        // Offscreen WebGL may be unavailable inside pure headless DOM tests without GL
+        // No main renderer (pure DOM tests) or a lost context: the story keeps its placeholder portraits
       })
   }
 
