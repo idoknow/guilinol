@@ -15,7 +15,7 @@ registerHooks({
   },
 })
 
-const { APPEAL, BUG, hasPlace, kinds, photosOptional, validView } = await import('../lib/feedback-contract.ts')
+const { APPEAL, BUG, OTHER, hasPlace, kinds, photosOptional, validView } = await import('../lib/feedback-contract.ts')
 const { ll2xz, xz2ll } = await import('../lib/projection.ts')
 const {
   FEEDBACK_MAX_X,
@@ -23,6 +23,7 @@ const {
   buildFeedbackDraftPayload,
   clampFeedbackPosition,
   describeFeedbackMedia,
+  feedbackTextHints,
   safeFeedbackLocation,
   shouldUploadDefaultShotPhoto,
   shouldUploadFeedbackViewShot,
@@ -182,7 +183,7 @@ test('IDOK-886：老城区方框以外（翠竹路、临桂西缘）的视角也
   assert.equal(validView(view(FEEDBACK_MAX_X + 10, 0)), false)
 })
 
-test('后端 POST /api/feedback 对游戏 bug 放行 view:null，仍拦截非可选类型 view:null 与非法 view', async () => {
+test('后端 POST /api/feedback 对游戏 bug 与「其他」放行 view:null，仍拦截非可选类型 view:null 与非法 view', async () => {
   const rows = new Map()
   const user = { id: 'u1', uid: 1, email: 'u1@example.test', nickname: '玩家', verified: 1, role: 'user', banned_at: 0 }
   const makeStmt = (sql, bound = []) => ({
@@ -227,6 +228,19 @@ test('后端 POST /api/feedback 对游戏 bug 放行 view:null，仍拦截非可
   assert.equal(okRes.status, 200)
   const { id } = await okRes.json()
   assert.equal(rows.get(id).view_json, null)
+
+  const otherRes = await post({
+    ...xz2ll(0, 0),
+    kind: OTHER,
+    title: '无图建议',
+    body: '希望「其他」类反馈可以不附照片',
+    view: null,
+    heading: null,
+    landmark_id: null,
+  })
+  assert.equal(otherRes.status, 200)
+  const { id: otherId } = await otherRes.json()
+  assert.equal(rows.get(otherId).view_json, null)
 
   await assert.rejects(
     () => post({ ...xz2ll(0, 0), kind: '缺失建筑', title: '无视角地标', body: '少了门楼', view: null }),
@@ -289,16 +303,49 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
 
   // 5) 续传非可选类型草稿时，若原草稿缺 view-shot（itemHasViewShot=false）不亮绿灯
   const resumeMissingShot = describeFeedbackMedia({
-    kind: '其他', hasItem: true, itemHasViewShot: false, hasSelection: false, useDefaultShot: false, photoCount: 2, canCapture: true,
+    kind: '外观不像', hasItem: true, itemHasViewShot: false, hasSelection: false, useDefaultShot: false, photoCount: 2, canCapture: true,
   })
   assert.equal(resumeMissingShot.countEmpty, true)
   assert.match(resumeMissingShot.countText, /还需截取游戏画面/)
   assert.deepEqual(
     validateFeedbackSubmit({
-      kind: '其他', hasItem: true, supplement: false, itemHasViewShot: false, hasSelection: false, useDefaultShot: false, photoCount: 2, canCapture: true, bodyText: '旧草稿',
+      kind: '外观不像', hasItem: true, supplement: false, itemHasViewShot: false, hasSelection: false, useDefaultShot: false, photoCount: 2, canCapture: true, bodyText: '旧草稿',
     }),
     { ok: true, needsAutoCapture: true },
   )
+})
+
+test('IDOK-737：「其他」类照片可选，无图可直接提交，但描述必填', () => {
+  assert.equal(photosOptional(OTHER), true)
+  assert.deepEqual(feedbackTextHints(OTHER), {
+    name: '一句话说明你的建议或想法',
+    description: '想要什么改动？说说具体场景和期望效果',
+  })
+  assert.equal(feedbackTextHints(BUG).name, '一句话说明，例如：骑车过桥时卡住了')
+  assert.equal(feedbackTextHints('缺失建筑').name, '一句话说明，例如：逍遥楼屋顶颜色不对')
+  for (const canCapture of [true, false]) {
+    const state = {
+      kind: OTHER,
+      hasItem: false,
+      hasSelection: false,
+      useDefaultShot: false,
+      photoCount: 0,
+      canCapture,
+    }
+    const presentation = describeFeedbackMedia(state)
+    assert.equal(presentation.countText, '截图可选，可直接提交')
+    assert.equal(presentation.countEmpty, false)
+    assert.equal(presentation.showCaptureNow, canCapture)
+
+    assert.deepEqual(
+      validateFeedbackSubmit({ ...state, supplement: false, bodyText: '希望「其他」类反馈可以不附照片' }),
+      { ok: true, needsAutoCapture: false },
+    )
+    assert.deepEqual(
+      validateFeedbackSubmit({ ...state, supplement: false, bodyText: '   ' }),
+      { ok: false, error: '请描述一下遇到的问题' },
+    )
+  }
 })
 
 test('IDOK-663 附带位置：只有 bug 可关，关掉后不带坐标、视角、朝向', () => {

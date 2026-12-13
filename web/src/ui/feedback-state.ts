@@ -1,4 +1,4 @@
-import { APPEAL, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, OTHER, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 
 export { FEEDBACK_MAX_X, FEEDBACK_MAX_Z }
@@ -194,6 +194,18 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
     countEmpty: true,
     showCaptureNow: canCapture,
     showRetake: false,
+  }
+}
+
+/** 标题/描述占位文案：「其他」用建议向提示（IDOK-737），其余按截图是否可选区分。 */
+export function feedbackTextHints(kind: string) {
+  if (kind === OTHER) {
+    return { name: '一句话说明你的建议或想法', description: '想要什么改动？说说具体场景和期望效果' }
+  }
+  const optional = photosOptional(kind)
+  return {
+    name: optional ? '一句话说明，例如：骑车过桥时卡住了' : '一句话说明，例如：逍遥楼屋顶颜色不对',
+    description: optional ? '发生了什么、如何触发、使用的是电脑还是手机？' : '补充细节（可选，不填标题也会自动按位置命名）',
   }
 }
 

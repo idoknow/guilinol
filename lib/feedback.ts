@@ -1,7 +1,7 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
 import { readCapped, sniffImage } from './upload'
 import { ll2xz } from './projection'
-import { APPEAL, BUG, REPLAY_MAX_BYTES, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
+import { APPEAL, BUG, OTHER, REPLAY_MAX_BYTES, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
 import {notifyFeedback, type WaitUntilLike} from './feedback-webhook'
@@ -581,7 +581,7 @@ export async function feedback(
     const quotaGuard = priorityAdmin
       ? ''
       : ` AND (SELECT count(*) FROM feedback f WHERE f.user_id=feedback.user_id AND f.submitted_at>unixepoch()-86400)<${submitLimitSql('feedback.user_id')}`
-    guard = ` AND ((kind IN ('${APPEAL}','${BUG}') AND shot_state!=2 AND length(trim(body))>0) OR (view_json IS NOT NULL AND shot_state=1 AND EXISTS(SELECT 1 FROM feedback_photos WHERE feedback_id=feedback.id AND ready=1)))${quotaGuard}`
+    guard = ` AND ((kind IN ('${APPEAL}','${BUG}','${OTHER}') AND shot_state!=2 AND length(trim(body))>0) OR (view_json IS NOT NULL AND shot_state=1 AND EXISTS(SELECT 1 FROM feedback_photos WHERE feedback_id=feedback.id AND ready=1)))${quotaGuard}`
   } else if (action === 'supplement') {
     if (row.status !== 'need_info') conflict()
     target = priorityAutoApprove ? 'approved' : 'submitted'
