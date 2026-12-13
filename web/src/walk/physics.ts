@@ -46,6 +46,15 @@ import {
 
 type Outline = import('../buildings').Building
 type Kind = 'ground'|'overview'|'road'|'deck'|'deckThin'|'building'|'peak'|'tree'|'rail'|'sidewalk'|'landmark'
+// perf: every collider kind is a Rapier collision-group membership bit, so kind-filtered rays are filtered inside wasm
+// instead of calling a JS predicate for every candidate collider. Collider filters stay all-ones: contacts are unchanged.
+// Membership bit 0 is shared by every world collider, so code that filters on bit 0 alone (an actor that collides only with the
+// static world) still hits all of them; kind bits start at bit 1 and kind queries never ask for bit 0.
+// Create world colliders only through add / addTrimesh / addHeightfield: a collider left on the default groups matches every kind query.
+const WORLD_BIT=1
+const KIND_BITS:Record<Kind|'bridgeSurface',number>={ground:2,overview:4,road:8,deck:16,deckThin:32,building:64,peak:128,tree:256,rail:512,sidewalk:1024,landmark:2048,bridgeSurface:4096}
+const memberOf=(mask:number)=>(((mask|WORLD_BIT)<<16)|0xffff)>>>0
+const queryFor=(mask:number)=>((0xffff<<16)|mask)>>>0
 type Detail = Awaited<ReturnType<typeof import('../world').detail>>
 type Region = {data:Detail|undefined,colliders:R.Collider[],barrierColliders:R.Collider[],rings:Outline[],surfaces?:Generator<boolean>}
 
@@ -273,7 +282,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
   }
 
-  function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);return coll}
+  function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);coll.setCollisionGroups(memberOf(KIND_BITS[kind]));return coll}
   const DEGRADED_MAX_TRIS=1024
   // Parry 为每个 trimesh 建 BVH，单块过大在 wasm 里分配失败会直接 trap（IDOK-715 F-5）
   const MAX_TRIS_PER_COLLIDER=250000
@@ -310,6 +319,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     })
     if(coll){
       kinds.set(coll.handle,kind)
+      coll.setCollisionGroups(memberOf(KIND_BITS[kind]))
       colliderTris.set(coll.handle,builtTris)
       totalTriangles+=builtTris
       tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
@@ -328,7 +338,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       },
       onFailure:(diag,error)=>noteColliderFailure('rapier-heightfield',diag,error,label,scope),
     })
-    if(coll)kinds.set(coll.handle,kind)
+    if(coll){kinds.set(coll.handle,kind);coll.setCollisionGroups(memberOf(KIND_BITS[kind]))}
     return coll
   }
   let worldSteps=0,stepLog:string[]=[]
@@ -562,7 +572,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         const solidData=filtered.length?weldedIndexed(vertices,filtered):null
         const solidColl=addTrimesh(solidData,'landmark',`${entry.id}/${parent.name}/${node.name}`,undefined,root)
         if(solidColl){sources.set(solidColl.handle,`${entry.id}/${parent.name}/${node.name}`);colliders.push(solidColl)
-          if(entry.id==='jiefang_bridge'&&parent.name==='collision_surface')bridgeSurfaces.add(solidColl.handle)}
+          if(entry.id==='jiefang_bridge'&&parent.name==='collision_surface'){bridgeSurfaces.add(solidColl.handle);solidColl.setCollisionGroups(memberOf(KIND_BITS.landmark|KIND_BITS.bridgeSurface))}}
         const slabData=lowSlabs.length?weldedIndexed(vertices,lowSlabs):null
         const slabColl=addTrimesh(slabData,'sidewalk',`${entry.id}/${parent.name}/slab/${node.name}`,undefined,root)
         if(slabColl)colliders.push(slabColl)
@@ -763,7 +773,6 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const hullBoxes=new Map<string,R.Cuboid>()
   const deckFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='deck'||k==='deckThin'}
   const spanFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'}
-  const wallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='building'}
   const hullFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'}
   const carWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='building'||k==='rail'||k==='peak'||k==='tree'}
   const bikeWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
@@ -771,22 +780,23 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   let canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
   const canTrafficPush:typeof canTrafficPushRaw=(...args)=>worldLocked?false:canTrafficPushRaw(...args)
   const landmarkFilter=(coll:R.Collider)=>kinds.get(coll.handle)==='landmark'
-  const bridgeSurfaceFilter=(coll:R.Collider)=>bridgeSurfaces.has(coll.handle)
   const coveredWaterFilter=(coll:R.Collider)=>{const kind=kinds.get(coll.handle);return !!kind&&kind!=='ground'&&kind!=='overview'}
-  const kindFilters=new Map<Kind,(coll:R.Collider)=>boolean>()
-  const filterForKind=(kind:Kind|'bridgeSurface')=>{
-    if(kind==='deck')return deckFilter
-    if(kind==='bridgeSurface')return bridgeSurfaceFilter
-    let fn=kindFilters.get(kind)
-    if(!fn){fn=(coll:R.Collider)=>kinds.get(coll.handle)===kind;kindFilters.set(kind,fn)}
-    return fn
-  }
   const walkableFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='deck'||k==='deckThin'||k==='sidewalk'||k==='road'||k==='ground'||k==='overview'||k==='landmark'}
+  const deckQuery=queryFor(KIND_BITS.deck|KIND_BITS.deckThin)
+  const kindQueries=new Map<Kind|'bridgeSurface',number>()
+  const kindQuery=(kind:Kind|'bridgeSurface')=>{
+    if(kind==='deck')return deckQuery
+    let q=kindQueries.get(kind)
+    if(q===undefined){q=queryFor(KIND_BITS[kind]);kindQueries.set(kind,q)}
+    return q
+  }
+  const walkableQuery=queryFor(KIND_BITS.deck|KIND_BITS.deckThin|KIND_BITS.sidewalk|KIND_BITS.road|KIND_BITS.ground|KIND_BITS.overview|KIND_BITS.landmark)
+  const wallQuery=queryFor(KIND_BITS.landmark|KIND_BITS.peak|KIND_BITS.building)
   function surface(east:number,south:number,kind:Kind|'bridgeSurface',origin=4000,reach=6000){
     if(worldLocked)return null
     if(kind==='bridgeSurface'&&!bridgeSurfaces.size)return null
     surfaceRay.origin.x=east;surfaceRay.origin.y=origin;surfaceRay.origin.z=south
-    const hit=world.castRayAndGetNormal(surfaceRay,reach,false,undefined,undefined,capsule,undefined,filterForKind(kind))
+    const hit=world.castRayAndGetNormal(surfaceRay,reach,false,undefined,kindQuery(kind),capsule)
     const thin=!!hit&&(thinDecks.has(hit.collider.handle)||kinds.get(hit.collider.handle)==='deckThin')
     return hit?{y:origin-hit.timeOfImpact,slope:Math.acos(Math.min(1,Math.abs(hit.normal.y))),thin}:null
   }
@@ -794,7 +804,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(worldLocked)return null
     const origin=footY+.18
     surfaceRay.origin.x=east;surfaceRay.origin.y=origin;surfaceRay.origin.z=south
-    const hit=world.castRayAndGetNormal(surfaceRay,.5,false,undefined,undefined,capsule,undefined,walkableFilter)
+    const hit=world.castRayAndGetNormal(surfaceRay,.5,false,undefined,walkableQuery,capsule)
     if(!hit)return null
     const slope=Math.acos(Math.min(1,Math.abs(hit.normal.y)))
     if(slope>cfg.slope+.18)return null
@@ -882,7 +892,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(len<1e-3)return false
     segmentRay.origin.x=x0;segmentRay.origin.y=y;segmentRay.origin.z=z0
     segmentRay.dir.x=dx/len;segmentRay.dir.y=dy/len;segmentRay.dir.z=dz/len
-    return !!world.castRay(segmentRay,len,true,undefined,undefined,capsule,undefined,wallFilter)
+    return !!world.castRay(segmentRay,len,true,undefined,wallQuery,capsule)
   }
   function freeCapsule(x:number,y:number,z:number){
     if(worldLocked)return false
