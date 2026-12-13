@@ -88,8 +88,26 @@ export function createDisplay(
   hooks.resize = resize
   // IDOK-480: iOS Safari can resume or rotate with a stale innerWidth/innerHeight on the resize
   // event (or none at all), leaving a portrait canvas in a landscape page. Re-check every frame.
+  // perf: innerWidth/innerHeight force a synchronous layout when read after a DOM write. Read them on resize and
+  // orientation events and at most twice a second (the IDOK-480 stale-size safety net stays).
+  let pageW = innerWidth,
+    pageH = innerHeight,
+    pageZoom = window.visualViewport?.scale ?? 1,
+    pageReadAt = performance.now()
+  const readPage = () => {
+    pageW = innerWidth
+    pageH = innerHeight
+    pageZoom = window.visualViewport?.scale ?? 1
+    pageReadAt = performance.now()
+  }
+  window.addEventListener('resize', readPage)
+  window.addEventListener('orientationchange', readPage)
+  window.visualViewport?.addEventListener('resize', readPage)
   const viewport = createViewportSync({
-    size: () => ({width: innerWidth, height: innerHeight, zoom: window.visualViewport?.scale ?? 1}),
+    size: () => {
+      if (performance.now() - pageReadAt > 500) readPage()
+      return {width: pageW, height: pageH, zoom: pageZoom}
+    },
     applied: () => renderer.getSize(viewportSize),
     resize,
   })
