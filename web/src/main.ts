@@ -726,7 +726,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         tickFarProps(camera.position)
       },
     },
-    render:{update(){replayHost.render(draw)}},
+    render:{update(){replayHost.render(drawScene)}},
     ui:{update(dt){
       sum+=dt*1000
       if(sum>=400||frame===0){
@@ -744,7 +744,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     innerReady:at=>stream.isInnerReady(at),settled:()=>!stream.pending.size&&!(stream.updateLandmarks?.pendingCount()??0),
     streamKey:()=>`${[...stream.loaded.keys()].map(tile=>tile.file).sort().join(',')}|${[...stream.collisionLandmarks.keys()].map(entry=>entry.id).sort().join(',')}`,loop:gameLoop,build:()=>typeof __BUILD_SHA__==='string'?__BUILD_SHA__:'',
     world:()=>(manifest as {source_world?:{tag?:string}}).source_world?.tag??''})
-  const systemPerf=createSystemPerf({params,gameLoop,systemFrame})
+  const systemPerf=createSystemPerf({params,gameLoop,systemFrame,renderer,stream})
+  const frameMonitor=systemPerf.monitor
+  // 加速回放可能仅推进模拟。只有实际调用 draw 时才发起 GPU 查询。
+  const drawScene=frameMonitor?()=>{
+    if(playable&&!document.hidden)frameMonitor.measure(draw)
+    else draw()
+  }:draw
 
   playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
   let frameErrorReported=false
@@ -753,6 +759,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     try{
       animateFrame(now)
     }catch(error){
+      frameMonitor?.pause()
       if(params.has('verify'))throw error
       if(!frameErrorReported){
         frameErrorReported=true
@@ -770,17 +777,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active){playModules.pausedFrame(now);if(cityBus.active)cityBus.abort();taxiRide.abort();if(contextLoss.awaitingRestoredFrame)draw();return}
+    if(getPlayMode()==='solo'&&!walker?.active){frameMonitor?.pause();playModules.pausedFrame(now);if(cityBus.active)cityBus.abort();taxiRide.abort();if(contextLoss.awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
     // IDOK-852：大地图不再盖住全屏，四周露着城、开着也能走，所以地图打开时照常画、照常跑。
     if((paused||document.body.dataset.cardsOpen==='1'||document.body.dataset.youchaOpen==='1')&&frame>2){
+      frameMonitor?.pause()
       previous=0
       if(!resized){playModules.pausedFrame(now);if(contextLoss.awaitingRestoredFrame)draw();return}
     }
     if(!previous&&!replayHost.replaying)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
     const frameDt=replayHost.frame(elapsed)
-    if(frameDt===null){replayHost.render(draw);return}
+    if(frameDt===null){frameMonitor?.pause();replayHost.render(draw);return}
     frameNow=now
     leaveIndoorIfMoved()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()||!!merryland?.isActive()
@@ -836,7 +844,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:loopEnd-start-renderMs-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
     }
-    if(elapsed>0&&!document.hidden)systemPerf.record(outdoorFrame,walkerPhysicsMs,streamMs,start)
+    if(elapsed>0&&!document.hidden){
+      systemPerf.record(outdoorFrame,walkerPhysicsMs,streamMs,start)
+      if(playable)frameMonitor?.record(start,systemFrame)
+    }else frameMonitor?.pause()
     sampleFrame(elapsed,systemFrame)
   }
   spawnCreatedCharacter=createAirportArrival({openParams,live,walkTo,showMode,showToast,newcomer,aptHall,arrivalDeferred:()=>arrivalDeferred,setPendingArrival:run=>{pendingArrival=run}})

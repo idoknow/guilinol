@@ -25,6 +25,7 @@ export const UNIT_TESTS = [
   'scripts/test-account-security.mjs',
   'web/src/cards/room.test.mjs',
   'scripts/test-telemetry-context-lost.mjs',
+  'scripts/test-frame-monitor.mjs',
   'scripts/test-hold-locks.mjs',
   'scripts/test-overlay-guard.mjs',
   'web/src/walk/car-handbrake.test.mjs',

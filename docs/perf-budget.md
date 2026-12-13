@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：目标设备档位、帧时间分配、绘制量/内存/加载上限，以及主循环分系统计时
-> 代码入口：`web/src/main.ts`、`web/src/boot/system-perf.ts`、`web/src/boot/display.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`
-> 最后核对：2026-12-05
+> 代码入口：`web/src/main.ts`、`web/src/boot/system-perf.ts`、`web/src/boot/frame-monitor.ts`、`web/src/boot/display.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`
+> 最后核对：2026-12-12
 
 每加一个玩法都在花同一份帧时间。本表规定三档目标设备上"谁能用多少"，回归时按系统对照就能说清是谁超了。所有数字都标了来源：
 
@@ -177,6 +177,28 @@ three.js 的 `updateMatrixWorld` 不看 `visible`：藏起来的子树默认每�
 - 位置：桌面放在左上按钮列下方（左下是按键提示卡），竖屏手机放在左上整列下方（约 236 px），横屏手机放在调试状态行右侧。
 
 实现：`web/src/ui/system-panel.ts`，样式在 `web/src/ui/hud.css` 的 `.sys-times`；每帧平滑系数 0.1，每 250 ms 刷新一次数字，避免逐帧改 DOM。窗口 p95 由 `web/src/system-times.ts` 汇总，缓冲在创建时一次分配。
+
+#### 复盘偶发卡顿
+
+用 `?debug=1` 显示面板，或用 `?frameMonitor=1` 静默记录。默认关闭，记录只在当前页面内存里，不新增上报。复现后打开 Chrome 开发者工具，在控制台运行以下命令。
+
+```js
+const report = window.__glolPerf.frames()
+console.table(report.stalls.map(s => ({
+  at: s.atMs, gap: s.intervalMs, main: s.previous.cpuMs.main,
+  render: s.previous.cpuMs.render, gpu: s.previous.gpuMs,
+  files: s.overlap.map(e => e.file ?? e.type).join(', '),
+})))
+copy(JSON.stringify(report))
+```
+
+- 从可操作时开始，取最近 10 秒内相邻两次实际绘制所在的主循环起点差，最多 4096 个间隔。帧号按绘制尝试编号。加速回放跳过的绘制不计样本。限帧会影响结果，比较时请保持相同的限帧、分辨率和画质。这些数据无法直接测量屏幕呈现时间。
+- 按耗时从小到大排列，P99 取第 `ceil(0.99 × N)` 个值。1% Low 以 1000 除以最慢 `ceil(0.01 × N)` 个间隔的平均毫秒数，少于 100 个样本时留空。单次尖峰可能不改变 P99，同时看最大间隔和超过 50 ms 的次数。
+- `stalls` 独立保留最近 30 次超过 50 ms 的间隔。切到后台、暂停、WebGL 上下文丢失时重置统计窗口，保留历史。时间戳与 `performance.now()` 同源，单位均为毫秒。
+- 先看 `previous` 的各系统耗时、绘制量、分片队列和纹理数，再和 `current` 比较。若上一帧 CPU 用时很短，检查两帧之间的 `overlap`。浏览器支持时，最多保留 16 条重叠的长任务、耗时脚本和资源事件。只有本站公开静态资源会记录文件名，其他请求仅保留时间。时间重叠是排查线索，单凭它无法断定原因。
+- `cpuMs.render` 计主线程提交耗时。支持 WebGL2 计时扩展时异步回填对应帧的 `gpuMs`，范围是主场景渲染，面板显示最近一次有效值。不支持、结果无效或尚未就绪时，该帧为 `null`。浏览器事件和 GPU 结果会晚到，卡顿后等几帧再导出。
+
+运行 `node --import tsx --test scripts/test-frame-monitor.mjs` 核对统计、事件关联和暂停恢复。
 
 ### 4.4 验收（IDOK-928）
 

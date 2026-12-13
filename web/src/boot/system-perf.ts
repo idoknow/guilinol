@@ -3,17 +3,25 @@
 import type {createGameLoop} from '../game-loop'
 import type {createSystemFrame} from '../system-times'
 import {mountSystemPanel} from '../ui/system-panel'
+import {createFrameMonitor} from './frame-monitor'
 
 export function createSystemPerf({
   params,
   gameLoop,
   systemFrame,
+  renderer,
+  stream,
 }: {
   params: URLSearchParams
   gameLoop: ReturnType<typeof createGameLoop>
   systemFrame: ReturnType<typeof createSystemFrame>
+  renderer: import('three').WebGLRenderer
+  stream: import('../stream').Stream
 }) {
-  const systemPanel = params.has('debug') && !params.has('verify') ? mountSystemPanel() : undefined
+  const monitor =
+    params.has('debug') || params.get('frameMonitor') === '1' ? createFrameMonitor(renderer, stream) : null
+  const systemPanel =
+    monitor && params.has('debug') && !params.has('verify') ? mountSystemPanel(monitor.summary) : undefined
   let lastMainMs = 0,
     lastInputMs = 0,
     lastRenderMs = 0,
@@ -28,6 +36,7 @@ export function createSystemPerf({
     lastUiMs = 0
   Object.assign(window, {
     __glolPerf: {
+      ...(monitor ? {frames: monitor.report} : {}),
       systems: () => ({
         input: lastInputMs,
         render: lastRenderMs,
@@ -72,5 +81,5 @@ export function createSystemPerf({
     systemFrame[11] = lastMainMs
     systemPanel?.(systemFrame)
   }
-  return {record}
+  return {record, monitor}
 }

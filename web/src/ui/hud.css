@@ -250,6 +250,7 @@ body[data-aboard] .btn-jump{display:none}
 .sys-times span{opacity:.72}
 .sys-times b{font-weight:500;font-variant-numeric:tabular-nums}
 .sys-times .sys-total{margin-top:2px;padding-top:2px;border-top:1px solid var(--ui-glass-line-soft)}
+@media(max-height:460px){.sys-times{grid-template-columns:repeat(2,auto);column-gap:10px;top:104px}}
 @media (pointer:coarse) and (not (any-pointer:fine)){
   .sys-times{left:calc(12px + env(safe-area-inset-left));top:calc(236px + env(safe-area-inset-top));font-size:9px;min-width:92px;padding:4px 7px}
 }
