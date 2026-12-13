@@ -397,6 +397,12 @@ export function rejoin(this: Traffic, actor: Actor): Pose {
   this.position(actor)
   return {x: actor.x, y: actor.y, z: actor.z, yaw: actor.yaw}
 }
+/** perf: the ground under a lane actor is re-cast once it has moved this far (m, |dx|+|dz|) or after this many steps. */
+const GROUND_RESAMPLE_M = 0.75
+const GROUND_RESAMPLE_STEPS = 20
+// Inside this radius of the player every step samples the ground exactly (curbs and steps stay crisp where people look).
+const GROUND_EXACT_M = 40
+const groundMemo = new WeakMap<Actor, {x: number; z: number; ref: number; off: number; n: number}>()
 export function position(this: Traffic, actor: Actor) {
   const {track, dist} = actor
   if (actor.kind === 'person' && actor.dodge !== 0 && !actor.squeeze) {
@@ -472,13 +478,37 @@ export function position(this: Traffic, actor: Actor) {
   actor.roll = pose ? (actor.wrongWay ? -pose.roll : pose.roll) : 0
   const reference = pose?.y ?? trackHeight(track, dist)
   const car = actor.kind === 'car'
-  actor.y = this.sampleGround?.(actor.x, actor.z, reference, car) ?? reference
-  if (actor.y !== reference && this.sampleGround) {
-    // The baked reference may be below a ramp. Recheck deck eligibility at the placed height.
-    for (let pass = 0; pass < 3; pass++) {
-      const support = this.sampleGround(actor.x, actor.z, actor.y, car)
-      if (support === undefined || support === actor.y) break
-      actor.y = support
+  const memo = this.sampleGround ? groundMemo.get(actor) : undefined
+  const focus = this.groundFocus
+  const far =
+    focus !== undefined && (actor.x - focus.x) ** 2 + (actor.z - focus.z) ** 2 > GROUND_EXACT_M * GROUND_EXACT_M
+  if (
+    far &&
+    memo &&
+    ++memo.n < GROUND_RESAMPLE_STEPS &&
+    Math.abs(actor.x - memo.x) + Math.abs(actor.z - memo.z) < GROUND_RESAMPLE_M &&
+    Math.abs(reference - memo.ref) < 0.5
+  ) {
+    // Same patch of ground: keep the sampled offset over the baked lane height (it follows slopes between casts).
+    actor.y = reference + memo.off
+  } else {
+    actor.y = this.sampleGround?.(actor.x, actor.z, reference, car) ?? reference
+    if (actor.y !== reference && this.sampleGround) {
+      // The baked reference may be below a ramp. Recheck deck eligibility at the placed height.
+      for (let pass = 0; pass < 3; pass++) {
+        const support = this.sampleGround(actor.x, actor.z, actor.y, car)
+        if (support === undefined || support === actor.y) break
+        actor.y = support
+      }
+    }
+    if (this.sampleGround) {
+      if (memo) {
+        memo.x = actor.x
+        memo.z = actor.z
+        memo.ref = reference
+        memo.off = actor.y - reference
+        memo.n = 0
+      } else groundMemo.set(actor, {x: actor.x, z: actor.z, ref: reference, off: actor.y - reference, n: 0})
     }
   }
   actor.yaw = actor.wrongWay
