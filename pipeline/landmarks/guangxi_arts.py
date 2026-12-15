@@ -327,17 +327,21 @@ def hall(model):
     # 4. IMG_1366 WEST JIEFANG RD: Two 7-8 storey warm-beige residential blocks
     # separated by a clear sky gap (u = 0.47 .. 0.62), no foreground blue box!
     # =========================================================================
-    # Left 7-8 storey gabled warm-beige residential block (exact audited OVT 4c1834e9, screen u = 0.14..0.47!)
+    # Left 7-8 storey block = Kuiguang student dormitory ① (feedback 04ad4da4 photo-11/13:
+    # cream tile, red tile pilasters & curved balcony planters, grilles + brick base on lane face)
     apt_left = [(-86.45, 16.09), (-115.96, 18.65), (-115.09, 29.23), (-85.57, 26.67)]
-    prism(model, apt_left, -0.5, 23.6, 'gold', 'earth', True)
+    prism(model, apt_left, -0.5, 23.6, 'white', 'white', True)
     apt_l_dx, apt_l_dz = -86.45 - (-115.96), 16.09 - 18.65
     apt_l_len = math.hypot(apt_l_dx, apt_l_dz)
     apt_l_ang = math.atan2(-apt_l_dz, apt_l_dx)
     model.pose = (-100.77, 0.9, 22.66, -apt_l_ang)
-    model.box(0,22.05,0,30.4,.30,11.4,'earth')
-    model.roof(0, 22.2, 0, 30.4, 11.4, 2.45)
+    model.box(0, 22.05, 0, 30.4, .30, 11.4, 'white')
+    for pz in (-5.55, 5.55):
+        model.box(0, 22.35, pz, 30.4, 0.55, 0.30, 'white')
+    for px in (-15.05, 15.05):
+        model.box(px, 22.35, 0, 0.30, 0.55, 11.4, 'white')
     # Rooftop dormer penthouse & glazed east corner sun-room bay (prominent in IMG_1366 left block!)
-    model.box(6.5, 22.1, -2.2, 4.8, 2.9, 4.2, 'gold')
+    model.box(6.5, 22.1, -2.2, 4.8, 2.9, 4.2, 'white')
     model.box(6.5, 25.0, -2.2, 5.2, 0.25, 4.6, 'white')
     for fl in range(6):
         fy = 4.2 + fl * 2.95
@@ -347,6 +351,28 @@ def hall(model):
         # Glazed corner window wrapping the east gable end (IMG_1366!)
         model.box(13.2, fy, -4.1, 2.8, 2.35, 2.8, 'white')
         model.box(13.3, fy + 0.15, -4.2, 2.4, 1.95, 2.4, 'clock')
+    # Lane-facing (+z) dormitory facade: brick base, full-height grilles over floors 1-2,
+    # red pilasters and planted balcony boxes on floors 3-7 (photo-13!)
+    model.box(0, 0.0, 5.62, 30.4, 1.25, 0.34, 'earth', True)
+    model.box(0, 1.25, 5.50, 30.0, 5.6, 0.10, 'glass')
+    for gx in np.linspace(-14.6, 14.6, 41 if model.detail else 21):
+        model.box(gx, 1.25, 5.78, 0.05, 5.75, 0.05, 'granite')
+    for ry in (1.25, 4.1, 6.95):
+        model.box(0, ry, 5.78, 30.4, 0.07, 0.07, 'granite')
+    for bx in (-6.0, 7.5):
+        model.box(bx, 3.4, 5.86, 2.3, 1.7, 0.06, 'white')
+    for px in np.linspace(-14.0, 12.6, 7):
+        model.box(px, 7.0, 5.60, 0.55, 15.6, 0.30, 'red')
+        model.box(px, 22.6, 5.60, 0.62, 0.35, 0.36, 'red')
+    for fl in range(5):
+        fy = 7.6 + fl * 2.95
+        for bx in np.linspace(-12.2, 9.2, 6):
+            model.box(bx, fy, 5.45, 2.5, 2.3, 0.10, 'glass')
+            model.box(bx, fy - 0.75, 6.05, 2.6, 0.95, 0.80, 'red')
+            model.box(bx, fy + 0.20, 6.05, 2.4, 0.22, 0.66, 'leaf')
+            model.box(bx, fy + 0.75, 5.85, 2.6, 0.06, 0.06, 'white')
+            for rx in np.linspace(-1.2, 1.2, 5):
+                model.box(bx + rx, fy + 0.35, 5.85, 0.04, 0.8, 0.04, 'white')
     model.pose = (0, 0, 0, 0)
 
     # Right 8-storey cantilevered-cornice warm-beige residential block (screen u = 0.62..0.98, leaving clean sky gap u=0.47..0.62!)

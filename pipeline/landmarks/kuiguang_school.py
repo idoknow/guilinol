@@ -73,12 +73,12 @@ STREET_SETBACK = [
 CUSTOM_BUILDINGS = {'way/701820464', 'way/683033673'}
 BUILDINGS = [
     dict(bid='B1', source_id='way/683033673', floors=5, floor_h=3.55, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B2', source_id='way/683033672', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B3', source_id='way/683033678', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B4', source_id='way/692355780', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B5', source_id='way/683033675', floors=3, floor_h=3.35, roof='flat_rail', wall_reg='white', base_reg='wall_base'),
+    dict(bid='B2', source_id='way/683033672', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_wall', parapet_reg='white', top_parapet_reg='roof_red'),
+    dict(bid='B3', source_id='way/683033678', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_wall', parapet_reg='white', top_parapet_reg='roof_red'),
+    dict(bid='B4', source_id='way/692355780', floors=4, floor_h=3.45, roof='flat_rail', wall_reg='win_wall', base_reg='win_wall', parapet_reg='white', top_parapet_reg='roof_red'),
+    dict(bid='B5', source_id='way/683033675', floors=3, floor_h=3.35, roof='flat_rail', wall_reg='win_wall', base_reg='win_wall', parapet_reg='white', top_parapet_reg='roof_red'),
     dict(bid='B6', source_id='way/701820464', floors=5, floor_h=3.45, roof='flat_rail', wall_reg='white', base_reg='wall_base', parapet_reg='wall_accent'),
-    dict(bid='B7', source_id='way/683033677', floors=2, floor_h=3.35, roof='flat_rail', wall_reg='white', base_reg='wall_base')
+    dict(bid='B7', source_id='way/683033677', floors=2, floor_h=3.35, roof='flat_rail', wall_reg='win_wall', base_reg='win_wall', parapet_reg='white', top_parapet_reg='roof_red')
 ]
 
 
@@ -351,7 +351,33 @@ def build_kuiguang(builder):
             if occupied.distance(point) > 4:
                 builder.tree(point.x, point.y, species='camphor', scale=0.85)
 
-    # 6. Campus perimeter fence (SKIP_EDGES = {0, 13, 14} preserves all edges 1..12 along streets and adjacent parcels)
+    # 6. North-court student life strip (feedback 04ad4da4 photo-5/11: ping-pong row,
+    #    camphor pits, brick planters, blue-band tile wall, Chinese-roof trash shelter)
+    for tx in (-80.0, -72.0, -64.0):
+        gy = builder.ground(tx, -46.0)
+        builder.box(tx, gy + 0.72, -46.0, 2.74, 0.06, 1.52, 'court_b')
+        builder.box(tx, gy + 0.78, -46.0, 2.74, 0.02, 0.06, 'white')
+        for lx in (-1.2, 1.2):
+            builder.box(tx + lx, gy, -46.0, 0.08, 0.72, 1.3, 'cinnabar')
+    for tx in (-82.0, -74.0, -66.0, -58.0):
+        gy = builder.ground(tx, -49.0)
+        builder.box(tx, gy + 0.12, -49.0, 1.8, 0.24, 1.8, 'white', cap_region='turf_a')
+        builder.tree(tx, -49.0, species='camphor', scale=0.95)
+    for px in (-84.0, -68.0):
+        gy = builder.ground(px, -43.0)
+        builder.box(px, gy, -43.0, 2.0, 0.5, 0.8, 'cinnabar')
+        builder.box(px, gy + 0.5, -43.0, 1.8, 0.18, 0.6, 'turf_a')
+    gy = builder.ground(-75.0, -40.5)
+    builder.box(-75.0, gy, -40.5, 8.0, 1.5, 0.24, 'white')
+    builder.box(-75.0, gy + 1.1, -40.5, 8.0, 0.22, 0.26, 'roof_blue')
+    gy = builder.ground(-86.0, -42.0)
+    builder.box(-86.0, gy, -42.0, 3.2, 2.5, 2.2, 'cream')
+    for px in (-87.4, -84.6):
+        builder.box(px, gy, -43.0, 0.3, 2.5, 0.3, 'cinnabar')
+    builder.box(-86.0, gy + 2.5, -42.0, 3.8, 0.45, 2.8, 'roof_red')
+    builder.box(-86.0, gy + 2.95, -42.0, 3.9, 0.18, 0.3, 'roof_red')
+
+    # 7. Campus perimeter fence (SKIP_EDGES = {0, 13, 14} preserves all edges 1..12 along streets and adjacent parcels)
     builder.perimeter_fence(ring, gate_edge=-1, skip_edges=SKIP_EDGES)
 
 
