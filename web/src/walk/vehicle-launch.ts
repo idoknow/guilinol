@@ -1,5 +1,6 @@
 /**
- * IDOK-675: a pedestrian run into by a car or an e-bike is thrown by the impact, flies a short arc and slides to a stop.
+ * IDOK-675: a pedestrian run into by a car, an e-bike or a bus (IDOK-1104) is thrown by the impact, flies a short arc
+ * and slides to a stop.
  * `evaluateVehicleContact` decides from the vehicle itself (not from the push-out, which often points sideways) whether
  * its front ran the player down; `stepLaunch` drives the body, `index.ts` keeps it on the ground it can reach.
  */
@@ -24,10 +25,10 @@ export const LAUNCH = {
   maxDescentM: 2.5,
 } as const
 /** Share of the closing speed passed on: the car hardly slows down, the e-bike weighs about as much as the player. */
-const TRANSFER = {car: .85, scooter: .8} as const
-const MAX_BY_KIND = {car: LAUNCH.maxMs, scooter: 7} as const
+const TRANSFER = {car: .85, scooter: .8, bus: .9} as const
+const MAX_BY_KIND = {car: LAUNCH.maxMs, scooter: 7, bus: LAUNCH.maxMs} as const
 
-export type LaunchVehicle = {kind: 'car' | 'scooter', x: number, z: number, fx: number, fz: number, halfWidth: number, halfLength: number, speed: number}
+export type LaunchVehicle = {kind: 'car' | 'scooter' | 'bus', x: number, z: number, fx: number, fz: number, halfWidth: number, halfLength: number, speed: number}
 export type LaunchPlayer = {x: number, z: number, vx: number, vz: number, radius: number}
 export type VehicleLaunch = {vx: number, vz: number, vy: number, closing: number, severity: number, glancing: boolean, flightSec: number, slideSec: number}
 
