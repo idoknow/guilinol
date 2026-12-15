@@ -14,17 +14,10 @@ import type { MldObstacle } from '../contract.ts'
 import { Bucket, GlowSet, Kit, canvasTexture, glowMaterial, neonMaterial, washMaterial, withCamClear, type LitMaterial } from '../kit.ts'
 import { drawContactShadow } from '../bus.ts'
 import { createParkAtlas, createParkGlow } from './atlas.ts'
+import { REFLECT_LAYER } from './core/types.ts'
 import { PATTERN_INDEX, createToonSet, type ToonSet } from './style/toon.ts'
 
-export const REFLECT_LAYER = 1
-/**
- * 倒影天际线层（R1b-7）：REFLECT_LAYER 的子集 —— 天空、太阳 / 天光、群峰剪影、远圈总表、驳岸、光晕。
- * 帧预算顶线时镜像相机按档收层（park/core/pass-yield.ts）：先让出角色与地标中圈代理，再让出桥梁镜像。
- * 层号避开 CASTER_LAYER（core/piece.ts = 2）。
- */
-export const REFLECT_LEAN_LAYER = 3
-/** 桥梁镜像代理（R1b-7）：倒影让位 1 档仍保留（天际线层 + 本层），2 档才让出。 */
-export const REFLECT_BRIDGE_LAYER = 4
+export { REFLECT_LAYER, REFLECT_LEAN_LAYER, REFLECT_BRIDGE_LAYER } from './core/types.ts'
 
 export type SolidGroup = 'gate' | 'china' | 'west' | 'dream' | 'pirate' | 'pacific' | 'europe' | 'mantuoluo' | 'bridges' | 'common'
 export const SOLID_GROUPS: readonly SolidGroup[] = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo', 'bridges', 'common']

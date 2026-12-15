@@ -13,6 +13,17 @@ import type { Animator, ParkBuild, TreeKind, TreeSpot } from '../build.ts'
 import type { Ring, SurveyBridgeId, XZ } from '../survey.ts'
 import type { RideStage } from '../play/ride-flow.ts'
 
+/** 主城候车角色也需要这个层号，不能为此加载园区构建器和图集。 */
+export const REFLECT_LAYER = 1
+/**
+ * 倒影天际线层（R1b-7）：REFLECT_LAYER 的子集 —— 天空、太阳 / 天光、群峰剪影、远圈总表、驳岸、光晕。
+ * 帧预算顶线时镜像相机按档收层（park/core/pass-yield.ts）：先让出角色与地标中圈代理，再让出桥梁镜像。
+ * 层号避开 CASTER_LAYER（core/piece.ts = 2）。
+ */
+export const REFLECT_LEAN_LAYER = 3
+/** 桥梁镜像代理（R1b-7）：倒影让位 1 档仍保留（天际线层 + 本层），2 档才让出。 */
+export const REFLECT_BRIDGE_LAYER = 4
+
 // ── 档位 · 三圈 ──────────────────────────────────────────────────────────
 
 export type MldTier = 'desktop' | 'mobile'

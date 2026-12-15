@@ -10,8 +10,7 @@
  */
 import * as THREE from 'three'
 import { withCamClear, type DisposeCounts } from '../../kit.ts'
-import { REFLECT_LAYER } from '../build.ts'
-import type { MldTier } from '../core/types.ts'
+import { REFLECT_LAYER, type MldTier } from '../core/types.ts'
 import type { AvatarRig } from '../../../walk/avatar-rig.ts'
 import { bakeGlolFigureTiers, glolFacing } from './glol-bake.ts'
 import { CITY_RUN, cityClipKey, cityClipScale } from './gait-rules.ts'

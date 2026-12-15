@@ -33,21 +33,15 @@ import {
 import { ALIGHT, BOARD, mountBoardActor, type BoardActor } from './boarding.ts'
 import { createCityFigure } from './city-figure.ts'
 import { createMerrylandUi, type CardView, type ClockBarView, type TimelineItem } from './ui.ts'
-import { renderTicketPostcard } from './park/play/ticket-postcard.ts'
-import { takeTicketPhoto, ticketBusy } from './photo/ticket.ts'
 import { normalizeRequest, onTicketRequest, type TicketRequestClean } from './photo/ticket-api.ts'
 import { createTicketBook, type TicketRecord } from './photo/ticket-book.ts'
 import { browserStampStorage } from './park/play/stamps.ts'
-import { startPhotoWarm } from './photo/warm.ts'
-import { WATERFRONT_VANTAGE } from './park/style/festival-mood.ts'
 import { createSteerInput } from './park/mods/steer.ts'
-import { createNpcDiag, mountNpcDiag } from './park/life/npc-diag.ts'
-import { createToastGate } from './park/mods/host.ts'
 import { touchSay } from './touch/say.ts'
 import { createGroundReport } from './ground-report.ts'
 import { barKeys, mldKeys } from './keys.ts'
 import { setParkBgmDuck } from './park/audio/park-out.ts'
-import type { ParkScene } from './park/index.ts'
+import type { ParkScene, ToastGate } from './park/index.ts'
 import type {
   MldEnterOptions,
   MldHostContext,
@@ -166,14 +160,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   // ── 园区 ─────────────────────────────────────────────────────────────
   let park: ParkScene | null = null
-  let parkModule: Promise<typeof import('./park/index.ts')> | null = null
-  const loadParkModule = () => {
-    parkModule ??= import('./park/index.ts').catch(err => {
-      parkModule = null
-      throw err
-    })
-    return parkModule
-  }
+  // 入园才加载园区代码。每次新建门控，避免把上一次的冷却和未播 NPC 提示带回园内。
+  let parkTools: { mod: typeof import('./park/index.ts'); toastGate: ToastGate } | null = null
 
   // ── 度量 ─────────────────────────────────────────────────────────────
   let parkBuilds = 0
@@ -286,7 +274,9 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   /** 拍一张票根：拍票根键 / 按钮走 SNAP_REQ，别的玩法经 photo/ticket-api.ts requestTicket 进来。返回是否受理。 */
   function captureTicket(req: TicketRequestClean = SNAP_REQ, onDone?: (rec: TicketRecord | null) => void): boolean {
-    if (!park || state !== 'park' || ticketBusy() || pendingTicket || !ticketBook.canAdd()) return false
+    if (!park || state !== 'park' || !parkTools) return false
+    const { ticketBusy, takeTicketPhoto, renderTicketPostcard, WATERFRONT_VANTAGE } = parkTools.mod
+    if (ticketBusy() || pendingTicket || !ticketBook.canAdd()) return false
     const shotPark = park
     const alive = () => !disposed && park === shotPark && state === 'park'
     const fire = () => {
@@ -478,15 +468,12 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   // 触屏改写层（touch/say.ts）：触屏时把吐司里的「按 F / 按 G / 空格」等桌面键名换成触屏说法，桌面原样。
   const toast = (text: string, ms = 2600) => ctx.toast?.(touchSay(text), ms)
-  /** 园内提示优先级门控：玩家反馈立即显示，NPC / 环境播报让路。 */
-  const toastGate = createToastGate()
   const groundReport = createGroundReport({
     park: () => park,
     renderer: ctx.renderer,
     active: () => state === 'park' && !!park && !park.inTransit && !park.play.photo,
     toast,
   })
-  let toastPark: ParkScene | null = null
   /** 22:30 闭园：控制器回调置位，等换场空闲再真正返程。 */
   let forceExitPending = false
   /** 清场广播已播到第几级（0..3；-1 = 未在清场）。 */
@@ -533,11 +520,6 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   }
 
   function stepCity(dt: number): void {
-    // 离园回到主城时复位门控并释放旧园区引用。
-    if (toastPark) {
-      toastGate.reset()
-      toastPark = null
-    }
     snap = busSnapNow()
     // 本地 dev 非彩排模式下，非发车时段也让大巴常驻站台开门候客，随时可体验登车。
     const stationSnap: MldScheduleSnapshot =
@@ -585,13 +567,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   const mapPose = { x: 0, z: 0, yaw: 0, heading: 0 }
 
   function stepPark(dt: number): void {
-    if (!park) return
-    // 首次进园或园区实例切换时复位门控，避免沿用上次入园的冷却或未播 NPC 提示。
-    if (park !== toastPark) {
-      toastGate.reset()
-      toastPark = park
-      lastClearingStage = -1
-    }
+    if (!park || !parkTools) return
+    const { toastGate } = parkTools
     // 揭幕后（遮罩盖着时 entering 也在步进）再提示，免得手机玩家看不到
     if (!fluidHinted && state === 'park' && park.tier === 'mobile' && !park.inTransit) {
       fluidHinted = true
@@ -783,7 +760,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     ui.setCard(null)
     cardPinned = false
     if (document.pointerLockElement) document.exitPointerLock()
-    const modulePromise = loadParkModule()
+    const modulePromise = import('./park/index.ts')
     // 驶离运镜期间模块可能先失败：先挂空 catch 免得报未处理拒绝，真正的错误在下面 await 时照常走 catch。
     modulePromise.catch(() => {})
     if (!instant && !prefersCalm() && !direct) {
@@ -829,6 +806,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       lastBuildMs = built.buildMs
       if (o.at) built.teleport(o.at.x, o.at.z, o.at.yaw)
       park = built
+      parkTools = { mod, toastGate: mod.createToastGate() }
       forceExitPending = false
       lastClearingStage = -1
       built.mood.onPreviewEnd(() => {
@@ -838,11 +816,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         if (!automated && !direct && !built.mood.timeControlEnabled) forceExitPending = true
       })
       // IDOK-644 阶段1 只读诊断：仅 ?mldDiag=1 / ?verify 挂 window.__mldDiag（阶段1 验收后还原本挂载）。
-      mountNpcDiag(createNpcDiag({ scene: built.scene, renderer: ctx.renderer, crowdStats: () => built.crowdStats(), frameStats: () => built.frameStats(), crowdPositions: () => built.crowdPositions() }))
+      mod.mountNpcDiag(mod.createNpcDiag({ scene: built.scene, renderer: ctx.renderer, crowdStats: () => built.crowdStats(), frameStats: () => built.frameStats(), crowdPositions: () => built.crowdPositions() }))
       await built.warm(ctx.renderer)
       if (disposed) return false
       // 拍票根出片用的着色器变体（移动档的投影 / 倒影）趁幕还盖着一并发起编译，首拍不现编
-      startPhotoWarm(ctx.renderer, built)
+      mod.startPhotoWarm(ctx.renderer, built)
       if (!instant) {
         veil.status('前方到站：兴安灵湖笑满天')
         // 直达：幕从开页就挂着，最短仪式按开页起算（performance 时间原点）。
@@ -876,8 +854,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         parkDisposes++
         park = null
       }
-      toastGate.reset()
-      toastPark = null
+      parkTools = null
       setWeatherShelter(false)
       ui.showPark(false)
       ui.setMap(null)
@@ -901,7 +878,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (direct || disposed || busy || (state !== 'park' && state !== 'entering')) return false
     busy = true
     state = 'exiting'
-    toastGate.reset()
+    parkTools?.toastGate.reset()
     forceExitPending = false
     lastClearingStage = -1
     if (!instant && !prefersCalm() && park) {
@@ -925,6 +902,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         lastDisposed = disposePark(park)
         parkDisposes++
         park = null
+        parkTools = null
       }
       // 园区已释放：盖幕之下把城市的时辰、天气和后处理原样交还。
       setWeatherShelter(false)
@@ -1186,6 +1164,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (park) {
         park.dispose()
         park = null
+        parkTools = null
       }
       station.dispose()
       ctx.removeObstacles?.(STOP_VOLUME)

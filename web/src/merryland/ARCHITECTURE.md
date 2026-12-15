@@ -370,6 +370,9 @@ fix3（终测后玩家可见缺口）再加两条：
 
 - `runtime.ts` / `entry.ts` / `types.ts` 中的 `MldRuntime`、`MldProbe`、`MldMetrics`、`MldStateSnapshot`、`MldHostContext` 签名不变；`viewer.merryland.*` 探针不变。
 - `park/index.ts` 继续导出 `createPark(): ParkScene`，`ParkScene` 成员不变（`staticTriangles` 语义改为「当前常驻三角形」）。
+- 主城步行后，`entry.ts` 按原时机加载站台、时刻表和发车提醒。走近站台 60 米时，`city-figure.ts` 可预载角色。角色从 `park/core/types.ts` 取倒影层号，避免加载 `park/build.ts` 时由图集、各区招牌和园路采样触发路网计算。
+- 上车或直达时，`runtime.ts` 的 `board()` 才动态加载 `park/index.ts`。拍照预热、票根、湖畔机位、NPC 诊断和提示门控都从这个入口取用。`park/mods/host.ts` 会一次注册全部游乐项目，主城侧只可导入其类型。
+- 依赖验收可单跑 `node --test web/src/merryland/station-loading.test.mjs`，也随 `npm run test:merryland` 执行。手动复核时先在主城步行、靠近站台查看班车，再上车、拍票根、返程和二次入园，另测一次直达。
 - `MLD_SHOTS` 1–5 机位与 `shot(1..5)` 不变；R3 起追加 6+ 号机位（扩宽联合类型，向后兼容）。
 - 只做**可选字段**扩展：`MldMetrics.stream?`（pending / 各圈常驻 / 各层成本）、`MldMetrics.tier?`。
 

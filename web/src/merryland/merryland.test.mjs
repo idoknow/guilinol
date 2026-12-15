@@ -349,6 +349,7 @@ test('acceptance shots start on walkable ground', () => {
 })
 
 // R2 核心框架单测（园路图 / 判圈 / 预算、合批 / 碰撞网格 / 图集装箱、流式逻辑）
+import './station-loading.test.mjs'
 import './park/core/core-j1.test.mjs'
 import './park/core/core-j2.test.mjs'
 import './park/core/core-j3.test.mjs'
