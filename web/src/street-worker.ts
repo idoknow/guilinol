@@ -246,13 +246,20 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
       for(let side=0;side<3;side++){
         const start=pts[side],end=pts[(side+1)%3]
         if((start.x===end.x&&(start.x===0||start.x===256))||(start.z===end.z&&(start.z===0||start.z===256)))continue
-        const onEdge=boundaryEdges.some(edge=>{
+        let uStart=0,uEnd=0,onEdge=false
+        for(const edge of boundaryEdges){
           const dx=edge.end.x-edge.start.x,dz=edge.end.z-edge.start.z,len=Math.hypot(dx,dz)
-          return [start,end].every(point=>{
+          const matches=[start,end].every(point=>{
             const east=point.x-edge.start.x,south=point.z-edge.start.z,along=(east*dx+south*dz)/len
             return along>=-.0001&&along<=len+.0001&&Math.abs(east*dz-south*dx)<=.0001*len
           })
-        })
+          if(matches){
+            onEdge=true
+            uStart=((start.x-edge.start.x)*dx+(start.z-edge.start.z)*dz)/len
+            uEnd=((end.x-edge.start.x)*dx+(end.z-edge.start.z)*dz)/len
+            break
+          }
+        }
         if(!onEdge)continue
         for(const key of cellsAlong(start.x,start.z,end.x,end.z)){
           if(!skirtSegments.has(key))skirtSegments.set(key,[])
@@ -260,7 +267,8 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
         }
         const low=bottom(start),foot=bottom(end)
         if(bedDepth<=.1){low.y=Math.min(low.y,railGround(low.x,low.z)-.04);foot.y=Math.min(foot.y,railGround(foot.x,foot.z)-.04)}
-        emitFace(start,end,foot,3,0,0,0,true);emitFace(start,foot,low,3,0,0,0,true)
+        // chainage along the boundary edge: u=0 would stretch one bank texture column down the whole wall (IDOK-961)
+        emitFace(start,end,foot,3,uStart,uEnd,uEnd,true);emitFace(start,foot,low,3,uStart,uEnd,uStart,true)
       }
     }
     if(!vertical && (channel===0 || channel===1)){
@@ -379,10 +387,11 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
       tessellate(points[a],points[b],points[c],acrossU?acrossU[a]:0,acrossU?acrossU[b]:0,acrossU?acrossU[c]:0)
     }
     bedDepth=0
-    if(roadbed)for(const loop of loops)for(let index=0;index<loop.length;index++){
+    if(roadbed)for(const loop of loops){let chainage=0;for(let index=0;index<loop.length;index++){
       const start=loop[index],end=loop[(index+1)%loop.length]
-      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256)))continue
-      const dx=end.x-start.x,dz=end.y-start.y,length=start.distanceTo(end)
+      const length=start.distanceTo(end)
+      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256))){chainage+=length;continue}
+      const dx=end.x-start.x,dz=end.y-start.y
       if(!length)continue
       const covered:[number,number][]=[]
       if(clippedBed)for(const key of cellsAlong(start.x,start.y,end.x,end.y))for(const pair of skirtSegments.get(key)??[]){
@@ -407,17 +416,20 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
           }
         }
         const low=first.clone(),next=second.clone();low.y=protectedDeck?first.y-.18:railGround(low.x,low.z)-.04;next.y=protectedDeck?second.y-.18:railGround(next.x,next.z)-.04
-        triangle(first,second,next,3);triangle(first,next,low,3)
+        // chainage along the roadbed edge keeps the bank texture from stretching into streaks (IDOK-961)
+        const u1=chainage+(left+(right-left)*segment/segments)*length,u2=chainage+(left+(right-left)*(segment+1)/segments)*length
+        triangle(first,second,next,3,u1,u2,u2);triangle(first,next,low,3,u1,u2,u1)
       }
       }
-    }
+      chainage+=length
+    }}
     // Lanes, cycle tracks and footways without a roadbed get a skirt down to the ground wherever their edge stands
     // clear of it, so a small road over a dip reads as a slab on an embankment instead of a sheet floating in the air
     // (IDOK-1170; the ground itself is graded up to the streets by the z-road-terrain-grade world fix).
-    if(!roadbed&&(kind===0||kind===5||kind===6))for(const loop of loops)for(let index=0;index<loop.length;index++){
+    if(!roadbed&&(kind===0||kind===5||kind===6))for(const loop of loops){let chainage=0;for(let index=0;index<loop.length;index++){
       const start=loop[index],end=loop[(index+1)%loop.length]
-      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256)))continue
       const length=start.distanceTo(end)
+      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256))){chainage+=length;continue}
       if(!length)continue
       const segments=2**Math.ceil(Math.log2(Math.max(1,length/4)))
       for(let segment=0;segment<segments;segment++){
@@ -428,9 +440,11 @@ export function streetGeometry([paths,lamps,banks,,stops=[],roadCtrl,stoneRails=
         const lowA=foot(first.x,first.z),lowB=foot(second.x,second.z)
         if(Math.max(first.y-lowA,second.y-lowB)<SKIRT_MIN_DROP)continue
         const low=first.clone(),next=second.clone();low.y=Math.min(lowA,first.y);next.y=Math.min(lowB,second.y)
-        triangle(first,second,next,3);triangle(first,next,low,3)
+        const u1=chainage+length*segment/segments,u2=chainage+length*(segment+1)/segments
+        triangle(first,second,next,3,u1,u2,u2);triangle(first,next,low,3,u1,u2,u1)
       }
-    }
+      chainage+=length
+    }}
     if(kind===1)for(const loop of loops)for(let i=0;i<loop.length;i++){
       const a=loop[i],b=loop[(i+1)%loop.length],len=a.distanceTo(b)
       if((a.x===b.x&&(a.x===0||a.x===256))||(a.y===b.y&&(a.y===0||a.y===256)))continue
