@@ -74,6 +74,8 @@ export interface ObstacleVolumeSpec {
   boxes: readonly ObstacleBox[]
   arcs?: readonly ObstacleArcWall[]
   shell?: ObstacleShell
+  /** Enterable shop interior: collisions inside the shell still block and slide but never trip the player (IDOK-1231). */
+  indoorNoTrip?: boolean
 }
 
 export interface RapierCuboidDef {
@@ -374,6 +376,7 @@ export function buildTianyuanObstacleVolume(
     rotationY,
     boxes,
     arcs: [arcCorner],
+    indoorNoTrip: true,
     shell: {
       minX: -IN_X,
       maxX: IN_X,
