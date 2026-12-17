@@ -34,6 +34,8 @@ export interface NewbieTourHost extends SignalHost {
 const OPEN: Gate = {open: true}
 const EBIKE_PRICE = 1800
 const TICK = 0.5
+/** 章节奖励补发失败后隔多久再试（s）：写盘失败时别每 0.5 s 重试一次 */
+const CHAPTER_RETRY = 10
 /** 到场后站稳多久再放短片（s）：刚下车 / 刚出店的过渡先走完 */
 const FILM_SETTLE = 1.2
 /** 这些开着时不放短片：弹窗、图鉴、景点卡、拍照条、店铺 / 衣橱 / 改装、各玩法面板（同 entry.ts 判「有弹层」的清单） */
@@ -108,6 +110,7 @@ export function mountNewbieTour(host: NewbieTourHost) {
   let disposed = false
   let filmWait = 0
   let stepSince = 0
+  let chapterWait = 0
 
   const ui = createTourUi({
     nav(on) {
@@ -165,14 +168,29 @@ export function mountNewbieTour(host: NewbieTourHost) {
     if (!claim(id, step.reward)) return
     ui.say(step.reward ? `完成「${step.title}」 +${yuan(step.reward)}` : `完成「${step.title}」`, {sys: true})
     ui.flash()
-    const after = block()
-    const ch = TOUR_CHAPTERS.find(c => c.id === step.chapter)
-    if (after && ch && chapterComplete(TOUR_STEPS, after, ch.id) && !after.done.includes(chapterRef(ch.id))) {
-      if (claim(chapterRef(ch.id), ch.bonus))
-        ui.say(ch.bonus ? `「${ch.label}」集齐 +${yuan(ch.bonus)}` : `「${ch.label}」集齐`, {sys: true})
-    }
+    payChapters()
     if (navFor === id) setNav(null)
     refresh(true)
+  }
+
+  /**
+   * 集齐的章节发章节奖励。步骤刚记完时发；之前没发成的（章节那笔写盘失败、云合并带来整章完成）由 `tick` 补发，
+   * 幂等键不变，不会重复发。返回这次有没有发出去。
+   */
+  function payChapters(): boolean {
+    const t = block()
+    if (!t) return false
+    let paid = false
+    for (const ch of TOUR_CHAPTERS) {
+      if (t.done.includes(chapterRef(ch.id)) || !chapterComplete(TOUR_STEPS, t, ch.id)) continue
+      if (!claim(chapterRef(ch.id), ch.bonus)) {
+        chapterWait = CHAPTER_RETRY
+        break
+      }
+      ui.say(ch.bonus ? `「${ch.label}」集齐 +${yuan(ch.bonus)}` : `「${ch.label}」集齐`, {sys: true})
+      paid = true
+    }
+    return paid
   }
 
   /** 记一条完成（步骤或章节），有钱就同一次写盘发钱。返回是否已记上。 */
@@ -200,7 +218,8 @@ export function mountNewbieTour(host: NewbieTourHost) {
   function start(): boolean {
     const t = block()
     if (t) {
-      if (t.state === 'off') writeTour(x => withState(x, 'active', Date.now()))
+      // 重新打开：先按新状态刷一遍，任务册打开时显示的是「跳过教程」而不是旧的「继续教程」
+      if (t.state === 'off' && writeTour(x => withState(x, 'active', Date.now()))) refresh(true)
       return true
     }
     const save = getActiveSaveSnapshot()
@@ -331,7 +350,9 @@ export function mountNewbieTour(host: NewbieTourHost) {
     const step = clock
     clock = 0
     autoStart()
-    refresh()
+    chapterWait = Math.max(0, chapterWait - step)
+    const paid = !chapterWait && payChapters()
+    refresh(paid)
     maybeFilm(step)
   }
 

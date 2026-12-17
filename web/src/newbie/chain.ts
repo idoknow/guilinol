@@ -1,10 +1,10 @@
 /**
- * 任务链纯逻辑：给定步骤表、存档块和「这一步现在能不能做」，算出当前步、完成、跳过。
+ * 任务链纯逻辑：给定步骤表、存档块和「这一步现在能不能做」，算出当前步与完成。
  * 不碰 DOM、不引 three.js，Node 单测直接驱动（scripts/test-newbie-tour.mjs）。
  */
 import type {TourSave} from './save-block.ts'
 
-/** 步骤：id 与玩法信号（./signals）一一对应；信号来了不论顺序都算完成，当前步只决定任务卡显示哪一步。 */
+/** 步骤：id 与玩法信号（./signals）一一对应；强制顺序，只有当前步的信号才记完成（见 tour.ts 的 hit）。 */
 export interface ChainStep {
   id: string
   chapter: string
@@ -18,10 +18,11 @@ export type GateFn = (step: ChainStep) => Gate
 
 const OPEN: Gate = {open: true}
 
-export const isSettled = (save: TourSave, id: string) => save.done.includes(id) || save.skipped.includes(id)
+/** 只认完成。旧存档的 `skipped` 不再绕过步骤：没有逐步跳过之后，绕过的步骤就永远回不来了。 */
+export const isSettled = (save: TourSave, id: string) => save.done.includes(id)
 
 /**
- * 当前步：表里第一个没完成、没跳过、门开着的步骤。
+ * 当前步：表里第一个没完成、门开着的步骤。
  * 门没开的先绕过；如果剩下的全都在等门，返回第一个等门的（界面显示等待原因）。
  */
 export function currentStep<S extends ChainStep>(
@@ -46,17 +47,6 @@ export function withDone(save: TourSave, id: string, now: number, steps: readonl
   const next: TourSave = {...save, done, skipped: save.skipped.filter(s => s !== id)}
   if (steps.every(s => done.includes(s.id))) return {...next, state: 'done', stateAt: now}
   return next
-}
-
-export function withSkipped(save: TourSave, id: string): TourSave {
-  if (isSettled(save, id)) return save
-  return {...save, skipped: [...save.skipped, id]}
-}
-
-/** 取消跳过：从清单里点回某一步接着做。 */
-export function withUnskipped(save: TourSave, id: string): TourSave {
-  if (!save.skipped.includes(id)) return save
-  return {...save, skipped: save.skipped.filter(s => s !== id)}
 }
 
 export function withState(save: TourSave, state: TourSave['state'], now: number): TourSave {

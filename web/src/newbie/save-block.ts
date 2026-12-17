@@ -2,8 +2,10 @@
  * 新手带玩存档块（`newbieTour`）：桂林第一天任务链走到哪、哪些步骤做完了、哪些跳过了。
  *
  * 没有这个块 = 没开过任务链。新角色在机场引导走完后写入（state 'active'）；老玩家从 L 互动菜单「新手任务」手动开。
- * 合并只往前走：完成取并集；跳过的去掉已完成的；状态 'done' 优先，其余取后改的一端。
+ * 合并只往前走：完成取并集；跳过的去掉已完成的；状态 'done' 优先（并集已含全部步骤也算 done），其余取后改的一端。
  */
+import {TOUR_STEPS} from '../../../lib/newbie-tour'
+
 export type TourState = 'active' | 'done' | 'off'
 
 export interface TourSave {
@@ -14,7 +16,7 @@ export interface TourSave {
   stateAt: number
   /** 已完成的步骤 id 与已领的章节奖励 `chapter.<章>`（有奖励的已发奖） */
   done: string[]
-  /** 跳过的步骤 id：之后照样可以回来做，做了记完成、发奖 */
+  /** 跳过的步骤 id：只读旧存档（早期版本可逐步跳过），现在任务链强制顺序，不再写入 */
   skipped: string[]
   /** 开链时间（ms），只用于排查 */
   since: number
@@ -60,7 +62,9 @@ export function mergeTour(a: unknown, b: unknown): TourSave | undefined {
   if (!x || !y) return x ?? y
   const done = union(x.done, y.done)
   const later = y.stateAt > x.stateAt ? y : x
-  const state: TourState = x.state === 'done' || y.state === 'done' ? 'done' : later.state
+  // 两端各缺一步（等门时绕过的步骤在另一台设备上做了）：并集齐了也算走完
+  const all = TOUR_STEPS.every(s => done.includes(s.id))
+  const state: TourState = all || x.state === 'done' || y.state === 'done' ? 'done' : later.state
   return {
     version: 1,
     state,

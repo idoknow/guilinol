@@ -28,6 +28,10 @@ const VIEWPORTS = [
     contextOptions: {viewport: {width: 390, height: 844}, deviceScaleFactor: 3, isMobile: true, hasTouch: true},
   },
 ].filter(v => !args.only || args.only.split(',').some(p => v.name.includes(p)))
+if (!VIEWPORTS.length) {
+  console.error(`--only=${args.only} 没有匹配的视口（可选 desktop / phone-844x390 / phone-390x844）`)
+  process.exit(2)
+}
 
 // 任务卡不能压住的常驻 HUD（docs/ui.md 五大分区）
 const HUD = [

@@ -125,7 +125,7 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         id: 'trike',
         title: '车行租一辆三轮',
         hint: '租金 ¥20，押金 ¥100 按时还车退回',
-        msg: '想摆摊先得有辆三轮。车行在中山北路，押金还车就退，别超时。',
+        msg: '想摆摊先得有辆三轮。车行在三多路，押金还车就退，别超时。',
         reward: 50,
         at: [-1079.2, -22.4],
         place: '三轮车行',

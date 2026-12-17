@@ -10,7 +10,7 @@ import {
   TOUR_STEPS,
 } from '../../../lib/newbie-tour.ts'
 import {judgeTx, rewardRuleFor} from '../../../lib/economy.ts'
-import {currentStep, progress, withDone, withSkipped, withUnskipped} from './chain.ts'
+import {currentStep, progress, withDone} from './chain.ts'
 import {mergeTour, newTourBlock, readTour, TOUR_LIST_MAX} from './save-block.ts'
 import {STEP_SIGNALS, stepFromEvent, stepsFromBody} from './signals.ts'
 import {DIP, filmAt, filmSeconds, planFilm} from './film-plan.ts'
@@ -77,6 +77,7 @@ test('事件和 body 标记翻译成步骤 id', () => {
   assert.equal(stepFromEvent({type: 'shop:open', shopId: 'shop_lequn_modgarage', kind: 'ebike'}), 'garage_peek')
   assert.deepEqual(stepsFromBody({ride: 'bike', vehicleOwnership: 'shared'}), ['share_ebike'])
   assert.deepEqual(stepsFromBody({ride: 'bike', vehicleOwnership: 'personal'}), ['ebike_buy'])
+  assert.deepEqual(stepsFromBody({ride: 'bike', vehicleOwnership: 'test_ride'}), [], '试驾不算买车')
   assert.deepEqual(stepsFromBody({helicopter: 'board'}), [])
   assert.deepEqual(stepsFromBody({helicopter: 'cruise', bus: 'seated'}), ['bus', 'heli'])
   assert.deepEqual(stepsFromBody({bus: 'boarding'}), [])
@@ -93,6 +94,10 @@ test('存档块：读入清洗、合并只往前走', () => {
   assert.deepEqual(m.skipped, [], '另一端做完的不再算跳过')
   assert.equal(m.state, 'off', '都没走完时取后改的状态')
   assert.equal(mergeTour({...a, state: 'done', stateAt: NOW}, b).state, 'done', '走完优先')
+  const all = TOUR_STEPS.map(s => s.id)
+  const left = {...newTourBlock(NOW), done: all.slice(1), stateAt: NOW + 10}
+  const right = {...newTourBlock(NOW), done: all.slice(0, 1), state: 'off', stateAt: NOW}
+  assert.equal(mergeTour(left, right).state, 'done', '两端各缺一步、合起来齐了也算走完')
   assert.deepEqual(mergeTour(undefined, a), readTour(a))
 })
 
@@ -106,15 +111,13 @@ test('任务链：按表排当前步，门没开的先绕过，全在等门时�
   assert.equal(currentStep(steps, t).step.id, 'a')
   const shut = s => (s.id === 'a' ? {open: false, why: '等'} : {open: true})
   assert.equal(currentStep(steps, t, shut).step.id, 'b')
-  t = withSkipped(t, 'b')
-  assert.equal(currentStep(steps, t, shut).step.id, 'c')
-  t = withDone(t, 'c', NOW, steps)
+  // 第一版存档里的 skipped 不再绕过步骤（没有逐步跳过了，绕过去就回不来）
+  assert.equal(currentStep(steps, {...t, skipped: ['b']}, shut).step.id, 'b')
+  t = withDone(withDone(t, 'b', NOW, steps), 'c', NOW, steps)
   const waiting = currentStep(steps, t, shut)
   assert.equal(waiting.step.id, 'a')
   assert.equal(waiting.gate.open, false)
-  t = withUnskipped(t, 'b')
-  assert.equal(currentStep(steps, t, shut).step.id, 'b')
-  t = withDone(withDone(t, 'a', NOW, steps), 'b', NOW + 1, steps)
+  t = withDone(t, 'a', NOW, steps)
   assert.equal(t.state, 'done')
   assert.equal(currentStep(steps, t), null)
   assert.deepEqual(progress(steps, t, 'x'), {done: 2, total: 2})

@@ -180,7 +180,7 @@ html[data-input-mode="touch"] .tz-nav { min-width: var(--ui-hit); padding: 0 8px
 html[data-input-mode="touch"] .tz-note { font-size: 12px; }
 html[data-input-mode="touch"] .tz-note-text { -webkit-line-clamp: 2; }
 html[data-input-mode="touch"] .tz-row-r button { height: var(--ui-hit); }
-html[data-input-mode="touch"] .tz-tabs button { height: 38px; }
+html[data-input-mode="touch"] .tz-tabs button { height: var(--ui-hit); }
 
 @media (max-height: 500px) {
   html[data-input-mode="touch"] .tz-card { top: calc(116px + env(safe-area-inset-top)); width: min(280px, 40vw); }

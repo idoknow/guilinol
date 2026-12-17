@@ -52,12 +52,12 @@
 | `glol:flag-raise` | `web/src/flag/index.ts` | 开始升旗 |
 | `glol:stall-sale` `{kind}` | `web/src/stall/base/session.ts` | 摆摊成交一单 |
 
-其余用已有信号：`shop:buy` / `shop:open` / `testride:start` / `garage:mod` / `mission:done`（按任务 id 前缀分线）/ `money:change`（按 reason），`glol:photo-saved`、`glol:noodle-eaten`、`glol:drink-served`、`glol:cards-round`（`code === 'OK'`）、`qixing:view`、`fishing:catch`、`walk:swim`（`phase === 'surface'`），body 的 `data-szj-indoor`、`data-xxg-indoor`、`data-hosp-indoor`、`data-duty`、`data-ride`、`data-vehicle-ownership`、`data-bus`、`data-helicopter`、`data-merryland-active`、`data-street-show`，以及主循环传进来的脚下位置、载具、地图开关、无人机姿态。
+其余用已有信号：`shop:buy` / `shop:open` / `testride:start` / `garage:mod` / `mission:done`（按任务 id 前缀分线）/ `money:change`（按 reason），`glol:photo-saved`、`glol:noodle-eaten`、`glol:drink-served`、`glol:cards-round`（`code === 'OK'`）、`qixing:view`、`fishing:catch`（`speciesId` 非空，垃圾不算）、`walk:swim`（`phase === 'surface'`），body 的 `data-szj-indoor`、`data-xxg-indoor`、`data-hosp-indoor`、`data-duty`、`data-ride`、`data-vehicle-ownership`（`personal` 才算买车，试驾不算）、`data-bus`、`data-helicopter`、`data-merryland-active`、`data-street-show`，以及主循环传进来的脚下位置、载具、地图开关、无人机姿态。
 
 ### 控制器（`web/src/newbie/tour.ts`）
 
 - `mountNewbieTour(host)` 在 `main.ts` 懒加载，`tick(dt)` 挂主循环 gameplay 段（紧跟 `newcomer.tick`），不自起循环。
-- 发奖：`creditReward({source:'newbie_tour', refId, amount, idempotencyKey:'newbie_tour:'+refId, patchSave})`，入账和 `newbieTour.done` 在同一次写盘里写上；幂等重放时补写完成标记。章节奖励的 refId 是 `chapter.<章 id>`。
+- 发奖：`creditReward({source:'newbie_tour', refId, amount, idempotencyKey:'newbie_tour:'+refId, patchSave})`，入账和 `newbieTour.done` 在同一次写盘里写上；幂等重放时补写完成标记。章节奖励的 refId 是 `chapter.<章 id>`；整章完成但没有章节标记的（章节那笔写盘失败、云合并带来整章完成），`tick` 每 0.5 s 补发，失败后隔 10 s 再试。
 - 导航：`play` 模块的 `nav.set(target, {source:'map'})` + 地图钉子，走到 10 m 内自动结束。只清自己开的导航，玩家换了目标就不动。
 - 让位：接单任务简卡（`.gl-mission-hud`）、机场引导步骤卡（`.nb-card`）在显示，或拍照、入场影片、回家时，任务卡收起，消息只记未读。
 - L 菜单入口发 `newbie:open` 窗口事件。
@@ -78,8 +78,8 @@
 {version: 1, state: 'active' | 'done' | 'off', stateAt: number, done: string[], skipped: string[], since: number}
 ```
 
-- `done` 存步骤 id 和 `chapter.<章 id>`；`skipped` 存跳过的步骤 id。列表最多 160 条，id 须匹配 `/^[a-z0-9_.:-]{1,48}$/`。
-- 云合并（`mergeTour`）只往前走：`done` 取并集，`skipped` 去掉已完成的；任一端 `done` 就是 `done`，否则取 `stateAt` 较新的一端。
+- `done` 存步骤 id 和 `chapter.<章 id>`；`skipped` 是第一版逐步跳过留下的步骤 id，现在只保留不再写入，也不再绕过步骤（`chain.ts` 的 `isSettled` 只认 `done`）。列表最多 160 条，id 须匹配 `/^[a-z0-9_.:-]{1,48}$/`。
+- 云合并（`mergeTour`）只往前走：`done` 取并集，`skipped` 去掉已完成的；任一端 `done`、或并集已含全部步骤就是 `done`，否则取 `stateAt` 较新的一端。
 - 登记在 `lib/save-schema.ts`（可选字段）、`web/src/game/save.ts`（克隆、读取、合并）、`web/src/game/cloud-resolve.ts`（`progressKey`）。
 
 ### 服务端核额

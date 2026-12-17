@@ -96,6 +96,14 @@ test('v1：顶层别名并入 economy，owned 里的个人电动车补进车库'
   assert.ok(Object.values(p.garage.vehicles).some(v => v.modelId === 'lijiang_light'))
 })
 
+test('newbieTour：老样本读出没有这个块（= 没开过），新样本的进度不丢', () => {
+  for (const {name, raw} of games.filter(f => !f.raw.newbieTour))
+    assert.equal(sanitizeSave(clone(raw), NOW).save.newbieTour, undefined, name)
+  const raw = JSON.parse(text('v2-current.json'))
+  assert.ok(raw.newbieTour, 'v2-current.json 要带 newbieTour 样本')
+  assert.deepEqual(sanitizeSave(clone(raw), NOW).save.newbieTour, raw.newbieTour)
+})
+
 test('损坏样本：备份原文并重置为默认存档，不抛错', () => {
   for (const name of ['bad-truncated.txt', 'bad-array-root.txt', 'bad-null.txt']) {
     const raw = text(name)

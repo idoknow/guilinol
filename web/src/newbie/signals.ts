@@ -49,7 +49,7 @@ export const STEP_SIGNALS: Readonly<Record<string, string>> = {
   hospital: 'body[data-hosp-indoor=1]',
   qixing: "window 'qixing:view'",
   boat: '载具为船',
-  fish: "window 'fishing:catch'",
+  fish: "window 'fishing:catch' speciesId 非空（垃圾不算）",
   swim: "window 'walk:swim' phase surface",
   stamp: '景册印记数增加（集齐过的直接算）',
   bus: 'body[data-bus=seated]',
@@ -118,7 +118,7 @@ export function stepsFromBody(ds: DOMStringMap): string[] {
   if (ds.duty === 'active') out.push('duty')
   if (ds.ride === 'car') out.push('car')
   if (ds.ride === 'bike' && ds.vehicleOwnership === 'shared') out.push('share_ebike')
-  if (ds.ride === 'bike' && ds.vehicleOwnership && ds.vehicleOwnership !== 'shared') out.push('ebike_buy')
+  if (ds.ride === 'bike' && ds.vehicleOwnership === 'personal') out.push('ebike_buy')
   if (ds.bus === 'seated') out.push('bus')
   if (ds.helicopter && HELI_FLYING.has(ds.helicopter)) out.push('heli')
   if (ds.merrylandActive === '1') out.push('merryland')
@@ -145,7 +145,10 @@ export function createTourSignals(host: SignalHost, hit: (id: string) => void) {
   on('glol:drink-served', () => hit('mixue_shift'))
   on('glol:flag-raise', () => hit('flag'))
   on('qixing:view', () => hit('qixing'))
-  on('fishing:catch', () => hit('fish'))
+  // 台钓会钓上垃圾（speciesId 空、grade 'junk'），不算钓上鱼
+  on('fishing:catch', e => {
+    if ((e as CustomEvent<{speciesId?: string}>).detail?.speciesId) hit('fish')
+  })
   on('glol:cards-round', e => {
     if ((e as CustomEvent<{code?: string}>).detail?.code === 'OK') hit('cards')
   })
@@ -158,7 +161,6 @@ export function createTourSignals(host: SignalHost, hit: (id: string) => void) {
   let last: {x: number; z: number} | null = null
   const snap0 = snapRuns()
   const stamps0 = getState().spotsFound.length
-  let stampsChecked = false
 
   function tick(dt: number) {
     clock += dt
@@ -181,9 +183,9 @@ export function createTourSignals(host: SignalHost, hit: (id: string) => void) {
     if (host.droneFlying()) hit('drone')
     for (const id of stepsFromBody(document.body.dataset)) hit(id)
     if (snapRuns() > snap0) hit('snap')
+    // 集齐过的每轮都报：走到这一步（或上次发奖没写上）时照样能记上
     const stamps = getState().spotsFound.length
-    if (stamps > stamps0 || (!stampsChecked && stamps0 >= spots.length)) hit('stamp')
-    stampsChecked = true
+    if (stamps > stamps0 || stamps >= spots.length) hit('stamp')
   }
 
   return {
