@@ -1,0 +1,93 @@
+# 新手带玩「桂林第一天」
+
+> 状态：现行
+> 负责范围：机场引导之后的长任务链：九章 39 步，把城里能玩的玩法各带一遍，向导用手机消息，每步和每章有奖励
+> 代码入口：`lib/newbie-tour.ts`、`web/src/newbie/`、`lib/economy.ts`（新手奖励核额）
+> 最后核对：2026-12-17
+
+新角色在机场走完 Rock 做的三步引导（[onboarding.md](onboarding.md)）、坐龟龟打车到十字街之后，接着走这条任务链。向导是「阿漓」，不站在街上，只用手机消息说话。每一步都对应一个已有玩法，做完立刻发钱；集齐一章另发章节奖励。全链共 39 步，总额 ¥3,690。
+
+## 怎么用
+
+- **自动开链**：联机模式下，存档里机场引导记为走完（`onboarding.guide = 'done'`），且还没有 `newbieTour` 块，就自动开链，阿漓发第一条消息。没有 `onboarding` 块的老存档不自动开。
+- **手动开**：L 互动菜单 →「新手任务」（只在联机模式显示）。没开过就开链，然后打开任务册。老玩家从这里开。
+- **任务卡**（顶部，和接单任务简卡同位）：`序号/总数`、当前步标题和做法、奖励金额、「导航」键。点卡片打开任务册。阿漓的新消息挂在卡片下沿，停 6–14 s（按字数），点开是消息页。
+- **任务册**：「清单」按章列出全部步骤，每步可「导航」「跳过」，跳过的可「回来做」；「消息」是阿漓发过的全部消息和到账记录。底部「暂停引导 / 继续引导」：暂停后任务卡收起，做了的步骤照样记完成、发钱，只是不弹消息。
+- **不按顺序也算**：任何一步的信号来了都记完成，不管它是不是当前步。当前步只决定任务卡显示哪一条。
+- **等门的步骤**先绕过，做后面的；整章只剩等门的步骤时任务卡显示等待原因：
+  - 蜜雪两步：游戏时间 7:30–23:30；
+  - 解放桥执勤：交警晚上下班（`achievements/catalog.ts` 的 `isNight`）；
+  - 笑满天：北京时间 10:00–22:30 开园（开发环境不限）；专线车每天游戏时间 10:00 发车；
+  - 买电驴：余额 ≥ ¥1,800；改装和炸街要先买下电驴。
+- 游览模式下任务卡收起、信号不记。
+
+## 设计与接口
+
+### 步骤表（`lib/newbie-tour.ts`）
+
+前后端共用的纯数据：`TOUR_CHAPTERS`（章：`id`、`label`、`bonus`、`steps`），步骤：`id`、`title`、`hint`、`msg`（阿漓的消息）、`reward`、`at`（导航坐标 x, z，可缺）、`place`。
+
+| 章 | 步骤（奖励 元） | 章节奖励 |
+|---|---|---|
+| 落脚十字街 | 走 30 m 20、开地图 20、做表情 20、拍照 30、下十字街地下街 40 | 80 |
+| 吃口桂林味 | 蜜雪买一杯 30、田源煮米粉 100、金龍寨打油茶 100 | 100 |
+| 街头营生 | 共享电驴 30、租三轮 50、出摊卖一单 120、蜜雪当班 80、解放桥执勤 120、米粉外卖 60、同城跑腿 60、路边租车 40、专车 60、街道竞速 60 | 200 |
+| 置办行头 | 漓尚买衣服 100、街拍 80、电驴试驾 50、去桂火改装看看 30 | 100 |
+| 市井一天 | 升旗 80、看广场大屏 30、小香港地下街 40、打一局牌 60、认人民医院 40 | 100 |
+| 山水之间 | 七星公园看景 40、划船 60、钓鱼 80、游泳 40、景册盖新印 40 | 120 |
+| 上天入地 | 公交 30、无人机 60、直升机 120 | 120 |
+| 笑满天 | 坐专线进园 200 | — |
+| 自己的车 | 买电驴 200、改装一件 100、炸街 150 | 200 |
+
+没放进来的：拼车（只能联机多人）、烟铺（可能有未成年玩家）、拳击。打车首单在机场引导里已经带过。
+
+### 完成信号（`web/src/newbie/signals.ts`）
+
+只读不写。事件类即时到，body 标记类由 `tick` 每 0.25 s 看一次。每个步骤的来源写在 `STEP_SIGNALS`，单测核对它和步骤表一一对应。为这条链新加了三个窗口事件（各一行，不改玩法逻辑）：
+
+| 事件 | 发出位置 | 含义 |
+|---|---|---|
+| `glol:emote` `{id}` | `web/src/walk/index.ts` | 做出一个表情（收势不发） |
+| `glol:flag-raise` | `web/src/flag/index.ts` | 开始升旗 |
+| `glol:stall-sale` `{kind}` | `web/src/stall/base/session.ts` | 摆摊成交一单 |
+
+其余用已有信号：`shop:buy` / `shop:open` / `testride:start` / `garage:mod` / `mission:done`（按任务 id 前缀分线）/ `money:change`（按 reason），`glol:photo-saved`、`glol:noodle-eaten`、`glol:drink-served`、`glol:cards-round`（`code === 'OK'`）、`qixing:view`、`fishing:catch`、`walk:swim`（`phase === 'surface'`），body 的 `data-szj-indoor`、`data-xxg-indoor`、`data-hosp-indoor`、`data-duty`、`data-ride`、`data-vehicle-ownership`、`data-bus`、`data-helicopter`、`data-merryland-active`、`data-street-show`，以及主循环传进来的脚下位置、载具、地图开关、无人机姿态。
+
+### 控制器（`web/src/newbie/tour.ts`）
+
+- `mountNewbieTour(host)` 在 `main.ts` 懒加载，`tick(dt)` 挂主循环 gameplay 段（紧跟 `newcomer.tick`），不自起循环。
+- 发奖：`creditReward({source:'newbie_tour', refId, amount, idempotencyKey:'newbie_tour:'+refId, patchSave})`，入账和 `newbieTour.done` 在同一次写盘里写上；幂等重放时补写完成标记。章节奖励的 refId 是 `chapter.<章 id>`。
+- 导航：`play` 模块的 `nav.set(target, {source:'map'})` + 地图钉子，走到 10 m 内自动结束。只清自己开的导航，玩家换了目标就不动。
+- 让位：接单任务简卡（`.gl-mission-hud`）、机场引导步骤卡（`.nb-card`）在显示，或拍照、入场影片、回家时，任务卡收起，消息只记未读。
+- L 菜单入口发 `newbie:open` 窗口事件。
+
+### 存档（`save.newbieTour`，`web/src/newbie/save-block.ts`）
+
+```ts
+{version: 1, state: 'active' | 'done' | 'off', stateAt: number, done: string[], skipped: string[], since: number}
+```
+
+- `done` 存步骤 id 和 `chapter.<章 id>`；`skipped` 存跳过的步骤 id。列表最多 160 条，id 须匹配 `/^[a-z0-9_.:-]{1,48}$/`。
+- 云合并（`mergeTour`）只往前走：`done` 取并集，`skipped` 去掉已完成的；任一端 `done` 就是 `done`，否则取 `stateAt` 较新的一端。
+- 登记在 `lib/save-schema.ts`（可选字段）、`web/src/game/save.ts`（克隆、读取、合并）、`web/src/game/cloud-resolve.ts`（`progressKey`）。
+
+### 服务端核额
+
+`REWARD_RULES.newbie_tour = {maxPerTx: 单笔最高额, maxPerDay: 全链总额, once: true}`；`judgeTx` 再按步骤表核对：表外 id `UNKNOWN_SOURCE`，超过该步金额 `OVER_TX_CAP`，同一引用第二笔 `ALREADY_CLAIMED`。改金额只改 `lib/newbie-tour.ts`，两端同步生效。见 [economy.md](economy.md)。
+
+## 约束
+
+- 只在联机模式跑；游览模式不记、不显示。
+- 界面按 `theme.css` 令牌：深色圆角半透明、白字，不用 emoji；任务卡触屏可点区 ≥ 42 px，`.tz-card` 已登记 `walk/input-guard.ts` 的 `TOUCH_UI_SELECTOR`，任务册是 `dialog`，走 `safeShowModal`。
+- 性能：每 0.5 s 重算一次视图，信号轮询 0.25 s 一次，只读 `document.body.dataset` 和几个 getter；不加 three.js 物体，不占帧预算。
+- 文案里的地名、按键来自各玩法当前实现，玩法改了交互要同步改 `hint`。
+
+## 验收
+
+```sh
+npm run test:unit                          # 含 web/src/newbie/newbie.test.mjs：步骤表、信号覆盖、存档合并、排序、服务端核额
+npm run test:save                          # newbieTour 字段登记与样本
+npm run verify:newbie-tour                 # 先 build:fast 再无头跑；截图在 /tmp/newbie-tour
+```
+
+`verify-newbie-tour.mjs` 在桌面 1440×900、手机横屏 844×390、手机竖屏 390×844 三个视口各跑一遍：开链、任务册在屏内（≥ 8 章、≥ 35 步）、任务卡显示、「暂停引导」在册内、任务卡显示、模拟表情 / 升旗 / 拍照三个信号后存档记完成且余额 +¥130、重复信号不重复发钱、跳过两步后存档记跳过且当前步出「导航」键并能按下、任务卡不压常驻 HUD、不挡屏幕中心、触屏可点区 ≥ 42 px、无页面报错。截图写到 `--out`（默认 `/tmp/newbie-tour`）。

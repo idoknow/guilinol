@@ -60,6 +60,8 @@
 2. 摊种在工作台里做（可以挑单、并行做），做好调 `host.serve(orderId, {quality, remark?, charge?})`（存档写不进时返回 null，单子还在，可以再递）；底座算实收、小费、星级，顾客拿 `takeaway(spec)` 走人，钱进钱箱。
 3. 等太久顾客叹气离开，底座回调 `onCancel`，口碑下降。
 
+每成交一单，底座在窗口派发 `glol:stall-sale`（`detail.kind` = 摊种 id），只给新手带玩（[newbie-tour.md](newbie-tour.md)）这类只读监听用，不影响结算。
+
 摊种的约束：
 
 - 帧只来自底座的 `PlayModule`（`fixedUpdate` / `update`），不自己调 `requestAnimationFrame`。

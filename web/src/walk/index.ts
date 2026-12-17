@@ -816,7 +816,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     activeClipName=resolved
     forceLocomotionClip(target,isOneShot,action===target)
   }
-  const emote=emotePlayback(figure,id=>net?.emote(id),mixer)
+  // 0 = 收势；做出表情时另发 glol:emote（新手带玩按这个算「打招呼」，docs/newbie-tour.md）
+  const emote=emotePlayback(figure,id=>{net?.emote(id);if(id>0)window.dispatchEvent(new CustomEvent('glol:emote',{detail:{id}}))},mixer)
   const ticketHandover=createTicketHandover(figure)
   bindTicketHandover(ticketHandover)
   const canEmote=()=>active&&!isPassengerRiding()&&!combat.f.down&&!combat.f.helping&&!rides?.bike&&!rides?.boat&&!rides?.car&&!inDeepSwim()&&!cigarette.active&&!isFirstPerson()&&!isModalOrOverlayOpen()&&!knockdown.isDown

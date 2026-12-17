@@ -9,6 +9,7 @@
  * 通过 `JudgeContext.rules` 覆盖默认上限或在服务端额外拦截，不写进公开仓库。
  * 文档：docs/economy.md。
  */
+import {NEWBIE_TOUR_MAX_TX, NEWBIE_TOUR_TOTAL, newbieTourReward} from './newbie-tour.ts'
 
 export const ECONOMY_START_MONEY = 200
 export const ECONOMY_MAX_MONEY = 99_999_999
@@ -173,6 +174,8 @@ export const REWARD_RULES: Readonly<Record<string, RewardRule>> = {
   'mission_errand:stall_suanye': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
   'mission_errand:stall_luosifen': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
   'mission_errand:stall_bbq': {maxPerTx: 800, maxPerDay: 6_000, minGapMs: 30_000},
+  // 新手带玩「桂林第一天」（docs/newbie-tour.md）：每个步骤 / 章节奖励每个账号一笔，金额按 lib/newbie-tour.ts 核对。
+  newbie_tour: {maxPerTx: NEWBIE_TOUR_MAX_TX, maxPerDay: NEWBIE_TOUR_TOTAL, once: true},
 }
 
 /**
@@ -375,6 +378,11 @@ export function judgeTx(tx: SettleTx, ctx: JudgeContext): Judgement {
   const rule = rewardRuleFor(tx.refId, ctx.rules)
   if (!rule) return {ok: false, code: 'UNKNOWN_SOURCE'}
   if (source === 'spot_bounty' && ctx.spotKnown === false) return {ok: false, code: 'UNKNOWN_SOURCE'}
+  if (source === 'newbie_tour') {
+    const cap = newbieTourReward(splitRef(tx.refId).rest)
+    if (cap === null) return {ok: false, code: 'UNKNOWN_SOURCE'}
+    if (tx.delta > cap) return {ok: false, code: 'OVER_TX_CAP'}
+  }
   if (source === 'achievement' && ctx.achievement) {
     if (ctx.achievement.reward === null) return {ok: false, code: 'UNKNOWN_SOURCE'}
     if (ctx.achievement.claimed) return {ok: false, code: 'ALREADY_CLAIMED'}

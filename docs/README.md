@@ -120,6 +120,7 @@
 | [citizen.md](citizen.md) | Guilin Pass（原市民卡）接口 | 现行 |
 | [intro.md](intro.md) | 入场影片：主循环里的实时镜头、世界内客机与两江跑道降落 | 现行 |
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
+| [newbie-tour.md](newbie-tour.md) | 新手带玩「桂林第一天」：九章 39 步任务链、手机消息向导、奖励 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
 | [mcp.md](mcp.md) | MCP 服务：19 个工具、只读 SQL 约束、打码与配额 | 现行 |

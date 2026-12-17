@@ -167,6 +167,7 @@ export function openStallSession(deps: SessionDeps) {
     waited.delete(o.id)
     urged.delete(o.id)
     sold++
+    globalThis.window?.dispatchEvent(new CustomEvent('glol:stall-sale', {detail: {kind: id}}))
     let item: THREE.Object3D | null = null
     try {
       item = kind.takeaway?.(o.spec) ?? null

@@ -73,6 +73,7 @@ sequenceDiagram
 |---|---|---|---|
 | `spot_bounty` | 120 | 7200 | 每个观景点一次 |
 | `achievement` | 20000 | 50000 | — |
+| `newbie_tour` | 单步 / 章节最高额（现 200） | 全链总额（现 3690） | 每个步骤 / 章节一次 |
 | `fishing` | 3000 | 20000 | — |
 | `cards` | 5000 | 30000 | — |
 | `shared_ebike_compensation` | 200 | 1000 | 10 分钟 |
@@ -87,6 +88,7 @@ sequenceDiagram
   - `cards` 是封顶规则（`clamp`）：超过单笔或当天剩余额度时按上限入账，不整笔拒收；客户端一局输赢也按 ±5000 封顶（`web/src/cards/save-block.ts` `capCardsDelta`），赢输对称。
   - 额外核对（`guards`）：`server/economy.mjs` 的 `economyStore({guards})` 在规则判定通过后再逐个调用；返回 `{code, detail}` 就拒绝并记进 `player_ledger_rejects`（`042-ledger-reject-detail.sql` 加的 `detail` 列，没跑迁移时只记拒绝码）；guard 抛错按放行处理。线上由私有仓库的 `server/economy-guards.mjs` 提供（时辰/天气见证核对，拒绝码 `WORLD_*`）。
   - `achievement`：服务端有成就目录时，按 `evidence.ids`（或单领时 refId 里的 id）核对：id 必须在目录里且不重复（否则 `UNKNOWN_SOURCE`），金额不超过这些成就奖励之和（`OVER_TX_CAP`），任何一个已领过（单领 refId 或一键领取流水 `note` 里的 `ids:`）就拒绝（`ALREADY_CLAIMED`）。旧版一键领取（`achievement:batch:<n>` 不带 id）只按上表封顶。客户端一键领取按 20000 元一批分笔提交；服务端拒绝（除 `ALREADY_CLAIMED`）后客户端收到 `glol:economy-rejected` 事件，撤回这些成就的「已领取」，可以重领。
+  - `newbie_tour`：新手带玩「桂林第一天」（[newbie-tour.md](newbie-tour.md)）。引用为 `newbie_tour:<步骤 id>` 或 `newbie_tour:chapter.<章 id>`，按 `lib/newbie-tour.ts` 的步骤表核额：不在表里 `UNKNOWN_SOURCE`，超过该步金额 `OVER_TX_CAP`，同一引用第二笔 `ALREADY_CLAIMED`。
   - `spot_bounty`：服务端有景点表（`web/src/play/spots.ts`）时，打卡点 id 不在表里拒绝（`UNKNOWN_SOURCE`）。
   - 奶茶打工、交通执勤的客户端单笔封顶与上表一致，结一次后至少隔 1 分钟才能再上岗（奶茶「休班中」，执勤提示「刚交过差」），避免下一笔被 `TOO_SOON` 拒收。
 - 余额上限 99,999,999 元，入账超过时截断。

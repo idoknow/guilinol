@@ -74,6 +74,7 @@ const NON_GAMEPLAY_INFRA_DIRS = new Set([
   'locomotion',
   'look',
   'map',
+  'newbie',
   'onboarding',
   'play',
   'sim',
