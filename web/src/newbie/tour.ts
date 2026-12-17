@@ -5,6 +5,7 @@
  * - 新角色走完机场引导（onboarding.guide = done）自动开链；老玩家从 L 互动菜单「新手任务」开（`newbie:open`）。
  * - 奖励经 creditReward('newbie_tour')，同一次写盘写进 save.newbieTour.done；服务端按 lib/newbie-tour.ts 核额。
  * - 不自起循环：`tick` 挂主循环 gameplay 段（main.ts）。
+ * - 操作指引（./coach.ts）：任务卡第二行按端换说法，电脑浮键帽、手机圈真实按钮，卡住了提醒。
  * 文档：docs/newbie-tour.md。
  */
 import {chapterRef, TOUR_CHAPTERS, TOUR_STEPS, type TourStepDef} from '../../../lib/newbie-tour'
@@ -13,9 +14,11 @@ import {creditReward} from '../game/commerce'
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {cloneSave, getActiveSaveSnapshot, persistSaveSync} from '../game/save'
 import {msUntilParkOpen} from '../merryland/park/style/park-clock.ts'
+import {touchUi} from '../ui/input-mode'
 import {chapterComplete, currentStep, progress, withDone, withState, type Gate} from './chain'
+import {coachSub, createCoach} from './coach'
 import {playFilm, filmPlaying, skipFilm, type FilmEngine} from './film'
-import {FILM_NEAR, markFilmSeen, seenFilms, STEP_FILMS} from './films'
+import {FILM_NEAR, filmLines, markFilmSeen, seenFilms, STEP_FILMS} from './films'
 import {newTourBlock, type TourSave} from './save-block'
 import {createTourSignals, type SignalHost} from './signals'
 import {createTourUi, type ChapterView, type CurrentView, type StepStatus, type TourView} from './ui'
@@ -128,6 +131,11 @@ export function mountNewbieTour(host: NewbieTourHost) {
   })
 
   const signals = createTourSignals(host, hit)
+  const coach = createCoach({
+    footPos: () => host.footPos(),
+    keys: ui.keys,
+    remind: text => ui.say(text),
+  })
 
   /** 我们开的导航还在（玩家没换成自己的目标、也没走到） */
   const ownNav = () => {
@@ -278,7 +286,7 @@ export function mountNewbieTour(host: NewbieTourHost) {
           return {
             id: s.id,
             title: s.title,
-            hint: s.hint,
+            hint: coachSub(s.id) ?? s.hint,
             reward: s.reward,
             status,
             wait: g.open ? undefined : g.why,
@@ -293,7 +301,7 @@ export function mountNewbieTour(host: NewbieTourHost) {
       current = {
         id: s.id,
         title: s.title,
-        hint: s.hint,
+        hint: coachSub(s.id) ?? s.hint,
         reward: s.reward,
         done,
         total,
@@ -341,9 +349,23 @@ export function mountNewbieTour(host: NewbieTourHost) {
     }
   }
 
+  /** 操作指引跟当前步走：门开着、任务卡没让位（拍照时照样指快门）、任务册没开 */
+  function coachStep() {
+    if (block()?.state !== 'active' || ui.bookOpen || filmPlaying()) return null
+    const ds = document.body.dataset
+    if (ds.intro || ds.home !== undefined || YIELD_SELECTORS.some(sel => document.querySelector(sel))) return null
+    const cur = pick()
+    return cur?.gate.open ? cur.step : null
+  }
+
   function tick(dt: number) {
-    if (!live()) return
+    if (!live()) {
+      coach.update(dt, null, false)
+      return
+    }
     signals.tick(dt)
+    const cs = coachStep()
+    coach.update(dt, cs, !!cs)
     stepSince += dt
     clock += dt
     if (clock < TICK) return
@@ -382,7 +404,7 @@ export function mountNewbieTour(host: NewbieTourHost) {
     const played = playFilm(engine, {
       at: at ? {x: at[0], z: at[1]} : pos,
       title: def.title,
-      lines: def.lines,
+      lines: filmLines(def, touchUi()),
       height: def.height,
     })
     if (!played) return
@@ -400,9 +422,15 @@ export function mountNewbieTour(host: NewbieTourHost) {
   }
   window.addEventListener('newbie:open', onOpen)
   const offMode = onPlayMode(() => {
-    if (!live()) setNav(null)
+    if (!live()) {
+      setNav(null)
+      coach.update(0, null, false)
+    }
     refresh(true)
   })
+  // 换端（键鼠 ↔ 触屏）：任务卡第二行马上换说法
+  const onInputMode = () => refresh(true)
+  window.addEventListener('glol:input-mode', onInputMode)
   // 存档读入时还没有当前步：首帧先记下，避免把第一步当成「换步」再发一遍消息
   lastCurrent = pick()?.step.id ?? null
 
@@ -426,11 +454,12 @@ export function mountNewbieTour(host: NewbieTourHost) {
         return !!playFilm(engine, {
           at: at ? {x: at[0], z: at[1]} : pos,
           title: def.title,
-          lines: def.lines,
+          lines: filmLines(def, touchUi()),
           height: def.height,
         })
       },
       skipFilm,
+      coach: () => coach.state(),
     }
 
   return {
@@ -441,7 +470,9 @@ export function mountNewbieTour(host: NewbieTourHost) {
       disposed = true
       skipFilm()
       window.removeEventListener('newbie:open', onOpen)
+      window.removeEventListener('glol:input-mode', onInputMode)
       offMode()
+      coach.dispose()
       signals.dispose()
       ui.dispose()
     },

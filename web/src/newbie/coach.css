@@ -1,0 +1,65 @@
+/* 新手带玩的操作指引（coach.ts）：电脑在任务卡下浮出键帽，手机圈出真实按钮配一句气泡。
+   只用 theme.css 的令牌：深色半透明底、白字、白色细圈；动效只动 transform / opacity，减少动效时不脉冲。 */
+
+/* --- 电脑：任务卡下的键帽行（.tz-keys 在 .tz-card 里，卡片让位时一起收起） --------------------------- */
+.tz-keys {
+  justify-self: center;
+  display: flex; align-items: center; gap: 16px;
+  padding: 7px 12px; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  font-family: var(--ui-serif); color: var(--ui-text);
+  pointer-events: none;
+}
+.tz-keys[hidden], html[data-input-mode="touch"] .tz-keys { display: none; }
+.tz-keys.nbc-in { animation: nbc-rise var(--ui-slow) var(--ui-ease); }
+.tz-cap { display: flex; align-items: center; gap: 8px; }
+.tz-cap-l { font-size: 13px; color: var(--ui-text-2); letter-spacing: var(--ui-track-body); white-space: nowrap; }
+.tz-keys kbd {
+  box-sizing: border-box; display: inline-grid; place-items: center;
+  min-width: 30px; height: 30px; padding: 0 7px;
+  border: 1px solid var(--ui-line-strong); border-radius: var(--ui-r-xs);
+  background: rgba(255, 255, 255, .1); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .35);
+  color: var(--ui-text); font: 600 13px/1 var(--ui-num); letter-spacing: 0;
+  transition: background var(--ui-fast) var(--ui-ease), color var(--ui-fast) var(--ui-ease), transform var(--ui-fast) var(--ui-ease);
+}
+.tz-keys kbd.is-down { background: var(--ui-paper); color: var(--ui-ink); border-color: transparent; box-shadow: none; transform: translateY(1px); }
+/* 倒 T：W 在上，A S D 一排 */
+.tz-wasd { display: grid; grid-template-columns: repeat(3, 30px); grid-template-rows: repeat(2, 30px); gap: 3px; }
+.tz-wasd .tz-k-w { grid-column: 2; grid-row: 1; }
+.tz-wasd .tz-k-a { grid-column: 1; grid-row: 2; }
+.tz-wasd .tz-k-s { grid-column: 2; grid-row: 2; }
+.tz-wasd .tz-k-d { grid-column: 3; grid-row: 2; }
+.tz-wasd kbd { min-width: 0; padding: 0; }
+.tz-keys.is-nudge kbd:not(.is-down) { animation: nbc-key 1.2s var(--ui-ease) infinite; }
+@keyframes nbc-key { 0%, 100% { background: rgba(255, 255, 255, .1); } 45% { background: rgba(255, 255, 255, .32); } }
+
+/* --- 两端：圈住真实控件 + 小气泡（不接事件，不挡按钮） ------------------------------------------- */
+.nbc-ring, .nbc-tip { position: fixed; left: 0; top: 0; z-index: 85; pointer-events: none; }
+.nbc-ring[hidden], .nbc-tip[hidden] { display: none; }
+.nbc-ring {
+  box-sizing: border-box;
+  border: 2px solid var(--ui-text); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(0, 0, 0, .25);
+  transition: transform .12s var(--ui-ease), width .12s var(--ui-ease), height .12s var(--ui-ease);
+}
+.nbc-ring::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit;
+  border: 2px solid var(--ui-text); opacity: 0;
+  animation: nbc-pulse 1.8s var(--ui-ease) infinite;
+}
+.nbc-ring.is-nudge::after { animation-duration: .9s; }
+@keyframes nbc-pulse { 0% { opacity: .75; transform: scale(1); } 100% { opacity: 0; transform: scale(1.32); } }
+
+.nbc-tip {
+  max-width: min(220px, 60vw); padding: 7px 11px; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface); color: var(--ui-text); box-shadow: var(--ui-shadow-1);
+  font: 500 13px/1.35 var(--ui-serif); letter-spacing: var(--ui-track-body); white-space: nowrap;
+}
+.nbc-tip.nbc-in { animation: nbc-fade var(--ui-slow) var(--ui-ease); }
+@keyframes nbc-rise { from { opacity: 0; translate: 0 -4px; } to { opacity: 1; translate: 0 0; } }
+@keyframes nbc-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tz-keys.nbc-in, .nbc-tip.nbc-in, .tz-keys.is-nudge kbd:not(.is-down) { animation: none; }
+  .nbc-ring { transition: none; }
+  .nbc-ring::after { animation: none; opacity: .5; transform: scale(1.12); }
+}

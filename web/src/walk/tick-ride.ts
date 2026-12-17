@@ -744,7 +744,10 @@ export function moveCar(
       !ctx.combat.f.down &&
       ctx.grounded &&
       !ctx.blockedWater &&
-      (obstacleHit.blocked || hasTripCollider)
+      (obstacleHit.blocked || hasTripCollider) &&
+      // 米粉店里（带 shell 的障碍体积室内）柜台、灶台、隔墙都是迎面走上去的工位，手机摇杆推满就是 9 m/s 冲刺，
+      // 撞上只挡住，不判绊倒；店外街边道具照旧。
+      !ctx.sim.insideObstacleShell(pos.x, pos.y - cfg.height / 2, pos.z)
     ) {
       const nowMs = performance.now()
       if (nowMs - ctx.prevObstacleTripAt >= 1500 && (!ctx.trafficDutyRef || ctx.trafficDutyRef.canStartKnockdown())) {
