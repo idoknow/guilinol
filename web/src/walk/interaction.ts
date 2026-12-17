@@ -6,6 +6,7 @@ import {isModalOrOverlayOpen, isGlobalHotkeyBlocked} from './input-guard'
 import {findNearbyShopTrigger, findNearbyServiceBay, getShop, shopOpensInAnyMode} from '../game/shops'
 import {knockdown} from './knockdown'
 import {enterYouchaDoor, YOUCHA_SHOP_ID, youchaDoorCandidate} from '../youcha/site'
+import {enterRongdongDoor, RONGDONG_ID, rongdongDoorCandidate} from '../rongdong/site'
 import {createInteractArbiter} from './interact-arbiter'
 import {
   setPrompt,
@@ -62,9 +63,16 @@ export function buildInteractionContext(ctx: WalkCtx) {
   // 解放西路金龍寨打油茶（docs/youcha.md）
   const youchaCand =
     !shopHit && !drinksCand && !mldCand && !ctx.cigarette.active ? youchaDoorCandidate(pos.x, pos.z, footY) : null
+  // 普陀山西壁脚七彩溶洞（docs/rongdong.md）
+  const rongdongCand =
+    !shopHit && !drinksCand && !mldCand && !youchaCand && !ctx.cigarette.active
+      ? rongdongDoorCandidate(pos.x, pos.z, footY)
+      : null
   // 三多路三轮车行柜台：租车 / 还车（docs/tricycle-rental.md）
   const stallCand =
-    !shopHit && !drinksCand && !mldCand && !youchaCand ? (ctx.stall?.candidate(pos.x, pos.z, footY) ?? null) : null
+    !shopHit && !drinksCand && !mldCand && !youchaCand && !rongdongCand
+      ? (ctx.stall?.candidate(pos.x, pos.z, footY) ?? null)
+      : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
@@ -101,7 +109,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
             displayName: mldCand.displayName,
             distance: mldCand.distance,
           }
-        : (youchaCand ?? stallCand)
+        : (youchaCand ?? rongdongCand ?? stallCand)
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
   const nearServiceBay = serviceHit
     ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
@@ -173,6 +181,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       }
       if (shopId === YOUCHA_SHOP_ID) {
         enterYouchaDoor()
+        return
+      }
+      if (shopId === RONGDONG_ID) {
+        enterRongdongDoor()
         return
       }
       if (ctx.stall?.interact(shopId)) return

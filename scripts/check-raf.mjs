@@ -20,6 +20,11 @@ export const allowed = {
     why: '?verify 的 viewer.freeze() 等一帧后停主循环（IDOK-1128 从 main.ts 拆出）',
   },
   'ui/cover/index.ts': {max: 2, kind: 'screen', why: '封面独立画布，进城前运行，隐藏页面时停'},
+  'rongdong/standalone.ts': {
+    max: 1,
+    kind: 'screen',
+    why: '七彩溶洞直达页没有城市主循环，独立画布驱动 playModules.pausedFrame，隐藏页面时停',
+  },
   'intro/index.ts': {
     max: 1,
     kind: 'screen',
