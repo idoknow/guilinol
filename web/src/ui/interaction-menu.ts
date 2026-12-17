@@ -155,6 +155,12 @@ function rootEntries(): MenuEntry[] {
       run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
     },
     {
+      label: '新手任务',
+      desc: '「桂林第一天」：跟着阿漓的消息把城里能玩的都过一遍，每一步都有奖励。',
+      show: isSolo,
+      run: () => window.dispatchEvent(new CustomEvent('newbie:open')),
+    },
+    {
       label: '龟龟打车',
       desc: '叫一辆龟龟打车去城里任意地标或地图选点。',
       show: isSolo,

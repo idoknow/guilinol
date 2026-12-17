@@ -118,6 +118,7 @@ import {emptyAchievements, mergeAchievements, readAchievements, type Achievement
 import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 import {emptyStreetShow, mergeStreetShow, readStreetShow, recordShow, type StreetShowSave} from '../mod-garage/save-block'
 import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
+import {mergeTour, readTour, type TourSave} from '../newbie/save-block'
 import {emptyStall, mergeStall, readStall, type StallSave} from '../stall/save-block'
 import {
   emptyCheckpoints,
@@ -140,6 +141,8 @@ export interface LocalSaveV1 {
   stall?: StallSave
   /** 新手引导（IDOK-903）：只有新角色才有；没有 = 老玩家，Guilin Pass 默认已持有。 */
   onboarding?: OnboardingSave
+  /** 新手带玩「桂林第一天」任务链（docs/newbie-tour.md）：没有 = 没开过。 */
+  newbieTour?: TourSave
   [AVATAR_KEY]?: Avatar
   /** 成就：成就点 / 解锁 / 统计 / 称号与装饰（IDOK-643）。 */
   achievements: AchievementSave
@@ -437,6 +440,7 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
     streetShow: readStreetShow(save.streetShow),
     stall: readStall(save.stall),
     ...(save.onboarding ? {onboarding: {...save.onboarding}} : {}),
+    ...(save.newbieTour ? {newbieTour: {...save.newbieTour, done: [...save.newbieTour.done], skipped: [...save.newbieTour.skipped]}} : {}),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
     money: save.money,
@@ -629,6 +633,7 @@ export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSa
     streetShow: readStreetShow(raw.streetShow),
     stall: readStall(raw.stall),
     ...(readOnboarding(raw.onboarding) ? {onboarding: readOnboarding(raw.onboarding)} : {}),
+    ...(readTour(raw.newbieTour) ? {newbieTour: readTour(raw.newbieTour)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
     owned: mirrorOwnedModels(vehicles, rawOwned),
@@ -1003,6 +1008,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     streetShow: mergeStreetShow(readStreetShow(local.streetShow), readStreetShow(cloud.streetShow)),
     stall: mergeStall(readStall(local.stall), readStall(cloud.stall)),
     ...(mergeOnboarding(local.onboarding, cloud.onboarding) ? {onboarding: mergeOnboarding(local.onboarding, cloud.onboarding)} : {}),
+    ...(mergeTour(local.newbieTour, cloud.newbieTour) ? {newbieTour: mergeTour(local.newbieTour, cloud.newbieTour)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
     packs: readPacks(cloud.packs),

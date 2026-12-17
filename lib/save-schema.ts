@@ -80,6 +80,7 @@ export const SAVE_V2_FIELDS: Readonly<Record<string, {since: string; optional?: 
   achievements: {since: '2026-11-29 IDOK-643', optional: true},
   cards: {since: '2026-11-30 cards', optional: true},
   onboarding: {since: '2026-12-04 IDOK-903', optional: true},
+  newbieTour: {since: '2026-12-17 newbie-tour', optional: true},
   checkpoints: {since: '2026-12-05 IDOK-501', optional: true},
   streetShow: {since: '2026-12-10 emoto-mod', optional: true},
   stall: {since: '2026-12-11 stall', optional: true},

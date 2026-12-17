@@ -97,6 +97,7 @@ export function centralSquareFlag(scene: THREE.Scene, verify = false) {
   function raise() {
     if (raising || !button.visible) return
     raising = true
+    globalThis.window?.dispatchEvent(new CustomEvent('glol:flag-raise'))
     sounding = false
     started = clock
     audio ??= new Audio(ANTHEM.file)

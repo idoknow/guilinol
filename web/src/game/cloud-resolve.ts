@@ -46,6 +46,7 @@ export function progressKey(raw: LocalSaveV1): string {
     e.helicopterTours,
     save.checkpoints,
     save.onboarding ?? null,
+    save.newbieTour ?? null,
     save.cards,
     save.streetShow ?? null,
     save.stall ?? null,

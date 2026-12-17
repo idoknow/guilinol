@@ -121,7 +121,15 @@ export interface PurchaseResult {
 }
 
 export interface RewardRequest {
-  source: 'mission_delivery' | 'mission_errand' | 'mission_taxi' | 'mission_race' | 'spot_bounty' | 'mission_first_clear' | 'achievement'
+  source:
+    | 'mission_delivery'
+    | 'mission_errand'
+    | 'mission_taxi'
+    | 'mission_race'
+    | 'spot_bounty'
+    | 'mission_first_clear'
+    | 'achievement'
+    | 'newbie_tour'
   refId: string
   amount: number
   firstClearOnly?: boolean
@@ -688,9 +696,9 @@ export function creditReward(req: RewardRequest): RewardResult {
     if (!nextSave.economy.claimedSpotBounties.includes(req.refId)) {
       nextSave.economy.claimedSpotBounties.push(req.refId)
     }
-  } else if (req.source === 'achievement') {
-    // 成就奖励只发钱：不写任务/观景点账本，避免污染 missionsDone、completedMissionCounts 等统计。
-    // 领取标记存在 achievements.claimed 里，由成就引擎自己持久化。
+  } else if (req.source === 'achievement' || req.source === 'newbie_tour') {
+    // 成就奖励、新手带玩奖励只发钱：不写任务/观景点账本，避免污染 missionsDone、completedMissionCounts 等统计。
+    // 领取标记各自存：成就在 achievements.claimed，新手带玩在 newbieTour.done（同一次写盘经 patchSave 写上）。
   } else {
     if (!nextSave.missionsDone.includes(req.refId)) nextSave.missionsDone.push(req.refId)
     if (req.source === 'mission_first_clear' || req.firstClearOnly) {

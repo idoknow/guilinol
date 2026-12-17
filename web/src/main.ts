@@ -423,6 +423,21 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {mifen,qixingPark}=mountVenues({scene,camera,clock,params,manifest,stream,live,transit,walkTo,showToast,sampleMissionGroundY,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const duty=mountDutyWiring({scene,camera,renderer,live,sampleMissionGroundY,view:display,walkTo,showToast})
   const {dutyOfficers,dutyTraffic,shizijieSignals,walkerFootPos}=duty
+  // 新手带玩「桂林第一天」（docs/newbie-tour.md）：懒加载，联机模式下挂 gameplay 段推进。
+  let newbie:import('./newbie/tour').NewbieTour|undefined
+  void import('./newbie/tour').then(m=>{newbie=m.mountNewbieTour({
+    footPos:()=>walker?.active&&walker.vehicle==='foot'?{x:walker.position.x,z:walker.position.z}:null,
+    vehicle:()=>walker?.active?walker.vehicle:null,
+    mapOpen:()=>!!tour?.map?.active,
+    droneFlying:()=>!!tour?.dronePose?.active,
+    hour:()=>clock.hour,
+    setNav:t=>{if(!tour)return;tour.nav.set(t,{source:'map'});tour.map?.setNavTarget(t,false)},
+    navTarget:()=>tour?.nav.target??null,
+    // 到场短片（newbie/film.ts）：借入场 CG 的 cinemaRig 接管相机，分块与人车随镜头走
+    film:()=>{const h=cinemaHost,w=walker;if(!h||!w?.active)return null
+      return{camera:h.camera,canvas:h.renderer.domElement,setRig:setCinemaRig,groundAt:(x,z)=>h.stream.groundAt(x,z)??null,
+        player:()=>w.active&&w.vehicle==='foot'?w.position:null,blocked:(a,b)=>w.sightBlocked(a[0],a[1],a[2],b[0],b[1],b[2])}},
+  })}).catch(err=>console.warn('[newbie-tour]',err))
   let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})
   const {xxg,szj,aptHall,hospital,leaveIndoorIfMoved}=indoor
@@ -638,6 +653,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       playModules.system.update!(dt,alpha,steps)
       const stepDt=Math.min(.1,dt)
       newcomer.tick(dt)
+      newbie?.tick(dt)
       // IDOK-949: 天黑交警下班，本次会话不再出现；在岗的按交差规则自动结算一次。
       // 组的显隐归 far-props 按距离管，所以只藏警员本身（officerRoot）。
       if(!officersOffDuty&&isOfficerNight(clock.hour)){

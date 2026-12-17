@@ -25,6 +25,7 @@
 |---|---|
 | 钱包、商店价格、奖励、罚款（`lib/economy.ts`、`web/src/game/commerce.ts`、`catalog.ts`） | `npm run test:unit`；改结算规则再跑 `npm run test:economy-server` |
 | 任务（`web/src/game/missions.ts`、`web/src/missions/*.json`） | `npm run test:unit`、`npm run test:missions` |
+| 新手带玩（`lib/newbie-tour.ts`、`web/src/newbie/`） | `npm run test:unit`；改界面或信号再跑 `npm run verify:newbie-tour` |
 | 交通执勤、违章（`web/src/traffic-duty/`、`web/src/traffic/violations.ts` 的违章抽取） | `npm run test:unit`；改交通行为再跑 `npm run verify:traffic` |
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |

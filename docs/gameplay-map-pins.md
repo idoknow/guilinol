@@ -66,7 +66,7 @@
 
 - **严禁单字汉字印章与 Emoji**：画布图标与 DOM 图标均须走 `GAMEPLAY_ICONS` 纯矢量定义，单测自动拒绝 `<text>`、汉字、Emoji 与 `--`。
 - **不新增 `requestAnimationFrame`**：地图重绘由主循环 `mapView.tick(dt)` 驱动，满足 `npm run check:raf`。
-- **纯 Node 可导入**：`gameplay-map-pins.ts` 禁止顶层引入 Three.js 或 DOM，供 CI 零浏览器直接校验。底层设施目录（非用户可体验玩法，如 `sim`）须在 `NON_GAMEPLAY_INFRA_DIRS` 显式登记。
+- **纯 Node 可导入**：`gameplay-map-pins.ts` 禁止顶层引入 Three.js 或 DOM，供 CI 零浏览器直接校验。底层设施目录（非用户可体验玩法，如 `sim`；新手带玩 `newbie` 只串联已有玩法、没有自己的地点，也登记在这里）须在 `NON_GAMEPLAY_INFRA_DIRS` 显式登记。
 - **零真实商标 / 合规图形**：劝导站禁止警徽/盾徽/国徽，茶饮与商铺严禁真实商业商标。
 - **唯一来源**：大地图上的玩法点位只从本登记表来，`map.ts` 不得再直读商铺表、钓点表或另建点位文件（单测检查）；`map-landmarks.ts` 的 72 处地标是另一套底图数据，不得与玩法登记混用。
 

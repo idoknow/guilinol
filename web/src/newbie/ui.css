@@ -1,0 +1,194 @@
+/* 新手带玩（docs/newbie-tour.md）：任务卡 + 下沿手机消息 + 任务册。只用 theme.css 的令牌：深色圆角半透明、白字。
+   任务卡和接单任务简卡（.gl-mission-hud）、机场三步卡（.nb-card）同位互斥：它们在时本卡由 tour.ts 收起。 */
+
+.tz-card {
+  position: fixed; z-index: 5;
+  left: 50%; top: calc(52px + env(safe-area-inset-top)); transform: translateX(-50%);
+  width: min(420px, calc(100vw - 360px)); box-sizing: border-box;
+  display: grid; gap: 4px;
+  color: var(--ui-text); font-family: var(--ui-serif);
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+}
+.tz-card[hidden] { display: none; }
+.tz-bar {
+  display: flex; align-items: stretch; min-height: 46px;
+  border-radius: var(--ui-r-sm); background: var(--ui-surface-float);
+  pointer-events: auto; overflow: hidden;
+  transition: background var(--ui-slow) var(--ui-ease);
+}
+.tz-card.tz-flash .tz-bar { animation: tz-flash .9s var(--ui-ease); }
+@keyframes tz-flash { 0%, 30% { background: var(--ui-surface-2); } 100% { background: var(--ui-surface-float); } }
+
+.tz-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding: 6px 4px 6px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.tz-open:hover { background: var(--ui-fill); }
+.tz-open:focus-visible, .tz-nav:focus-visible, .tz-note:focus-visible { outline: var(--ui-focus-w) solid var(--ui-focus); outline-offset: var(--ui-focus-in); }
+.tz-count {
+  flex: none; display: grid; place-items: center; min-width: 40px; height: 32px; padding: 0 5px; box-sizing: border-box;
+  border-radius: var(--ui-r-xs); background: var(--ui-fill-2);
+  font: 600 12px/1 var(--ui-num); font-style: normal; font-variant-numeric: tabular-nums; letter-spacing: 0;
+}
+.tz-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tz-what { font-size: 15px; font-weight: 600; letter-spacing: var(--ui-track); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tz-sub {
+  font-size: 12.5px; line-height: 1.35; color: var(--ui-text-2); letter-spacing: var(--ui-track-body);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.tz-card.is-wait .tz-sub { color: var(--ui-warn); }
+.tz-pay {
+  flex: none; align-self: center; padding-right: 4px;
+  font: 600 13px/1 var(--ui-num); font-style: normal; color: var(--ui-money-gain); font-variant-numeric: tabular-nums;
+}
+.tz-pay[hidden] { display: none; }
+.tz-nav {
+  flex: none; display: grid; place-items: center; min-width: 52px; padding: 0 10px;
+  border: 0; border-left: 1px solid var(--ui-line); background: none; color: var(--ui-text-2);
+  font: 500 13px/1 var(--ui-serif); letter-spacing: var(--ui-track); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.tz-nav[hidden] { display: none; }
+.tz-nav:hover { background: var(--ui-fill); color: var(--ui-text); }
+.tz-nav[aria-pressed="true"] { background: var(--ui-fill-2); color: var(--ui-text); }
+
+/* 手机消息：挂在任务卡下沿的一条通知，6–14 s 后自己收起；点开是任务册的消息页 */
+.tz-note {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; box-sizing: border-box;
+  padding: 7px 10px 7px 7px; border: 0; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface); color: var(--ui-text); font: 13px/1.45 var(--ui-serif); letter-spacing: var(--ui-track-body);
+  text-align: left; cursor: pointer; pointer-events: auto;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.tz-note[hidden] { display: none; }
+.tz-note.tz-pop { animation: tz-note-in var(--ui-slow) var(--ui-ease); }
+@keyframes tz-note-in { from { opacity: 0; transform: translateY(calc(-1 * var(--ui-rise))); } to { opacity: 1; transform: none; } }
+.tz-note-text { min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-top: 2px; }
+.tz-note.is-sys { color: var(--ui-text-2); }
+.tz-note.is-sys .tz-ava { color: var(--ui-money-gain); }
+
+.tz-ava {
+  flex: none; display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: var(--ui-r-xs); background: var(--ui-fill-2); color: var(--ui-text);
+}
+.tz-ava svg { width: var(--ui-ico-sm); height: var(--ui-ico-sm); }
+
+/* --- 任务册 ----------------------------------------------------------------------------- */
+.tz-book {
+  width: min(460px, calc(100vw - 24px)); height: min(620px, calc(100dvh - 48px)); max-width: none; max-height: none;
+  margin: auto; padding: 0; border: 0; border-radius: var(--ui-r-lg);
+  background: var(--ui-surface); color: var(--ui-text); font-family: var(--ui-serif);
+  box-shadow: var(--ui-shadow-2); overflow: hidden;
+}
+.tz-book::backdrop { background: var(--ui-scrim); }
+.tz-book[open] { animation: tz-book-in var(--ui-slow) var(--ui-ease); }
+@keyframes tz-book-in { from { opacity: 0; transform: translateY(var(--ui-rise)); } to { opacity: 1; transform: none; } }
+.tz-book-in { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100%; }
+
+.tz-head { display: flex; align-items: center; gap: 10px; padding: 14px 10px 10px 16px; }
+.tz-head .tz-ava { width: 32px; height: 32px; }
+.tz-head .tz-ava svg { width: var(--ui-ico); height: var(--ui-ico); }
+.tz-head-t { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tz-head-t b { font: 600 var(--ui-fs-lg)/1.2 var(--ui-serif); letter-spacing: var(--ui-track-title); }
+.tz-head-sub { font: 12px/1 var(--ui-num); color: var(--ui-text-3); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.tz-x {
+  flex: none; width: var(--ui-hit); height: var(--ui-hit); border: 0; border-radius: var(--ui-r-sm);
+  background: none; color: var(--ui-text-2); font: 300 24px/1 var(--ui-num); cursor: pointer;
+}
+.tz-x:hover { background: var(--ui-fill); color: var(--ui-text); }
+
+.tz-tabs { display: flex; gap: 4px; padding: 0 16px 10px; border-bottom: 1px solid var(--ui-line); }
+.tz-tabs button {
+  height: 32px; padding: 0 14px; border: 0; border-radius: var(--ui-r-sm);
+  background: none; color: var(--ui-text-3); font: 500 14px/1 var(--ui-serif); letter-spacing: var(--ui-track); cursor: pointer;
+}
+.tz-tabs button:hover { color: var(--ui-text); }
+.tz-tabs button[aria-selected="true"] { background: var(--ui-fill-2); color: var(--ui-text); }
+
+.tz-pane { overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 12px 16px; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
+.tz-pane[hidden] { display: none; }
+
+.tz-ch { padding-top: 12px; }
+.tz-ch h3 {
+  position: sticky; top: -4px; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin: 0; padding: 6px 8px 6px 0; background: var(--ui-surface);
+  font: 600 14px/1.2 var(--ui-serif); letter-spacing: var(--ui-track-title);
+}
+.tz-ch h3 small { font: 12px/1 var(--ui-num); color: var(--ui-text-3); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.tz-ch.is-full h3 small { color: var(--ui-money-gain); }
+.tz-ch ol { list-style: none; margin: 0; padding: 0; }
+.tz-ch li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 4px 4px 2px; border-radius: var(--ui-r-sm); }
+.tz-ch li.is-current { background: var(--ui-fill); }
+.tz-dot { flex: none; width: 8px; height: 8px; border-radius: var(--ui-r-pill); box-shadow: inset 0 0 0 1.5px var(--ui-line-strong); }
+.tz-ch li.is-current .tz-dot { background: var(--ui-text); box-shadow: none; }
+.tz-ch li.is-done .tz-dot { background: var(--ui-money-gain); box-shadow: none; }
+.tz-ch li.is-wait .tz-dot { box-shadow: inset 0 0 0 1.5px var(--ui-warn); }
+.tz-row { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.tz-row b { font-size: 14px; font-weight: 500; letter-spacing: var(--ui-track-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tz-row span { font-size: 12px; line-height: 1.35; color: var(--ui-text-3); letter-spacing: var(--ui-track-body); }
+.tz-ch li.is-done .tz-row b, .tz-ch li.is-skipped .tz-row b { color: var(--ui-text-3); font-weight: 400; }
+.tz-ch li.is-done .tz-row span, .tz-ch li.is-skipped .tz-row span { display: none; }
+.tz-ch li.is-wait .tz-row span { color: var(--ui-warn); }
+.tz-row-r { flex: none; display: flex; align-items: center; gap: 6px; }
+.tz-row-r small { font-size: 11.5px; color: var(--ui-text-3); letter-spacing: var(--ui-track); }
+.tz-row-r em { font: 500 12.5px/1 var(--ui-num); font-style: normal; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.tz-ch li.is-done .tz-row-r em { color: var(--ui-money-gain); }
+.tz-row-r button {
+  height: 30px; padding: 0 10px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-r-sm);
+  background: none; color: var(--ui-text); font: 500 12.5px/1 var(--ui-serif); letter-spacing: var(--ui-track); cursor: pointer;
+}
+.tz-row-r button:hover { background: var(--ui-fill); border-color: var(--ui-line-hover); }
+.tz-row-r button.tz-quiet { border-color: transparent; color: var(--ui-text-3); }
+.tz-row-r button.tz-quiet:hover { color: var(--ui-text); }
+
+.tz-chat ol { list-style: none; margin: 0; padding: 8px 0 0; display: grid; gap: 8px; }
+.tz-chat li { justify-self: start; max-width: 86%; display: grid; gap: 3px; }
+.tz-chat li p { margin: 0; padding: 8px 12px; border-radius: var(--ui-r-md); background: var(--ui-fill-2); font-size: 14px; line-height: var(--ui-lh); letter-spacing: var(--ui-track-body); }
+.tz-chat li time { padding-left: 4px; font: 11px/1 var(--ui-num); color: var(--ui-text-3); letter-spacing: 0; }
+.tz-chat li.tz-sys { justify-self: center; max-width: 100%; }
+.tz-chat li.tz-sys p { padding: 2px 0; background: none; font-size: 12px; color: var(--ui-money-gain); text-align: center; }
+.tz-chat li.tz-sys time { display: none; }
+
+.tz-foot { display: flex; justify-content: flex-end; padding: 10px 16px 14px; border-top: 1px solid var(--ui-line); }
+.tz-toggle {
+  height: var(--ui-h); padding: 0 16px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-r-sm);
+  background: none; color: var(--ui-text-2); font: 500 13px/1 var(--ui-serif); letter-spacing: var(--ui-track); cursor: pointer;
+}
+.tz-toggle:hover:not(:disabled) { background: var(--ui-fill); color: var(--ui-text); }
+.tz-toggle:disabled { color: var(--ui-disabled); cursor: default; }
+
+/* 让位：拍照、在家、商店、入场影片、地下街、街道 HUD 预览 */
+body[data-photo="on"] .tz-card,
+body[data-home] .tz-card,
+body[data-shop-open] .tz-card,
+body[data-intro] .tz-card,
+body[data-hud="street"] .tz-card,
+body[data-szj-indoor="1"] .tz-card { display: none !important; }
+
+/* --- 触屏：卡片挪到左侧中上（菜单、聊天条下方），不挡视野中央；可点区 ≥ 42px --------------- */
+html[data-input-mode="touch"] .tz-card {
+  left: calc(12px + env(safe-area-inset-left)); top: calc(132px + env(safe-area-inset-top)); transform: none;
+  width: min(300px, calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+html[data-input-mode="touch"] body:has(.sky-ui:not([hidden])) .tz-card { top: calc(172px + env(safe-area-inset-top)); }
+html[data-input-mode="touch"] .tz-bar { min-height: var(--ui-hit); }
+html[data-input-mode="touch"] .tz-count { min-width: 34px; height: 28px; font-size: 11.5px; }
+html[data-input-mode="touch"] .tz-what { font-size: 13.5px; }
+html[data-input-mode="touch"] .tz-sub { font-size: 11.5px; -webkit-line-clamp: 1; }
+html[data-input-mode="touch"] .tz-nav { min-width: var(--ui-hit); padding: 0 8px; font-size: 12px; }
+html[data-input-mode="touch"] .tz-note { font-size: 12px; }
+html[data-input-mode="touch"] .tz-note-text { -webkit-line-clamp: 2; }
+html[data-input-mode="touch"] .tz-row-r button { height: var(--ui-hit); }
+html[data-input-mode="touch"] .tz-tabs button { height: var(--ui-hit); }
+
+@media (max-height: 500px) {
+  html[data-input-mode="touch"] .tz-card { top: calc(116px + env(safe-area-inset-top)); width: min(280px, 40vw); }
+  html[data-input-mode="touch"] body:has(.sky-ui:not([hidden])) .tz-card { top: calc(152px + env(safe-area-inset-top)); }
+  html[data-input-mode="touch"] .tz-sub { display: none; }
+  .tz-book { height: calc(100dvh - 24px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tz-card.tz-flash .tz-bar, .tz-note.tz-pop, .tz-book[open] { animation: none; }
+}

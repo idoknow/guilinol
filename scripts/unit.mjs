@@ -62,6 +62,7 @@ export const UNIT_TESTS = [
   'web/src/stall/kinds/luosifen/sim.test.mjs',
   'web/src/stall/base/money.test.mjs',
   'web/src/stall/save-block.test.mjs',
+  'web/src/newbie/newbie.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
