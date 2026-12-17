@@ -104,6 +104,16 @@ export function mountVenues(ctx: {
       }),
     )
     .catch(error => console.warn('Youcha shop unavailable', error))
+  // 普陀山西壁脚七彩溶洞（docs/rongdong.md）：洞口按需加载，进洞再加载小世界
+  void import('../rongdong/door')
+    .then(m =>
+      m.mountRongdongDoor({
+        scene,
+        walker: () => live.walker,
+        toast: showToast,
+      }),
+    )
+    .catch(error => console.warn('Rongdong cave unavailable', error))
   if (shouldMountDrinksShop({isDev: import.meta.env.DEV, search: location.search})) {
     const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
     const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')

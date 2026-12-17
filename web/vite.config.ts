@@ -225,6 +225,7 @@ export default defineConfig(({command}) => ({
   build: {outDir: '../dist', emptyOutDir: true, sourcemap: sentryUpload ? 'hidden' as const : false, rollupOptions: {input: {
     index: join(root,'web/index.html'), admin: join(root,'web/admin/index.html'),
     citizen: join(root,'web/id/index.html'),
+    rongdong: join(root,'web/rongdong.html'),
   }}},
   define: {
     __LANDMARK_HASHES__: JSON.stringify(command === 'build' ? landmarkHashes : {}),

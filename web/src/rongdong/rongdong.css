@@ -1,0 +1,466 @@
+/* 七彩溶洞：全屏自带画布 + 界面。令牌见 ui/theme.css */
+.rd {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #020203;
+  color: var(--ui-text);
+  font-family: var(--ui-sans);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
+}
+.rd-gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+.rd-gl:active {
+  cursor: grabbing;
+}
+.rd-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.6s var(--ui-ease);
+}
+.rd[data-cine='1'] .rd-hud {
+  opacity: 0;
+}
+/* 零优先级重置：各按钮自己的内边距、底色不被它盖掉 */
+:where(.rd button) {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.rd-i {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: block;
+}
+.rd kbd {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: var(--ui-r-xs);
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--ui-text);
+  font: 600 11px/1 var(--ui-num);
+}
+html[data-input-mode='touch'] .rd kbd {
+  display: none;
+}
+
+/* 左上：出洞（和主城左上菜单条同一个位置、同一套键帽） */
+.rd-leave {
+  position: absolute;
+  left: calc(12px + env(safe-area-inset-left));
+  top: calc(12px + env(safe-area-inset-top));
+  height: var(--ui-h);
+  padding: 0 9px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  /* 洞里是黑底，半透明底看不出边，补一圈发丝线 */
+  box-shadow: inset 0 0 0 1px var(--ui-line);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    box-shadow var(--ui-fast) var(--ui-ease),
+    transform var(--ui-fast) var(--ui-ease);
+}
+.rd-leave kbd {
+  margin-left: 3px;
+}
+.rd-leave:hover {
+  background: rgba(30, 32, 38, 0.8);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
+}
+.rd-leave:active {
+  transform: scale(0.97);
+}
+html[data-input-mode='touch'] .rd-leave {
+  padding: 0 14px 0 11px;
+}
+
+/* 右上：三盏灯芯 + 洞册 */
+.rd-top {
+  position: absolute;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  display: flex;
+  gap: 8px;
+}
+.rd-wicks {
+  height: var(--ui-h);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  box-shadow: inset 0 0 0 1px var(--ui-line);
+}
+.rd-wick {
+  --c: #fff;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--c) 70%, transparent);
+  transition:
+    background 0.5s var(--ui-ease),
+    box-shadow 0.5s var(--ui-ease);
+}
+.rd-wick[data-lit='1'] {
+  background: var(--c);
+  border-color: var(--c);
+  box-shadow: 0 0 10px var(--c);
+}
+.rd-book-btn {
+  height: var(--ui-h);
+  padding: 0 12px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  box-shadow: inset 0 0 0 1px var(--ui-line);
+  font: 600 var(--ui-fs-sm) / 1 var(--ui-num);
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    box-shadow var(--ui-fast) var(--ui-ease);
+}
+.rd-book-btn:hover {
+  background: rgba(30, 32, 38, 0.8);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
+}
+.rd-book-btn[data-pop='1'] {
+  animation: rd-pop 0.5s var(--ui-ease);
+}
+@keyframes rd-pop {
+  40% {
+    background: rgba(255, 255, 255, 0.22);
+  }
+}
+
+/* 底中：转镜石 */
+.rd-turn {
+  position: absolute;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 6px);
+  display: flex;
+  gap: 10px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.22s var(--ui-ease),
+    transform 0.22s var(--ui-ease),
+    visibility 0s 0.22s;
+}
+.rd-turn[data-on='1'] {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition:
+    opacity 0.22s var(--ui-ease),
+    transform 0.22s var(--ui-ease);
+}
+.rd-turn button {
+  height: 48px;
+  min-width: 48px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  transition:
+    background var(--ui-fast) var(--ui-ease),
+    transform var(--ui-fast) var(--ui-ease-press);
+}
+.rd-turn button:hover {
+  background: rgba(30, 32, 38, 0.82);
+}
+.rd-turn button:active {
+  transform: scale(0.96);
+}
+.rd-turn .rd-i {
+  width: 24px;
+  height: 24px;
+}
+html[data-input-mode='touch'] .rd-turn {
+  left: auto;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  transform: translateY(6px);
+  flex-direction: column-reverse;
+}
+html[data-input-mode='touch'] .rd-turn[data-on='1'] {
+  transform: none;
+}
+html[data-input-mode='touch'] .rd-turn button {
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* 底中：字幕 / 发现 */
+.rd-line {
+  position: absolute;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  max-width: min(86vw, 520px);
+  text-align: center;
+  font-family: var(--ui-serif);
+  font-size: var(--ui-fs-lg);
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+  transition: opacity 0.9s var(--ui-ease);
+}
+.rd-line[data-on='1'] {
+  opacity: 1;
+}
+.rd-card {
+  position: absolute;
+  left: calc(14px + env(safe-area-inset-left));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  max-width: min(72vw, 300px);
+  padding: 11px 14px 12px;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-float);
+  backdrop-filter: blur(var(--ui-blur, 10px));
+  -webkit-backdrop-filter: blur(var(--ui-blur, 10px));
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.4s var(--ui-ease),
+    transform 0.4s var(--ui-ease);
+}
+.rd-card[data-on='1'] {
+  opacity: 1;
+  transform: none;
+}
+.rd-card b {
+  display: block;
+  font-family: var(--ui-serif);
+  font-size: var(--ui-fs-lg);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.rd-card span {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  color: var(--ui-text-2);
+}
+html[data-input-mode='touch'] .rd-card {
+  left: 50%;
+  bottom: auto;
+  top: calc(64px + env(safe-area-inset-top));
+  transform: translate(-50%, -6px);
+}
+html[data-input-mode='touch'] .rd-card[data-on='1'] {
+  transform: translate(-50%, 0);
+}
+
+/* 洞册 */
+.rd-book {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.25s var(--ui-ease),
+    visibility 0s 0.25s;
+}
+.rd-book[data-on='1'] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s var(--ui-ease);
+}
+.rd-book-panel {
+  width: min(92vw, 560px);
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  padding: 18px 18px 14px;
+  box-sizing: border-box;
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-2);
+}
+.rd-book-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.rd-book-head h2 {
+  margin: 0;
+  font-family: var(--ui-serif);
+  font-size: var(--ui-fs-xl);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.rd-book-head h2 small {
+  margin-left: 10px;
+  font: 600 var(--ui-fs-sm) / 1 var(--ui-num);
+  letter-spacing: 0;
+  color: var(--ui-text-3);
+}
+.rd-book-close {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+}
+.rd-book-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.rd-book ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 18px;
+}
+.rd-book li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  column-gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--ui-line);
+}
+.rd-book li i {
+  grid-row: span 2;
+  font: normal 600 var(--ui-fs-sm) / 1.5 var(--ui-num);
+  color: var(--ui-text-3);
+}
+.rd-book li b {
+  font-family: var(--ui-serif);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.rd-book li span {
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+  color: var(--ui-text-2);
+}
+.rd-book li[data-found='0'] b,
+.rd-book li[data-found='0'] span {
+  color: var(--ui-text-3);
+}
+@media (max-width: 520px) {
+  .rd-book ol {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 触屏摇杆（左半屏按下处出现） */
+.rd-stick {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s var(--ui-ease);
+}
+.rd-stick[data-on='1'] {
+  opacity: 1;
+}
+.rd-stick::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  transform: translate(var(--sx, 0), var(--sy, 0));
+}
+
+/* 进出洞的黑幕 */
+.rd-veil {
+  position: absolute;
+  inset: 0;
+  background: #020203;
+  pointer-events: none;
+  transition: opacity 1.1s var(--ui-ease);
+}
+.rd-veil[data-off='1'] {
+  opacity: 0;
+}
+.rd-veil::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 120px;
+  height: 2px;
+  margin-left: -60px;
+  background: linear-gradient(90deg, rgba(255, 220, 170, 0.75) var(--p, 0%), rgba(255, 255, 255, 0.1) 0);
+  transition: opacity 0.3s;
+}
+.rd-veil[data-off='1']::after {
+  opacity: 0;
+}
+/* 出洞：界面先收，黑幕 0.4 s 合上，不再出进度条 */
+.rd[data-leaving='1'] .rd-hud {
+  opacity: 0;
+  transition-duration: 0.25s;
+}
+.rd[data-leaving='1'] .rd-veil {
+  transition-duration: 0.4s;
+}
+.rd[data-leaving='1'] .rd-veil::after {
+  opacity: 0;
+}
+/* 回到主城：从黑里淡出来（盖在主城上，不挡操作） */
+.rd-out {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #020203;
+  pointer-events: none;
+  transition: opacity 0.9s var(--ui-ease);
+}
+.rd-out[data-off='1'] {
+  opacity: 0;
+}

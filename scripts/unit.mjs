@@ -55,6 +55,7 @@ export const UNIT_TESTS = [
   'scripts/test-city-peds.mjs',
   'web/src/youcha/rules.test.mjs',
   'web/src/youcha/shop.test.mjs',
+  'web/src/rongdong/play/light-path.test.mjs',
   'web/src/stall/rental/lease.test.mjs',
   'web/src/stall/base/flow.test.mjs',
   'web/src/stall/kinds/suanye/sim.test.mjs',

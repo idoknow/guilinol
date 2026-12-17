@@ -21,6 +21,7 @@ import {busMapStops} from './bus-map'
 import {QIXING_SITES} from '../qixing/sites'
 import {mapLandmarks} from './map-landmarks'
 import {YOUCHA_DOOR, YOUCHA_SHOP_NAME} from '../youcha/site'
+import {RONGDONG_DOOR, RONGDONG_NAME} from '../rongdong/site'
 import {COUNTER as TRIKE_COUNTER, toWorld as trikeRentalWorld} from '../stall/rental/site'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
@@ -49,6 +50,7 @@ export type GameplayCategoryId =
   | 'scenic_photo'
   | 'swim'
   | 'qixing_park'
+  | 'rongdong'
   | 'helicopter'
   | 'airport_hall'
   | 'bus_stop'
@@ -467,6 +469,18 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     keywords: '七星公园 七星 游园 骆驼山 花桥 碑林 赏景',
   }),
   cat({
+    id: 'rongdong',
+    family: 'scenic_water',
+    iconId: 'rongdong',
+    label: RONGDONG_NAME,
+    shortLabel: '溶洞',
+    tier: 2,
+    placement: 'fixed',
+    modulePath: 'web/src/rongdong',
+    actionHint: '提灯探洞',
+    keywords: '溶洞 七彩溶洞 普陀山 七星公园 钟乳石 石幔 探洞 折光 点灯 解谜',
+  }),
+  cat({
     id: 'helicopter',
     family: 'transit_air',
     iconId: 'helicopter',
@@ -794,6 +808,16 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       sub: '解放西路湖光路口 · 一楼现捶现煮',
       x: round(YOUCHA_DOOR.x),
       z: round(YOUCHA_DOOR.z),
+    }),
+  )
+  out.push(
+    pin('rongdong', {
+      id: 'rongdong',
+      name: RONGDONG_NAME,
+      shortName: RONGDONG_NAME,
+      sub: '普陀山西壁脚 · 提灯折光',
+      x: round(RONGDONG_DOOR.x),
+      z: round(RONGDONG_DOOR.z),
     }),
   )
   const trikeDesk = trikeRentalWorld(TRIKE_COUNTER.x, TRIKE_COUNTER.z)
