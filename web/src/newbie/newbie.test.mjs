@@ -14,7 +14,7 @@ import {currentStep, progress, withDone} from './chain.ts'
 import {mergeTour, newTourBlock, readTour, TOUR_LIST_MAX} from './save-block.ts'
 import {STEP_SIGNALS, stepFromEvent, stepsFromBody} from './signals.ts'
 import {DIP, filmAt, filmSeconds, planFilm} from './film-plan.ts'
-import {FILM_EXEMPT, STEP_FILMS} from './films.ts'
+import {FILM_EXEMPT, filmLines, STEP_FILMS} from './films.ts'
 
 const NOW = 1_800_000_000_000
 const ID_RE = /^[a-z0-9_.:-]{1,48}$/
@@ -158,7 +158,8 @@ test('到场短片：每步要么有短片，要么登记了不放的理由；�
     if (!film) continue
     if (!film.here) assert.ok(step.at, `${step.id}：到场短片要有导航点`)
     assert.ok(film.title.length > 0 && film.title.length <= 10, `${step.id} 标题 ${film.title}`)
-    for (const line of film.lines) assert.ok(line.length > 0 && line.length <= 18, `${step.id} 字幕过长：${line}`)
+    for (const line of [...filmLines(film, false), ...filmLines(film, true)])
+      assert.ok(line.length > 0 && line.length <= 18, `${step.id} 字幕过长：${line}`)
   }
   for (const id of [...Object.keys(STEP_FILMS), ...Object.keys(FILM_EXEMPT)])
     assert.ok(
@@ -211,4 +212,47 @@ test('到场短片避障：远景被挡抬高、绕场被挡换方向收半径�
   // 静止版：不推不绕
   const still = planFilm({at, player, ground, title: '测试', lines: ['一', '二'], still: true})
   assert.deepEqual(still[1].pose(0).pos, still[1].pose(1).pos)
+})
+
+test('操作指引：只给表里的步骤；提示里写了键位的步骤都有双端说法；手机说法不提键盘', async () => {
+  const {STEP_COACH, coachText, fillKeys} = await import('./coach-steps.ts')
+  const {ACTIONS} = await import('../input/keymap.ts')
+  const ids = new Set(TOUR_STEPS.map(s => s.id))
+  const actions = new Set(ACTIONS.map(a => a.id))
+  const KEY_RE = /按\s*(\{|[A-Z0-9])|L 菜单|工具栏/
+  for (const id of Object.keys(STEP_COACH)) assert.ok(ids.has(id), `指引表里的 ${id} 不在步骤表`)
+  for (const s of TOUR_STEPS)
+    if (KEY_RE.test(s.hint)) assert.ok(STEP_COACH[s.id]?.sub, `${s.id} 的提示写了键位，要给电脑 / 手机两种说法`)
+  for (const [id, c] of Object.entries(STEP_COACH)) {
+    const touchTexts = [c.sub?.touch, ...c.touch.map(t => t.say)].filter(Boolean)
+    for (const t of touchTexts)
+      assert.doesNotMatch(t, /按\s*(\{|[A-Z0-9])|\{|Shift|键帽/, `${id} 手机说法提到了键盘：${t}`)
+    for (const t of c.touch) assert.ok(t.ring, `${id} 手机阶段要圈出一个真实按钮`)
+    if (c.desk.some(d => d.caps?.length)) assert.ok(c.touch.length, `${id} 电脑有键帽，手机也要有圈`)
+    for (const d of c.desk)
+      for (const cap of d.caps ?? []) {
+        const k = cap.keys
+        assert.ok(k === 'wasd' || k.startsWith('code:') || actions.has(k), `${id} 键帽 ${k} 不是 keymap 动作`)
+      }
+    const desk = coachText(id, false)
+    if (desk) assert.doesNotMatch(desk, /\{\w+\}/, `${id} 电脑说法有没换掉的占位：${desk}`)
+  }
+  // 改键跟着走：默认键位下的几处说法
+  assert.equal(fillKeys('{wasd} 走，按住 {run} 跑'), 'WASD 走，按住 Shift 跑')
+  assert.equal(coachText('emote', false), '按一下 G 做表情，按住 G 挑别的')
+  assert.match(coachText('drink', false), /按 F 点单/)
+  assert.match(coachText('drink', true), /点交互键点单/)
+})
+
+test('到场短片字幕按端：第二句提到按键的都有手机说法，手机说法不提键盘，电脑说法的占位都换掉', async () => {
+  const KEY_RE = /按\s*(\{|[A-Z0-9])|工具栏/
+  for (const [id, f] of Object.entries(STEP_FILMS)) {
+    assert.doesNotMatch(f.lines[0], KEY_RE, `${id} 第一句只讲这是什么`)
+    if (KEY_RE.test(f.lines[1])) assert.ok(f.touch, `${id} 第二句提到按键，要给手机说法`)
+    const [, desk] = filmLines(f, false)
+    const [, touch] = filmLines(f, true)
+    assert.doesNotMatch(desk, /\{\w+\}/, `${id} 电脑字幕有没换掉的占位：${desk}`)
+    assert.doesNotMatch(touch, KEY_RE, `${id} 手机字幕提到了键盘：${touch}`)
+  }
+  assert.equal(filmLines(STEP_FILMS.share_ebike, false)[1], '走近按 F 扫码，骑去下一站')
 })

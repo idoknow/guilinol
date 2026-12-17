@@ -8,12 +8,14 @@ import {
   clampCameraToObstacleVolumes,
   createDefaultCityObstacleVolumes,
   expandVolumeToCuboids,
+  insideObstacleShell,
   isInsideShell,
   resolveObstacleVolumesStep,
   volumeLocalToWorld,
   withDefaultCityObstacleVolumes,
   worldToVolumeLocal,
 } from './obstacle-volumes.ts'
+import {evaluateObstacleTripImpact} from './knockdown.ts'
 import R from '@dimforge/rapier3d-compat'
 import {
   JIEFANG_BRIDGE_ORIGIN,
@@ -240,6 +242,64 @@ test('partition wall (outside kitchen doorway) and front counter block walking a
     assert.ok(r.endLz >= 0.15 + FOOT_RADIUS - 0.02, `clipped through partition wall at y=${jumpY}: endLz=${r.endLz}`)
     assert.ok(r.hitCount > 0)
   }
+})
+
+// 按步行手感（accel 50 m/s²，冲刺 9 m/s，1/60 s 一步）朝局部方向冲，返回第一次被挡住那一步的速度、法线与起点。
+function sprintUntilBlocked(volume, startLx, startLz, dirLx, dirLz, maxSpeed = 9) {
+  let pos = makePos(startLx, startLz)
+  let speed = 0
+  const c = Math.cos(SITE_ROT), s = Math.sin(SITE_ROT)
+  const ux = dirLx * c + dirLz * s, uz = -dirLx * s + dirLz * c
+  for (let i = 0; i < 240; i++) {
+    speed = Math.min(maxSpeed, speed + 50 / 60)
+    const vx = ux * speed, vz = uz * speed
+    const next = { x: pos.x + vx / 60, y: pos.y, z: pos.z + vz / 60 }
+    const hit = resolveObstacleVolumesStep(pos, next, { radius: FOOT_RADIUS, height: FOOT_HEIGHT }, [volume])
+    if (hit.blocked) return { hit, vx, vz, pos }
+    pos = next
+  }
+  return null
+}
+
+test('mifen shop: sprinting head-on into stations would pass the trip thresholds, but indoors is exempt', () => {
+  const vol = buildTianyuanObstacleVolume(SITE_ORIGIN, SITE_ROT, 1)
+  const footY = p => p.y - FOOT_HEIGHT * 0.5
+  const cases = [
+    ['door -> front counter', 1.1, 6.6, 0, -1, 'counter:front'],
+    ['kitchen -> boil range', 0.6, -2.3, 1, 0, 'kitchen:boil-range'],
+    ['kitchen -> meat table', 0.6, -2.3, -1, 0, 'kitchen:meat-table'],
+    ['hall -> toppings bar', 0.5, 2.2, -1, 0, 'toppings:bar'],
+    ['kitchen door off-centre -> partition', -0.45, 1.6, 0, -1, 'wall:pass-east'],
+  ]
+  for (const [name, lx, lz, dx, dz, label] of cases) {
+    const r = sprintUntilBlocked(vol, lx, lz, dx, dz)
+    assert.ok(r, `${name}: never blocked`)
+    assert.equal(r.hit.label, label, name)
+    // Root cause: a 9 m/s head-on stop meets every obstacle_trip threshold ...
+    const trip = evaluateObstacleTripImpact({ vx: r.vx, vz: r.vz, normalX: r.hit.normalX, normalZ: r.hit.normalZ, blocked: true })
+    assert.ok(trip, `${name}: expected trip thresholds to be met`)
+    // ... so the walker gates obstacle_trip on being inside the shop shell (tick-ride.ts).
+    assert.equal(insideObstacleShell(r.pos.x, footY(r.pos), r.pos.z, [vol]), true, `${name}: should count as indoors`)
+  }
+
+  // Walking pace never trips anyway.
+  const walk = sprintUntilBlocked(vol, 1.1, 6.6, 0, -1, 1.65)
+  assert.equal(evaluateObstacleTripImpact({ vx: walk.vx, vz: walk.vz, normalX: walk.hit.normalX, normalZ: walk.hit.normalZ, blocked: true }), null)
+
+  // Outside the shop (street soup bucket, glass from the pavement) and above the ceiling are not indoors.
+  const bucket = sprintUntilBlocked(vol, 3.05, 10, 0, -1)
+  assert.equal(bucket.hit.label, 'sidewalk:soup-bucket')
+  assert.equal(insideObstacleShell(bucket.pos.x, footY(bucket.pos), bucket.pos.z, [vol]), false)
+  const glass = sprintUntilBlocked(vol, 0.1, 10, 0, -1)
+  assert.equal(insideObstacleShell(glass.pos.x, footY(glass.pos), glass.pos.z, [vol]), false)
+  const roof = makePos(1.1, 4.0, 3.45)
+  assert.equal(insideObstacleShell(roof.x, footY(roof), roof.z, [vol]), false)
+  // Curved glass corner: inside the arc is indoors, the pavement just outside it is not.
+  const inArc = makePos(-2.4, 5.6), outArc = makePos(-3.1, 6.9)
+  assert.equal(insideObstacleShell(inArc.x, footY(inArc), inArc.z, [vol]), true)
+  assert.equal(insideObstacleShell(outArc.x, footY(outArc), outArc.z, [vol]), false)
+  // Volumes without a shell (Jiefang bridge railings) never count as indoors.
+  assert.equal(insideObstacleShell(roof.x, footY(roof), roof.z, [buildJiefangRailingObstacleVolume()]), false)
 })
 
 test('high-speed car and bike cannot penetrate walls, glass, curved corner, or counter from outside or inside', () => {

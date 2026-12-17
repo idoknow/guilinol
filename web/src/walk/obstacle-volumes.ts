@@ -184,6 +184,27 @@ export function isInsideShell(lx: number, lz: number, shell: ObstacleShell): boo
   return true
 }
 
+/**
+ * 世界坐标的脚底点是否在某个带 `shell` 的障碍体积室内（田源米粉店前厅 / 后厨、蜜雪林城店内），高度在地面到天花板之间。
+ * 步行撞障绊倒（`obstacle_trip`）用它豁免室内：店里柜台、灶台、隔墙都是迎面走上去的工位，冲刺撞上只挡住不摔。
+ */
+export function insideObstacleShell(
+  x: number,
+  footY: number,
+  z: number,
+  volumes: Iterable<ObstacleVolumeSpec>,
+): boolean {
+  for (const volume of volumes) {
+    const shell = volume.shell
+    if (!shell) continue
+    const ly = footY - volume.origin[1]
+    if (ly < shell.minY || ly >= (shell.ceilingY ?? shell.maxY)) continue
+    const [lx, lz] = worldToVolumeLocal(x, z, volume.origin, volume.rotationY)
+    if (isInsideShell(lx, lz, shell)) return true
+  }
+  return false
+}
+
 function arcSectorAngles(quadrant: ObstacleArcWall['quadrant']): [number, number] {
   // Angle a measured from +Z toward -X (matching shop-mesh.ts: x = cx - r*sin(a), z = cz + r*cos(a))
   switch (quadrant) {

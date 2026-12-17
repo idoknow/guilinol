@@ -1,6 +1,7 @@
 // 新手带玩「桂林第一天」无头验收（docs/newbie-tour.md「验收」）：
 // 联机模式进城 → L 菜单入口开链 → 任务册（只能整体跳过）→ 开场短片自动放完 → 强制顺序（跳步信号不算）→ 发奖、存档 →
 // 换步自动导航 → 地点短片中途跳过、相机交还；
+// 双端操作指引：电脑任务卡下浮出 WASD 倒 T 键帽、按下会亮，手机圈住摇杆 / 小地图 / 表情键，10 s 没动加重并发提醒；
 // 桌面 / 手机横屏 / 手机竖屏三种视口各截一张，量任务卡有没有压住其他常驻 HUD、有没有出屏。
 // 用法：npm run build:fast 之后 node scripts/verify-newbie-tour.mjs [--dist dist] [--out /tmp/newbie-tour]
 import {mkdir, writeFile} from 'node:fs/promises'
@@ -190,10 +191,75 @@ try {
     await page.waitForTimeout(600)
     const s1 = await state()
     check(s1.done.length === 0 && (await money()) === m0, `跳步信号不算 ${s1.done.join(',') || '无'}`, log)
+    // 操作指引：按端出两套
+    const coach = () =>
+      page.evaluate(() => {
+        const rect = el => {
+          if (!el || el.hidden) return null
+          const r = el.getBoundingClientRect()
+          return r.width && r.height ? [r.left, r.top, r.right, r.bottom] : null
+        }
+        const keys = document.querySelector('.tz-card .tz-keys')
+        return {
+          ...window.__glolNewbie.coach(),
+          sub: document.querySelector('.tz-card .tz-sub')?.textContent ?? '',
+          ring: rect(document.querySelector('.nbc-ring')),
+          tipBox: rect(document.querySelector('.nbc-tip')),
+          keysBox: keys && !keys.hidden && getComputedStyle(keys).display !== 'none' ? rect(keys) : null,
+          kbd: [...(keys?.querySelectorAll('kbd') ?? [])].map(k => k.textContent),
+          note: document.querySelector('.tz-note')?.textContent ?? '',
+        }
+      })
+    const around = (ring, sel) =>
+      page.evaluate(
+        ([ring, sel]) => {
+          const el = [...document.querySelectorAll(sel)].find(e => e.getBoundingClientRect().width)
+          if (!ring || !el) return false
+          const r = el.getBoundingClientRect()
+          return ring[0] <= r.left && ring[1] <= r.top && ring[2] >= r.right && ring[3] >= r.bottom
+        },
+        [ring, sel],
+      )
+    const inView = box => !!box && box[0] >= 0 && box[1] >= 0 && box[2] <= W && box[3] <= H
+    await page.waitForTimeout(400)
+    const cw = await coach()
+    if (vp.touch) {
+      check(/摇杆/.test(cw.sub) && !/W|按住 Shift/.test(cw.sub), `走路·手机说法「${cw.sub}」`, log)
+      check(!cw.keysBox, '手机不出键帽', log)
+      check(await around(cw.ring, '.joystick'), `圈住摇杆 ${cw.ring?.map(Math.round)}`, log)
+      check(inView(cw.tipBox) && !!cw.tip, `气泡「${cw.tip}」在屏内`, log)
+    } else {
+      check(/WASD/.test(cw.sub), `走路·电脑说法「${cw.sub}」`, log)
+      check(inView(cw.keysBox) && ['W', 'A', 'S', 'D'].every(k => cw.kbd.includes(k)), `键帽 ${cw.kbd.join(' ')}`, log)
+      check(!cw.ring, '电脑走路步不画圈', log)
+      await page.keyboard.down('KeyW')
+      await page.waitForTimeout(80)
+      const lit = await page.evaluate(() =>
+        [...document.querySelectorAll('.tz-keys kbd.is-down')].map(k => k.textContent).join(''),
+      )
+      await page.keyboard.up('KeyW')
+      check(lit === 'W', `按住 W 键帽亮起「${lit}」`, log)
+      await page.screenshot({path: path.join(outDir, `${vp.name}-coach-walk.png`)})
+    }
     await page.evaluate(() => window.__glolNewbie.hit('walk'))
-    await page.waitForTimeout(300)
+    await page.waitForTimeout(500)
+    const cm = await coach()
+    check(cm.step === 'map' && (await around(cm.ring, '.minimap')), `地图步圈住小地图 ${cm.ring?.map(Math.round)}`, log)
+    if (!vp.touch) check(cm.kbd.includes('M'), `地图步键帽 ${cm.kbd.join(' ')}`, log)
     await page.evaluate(() => window.__glolNewbie.hit('map'))
-    await page.waitForTimeout(300)
+    await page.waitForTimeout(500)
+    const ce = await coach()
+    if (vp.touch) {
+      check(await around(ce.ring, '.emote-toggle'), `表情步圈住表情键 ${ce.ring?.map(Math.round)}`, log)
+      check(/表情/.test(ce.sub) && !/按/.test(ce.sub), `表情·手机说法「${ce.sub}」`, log)
+    } else {
+      check(ce.kbd.includes('G') && /G/.test(ce.sub), `表情·电脑键帽 ${ce.kbd.join(' ')}「${ce.sub}」`, log)
+    }
+    await page.screenshot({path: path.join(outDir, `${vp.name}-coach-emote.png`)})
+    // 卡住了：10 s 没动，圈 / 键帽加重，阿漓提醒一次
+    await page.waitForTimeout(10600)
+    const cn = await coach()
+    check(cn.nudge && /别急/.test(cn.note), `久停提醒「${cn.note}」`, log)
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('glol:emote', {detail: {id: 1}})))
     await page.waitForTimeout(1200)
     const s2 = await state()

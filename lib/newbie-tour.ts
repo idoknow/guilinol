@@ -71,6 +71,15 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         at: [-902, -208],
         place: '十字街地下街入口',
       },
+      {
+        id: 'share_ebike',
+        title: '扫一辆共享电驴',
+        hint: '路边的共享电驴按 F 扫码，骑一段',
+        msg: '后面要去的地方都不近，桂林的街又窄，电驴最方便。路边那种共享的，扫一下两块钱就能骑。',
+        reward: 30,
+        at: [-874, -134],
+        place: '路边共享电驴',
+      },
     ],
   },
   {
@@ -82,7 +91,7 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         id: 'drink',
         title: '蜜雪林城买一杯',
         hint: '王城商业街店里按 F 点单',
-        msg: '走累了先买杯喝的，王城那家蜜雪排队的人多，但出得快。',
+        msg: '骑着车先去买杯喝的，王城那家蜜雪排队的人多，但出得快。',
         reward: 30,
         at: [-590.5, -66.7],
         place: '蜜雪林城',
@@ -112,15 +121,6 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
     label: '街头营生',
     bonus: 200,
     steps: [
-      {
-        id: 'share_ebike',
-        title: '扫一辆共享电驴',
-        hint: '路边的共享电驴按 F 扫码，骑一段',
-        msg: '桂林的街窄，电驴最方便。路边那种共享的，扫一下两块钱就能骑。',
-        reward: 30,
-        at: [-874, -134],
-        place: '路边共享电驴',
-      },
       {
         id: 'trike',
         title: '车行租一辆三轮',

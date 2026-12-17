@@ -1,5 +1,5 @@
 /**
- * 新手带玩界面：一张任务卡（下沿挂向导「阿漓」发来的手机消息）、任务册弹窗（清单 / 消息两页）。
+ * 新手带玩界面：一张任务卡（电脑端卡下浮出键帽、下沿挂向导「阿漓」发来的手机消息）、任务册弹窗（清单 / 消息两页）。
  * 纯视图：tour.ts 把状态整理成 TourView 交给 render，按钮回调回 tour.ts。界面动画全用 CSS，不自起循环。
  */
 import './ui.css'
@@ -96,12 +96,14 @@ export function createTourUi(actions: TourUiActions) {
   card.hidden = true
   card.setAttribute('aria-label', '新手任务')
   card.innerHTML = `<div class="tz-bar"><button type="button" class="tz-open" aria-label="打开任务册"><i class="tz-count ui-num"></i><span class="tz-main"><b class="tz-what"></b><span class="tz-sub"></span></span><em class="tz-pay ui-num"></em></button>
-    <button type="button" class="tz-nav" aria-pressed="false" title="导航到这一步">导航</button></div>`
+    <button type="button" class="tz-nav" aria-pressed="false" title="导航到这一步">导航</button></div>
+    <div class="tz-keys" hidden aria-hidden="true"></div>`
   const what = q<HTMLElement>(card, '.tz-what'),
     sub = q<HTMLElement>(card, '.tz-sub'),
     count = q<HTMLElement>(card, '.tz-count'),
     pay = q<HTMLElement>(card, '.tz-pay'),
-    navBtn = q<HTMLButtonElement>(card, '.tz-nav')
+    navBtn = q<HTMLButtonElement>(card, '.tz-nav'),
+    keys = q<HTMLElement>(card, '.tz-keys')
   q<HTMLButtonElement>(card, '.tz-open').onclick = () => openBook('list')
   navBtn.onclick = () => actions.nav(navBtn.getAttribute('aria-pressed') !== 'true')
 
@@ -252,6 +254,8 @@ export function createTourUi(actions: TourUiActions) {
     say,
     flash,
     openBook,
+    /** 键帽行（电脑端操作指引，coach.ts 填） */
+    keys,
     get bookOpen() {
       return book.open
     },
