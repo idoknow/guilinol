@@ -185,7 +185,7 @@ export function isInsideShell(lx: number, lz: number, shell: ObstacleShell): boo
 }
 
 /**
- * 世界坐标的脚底点是否在某个带 `shell` 的障碍体积室内（如田源米粉店前厅 / 后厨），高度在地面到天花板之间。
+ * 世界坐标的脚底点是否在某个带 `shell` 的障碍体积室内（田源米粉店前厅 / 后厨、蜜雪林城店内），高度在地面到天花板之间。
  * 步行撞障绊倒（`obstacle_trip`）用它豁免室内：店里柜台、灶台、隔墙都是迎面走上去的工位，冲刺撞上只挡住不摔。
  */
 export function insideObstacleShell(

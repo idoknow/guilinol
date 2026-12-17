@@ -148,7 +148,8 @@ export const STEP_COACH: Readonly<Record<string, StepCoach>> = {
   },
   share_ebike: {
     sub: {desk: '路边的共享电驴走近按 {interact} 扫码，骑一段', touch: '走近路边的共享电驴，点交互键扫码，骑一段'},
-    ...press('扫码骑车', {ring: `${ACT}[data-ebike-tier="shared"]`}),
+    // 只圈能骑的共享车；坏车也标 shared，但动作是 damaged_vehicle（「已损坏 · 无法骑行」）
+    ...press('扫码骑车', {ring: `${ACT}[data-interact-action="mount_vehicle"][data-ebike-tier="shared"]`}),
   },
   trike: press('租车', {near: NEAR}),
   stall: {
@@ -195,11 +196,11 @@ export const STEP_COACH: Readonly<Record<string, StepCoach>> = {
   fish: {
     sub: {desk: '岸边亮圈里按 5 拿出鱼竿，照提示出竿', touch: '岸边亮圈里点「物品」→ 鱼竿，照提示出竿'},
     desk: [
-      {when: '.fishing-ui:not([hidden])', ring: '.fx-main', say: '按住蓄力，松手出竿'},
+      {when: '.fishing-ui:not([hidden])', ring: '.fx-main', say: '照按钮上的字做：蓄力、提竿、收线'},
       {when: '.hotbar-rod:not([hidden])', caps: [{keys: 'code:Digit5', label: '拿出鱼竿'}]},
     ],
     touch: [
-      {when: '.fishing-ui:not([hidden])', ring: '.fx-main', say: '按住蓄力，松手出竿'},
+      {when: '.fishing-ui:not([hidden])', ring: '.fx-main', say: '照按钮上的字做：蓄力、提竿、收线'},
       {ring: '.hotbar-rod', say: '点鱼竿'},
       {when: '.hotbar-rod:not([hidden])', ring: '.hotbar-touch-pill', say: '点「物品」拿鱼竿'},
     ],

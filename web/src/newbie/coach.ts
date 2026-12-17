@@ -21,6 +21,8 @@ const EDGE = 8
 export interface CoachStep {
   id: string
   at?: readonly [number, number]
+  /** 步骤表的做法，提醒时最后的兜底 */
+  hint?: string
 }
 export interface CoachHost {
   footPos(): {x: number; z: number} | null
@@ -171,13 +173,16 @@ export function createCoach(host: CoachHost) {
       return
     }
     const {stage, index, el} = hit
-    const key = `${step.id}|${touch ? 't' : 'd'}|${index}`
+    const caps = !touch && stage.caps?.length ? stage.caps : null
+    // 键位进 key：设置里改了键，下一次看就按新键重画键帽
+    const key = `${step.id}|${touch ? 't' : 'd'}|${index}|${caps?.map(c => codesOf(c.keys).join('+')).join(',') ?? ''}`
     if (key !== stageKey) {
       stageKey = key
       idle = 0
-      ring.classList.remove('is-nudge')
+      ring.classList.remove('is-nudge', 'nbc-go')
       host.keys.classList.remove('is-nudge')
-      const caps = !touch && stage.caps?.length ? stage.caps : null
+      void ring.offsetWidth
+      ring.classList.add('nbc-go')
       codes = new Set(caps?.flatMap(c => codesOf(c.keys)) ?? [])
       host.keys.innerHTML = caps ? capsHtml(caps) : ''
       host.keys.hidden = !caps
@@ -204,9 +209,14 @@ export function createCoach(host: CoachHost) {
       ring.classList.add('is-nudge')
       host.keys.classList.add('is-nudge')
       if (!reminded.has(step.id)) {
-        reminded.add(step.id)
-        const sub = coachSub(step.id, touch) ?? (stage.say ? fillKeys(stage.say) : '')
-        if (sub) host.remind(`别急：${sub}`)
+        const capsSay = caps
+          ?.map(c => `按 ${c.keys === 'wasd' ? fillKeys('{wasd}') : capText(c.keys)} ${fillKeys(c.label)}`)
+          .join('，')
+        const text = coachSub(step.id, touch) ?? (stage.say ? fillKeys(stage.say) : capsSay || step.hint)
+        if (text) {
+          reminded.add(step.id)
+          host.remind(`别急：${text}`)
+        }
       }
     }
   }

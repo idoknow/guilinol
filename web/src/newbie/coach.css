@@ -1,5 +1,6 @@
 /* 新手带玩的操作指引（coach.ts）：电脑在任务卡下浮出键帽，手机圈出真实按钮配一句气泡。
-   只用 theme.css 的令牌：深色半透明底、白字、白色细圈；动效只动 transform / opacity，减少动效时不脉冲。 */
+   只用 theme.css 的令牌：深色半透明底、白字、白色细圈；动效只动 transform / opacity。
+   不做循环动画（docs/ui.md「动效」）：圈出现时扩散两次，卡住加重时再扩散三次，之后静止；键帽加重是静态提亮。 */
 
 /* --- 电脑：任务卡下的键帽行（.tz-keys 在 .tz-card 里，卡片让位时一起收起） --------------------------- */
 .tz-keys {
@@ -30,8 +31,7 @@
 .tz-wasd .tz-k-s { grid-column: 2; grid-row: 2; }
 .tz-wasd .tz-k-d { grid-column: 3; grid-row: 2; }
 .tz-wasd kbd { min-width: 0; padding: 0; }
-.tz-keys.is-nudge kbd:not(.is-down) { animation: nbc-key 1.2s var(--ui-ease) infinite; }
-@keyframes nbc-key { 0%, 100% { background: rgba(255, 255, 255, .1); } 45% { background: rgba(255, 255, 255, .32); } }
+.tz-keys.is-nudge kbd:not(.is-down) { background: rgba(255, 255, 255, .26); border-color: var(--ui-text); }
 
 /* --- 两端：圈住真实控件 + 小气泡（不接事件，不挡按钮） ------------------------------------------- */
 .nbc-ring, .nbc-tip { position: fixed; left: 0; top: 0; z-index: 85; pointer-events: none; }
@@ -44,10 +44,13 @@
 .nbc-ring::after {
   content: ""; position: absolute; inset: -2px; border-radius: inherit;
   border: 2px solid var(--ui-text); opacity: 0;
-  animation: nbc-pulse 1.8s var(--ui-ease) infinite;
 }
-.nbc-ring.is-nudge::after { animation-duration: .9s; }
+.nbc-ring.nbc-go::after { animation: nbc-pulse 1.4s var(--ui-ease) 2; }
+/* 换了动画名才会重新播：加重时再扩散三次 */
+.nbc-ring.is-nudge::after { animation: nbc-pulse-2 .9s var(--ui-ease) 3; }
+.nbc-ring.is-nudge { border-width: 3px; }
 @keyframes nbc-pulse { 0% { opacity: .75; transform: scale(1); } 100% { opacity: 0; transform: scale(1.32); } }
+@keyframes nbc-pulse-2 { 0% { opacity: .85; transform: scale(1); } 100% { opacity: 0; transform: scale(1.32); } }
 
 .nbc-tip {
   max-width: min(220px, 60vw); padding: 7px 11px; border-radius: var(--ui-r-sm);
@@ -59,7 +62,7 @@
 @keyframes nbc-fade { from { opacity: 0; } to { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .tz-keys.nbc-in, .nbc-tip.nbc-in, .tz-keys.is-nudge kbd:not(.is-down) { animation: none; }
+  .tz-keys.nbc-in, .nbc-tip.nbc-in { animation: none; }
   .nbc-ring { transition: none; }
-  .nbc-ring::after { animation: none; opacity: .5; transform: scale(1.12); }
+  .nbc-ring::after, .nbc-ring.is-nudge::after { animation: none; opacity: .5; transform: scale(1.12); }
 }
