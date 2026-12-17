@@ -8,7 +8,7 @@ import {touchUi} from '../ui/input-mode'
 
 export const GUIDE_NAME = '阿漓'
 
-export type StepStatus = 'done' | 'current' | 'skipped' | 'todo' | 'wait'
+export type StepStatus = 'done' | 'current' | 'todo' | 'wait'
 export interface StepView {
   id: string
   title: string
@@ -62,10 +62,7 @@ export interface Message {
 
 export interface TourUiActions {
   nav(on: boolean): void
-  skip(id: string): void
-  resume(id: string): void
-  /** 任务册里点「导航」：跳回这一步并开导航 */
-  go(id: string): void
+  /** 跳过整个教程（off）/ 继续（active）：和机场引导一样只能整体跳过，不能挑步骤 */
   setRunning(on: boolean): void
 }
 
@@ -85,7 +82,6 @@ const hm = (t: number) => {
 const STATUS_LABEL: Record<StepStatus, string> = {
   done: '已完成',
   current: '进行中',
-  skipped: '已跳过',
   todo: '',
   wait: '稍后',
 }
@@ -143,17 +139,6 @@ export function createTourUi(actions: TourUiActions) {
   for (const tab of Array.from(book.querySelectorAll<HTMLButtonElement>('.tz-tabs button')))
     tab.onclick = () => showTab(tab.dataset.tab as 'list' | 'chat')
   toggle.onclick = () => actions.setRunning(!last?.running)
-  list.addEventListener('click', e => {
-    const btn = (e.target as Element).closest<HTMLButtonElement>('button[data-act]')
-    if (!btn) return
-    const id = btn.dataset.id ?? ''
-    if (btn.dataset.act === 'skip') actions.skip(id)
-    else if (btn.dataset.act === 'resume') actions.resume(id)
-    else if (btn.dataset.act === 'go') {
-      actions.go(id)
-      book.close()
-    }
-  })
 
   document.body.append(card, book)
 
@@ -196,21 +181,15 @@ export function createTourUi(actions: TourUiActions) {
 
   function paintBook(v: TourView) {
     head.textContent = `${v.done}/${v.total} · 已领 ${yuan(v.earned)}`
-    toggle.textContent = v.finished ? '全部完成' : v.running ? '暂停引导' : '继续引导'
+    toggle.textContent = v.finished ? '全部完成' : v.running ? '跳过教程' : '继续教程'
     toggle.disabled = v.finished
     list.innerHTML = v.chapters
       .map(c => {
         const rows = c.steps
           .map(s => {
             const tag = STATUS_LABEL[s.status]
-            const act =
-              s.status === 'skipped'
-                ? `<button type="button" data-act="resume" data-id="${s.id}">回来做</button>`
-                : s.status === 'current' || s.status === 'todo' || s.status === 'wait'
-                  ? `${s.canNav ? `<button type="button" data-act="go" data-id="${s.id}">导航</button>` : ''}<button type="button" data-act="skip" data-id="${s.id}" class="tz-quiet">跳过</button>`
-                  : ''
-            return `<li class="is-${s.status}"><i class="tz-dot" aria-hidden="true"></i><div class="tz-row"><b>${esc(s.title)}</b><span>${esc(s.status === 'wait' && s.wait ? s.wait : s.hint)}</span></div>
-              <span class="tz-row-r">${tag ? `<small>${tag}</small>` : ''}${s.reward ? `<em class="ui-num">${yuan(s.reward)}</em>` : ''}${act}</span></li>`
+            return `<li class="is-${s.status}"><i class="tz-dot" aria-hidden="true"></i><div class="tz-row"><b>${esc(s.title)}</b>${s.status === 'todo' ? '' : `<span>${esc(s.status === 'wait' && s.wait ? s.wait : s.hint)}</span>`}</div>
+              <span class="tz-row-r">${tag ? `<small>${tag}</small>` : ''}${s.reward ? `<em class="ui-num">${yuan(s.reward)}</em>` : ''}</span></li>`
           })
           .join('')
         return `<section class="tz-ch${c.done === c.total ? ' is-full' : ''}"><h3><span>${esc(c.label)}</span><small class="ui-num">${c.done}/${c.total}${c.bonus ? ` · 集齐 ${yuan(c.bonus)}` : ''}</small></h3><ol>${rows}</ol></section>`

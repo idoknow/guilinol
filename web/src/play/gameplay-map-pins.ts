@@ -873,7 +873,7 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
         id: `fish-${f.id}`,
         name: `${f.name} 钓点`,
         shortName: f.name.replace(/^(漓江|小东江)·/, '').slice(0, 6),
-        sub: '走近按 4 切鱼竿',
+        sub: '走近按 5 拿鱼竿',
         x: f.spot.x,
         z: f.spot.z,
         fishId: f.id,

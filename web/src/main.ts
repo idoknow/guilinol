@@ -433,6 +433,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     hour:()=>clock.hour,
     setNav:t=>{if(!tour)return;tour.nav.set(t,{source:'map'});tour.map?.setNavTarget(t,false)},
     navTarget:()=>tour?.nav.target??null,
+    // 到场短片（newbie/film.ts）：借入场 CG 的 cinemaRig 接管相机，分块与人车随镜头走
+    film:()=>{const h=cinemaHost,w=walker;if(!h||!w?.active)return null
+      return{camera:h.camera,canvas:h.renderer.domElement,setRig:setCinemaRig,groundAt:(x,z)=>h.stream.groundAt(x,z)??null,
+        player:()=>w.active&&w.vehicle==='foot'?w.position:null,blocked:(a,b)=>w.sightBlocked(a[0],a[1],a[2],b[0],b[1],b[2])}},
   })}).catch(err=>console.warn('[newbie-tour]',err))
   let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})

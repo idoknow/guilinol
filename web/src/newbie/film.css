@@ -1,0 +1,71 @@
+/* 新手带玩到场短片（newbie/film.ts）：上下黑边、底部字幕、右上「跳过」。放映时 HUD 全部让位。 */
+
+body[data-intro='newbie'] > :not([data-intro-stage]) { visibility: hidden !important; }
+
+.nbf {
+  position: fixed; inset: 0; z-index: 130;
+  color: var(--ui-text); font-family: var(--ui-serif);
+  pointer-events: auto; user-select: none; -webkit-user-select: none;
+  --nbf-bar: min(10vh, 72px);
+}
+.nbf-bar {
+  position: absolute; left: 0; right: 0; height: var(--nbf-bar);
+  background: #000;
+  transition: transform .6s var(--ui-ease);
+}
+.nbf-top { top: 0; transform: translateY(-100%); }
+.nbf-bottom { bottom: 0; transform: translateY(100%); }
+.nbf.is-on .nbf-bar { transform: none; }
+.nbf.is-gone .nbf-bar { transform: translateY(-100%); }
+.nbf.is-gone .nbf-bottom { transform: translateY(100%); }
+
+.nbf-dip {
+  position: absolute; inset: 0; background: #000; opacity: 0;
+  transition: opacity .28s linear;
+}
+
+.nbf-cap {
+  position: absolute; left: 50%; bottom: calc(var(--nbf-bar) + 18px); transform: translateX(-50%);
+  width: min(640px, calc(100vw - 48px)); margin: 0;
+  display: grid; justify-items: center; gap: 6px; text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 0 18px rgba(0, 0, 0, .35);
+  opacity: 0; transition: opacity .5s var(--ui-ease) .25s;
+}
+.nbf.is-on .nbf-cap { opacity: 1; }
+.nbf.is-out .nbf-cap, .nbf.is-gone .nbf-cap { opacity: 0; transition-delay: 0s; }
+.nbf-cap b { font-size: 22px; font-weight: 600; letter-spacing: .08em; }
+.nbf-cap span { font-size: 15px; line-height: 1.5; color: var(--ui-text-2); }
+.nbf-cap span[hidden] { display: none; }
+/* 第一镜只有地名：大一号、字距拉开，当片头地名卡 */
+.nbf-cap.is-title b { font-size: 30px; font-weight: 500; letter-spacing: .24em; }
+
+.nbf-skip {
+  position: absolute; right: calc(16px + env(safe-area-inset-right)); top: calc((var(--nbf-bar) - 34px) / 2);
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 34px; padding: 0 12px; border: 0; border-radius: var(--ui-r-sm);
+  background: rgba(255, 255, 255, .1); color: var(--ui-text-2);
+  font: 13px/1 var(--ui-serif); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transition: background var(--ui-fast) var(--ui-ease), color var(--ui-fast) var(--ui-ease);
+}
+.nbf-skip:hover { background: rgba(255, 255, 255, .18); color: var(--ui-text); }
+.nbf-skip:focus-visible { outline: var(--ui-focus-w, 2px) solid var(--ui-focus); outline-offset: 2px; }
+.nbf-skip kbd {
+  font: 11px/1 var(--ui-serif); padding: 3px 5px; border-radius: 4px;
+  background: rgba(255, 255, 255, .12); color: var(--ui-text-3);
+}
+html[data-input-mode='touch'] .nbf-skip { min-height: 42px; padding: 0 16px; top: calc((var(--nbf-bar) - 42px) / 2 + env(safe-area-inset-top) / 2); }
+html[data-input-mode='touch'] .nbf-skip kbd { display: none; }
+
+/* 矮屏（手机横屏）：黑边收窄，字幕小一号 */
+@media (max-height: 460px) {
+  .nbf { --nbf-bar: 48px; }
+  .nbf-cap { bottom: calc(var(--nbf-bar) + 10px); gap: 3px; }
+  .nbf-cap b { font-size: 18px; }
+  .nbf-cap span { font-size: 13px; }
+  .nbf-cap.is-title b { font-size: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nbf-bar, .nbf-cap { transition: none; }
+}

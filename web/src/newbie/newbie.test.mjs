@@ -13,6 +13,8 @@ import {judgeTx, rewardRuleFor} from '../../../lib/economy.ts'
 import {currentStep, progress, withDone, withSkipped, withUnskipped} from './chain.ts'
 import {mergeTour, newTourBlock, readTour, TOUR_LIST_MAX} from './save-block.ts'
 import {STEP_SIGNALS, stepFromEvent, stepsFromBody} from './signals.ts'
+import {DIP, filmAt, filmSeconds, planFilm} from './film-plan.ts'
+import {FILM_EXEMPT, STEP_FILMS} from './films.ts'
 
 const NOW = 1_800_000_000_000
 const ID_RE = /^[a-z0-9_.:-]{1,48}$/
@@ -143,4 +145,67 @@ test('服务端核额：表里的步骤 / 章节按表定额，表外拒收，�
   if (zero) assert.equal(newbieTourReward(chapterRef(zero.id)), null, '没有章节奖励的章不能领')
   // 一天之内全部领完不撞每日上限
   assert.equal(rewardRuleFor('newbie_tour:walk')?.maxPerDay, NEWBIE_TOUR_TOTAL)
+})
+
+test('到场短片：每步要么有短片，要么登记了不放的理由；有地点的短片都能导航到', () => {
+  for (const step of TOUR_STEPS) {
+    const film = STEP_FILMS[step.id]
+    const exempt = FILM_EXEMPT[step.id]
+    assert.ok(!!film !== !!exempt, `${step.id}：短片和免放二选一`)
+    if (!film) continue
+    if (!film.here) assert.ok(step.at, `${step.id}：到场短片要有导航点`)
+    assert.ok(film.title.length > 0 && film.title.length <= 10, `${step.id} 标题 ${film.title}`)
+    for (const line of film.lines) assert.ok(line.length > 0 && line.length <= 18, `${step.id} 字幕过长：${line}`)
+  }
+  for (const id of [...Object.keys(STEP_FILMS), ...Object.keys(FILM_EXEMPT)])
+    assert.ok(
+      TOUR_STEPS.some(s => s.id === id),
+      `表外步骤 ${id}`,
+    )
+})
+
+test('到场短片分镜：三镜、机位在地面以上、肩后一镜落在玩家身后，时间轴首尾淡黑', () => {
+  const at = {x: 0, z: 0}
+  const player = [30, 2, 0]
+  const ground = () => 2
+  const shots = planFilm({at, player, ground, title: '测试', lines: ['一', '二']})
+  assert.deepEqual(
+    shots.map(s => s.id),
+    ['wide', 'orbit', 'close'],
+  )
+  for (const s of shots)
+    for (const u of [0, 0.5, 1]) {
+      const {pos} = s.pose(u)
+      assert.ok(pos[1] >= ground() + 1.5, `${s.id}@${u} 机位 ${pos[1]} 在地下`)
+    }
+  const end = shots[2].pose(1).pos
+  assert.ok(Math.hypot(end[0] - at.x, end[2] - at.z) > 30, '肩后机位比玩家离地点更远')
+  assert.ok(Math.hypot(end[0] - player[0], end[2] - player[2]) < 6, '肩后机位贴着玩家')
+  // 时间轴
+  const total = filmSeconds(shots)
+  assert.equal(filmAt(shots, 0)?.dip, 0, '开场不黑')
+  const cut = shots[0].seconds
+  assert.ok((filmAt(shots, cut - 0.01)?.dip ?? 0) > 0.9, '切镜前淡黑')
+  assert.equal(filmAt(shots, cut + 1)?.index, 1)
+  assert.ok((filmAt(shots, total - 0.01)?.dip ?? 0) > 0.9, '收尾淡黑')
+  assert.equal(filmAt(shots, total + DIP), null, '放完')
+})
+
+test('到场短片避障：远景被挡抬高、绕场被挡换方向收半径、肩后被挡往前收', () => {
+  const at = {x: 0, z: 0}
+  const player = [30, 0, 0]
+  const ground = () => 0
+  const free = planFilm({at, player, ground, title: '测试', lines: ['一', '二']})
+  // 只有正东（玩家来向）一侧有墙：挡住所有 x > 5 且离地点 > 10 m 的机位
+  const los = (_a, b) => (b[0] > 5 && Math.hypot(b[0], b[2]) > 10 && b[1] < 60 ? 0 : 1e9)
+  const walled = planFilm({at, player, ground, los, title: '测试', lines: ['一', '二']})
+  assert.ok(walled[0].pose(0).pos[1] > free[0].pose(0).pos[1], '远景抬高')
+  const mid = walled[1].pose(0.5).pos
+  assert.ok(Math.abs(Math.atan2(mid[2], mid[0])) > 0.5 || Math.hypot(mid[0], mid[2]) < 30, '绕场换方向或收半径')
+  // 全被挡也给出三镜（兜底不抛错）
+  const all = planFilm({at, player, ground, los: () => 0, title: '测试', lines: ['一', '二']})
+  assert.equal(all.length, 3)
+  // 静止版：不推不绕
+  const still = planFilm({at, player, ground, title: '测试', lines: ['一', '二'], still: true})
+  assert.deepEqual(still[1].pose(0).pos, still[1].pose(1).pos)
 })

@@ -13,16 +13,9 @@ import {creditReward} from '../game/commerce'
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {cloneSave, getActiveSaveSnapshot, persistSaveSync} from '../game/save'
 import {msUntilParkOpen} from '../merryland/park/style/park-clock.ts'
-import {
-  chapterComplete,
-  currentStep,
-  progress,
-  withDone,
-  withSkipped,
-  withState,
-  withUnskipped,
-  type Gate,
-} from './chain'
+import {chapterComplete, currentStep, progress, withDone, withState, type Gate} from './chain'
+import {playFilm, filmPlaying, skipFilm, type FilmEngine} from './film'
+import {FILM_NEAR, markFilmSeen, seenFilms, STEP_FILMS} from './films'
 import {newTourBlock, type TourSave} from './save-block'
 import {createTourSignals, type SignalHost} from './signals'
 import {createTourUi, type ChapterView, type CurrentView, type StepStatus, type TourView} from './ui'
@@ -34,11 +27,32 @@ export interface NewbieTourHost extends SignalHost {
   setNav(target: {x: number; z: number; name: string} | null): void
   /** 当前导航目标（判断我们开的导航还在不在） */
   navTarget(): {x: number; z: number; name: string} | null
+  /** 到场短片要的相机与地面（./film.ts）；场景没起来返回 null */
+  film?(): FilmEngine | null
 }
 
 const OPEN: Gate = {open: true}
 const EBIKE_PRICE = 1800
 const TICK = 0.5
+/** 到场后站稳多久再放短片（s）：刚下车 / 刚出店的过渡先走完 */
+const FILM_SETTLE = 1.2
+/** 这些开着时不放短片：弹窗、图鉴、景点卡、拍照条、店铺 / 衣橱 / 改装、各玩法面板（同 entry.ts 判「有弹层」的清单） */
+const FILM_BLOCKERS = [
+  'dialog[open]',
+  '.about-mask:not([hidden])',
+  '.atlas:not([hidden])',
+  '.book:not([hidden])',
+  '.spot-card:not([hidden])',
+  '.photo-bar:not([hidden])',
+  '.render-pop:not([hidden])',
+  '.shop-overlay.show',
+  '.wardrobe-overlay.show',
+  '.garage-overlay.show',
+  '.drinks-order-panel:not([hidden])',
+  '.mifen-cook-panel:not([hidden])',
+  '.mifen-story-dialog:not([hidden])',
+  '[data-story-dialog="1"]:not([hidden])',
+].join(',')
 /** 顶部卡位被这些占着时任务卡让位 */
 const YIELD_SELECTORS = ['.gl-mission-hud:not([hidden])', '.nb-card:not([hidden])']
 
@@ -92,27 +106,14 @@ export function mountNewbieTour(host: NewbieTourHost) {
   let navAt: {x: number; z: number} | null = null
   let clock = 0
   let disposed = false
+  let filmWait = 0
+  let stepSince = 0
 
   const ui = createTourUi({
     nav(on) {
       const cur = pick()
       if (!on || !cur) return setNav(null)
       setNav(cur.step)
-    },
-    skip(id) {
-      if (writeTour(t => withSkipped(t, id))) {
-        if (navFor === id) setNav(null)
-        refresh(true)
-      }
-    },
-    resume(id) {
-      if (writeTour(t => withUnskipped(t, id))) refresh(true)
-    },
-    go(id) {
-      writeTour(t => withUnskipped(t, id))
-      const step = TOUR_STEPS.find(s => s.id === id)
-      if (step) setNav(step)
-      refresh(true)
     },
     setRunning(on) {
       const t = block()
@@ -152,22 +153,23 @@ export function mountNewbieTour(host: NewbieTourHost) {
     return currentStep(TOUR_STEPS, t, s => gateFor(host, s))
   }
 
-  /** 一个步骤的信号到了：没完成就记完成、发奖；集齐一章发章节奖励。 */
+  /** 一个步骤的信号到了：强制顺序，只认当前步（门开着），记完成、发奖；集齐一章发章节奖励。 */
   function hit(id: string) {
     if (!live()) return
     const t = block()
-    if (!t || t.done.includes(id)) return
+    if (t?.state !== 'active' || t.done.includes(id)) return
+    const cur = pick()
+    if (!cur?.gate.open || cur.step.id !== id) return
     const step = TOUR_STEPS.find(s => s.id === id)
     if (!step) return
     if (!claim(id, step.reward)) return
-    const quiet = t.state !== 'active'
-    ui.say(step.reward ? `完成「${step.title}」 +${yuan(step.reward)}` : `完成「${step.title}」`, {sys: true, quiet})
+    ui.say(step.reward ? `完成「${step.title}」 +${yuan(step.reward)}` : `完成「${step.title}」`, {sys: true})
     ui.flash()
     const after = block()
     const ch = TOUR_CHAPTERS.find(c => c.id === step.chapter)
     if (after && ch && chapterComplete(TOUR_STEPS, after, ch.id) && !after.done.includes(chapterRef(ch.id))) {
       if (claim(chapterRef(ch.id), ch.bonus))
-        ui.say(ch.bonus ? `「${ch.label}」集齐 +${yuan(ch.bonus)}` : `「${ch.label}」集齐`, {sys: true, quiet})
+        ui.say(ch.bonus ? `「${ch.label}」集齐 +${yuan(ch.bonus)}` : `「${ch.label}」集齐`, {sys: true})
     }
     if (navFor === id) setNav(null)
     refresh(true)
@@ -221,6 +223,7 @@ export function mountNewbieTour(host: NewbieTourHost) {
   }
 
   function yielding() {
+    if (filmPlaying()) return true
     const ds = document.body.dataset
     if (ds.intro || ds.photo === 'on' || ds.home !== undefined) return true
     return YIELD_SELECTORS.some(sel => document.querySelector(sel))
@@ -248,13 +251,11 @@ export function mountNewbieTour(host: NewbieTourHost) {
           const g = gateFor(host, s)
           const status: StepStatus = t?.done.includes(s.id)
             ? 'done'
-            : t?.skipped.includes(s.id)
-              ? 'skipped'
-              : cur?.step.id === s.id
-                ? 'current'
-                : g.open
-                  ? 'todo'
-                  : 'wait'
+            : cur?.step.id === s.id
+              ? 'current'
+              : g.open
+                ? 'todo'
+                : 'wait'
           return {
             id: s.id,
             title: s.title,
@@ -306,6 +307,9 @@ export function mountNewbieTour(host: NewbieTourHost) {
       const step = TOUR_STEPS.find(s => s.id === id)
       if (lastCurrent !== null && step) ui.say(step.msg, {quiet: v.yield})
       lastCurrent = id
+      stepSince = 0
+      // 强制带玩：换步自动导航到下一处（等门的不导）
+      if (step && v.current && !v.current.wait) setNav(step)
     }
     if (v.finished && lastCurrent !== '#done') {
       if (lastCurrent !== null) ui.say('桂林第一天就到这儿。往后想去哪儿，地图上都有，玩得开心。')
@@ -321,11 +325,49 @@ export function mountNewbieTour(host: NewbieTourHost) {
   function tick(dt: number) {
     if (!live()) return
     signals.tick(dt)
+    stepSince += dt
     clock += dt
     if (clock < TICK) return
+    const step = clock
     clock = 0
     autoStart()
     refresh()
+    maybeFilm(step)
+  }
+
+  /** 到场短片：当前步有短片、没看过、玩家步行到了地点附近（就地短片：这一步亮起一会儿后）并站稳，就放。 */
+  function maybeFilm(dt: number) {
+    const engine = host.film?.()
+    const t = block()
+    const cur = t?.state === 'active' ? pick() : null
+    const def = cur?.gate.open ? STEP_FILMS[cur.step.id] : undefined
+    const pos = host.footPos()
+    if (!engine || !cur || !def || !pos || filmPlaying() || yielding() || seenFilms().has(cur.step.id)) {
+      filmWait = 0
+      return
+    }
+    const ds = document.body.dataset
+    if (ds.taxiRide || ds.carpool || ds.aboard !== undefined || document.querySelector(FILM_BLOCKERS)) {
+      filmWait = 0
+      return
+    }
+    const near = def.here
+      ? stepSince > 2.5
+      : !!cur.step.at && Math.hypot(pos.x - cur.step.at[0], pos.z - cur.step.at[1]) < FILM_NEAR
+    filmWait = near ? filmWait + dt : 0
+    if (filmWait < FILM_SETTLE) return
+    filmWait = 0
+    const at = def.at ?? (def.here ? null : cur.step.at)
+    const played = playFilm(engine, {
+      at: at ? {x: at[0], z: at[1]} : pos,
+      title: def.title,
+      lines: def.lines,
+      height: def.height,
+    })
+    if (!played) return
+    markFilmSeen(cur.step.id)
+    ui.render(view())
+    void played.then(() => refresh(true))
   }
 
   const onOpen = () => {
@@ -343,12 +385,40 @@ export function mountNewbieTour(host: NewbieTourHost) {
   // 存档读入时还没有当前步：首帧先记下，避免把第一步当成「换步」再发一遍消息
   lastCurrent = pick()?.step.id ?? null
 
+  // 验收钩子（?verify / 开发服）：读状态、按信号记一步（同样只认当前步）、直接放某一步的短片
+  if (import.meta.env.DEV || new URLSearchParams(location.search).has('verify'))
+    (window as unknown as Record<string, unknown>).__glolNewbie = {
+      state: () => ({
+        current: pick()?.step.id ?? null,
+        done: [...(block()?.done ?? [])],
+        films: [...seenFilms()],
+        earned: view().earned,
+      }),
+      hit,
+      film(id: string) {
+        const def = STEP_FILMS[id]
+        const step = TOUR_STEPS.find(s => s.id === id)
+        const engine = host.film?.()
+        const pos = host.footPos()
+        if (!def || !step || !engine || !pos) return false
+        const at = def.at ?? (def.here ? null : step.at)
+        return !!playFilm(engine, {
+          at: at ? {x: at[0], z: at[1]} : pos,
+          title: def.title,
+          lines: def.lines,
+          height: def.height,
+        })
+      },
+      skipFilm,
+    }
+
   return {
     tick,
     /** L 菜单「新手任务」：没开过就开链，然后打开任务册 */
     open: onOpen,
     dispose() {
       disposed = true
+      skipFilm()
       window.removeEventListener('newbie:open', onOpen)
       offMode()
       signals.dispose()

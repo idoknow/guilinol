@@ -118,6 +118,8 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         hint: '路边的共享电驴按 F 扫码，骑一段',
         msg: '桂林的街窄，电驴最方便。路边那种共享的，扫一下两块钱就能骑。',
         reward: 30,
+        at: [-874, -134],
+        place: '路边共享电驴',
       },
       {
         id: 'trike',
@@ -173,6 +175,8 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         hint: '路边停着的车走近按 F，租金 ¥8',
         msg: '专车和竞速都得开车。路边停着的车能租，八块钱开走，下车再上不另收钱。',
         reward: 40,
+        at: [-984, -194],
+        place: '路边租车',
       },
       {
         id: 'job_taxi',
@@ -321,7 +325,7 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         hint: '走进湖里就会游，注意气',
         msg: '榕湖的水干净，天热的时候下去游两圈，别游太远，气不够就上岸。',
         reward: 40,
-        at: [-1340, 326],
+        at: [-1352, 280],
         place: '榕湖岸边',
       },
       {
@@ -330,7 +334,7 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
         hint: '走进景点的印圈，象鼻山最出名',
         msg: '桂林的老景点都能盖印，十处集齐是个念想。先去象鼻山盖一枚，城徽就是它。',
         reward: 40,
-        at: [-855, 1098],
+        at: [-685, 1182],
         place: '象鼻山观景点',
       },
     ],

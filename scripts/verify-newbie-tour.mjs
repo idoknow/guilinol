@@ -1,5 +1,6 @@
 // 新手带玩「桂林第一天」无头验收（docs/newbie-tour.md「验收」）：
-// 联机模式进城 → L 菜单入口开链 → 任务册 → 任务卡 + 阿漓消息 → 模拟几个玩法信号，核对完成、发奖、章节奖励、存档；
+// 联机模式进城 → L 菜单入口开链 → 任务册（只能整体跳过）→ 开场短片自动放完 → 强制顺序（跳步信号不算）→ 发奖、存档 →
+// 换步自动导航 → 地点短片中途跳过、相机交还；
 // 桌面 / 手机横屏 / 手机竖屏三种视口各截一张，量任务卡有没有压住其他常驻 HUD、有没有出屏。
 // 用法：npm run build:fast 之后 node scripts/verify-newbie-tour.mjs [--dist dist] [--out /tmp/newbie-tour]
 import {mkdir, writeFile} from 'node:fs/promises'
@@ -103,76 +104,111 @@ try {
     const book = await page.evaluate(() => {
       const d = document.querySelector('dialog.tz-book[open]')
       const r = d.getBoundingClientRect()
+      const t = d.querySelector('.tz-toggle')
+      const tr = t.getBoundingClientRect()
       return {
         chapters: d.querySelectorAll('.tz-ch').length,
         rows: d.querySelectorAll('.tz-ch li').length,
+        perStep: d.querySelectorAll('[data-act]').length,
+        toggle: t.textContent,
         r: [r.left, r.top, r.right, r.bottom],
-        inside: (() => {
-          const t = d.querySelector('.tz-toggle').getBoundingClientRect()
-          return t.left >= r.left && t.right <= r.right && t.top >= r.top && t.bottom <= r.bottom
-        })(),
+        inside: tr.left >= r.left && tr.right <= r.right && tr.top >= r.top && tr.bottom <= r.bottom,
       }
     })
     const {width: W, height: H} = vp.contextOptions.viewport
     check(book.chapters >= 8 && book.rows >= 35, `任务册 ${book.chapters} 章 ${book.rows} 步`, log)
+    check(book.perStep === 0, `强制顺序：任务册没有逐步跳过 / 导航键（${book.perStep}）`, log)
+    check(book.toggle === '跳过教程', `只能整体跳过「${book.toggle}」`, log)
     check(
       book.r[0] >= 0 && book.r[1] >= 0 && book.r[2] <= W && book.r[3] <= H,
       `任务册在屏内 ${book.r.map(Math.round)}`,
       log,
     )
-    check(book.inside, '「暂停引导」在任务册内', log)
-    // 切到消息页再关掉
-    await page.evaluate(() => document.querySelector('.tz-tabs [data-tab="chat"]').click())
-    await page.waitForTimeout(200)
-    await page.screenshot({path: path.join(outDir, `${vp.name}-chat.png`)})
+    check(book.inside, '「跳过教程」在任务册内', log)
     await page.evaluate(() => document.querySelector('.tz-x').click())
-    await page.waitForTimeout(800)
 
-    // 任务卡
-    const card = await page.evaluate(() => {
-      const c = document.querySelector('.tz-card')
-      if (!c || c.hidden) return null
-      const r = c.getBoundingClientRect()
-      return {
-        text: c.querySelector('.tz-what').textContent,
-        count: c.querySelector('.tz-count').textContent,
-        r: [r.left, r.top, r.right, r.bottom],
+    // 开场短片（第一步「在十字街走走」就地放）：任务册关上、站稳后自动放
+    const filmOn = await page
+      .waitForFunction(() => document.querySelector('.nbf.is-on'), null, {timeout: 15000})
+      .then(() => true)
+      .catch(() => false)
+    check(filmOn, '开场短片自动开始', log)
+    if (filmOn) {
+      const t0 = Date.now()
+      const shotAt = async (sec, name) => {
+        await page.waitForTimeout(Math.max(0, sec * 1000 - (Date.now() - t0)))
+        await page.screenshot({path: path.join(outDir, `${vp.name}-film-${name}.png`)})
       }
-    })
-    check(!!card, `任务卡显示 ${card ? `${card.count} ${card.text}` : ''}`, log)
+      await shotAt(1.6, 'wide')
+      const during = await page.evaluate(() => {
+        const skip = document.querySelector('.nbf-skip').getBoundingClientRect()
+        const card = document.querySelector('.tz-card')
+        return {
+          intro: document.body.dataset.intro,
+          cap: document.querySelector('.nbf-cap b').textContent,
+          skipH: skip.height,
+          skipIn: skip.right <= innerWidth && skip.top >= 0,
+          cardHidden: !card || card.hidden || getComputedStyle(card).visibility === 'hidden',
+          fov: window.viewer?.camera?.fov ?? null,
+        }
+      })
+      check(during.intro === 'newbie', '放映时 body[data-intro=newbie]', log)
+      check(!!during.cap, `字幕「${during.cap}」`, log)
+      check(during.cardHidden, '放映时任务卡让位', log)
+      check(
+        during.skipIn && (!vp.touch || during.skipH >= 42),
+        `跳过键在屏内、可点 ${Math.round(during.skipH)} px`,
+        log,
+      )
+      await shotAt(5.2, 'orbit')
+      const sub = await page.evaluate(() => document.querySelector('.nbf-cap span').textContent)
+      check(!!sub, `绕场字幕「${sub}」`, log)
+      await shotAt(8.6, 'close')
+      const ended = await page
+        .waitForFunction(() => !document.querySelector('.nbf') && !document.body.dataset.intro, null, {timeout: 8000})
+        .then(() => true)
+        .catch(() => false)
+      const after = await page.evaluate(() => window.__glolNewbie?.state())
+      check(ended && after?.films.includes('walk'), `放完交还、记已看 ${after?.films.join(',')}`, log)
+    }
 
-    // 模拟信号：打招呼（表情）、升旗、拍照
-    const money0 = await page.evaluate(() => JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}').money ?? null)
+    // 强制顺序：不是当前步的信号不算，当前步的才算、才发钱
+    const money = () => page.evaluate(() => JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}').money ?? null)
+    const state = () => page.evaluate(() => window.__glolNewbie.state())
+    const m0 = await money()
+    const s0 = await state()
+    check(s0.current === 'walk', `当前步 ${s0.current}`, log)
     await page.evaluate(() => {
       window.dispatchEvent(new CustomEvent('glol:emote', {detail: {id: 1}}))
       window.dispatchEvent(new CustomEvent('glol:flag-raise'))
-      window.dispatchEvent(new CustomEvent('glol:photo-saved'))
+      window.__glolNewbie.hit('photo')
     })
-    await page.waitForTimeout(1500)
-    await page.screenshot({path: path.join(outDir, `${vp.name}-card.png`)})
-    const after = await page.evaluate(() => {
-      const save = JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}')
-      const note = document.querySelector('.tz-note')
-      return {
-        money: save.money ?? null,
-        tour: save.newbieTour ?? null,
-        note: note && !note.hidden ? note.textContent : null,
-      }
-    })
+    await page.waitForTimeout(600)
+    const s1 = await state()
+    check(s1.done.length === 0 && (await money()) === m0, `跳步信号不算 ${s1.done.join(',') || '无'}`, log)
+    await page.evaluate(() => window.__glolNewbie.hit('walk'))
+    await page.waitForTimeout(300)
+    await page.evaluate(() => window.__glolNewbie.hit('map'))
+    await page.waitForTimeout(300)
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('glol:emote', {detail: {id: 1}})))
+    await page.waitForTimeout(1200)
+    const s2 = await state()
+    const m2 = await money()
     check(
-      !!after.tour && ['emote', 'flag', 'photo'].every(id => after.tour.done.includes(id)),
-      `存档记完成 ${after.tour?.done.join(',')}`,
+      ['walk', 'map', 'emote'].every(id => s2.done.includes(id)) && s2.current === 'photo',
+      `按顺序记完成 ${s2.done.join(',')} → ${s2.current}`,
       log,
     )
-    if (money0 !== null && after.money !== null)
-      check(after.money - money0 === 20 + 80 + 30, `奖励到账 ${money0} → ${after.money}`, log)
-    check(!!after.note, `手机消息 ${after.note ?? ''}`, log)
-
-    // 重复信号不重复发钱
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('glol:flag-raise')))
+    if (m0 !== null && m2 !== null) check(m2 - m0 === s2.earned - s0.earned && m2 > m0, `奖励到账 ${m0} → ${m2}`, log)
+    const note = await page.evaluate(() => {
+      const n = document.querySelector('.tz-note')
+      return n && !n.hidden ? n.textContent : null
+    })
+    check(!!note, `手机消息 ${note ?? ''}`, log)
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('glol:emote', {detail: {id: 1}})))
     await page.waitForTimeout(600)
-    const again = await page.evaluate(() => JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}').money ?? null)
-    if (after.money !== null) check(again === after.money, '重复升旗不重复发钱', log)
+    check((await money()) === m2, '重复信号不重复发钱', log)
+    await page.screenshot({path: path.join(outDir, `${vp.name}-card.png`)})
 
     // 布局：任务卡在屏内、不压常驻 HUD、不挡屏幕中心
     const layout = await page.evaluate(sels => {
@@ -190,12 +226,12 @@ try {
           const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
           if (ox > 2 && oy > 2) hits.push(`${sel} ${Math.round(ox)}x${Math.round(oy)}`)
         }
-      // 可点区：卡片本体（开任务册）和「导航」键（这一步有坐标时才显示）
       const taps = [...c.querySelectorAll('.tz-open, .tz-nav')]
         .filter(b => !b.hidden)
         .map(b => b.getBoundingClientRect().height)
       return {r: [a.left, a.top, a.right, a.bottom], hits, tap: Math.min(...taps)}
     }, HUD)
+    check(!!layout, '任务卡显示', log)
     if (layout) {
       check(
         layout.r[0] >= 0 && layout.r[1] >= 0 && layout.r[2] <= W && layout.r[3] <= H,
@@ -208,39 +244,38 @@ try {
       check(!(layout.r[0] < cx && layout.r[2] > cx && layout.r[1] < cy && layout.r[3] > cy), '任务卡不挡屏幕中心', log)
       if (vp.touch) check(layout.tap >= 42, `触屏可点区 ${Math.round(layout.tap)} px`, log)
     }
-    // 跳过前两步（走路、开地图）→ 当前步换成有坐标的「下十字街地下街」，任务卡出「导航」键，点了开导航
-    await page.evaluate(async () => {
-      window.dispatchEvent(new CustomEvent('newbie:open'))
-      await new Promise(r => setTimeout(r, 300))
-      for (const id of ['walk', 'map']) {
-        document.querySelector(`dialog.tz-book [data-act="skip"][data-id="${id}"]`)?.click()
-        await new Promise(r => setTimeout(r, 300))
-      }
-      document.querySelector('.tz-x').click()
-    })
+
+    // 下一步有地点（十字街地下街）：换步自动开导航
+    await page.evaluate(() => window.__glolNewbie.hit('photo'))
     await page.waitForTimeout(1200)
-    const navCheck = await page.evaluate(() => {
-      const c = document.querySelector('.tz-card')
-      const nav = c?.querySelector('.tz-nav')
-      if (!nav || nav.hidden) return {what: c?.querySelector('.tz-what')?.textContent ?? null, h: 0}
-      const h = nav.getBoundingClientRect().height
-      nav.click()
-      return {what: c.querySelector('.tz-what').textContent, h}
-    })
-    await page.waitForTimeout(700)
-    const navOn = await page.evaluate(() => ({
-      pressed: document.querySelector('.tz-nav')?.getAttribute('aria-pressed'),
-      skipped: JSON.parse(localStorage.getItem('glol.save.v1') ?? '{}').newbieTour?.skipped ?? [],
+    const nav = await page.evaluate(() => ({
+      current: window.__glolNewbie.state().current,
+      pressed: document.querySelector('.tz-card .tz-nav')?.getAttribute('aria-pressed'),
     }))
-    check(
-      navOn.skipped.includes('walk') && navOn.skipped.includes('map'),
-      `跳过记进存档 ${navOn.skipped.join(',')}`,
-      log,
-    )
-    check(navCheck.h > 0, `跳过后当前步「${navCheck.what}」有导航键`, log)
-    if (vp.touch) check(navCheck.h >= 42, `导航键可点区 ${Math.round(navCheck.h)} px`, log)
-    check(navOn.pressed === 'true', `点导航后按下 ${navOn.pressed}`, log)
+    check(nav.current === 'szj' && nav.pressed === 'true', `换到「${nav.current}」自动导航 ${nav.pressed}`, log)
     await page.screenshot({path: path.join(outDir, `${vp.name}-nav.png`)})
+
+    // 地点短片：直接放「十字街地下街」，中途跳过，相机交还、HUD 回来
+    const fov0 = await page.evaluate(() => window.viewer?.camera?.fov ?? null)
+    const started = await page.evaluate(() => window.__glolNewbie.film('szj'))
+    await page.waitForTimeout(1500)
+    await page.screenshot({path: path.join(outDir, `${vp.name}-film-szj.png`)})
+    if (vp.touch) await page.tap('.nbf-skip')
+    else await page.keyboard.press('Escape')
+    const skipped = await page
+      .waitForFunction(() => !document.querySelector('.nbf') && !document.body.dataset.intro, null, {timeout: 3000})
+      .then(() => true)
+      .catch(() => false)
+    const back = await page.evaluate(() => ({
+      fov: window.viewer?.camera?.fov ?? null,
+      card: (() => {
+        const c = document.querySelector('.tz-card')
+        return !!c && !c.hidden && getComputedStyle(c).visibility !== 'hidden'
+      })(),
+    }))
+    check(started && skipped, `地点短片${vp.touch ? '点' : '按 Esc '}跳过后收场`, log)
+    check(fov0 === null || back.fov === fov0, `相机 fov 复原 ${back.fov}`, log)
+    check(back.card, '收场后任务卡回来', log)
 
     check(errors.length === 0, `无页面报错 ${errors.slice(0, 3).join(' | ')}`, log)
     results.push({viewport: vp.name, log})
