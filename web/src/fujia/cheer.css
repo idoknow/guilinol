@@ -1,0 +1,62 @@
+/* 富甲天下 · 画面上的大反应和前方预告签（cheer.ts）：只看不点，全部 pointer-events:none */
+/* 反应层压在画布上、但留在左上 / 右上 / 底部 HUD 底下 */
+.fj-stage{isolation:isolate}
+.fj-cheer{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;contain:strict}
+.fj-pin{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}
+.fj-pin>*{position:absolute;left:0;bottom:0;translate:-50% 0;transform-origin:50% 100%;white-space:nowrap}
+
+/* 预告签：一格一张，深底白字；过路钱整张是地主的色 */
+.fj-ahead{--bg:rgba(18,20,24,.82);display:flex;align-items:center;gap:5px;height:26px;padding:0 9px 0 4px;margin-bottom:7px;
+  border-radius:8px;background:var(--bg);color:var(--ui-text);font:700 14px/1 var(--ui-num);box-shadow:0 3px 10px rgba(0,0,0,.32)}
+.fj-ahead::after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:var(--bg)}
+.fj-ahead i{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:rgba(255,255,255,.92);color:var(--ui-ink);
+  font:800 11px/1 var(--ui-num);font-style:normal}
+.fj-ahead small{font:600 11px/1 var(--ui-sans);color:var(--ui-text-2)}
+.fj-ahead.rent{--bg:var(--c)}
+.fj-ahead.rent i{color:var(--c)}
+.fj-ahead.salary b{color:var(--ui-flex)}
+.fj-ahead.card b,.fj-ahead.bonus b{font-family:var(--ui-sans);font-weight:600}
+.fj-ahead.hit{box-shadow:0 0 0 2.5px #fff,0 6px 18px rgba(0,0,0,.4)}
+html[data-input-mode="touch"] .fj-ahead{height:24px;font-size:13px}
+/* 竖屏：一列签条，贴左侧胸像栏底下（左上提示区） */
+.fj-ahead-list{position:absolute;left:calc(env(safe-area-inset-left) + var(--ui-s-3));display:grid;justify-items:start;gap:6px}
+.fj-ahead-list .fj-ahead{position:relative;margin:0;transition:opacity .2s}
+.fj-ahead-list .fj-ahead::after{display:none}
+
+/* 掷出的点数：白字、座位色描边 */
+.fj-dice-n{--c:#fff;--o:4px;display:block;margin-bottom:6px;color:#fff;font:900 92px/1 var(--ui-num);font-style:normal;
+  text-shadow:var(--o) 0 var(--c),calc(var(--o) * -1) 0 var(--c),0 var(--o) var(--c),0 calc(var(--o) * -1) var(--c),
+    3px 3px var(--c),-3px -3px var(--c),3px -3px var(--c),-3px 3px var(--c),0 9px 0 rgba(0,0,0,.28),0 12px 26px rgba(0,0,0,.35)}
+.fj-dice-n.far{--o:3px;font-size:64px}
+.fj-dice{display:grid;justify-items:center}
+.fj-dice-tag{margin:-4px 0 8px;padding:4px 12px 5px;border-radius:8px;background:linear-gradient(#ffe39a,#f0b43c);color:#5a2a08;
+  font:900 22px/1 var(--ui-sans);letter-spacing:.12em;box-shadow:0 0 0 2px var(--c),0 6px 14px rgba(0,0,0,.35);animation:fj-dice-tag .9s var(--ui-ease) .18s both}
+@keyframes fj-dice-tag{0%{transform:scale(0) rotate(-12deg)}45%{transform:scale(1.3) rotate(4deg)}70%{transform:scale(.95) rotate(-1deg)}100%{transform:none}}
+
+/* 钱数：进账绿、出钱红、工资金；深色描边压住任何底 */
+.fj-pop-cash{display:grid;justify-items:center;gap:2px;margin-bottom:10px}
+.fj-pop-cash b{font:900 40px/1 var(--ui-num);
+  text-shadow:2px 0 rgba(12,13,16,.85),-2px 0 rgba(12,13,16,.85),0 2px rgba(12,13,16,.85),0 -2px rgba(12,13,16,.85),
+    2px 2px rgba(12,13,16,.85),-2px -2px rgba(12,13,16,.85),2px -2px rgba(12,13,16,.85),-2px 2px rgba(12,13,16,.85),0 8px 18px rgba(0,0,0,.4)}
+.fj-pop-cash.gain b{color:var(--ui-money-gain)}
+.fj-pop-cash.loss b{color:var(--ui-money-loss)}
+.fj-pop-cash.pay b{color:var(--ui-flex);font-size:46px}
+.fj-pop-cash.big b{font-size:60px}
+.fj-pop-cash.loss.big{animation:fj-bleed .5s linear 2}
+.fj-pop-cash.big small{font-size:16px;padding:4px 10px}
+.fj-pop-cash.loss.big small{background:#b3261e;color:#fff}
+.fj-pop-cash.gain.big small{background:#f0b43c;color:#3a2000}
+/* 钉子里的元素靠 translate:-50% 居中，抖动要在这个基础上加减 */
+@keyframes fj-bleed{20%{translate:calc(-50% - 5px) 0}45%{translate:calc(-50% + 5px) 0}70%{translate:calc(-50% - 3px) 0}}
+.fj-pop-cash small{padding:3px 7px;border-radius:6px;background:rgba(18,20,24,.78);color:var(--ui-text);font:600 12px/1 var(--ui-sans)}
+
+/* 买下 / 加盖：主人色的牌子，白字 */
+.fj-claim{display:grid;justify-items:center;gap:3px;padding:9px 16px 8px;margin-bottom:12px;border-radius:12px;background:var(--c);
+  color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.9),0 10px 26px rgba(0,0,0,.38)}
+.fj-claim b{font:800 22px/1 var(--ui-sans);letter-spacing:.08em}
+.fj-claim small{font:600 11px/1 var(--ui-sans);opacity:.86}
+
+/* 画面四周闪一圈 */
+.fj-edge{position:absolute;inset:0;opacity:0}
+.fj-edge.loss{box-shadow:inset 0 0 150px 28px rgba(255,74,62,.62)}
+.fj-edge.gain{box-shadow:inset 0 0 150px 28px rgba(242,181,58,.58)}

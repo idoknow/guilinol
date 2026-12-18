@@ -40,8 +40,13 @@
 .fj-meta{display:flex;flex-direction:column;gap:1px;min-width:52px}
 .fj-name{font-size:var(--ui-fs-xs);color:var(--ui-text-2);white-space:nowrap}
 .fj-cash{font:600 var(--ui-fs-sm)/1.2 var(--ui-num);font-variant-numeric:tabular-nums;transform-origin:left center}
-.fj-tick{animation:fj-tick .42s var(--ui-ease)}
+.fj-tick,.fj-cash-tick{animation:fj-tick .42s var(--ui-ease)}
 @keyframes fj-tick{40%{transform:scale(1.16)}}
+.fj-hurt .fj-face{animation:fj-hurt .5s linear}
+.fj-glad .fj-face{animation:fj-glad .55s var(--ui-ease)}
+@keyframes fj-hurt{15%{transform:translateX(-4px) rotate(-6deg)}35%{transform:translateX(4px) rotate(5deg)}55%{transform:translateX(-3px) rotate(-3deg)}75%{transform:translateX(2px)}}
+@keyframes fj-glad{30%{transform:translateY(-6px) scale(1.1)}60%{transform:translateY(0) scale(.96)}}
+@media (prefers-reduced-motion:reduce){.fj-hurt .fj-face,.fj-glad .fj-face{animation:none}}
 .fj-items{grid-column:2;font-size:10px;line-height:1.2;color:var(--ui-seal-light);letter-spacing:.04em;white-space:nowrap}
 .fj-items:empty{display:none}
 .fj-bump{position:absolute;left:100%;top:50%;margin:-.5em 0 0 var(--ui-s-3);font:600 var(--ui-fs-sm)/1 var(--ui-num);font-style:normal;

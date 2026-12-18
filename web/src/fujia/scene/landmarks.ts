@@ -23,6 +23,7 @@ import {
   S,
 } from './layout'
 import {type Bin, clamp, must, rng} from './util'
+import {type HouseKind, townHouse} from './townhouse'
 
 export interface Scenery {
   group: THREE.Group
@@ -42,13 +43,14 @@ const WHITE = '#e9e5da',
   WOOD = '#7a4a2c',
   DARK_WOOD = '#4a2d1c',
   RED = '#a8392b'
-const WALL2 = '#ddd6c6',
-  ROOF2 = '#4f575b'
+const WALL2 = '#ddd6c6'
 
 export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCount: number): Scenery {
   const group = new THREE.Group()
   group.name = 'scenery'
   const r = rng(7)
+  /** 街坊房子的花样单独一条流：改房子不挪荷塘、地标 */
+  const hr = rng(71)
   const H = (x: number, z: number) => heightAt(x, z)
   const lamps: THREE.Vector3[] = []
   const smoke: THREE.Vector3[] = []
@@ -203,28 +205,45 @@ export function buildScenery(shared: Shared, bin: Bin, peakCount: number, treeCo
         )
           continue
         const core = 1 - Math.min(1, Math.hypot((x - CITY.x) / CITY.rx, (z - CITY.z) / CITY.rz))
-        const floors = 1 + Math.floor(r() * 2 + core * 3.5)
+        // 这几个 r() 照旧消耗，后面荷塘、地标的随机序列不变；房子自己的花样走 hr
+        r()
         const w = 1.6 + r() * 0.5,
-          d = 1.8 + r() * 1.2,
-          h = floors * 0.72
+          d = 1.8 + r() * 1.2
+        r()
+        r()
         const y = H(x, z) - 0.05
-        const modern = floors >= 4
-        town.box(w, h, d, modern ? '#d8d3c7' : WHITE, x, y, z, 0, 1)
-        if (modern) town.box(w * 0.92, 0.12, d * 0.92, '#8b8f8c', x, y + h, z)
-        else {
-          // 屋脊随机顺长边或短边；转 90° 时长宽对调，屋顶才盖得住楼身（不然平顶从山墙两头露出来）
-          const turn = r() < 0.5
-          town.gable(
-            turn ? d : w,
-            turn ? w : d,
-            0.55,
-            r() < 0.8 ? TILE_GREY : ROOF2,
-            x,
-            y + h,
-            z,
-            turn ? Math.PI / 2 : 0,
-          )
-        }
+        const road = routeDist(x, z)
+        const water = [2, -2].some(o => isWaterAt(x + o, z) || isWaterAt(x, z + o))
+        const roll = hr()
+        const kind: HouseKind = water
+          ? roll < 0.75
+            ? 'wood'
+            : 'horse'
+          : road < 5.2 && core > 0.1
+            ? roll < 0.75
+              ? 'qilou'
+              : roll < 0.88
+                ? 'horse'
+                : 'modern'
+            : core > 0.5
+              ? roll < 0.5
+                ? 'qilou'
+                : roll < 0.8
+                  ? 'modern'
+                  : 'horse'
+              : roll < 0.42
+                ? 'horse'
+                : roll < 0.74
+                  ? 'wood'
+                  : roll < 0.95
+                    ? 'modern'
+                    : 'temple'
+        // 门脸冲着最近的游线：顺着离路远近的梯度挑四个正方向之一；侧着放时进深收一点，免得顶到同格邻居
+        const gx = routeDist(x + 0.6, z) - routeDist(x - 0.6, z),
+          gz = routeDist(x, z + 0.6) - routeDist(x, z - 0.6)
+        const side = Math.abs(gx) > Math.abs(gz) * 1.3
+        const ry = side ? (gx < 0 ? Math.PI / 2 : -Math.PI / 2) : gz < 0 ? 0 : Math.PI
+        townHouse(town, {x, y, z, ry, w, d: side ? Math.min(d, 1.9) : d, kind, water, r: hr})
       }
     }
 

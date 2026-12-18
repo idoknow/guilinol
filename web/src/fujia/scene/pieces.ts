@@ -28,6 +28,8 @@ export interface PiecesCtx {
   /** 镜头盯住一个点（每帧跟） */
   /** near < 1 时镜头再推近（折纸弹出这种要看清的时刻） */
   follow(p: THREE.Vector3 | null, near?: number): void
+  /** 镜头震一下（0–1） */
+  jolt?(power: number): void
 }
 
 interface House {
@@ -130,6 +132,9 @@ export function createPieces(ctx: PiecesCtx) {
     })
     fx.burst(p, '#d8ccb0', 14, {speed: 3, up: 0.8, life: 0.7, size: 0.5, dust: true, grav: 2})
     fx.burst(p.clone().setY(p.y + 1.9), ctx.seats[seat].color, 12, {speed: 2.5, up: 3, life: 0.8, size: 0.28})
+    // 旗杆砸进地里：一圈自家色冲击波 + 轻震
+    fx.wave(p, ctx.seats[seat].color, 4.5, 700)
+    ctx.jolt?.(0.4)
     await tweens.add(260, k => {
       g.rotation.z = Math.sin(k * Math.PI * 3) * 0.14 * (1 - k)
     })
@@ -264,6 +269,10 @@ export function createPieces(ctx: PiecesCtx) {
       h.k.value = k * 1.35
     })
     fx.burst(center.clone().setY(center.y + 1.6), '#ffd27a', 36, {speed: 4.5, up: 5, life: 1.2, size: 0.36})
+    // 房子立稳：金圈往外扩、镜头顿一下
+    fx.wave(center, '#ffd27a', 6, 800)
+    fx.wave(center, ctx.seats[seat].color, 4, 600)
+    ctx.jolt?.(0.45)
     const rest = pawned.has(tile) ? PAWN_PAPER : 0
     await tweens.add(520, k => {
       h.paper.value = 1 - easeOut(k) * (1 - rest)
@@ -707,6 +716,8 @@ export function createPieces(ctx: PiecesCtx) {
               if (bi > hit - 1 && u > 0 && bi >= 1 && hit < bi) {
                 hit = bi
                 ctx.sound?.diceHit(i, bi, hgt)
+                // 第一颗头一回砸地：镜头一震
+                if (bi === 1 && i === 0) ctx.jolt?.(0.5)
                 fx.burst(end.clone().setY(end.y - 0.8), '#e8f6ee', 10, {
                   speed: 3,
                   up: 1.2,
@@ -729,7 +740,24 @@ export function createPieces(ctx: PiecesCtx) {
     ctx.follow(mid.clone().lerp(at, 0.3), 0.8)
     await Promise.all(jobs)
     fx.burst(mid, '#c9f7dd', 24, {speed: 3.5, up: 3, life: 0.8, size: 0.3})
-    await tweens.wait(520)
+    // 对子（三颗时是豹子）：骰子上空连放烟花、地上一圈金浪
+    const pair = n >= 2 && vals[0] === vals[1],
+      leopard = n >= 3 && pair && vals[1] === vals[2]
+    if (pair || (n >= 3 && (vals[0] === vals[2] || vals[1] === vals[2]))) {
+      const big = leopard ? 4 : 2
+      for (let i = 0; i < big; i++)
+        void tweens
+          .wait(i * 160)
+          .then(() =>
+            fx.firework(
+              mid.clone().add(new THREE.Vector3((i - (big - 1) / 2) * 1.6, 3.5 + (i % 2) * 1.2, 0)),
+              ['#ffd27a', '#ff6a4a', '#fff1c4', ctx.seats[seat].color][i % 4],
+            ),
+          )
+      fx.wave(mid.clone().setY(mid.y - 0.8), '#ffd27a', leopard ? 9 : 6, 900)
+      ctx.jolt?.(leopard ? 0.9 : 0.6)
+    }
+    await tweens.wait(pair || leopard ? 760 : 520)
     ctx.follow(null)
     const used = dice.slice(0, n)
     // 不等：骰子化成花瓣散掉

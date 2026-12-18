@@ -35,6 +35,7 @@ const GradeShader = {
     uVig: {value: 0.42},
     uWarm: {value: 0},
     uSat: {value: 1.06},
+    uCon: {value: 1},
     uAspect: {value: 1},
   },
   vertexShader: /* glsl */ `
@@ -42,12 +43,14 @@ const GradeShader = {
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uVig, uWarm, uSat, uAspect;
+    uniform float uVig, uWarm, uSat, uCon, uAspect;
     varying vec2 vUv;
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       float l = dot(c.rgb, vec3(.2126, .7152, .0722));
       c.rgb = mix(vec3(l), c.rgb, uSat);
+      // 绕中灰拉一点反差（Neutral 色调映射比 ACES 平）
+      c.rgb = .18 * pow(max(c.rgb, 0.) / .18, vec3(uCon));
       // 暗部偏青墨，亮部偏暖
       float hi = smoothstep(.15, 1.2, l);
       c.rgb *= mix(vec3(.96, 1., 1.04), vec3(1.04 + uWarm * .04, 1., .94 - uWarm * .04), hi);
@@ -112,8 +115,8 @@ export interface Post {
   render(): void
   setSize(w: number, h: number, ratio: number): void
   setTier(t: Tier): void
-  /** 0 白天 … 1 夜：夜里辉光更强 */
-  setMood(night: number, warm: number): void
+  /** 0 白天 … 1 夜：夜里辉光更强；vivid 0 大厅 … 1 棋盘里：提饱和、收暗角 */
+  setMood(night: number, warm: number, vivid?: number): void
   /** 移轴力度 0–1：店里看桌上是满的，进了小世界收掉，画面干净 */
   setTilt(k: number): void
   dispose(): void
@@ -183,6 +186,8 @@ export function createPost(
     // 线宽约 1.3 个 CSS 像素，跟设备像素比无关
     ink?.uniforms.uPx.value.set(0.65 / W, 0.65 / H)
     if (!tiltH || !tiltV) return
+    // 关到 0 就整段跳过，省两遍全屏模糊
+    tiltH.enabled = tiltV.enabled = tiltK > 0
     tiltH.uniforms.h.value = (1.6 * tiltK) / (W * R)
     tiltV.uniforms.v.value = (1.6 * tiltK) / (H * R)
     // 对焦带略低于画面中线（镜头俯视，近处是画面下方）
@@ -219,21 +224,23 @@ export function createPost(
         if (t.bloom) build()
       }
     },
-    setMood(night, warm) {
+    setMood(night, warm, vivid = 0) {
       if (bloom) {
         bloom.strength = 0.3 + night * 0.32
         bloom.threshold = 0.9 - night * 0.18
         bloom.radius = 0.45 + night * 0.15
       }
       if (grade) {
-        grade.uniforms.uVig.value = 0.36 + night * 0.18
+        grade.uniforms.uVig.value = (0.36 + night * 0.18) * (1 - vivid * 0.55)
         grade.uniforms.uWarm.value = warm
-        grade.uniforms.uSat.value = 1.06 - night * 0.1
+        grade.uniforms.uSat.value = 1.06 - night * 0.1 + vivid * 0.14
+        grade.uniforms.uCon.value = 1 + vivid * 0.08
       }
     },
     setTilt(k) {
-      if (Math.abs(k - tiltK) < 0.01) return
-      tiltK = k
+      const nk = k < 0.02 ? 0 : k
+      if (Math.abs(nk - tiltK) < 0.01 && (nk === 0) === (tiltK === 0)) return
+      tiltK = nk
       sizeTilt()
     },
     dispose: drop,

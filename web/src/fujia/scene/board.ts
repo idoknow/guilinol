@@ -49,6 +49,10 @@ export interface Board {
   walkY(x: number, z: number): number
   /** 店里那张漆桌和托盘：入盘后藏起来 */
   shop: THREE.Object3D[]
+  /** 每格的主人色（null 无主）；dim 是押出去的地，颜色褪一半。换了主人那格先亮一下再落定 */
+  owners(list: readonly ({color: string; dim: boolean} | null)[]): void
+  /** 脚踩过一格：石板亮一下（有主的亮主人色，空地亮 color） */
+  pulse(tile: number, color: THREE.ColorRepresentation): void
   update(sky: Sky, dt: number): void
 }
 
@@ -290,8 +294,13 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
   const tileTop: number[] = [],
     tileSize: [number, number][] = [],
     tileYaw: number[] = []
+  /** 每格石板在合并网格里的顶点起点和个数（染主人色用） */
+  const tileVerts: [number, number][] = []
+  let tint: THREE.BufferAttribute | null = null,
+    glowA: THREE.BufferAttribute | null = null
   {
     const parts: THREE.BufferGeometry[] = []
+    let vAt = 0
     tiles.forEach((t, i) => {
       const corner = t.kind === 'start' || t.kind === 'corner'
       const water = !!t.water
@@ -314,6 +323,8 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
       const top = water ? RAFT_TOP : TILE_TOP + (corner ? 0.08 : 0)
       g.rotateY(yaw)
       g.translate(TILE_POS[i].x, top - h / 2, TILE_POS[i].z)
+      tileVerts.push([vAt, g.attributes.position.count])
+      vAt += g.attributes.position.count
       parts.push(g)
       tileTop.push(top)
       tileSize.push([w, d])
@@ -321,8 +332,14 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
     })
     const geo = bin.add(must(mergeGeometries(parts), 'board parts'))
     for (const p of parts) p.dispose()
+    // aTint：rgb 主人色（线性），a 染多少；aGlow：刚换主人时那一下亮
+    tint = new THREE.BufferAttribute(new Float32Array(vAt * 4), 4)
+    geo.setAttribute('aTint', tint)
+    glowA = new THREE.BufferAttribute(new Float32Array(vAt), 1)
+    geo.setAttribute('aGlow', glowA)
     const mat = bin.add(new THREE.MeshStandardMaterial({map: atlas, roughness: 0.82, metalness: 0}))
     wetten(mat, shared)
+    tinted(mat)
     const slabs = new THREE.Mesh(geo, mat)
     slabs.castShadow = true
     slabs.receiveShadow = true
@@ -406,6 +423,29 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
     return y
   }
 
+  // ── 格子染主人色：a 追着目标走，换主人那格 glow 从 1 落到 0 ──
+  const paint = tiles.map(() => ({col: new THREE.Color(), key: '', a: 0, want: 0, glow: 0}))
+  let painting = false
+  function stepTint(dt: number): void {
+    const ta = tint,
+      ga = glowA
+    if (!painting || !ta || !ga) return
+    painting = false
+    paint.forEach((p, i) => {
+      if (p.a !== p.want) p.a = p.a < p.want ? Math.min(p.want, p.a + dt / 0.35) : Math.max(p.want, p.a - dt / 0.5)
+      if (p.glow > 0) p.glow = Math.max(0, p.glow - dt / 0.9)
+      if (p.a !== p.want || p.glow > 0) painting = true
+      const [v0, n] = tileVerts[i]
+      // glow 先冲上去再落：sin 包络
+      const gl = p.glow > 0 ? Math.sin(Math.PI * (1 - p.glow) ** 0.6) : 0
+      for (let v = v0; v < v0 + n; v++) {
+        ta.setXYZW(v, p.col.r, p.col.g, p.col.b, p.a)
+        ga.setX(v, gl)
+      }
+    })
+    ta.needsUpdate = ga.needsUpdate = true
+  }
+
   const tmpC = new THREE.Color()
   return {
     group,
@@ -414,7 +454,34 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
     tileYaw,
     walkY,
     shop: [table, tray, inlay],
+    owners(list) {
+      list.forEach((o, i) => {
+        const p = paint[i]
+        if (!p) return
+        const key = o ? `${o.color}${o.dim ? '-' : ''}` : ''
+        if (key === p.key) return
+        const fresh = !!o && o.color !== p.key.replace('-', '')
+        p.key = key
+        if (o) p.col.set(o.color)
+        p.want = o ? (o.dim ? 0.35 : 1) : 0
+        if (fresh) {
+          p.glow = 1
+          // 新主人：先从石色翻过去，不从上一家的颜色淡过去
+          p.a = 0
+        }
+        painting = true
+      })
+    },
+    pulse(tile, color) {
+      const p = paint[tile]
+      if (!p) return
+      if (!p.want) p.col.set(color)
+      // 从 0.62 起：包络直接在峰值附近，0.55 s 落完
+      p.glow = Math.max(p.glow, 0.62)
+      painting = true
+    },
     update(sky, dt) {
+      stepTint(dt)
       shared.time.value += dt
       const u = waterMat.uniforms
       u.uSunDir.value.copy(sky.sun)
@@ -425,6 +492,32 @@ export function buildBoard(tiles: readonly TileDef[], shared: Shared, bin: Bin, 
       tmpC.set(0x9a2a1c).multiplyScalar(1 - sky.night * 0.5)
       lanternMat.color.copy(tmpC)
     },
+  }
+}
+
+/** 石板按格染主人色：保留刻字的明暗（字更暗、高光更亮），换主人那下自发光 */
+function tinted(mat: THREE.MeshStandardMaterial): void {
+  const prev = mat.onBeforeCompile
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r)
+    sh.vertexShader = sh.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute vec4 aTint;\nattribute float aGlow;\nvarying vec4 vTint;\nvarying float vGlow;',
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTint = aTint;\nvGlow = aGlow;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec4 vTint;\nvarying float vGlow;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float tl = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vTint.rgb * clamp(tl * 2.6, .3, 1.25), vTint.a);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vTint.rgb * vGlow * 1.6;',
+      )
   }
 }
 

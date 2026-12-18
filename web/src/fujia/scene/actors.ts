@@ -44,6 +44,8 @@ export interface ActorsCtx {
   follow(p: THREE.Vector3 | null, near?: number): void
   /** 落定后朝哪：冲着跟拍镜头、略偏向自家地块 */
   faceYaw(tile: number): number
+  /** 镜头震一下（0–1） */
+  jolt?(power: number): void
 }
 
 const TAU = Math.PI * 2
@@ -521,6 +523,10 @@ export function createActors(ctx: ActorsCtx) {
             dust: true,
           })
         else fx.burst(p, '#d8ccb0', 22, {speed: 3, up: 0.9, life: 0.7, size: 0.45, dust: true, grav: 2})
+        // 落定：脚下一圈自家色冲击波，镜头轻震
+        fx.wave(p, ctx.seats[a.seat].color, 4.2)
+        ctx.jolt?.(0.35)
+        if (g.b === 0) crackers(p)
       }
     })
   }
@@ -530,13 +536,42 @@ export function createActors(ctx: ActorsCtx) {
     else tv0.lerpVectors(g.from, g.to, s)
     return [tv0.x, tv0.z]
   }
+  /** 过十字街（领工资那格）：两挂鞭炮噼里啪啦一路炸、撒一把桂花金粉 */
+  function crackers(at: THREE.Vector3): void {
+    const o = at.clone()
+    for (let i = 0; i < 9; i++) {
+      void tweens.wait(i * 70).then(() => {
+        const side = i % 2 ? 1 : -1
+        const q = o.clone()
+        q.x += side * (1.4 + i * 0.12)
+        q.z += (i - 4) * 0.35
+        q.y += 0.4 + (i % 3) * 0.25
+        fx.burst(q, i % 3 ? '#ff4a2a' : '#ffd27a', 12, {speed: 4.6, up: 2, life: 0.42, size: 0.42})
+        if (i % 3 === 0) fx.burst(q, '#c9c1b2', 6, {speed: 1.4, up: 1.4, life: 1.1, size: 0.9, dust: true, grav: -0.5})
+      })
+    }
+    fx.burst(o.clone().setY(o.y + 2.2), '#ffcf5a', 40, {
+      speed: 3.2,
+      up: 4,
+      life: 1.5,
+      size: 0.3,
+      grav: 1.2,
+      spread: 1.6,
+    })
+    fx.wave(o, '#ff5a3c', 5.5, 700)
+    ctx.jolt?.(0.3)
+  }
+
   /** 路过一格：格子上溅一圈尘，头顶数字减一 */
   function passTile(a: Actor, g: Seg, left: number): void {
     a.tile = g.b
     setCount(a, left)
     ctx.sound?.hop(left, isWater(g.b))
+    // 踩过的石板亮一下自家色（有主的地亮主人色）
+    board.pulse(g.b, ctx.seats[a.seat].color)
     if (g.last) return
     const p = TILE_POS[g.b]
+    if (g.b === 0) crackers(new THREE.Vector3(p.x, board.tileTop[0] + 0.3, p.z))
     fx.burst(tv1.set(p.x, board.tileTop[g.b] + 0.05, p.z), isWater(g.b) ? '#e8f1ee' : '#e6d6b0', 7, {
       speed: 2.2,
       up: 0.7,

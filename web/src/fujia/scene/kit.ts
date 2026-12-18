@@ -195,7 +195,8 @@ export function glowMaterial(
         float on = max(uNight, uLit) * (1. - uDead);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .59, .11))) * .9, uDead);
         if (vGlow > .5 && vGlow < 1.5) {
-          vec3 q = vWp * vec3(1.7, 2.4, 1.7);
+          // 一层（0.72）一排窗、横向 0.7 一扇：小沙盘上窗太密像写字楼
+          vec3 q = vWp * vec3(1.42, 1.39, 1.42);
           float u = q.x + q.z;
           // 窗只开在立面上：平顶、楼板顶、墙头这些朝天的面不画，不然屋顶上一片斜条纹跟着镜头闪
           vec3 nW = normalize(cross(dFdx(vWp), dFdy(vWp)));
@@ -206,8 +207,12 @@ export function glowMaterial(
           float wx = smoothstep(.3 - fu, .3 + fu, fract(u)) * (1. - smoothstep(.72 - fu, .72 + fu, fract(u)));
           float wy = smoothstep(.35 - fv, .35 + fv, fract(q.y)) * (1. - smoothstep(.78 - fv, .78 + fv, fract(q.y)));
           float lit = step(.3, gh(vec3(floor(u), floor(q.y), 0.)));
-          float win = mix(wx * wy * lit, .126, smoothstep(.3, .8, max(fu, fv)));
+          float far = smoothstep(.3, .8, max(fu, fv));
+          float win = mix(wx * wy * lit, .126, far);
           totalEmissiveRadiance += vec3(1., .62, .28) * win * upright * on * 2.2;
+          // 白天也看得见窗：玻璃比墙暗一截、偏冷，远了退成淡淡一层；夜里交给上面的窗光
+          float pane = mix(wx * wy, .3, far) * upright * (1. - on);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.36, .42, .5), pane * .75);
         } else if (vGlow > 1.5) {
           totalEmissiveRadiance += diffuseColor.rgb * on * (vGlow - 1.) * 1.3;
         }`,

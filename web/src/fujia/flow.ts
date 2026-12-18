@@ -57,7 +57,7 @@ import {
   skillSong,
   skillTreat,
 } from './skills'
-import {type Table, LEVEL_NAME, deedOf, groupTiles, handOver, lightUp, num, paymentFx, raiseFx} from './table'
+import {type Table, LEVEL_NAME, aheadOf, deedOf, groupTiles, handOver, lightUp, num, paymentFx, raiseFx} from './table'
 
 const WEATHER_SAY = {rain: '漓江落雨，水路格顺流多走一步', mist: '起雾了', clear: '天晴了'} as const
 
@@ -187,7 +187,7 @@ async function stuck(t: Table, seat: number): Promise<boolean> {
 
 /** 真人的掷骰前：行动栏转一圈，直到点掷骰。穿洞不掷骰，返回 true。中途被托管就交给 AI */
 async function humanBefore(t: Table, seat: number): Promise<boolean> {
-  const {g, h, p} = t
+  const {g, s, h, p} = t
   const me = g.seats[seat]
   const role = ROLES[me.role]
   for (;;) {
@@ -198,6 +198,9 @@ async function humanBefore(t: Table, seat: number): Promise<boolean> {
       () => {
         const tips = [g.fx.freeRent ? '免单金牌在手' : '', g.fx.halfRent ? '半价帖在手' : ''].filter(Boolean)
         h.say(tips.length ? `到你了 · ${tips.join(' · ')}` : '到你了')
+        // 前方几格各要掏多少、能买什么，掷之前心里有数
+        h.cheer.ahead(aheadOf(g, seat))
+        s.peek(true)
         return p.menu({
           main: g.fx.triple ? '掷两颗' : g.fx.fixed ? `掷骰 · 定 ${g.fx.fixed}` : '掷骰',
           dice: g.fx.triple ? 2 : 1,
@@ -210,6 +213,11 @@ async function humanBefore(t: Table, seat: number): Promise<boolean> {
       },
       () => 'ai',
     )
+    // 掷骰的话镜头等开走再收回（不来回甩），别的选择当场收
+    if (pick !== 'roll') {
+      s.peek(false)
+      h.cheer.clearAhead()
+    }
     if (pick === 'ai') return aiBefore(t, seat)
     if (pick === 'roll') return false
     if (pick === 'manage') await manage(t, seat)
@@ -433,6 +441,7 @@ async function rollMove(t: Table, seat: number): Promise<number> {
   await t.step(s.rollDice(seat, dice))
   h.wait('')
   const sum = dice.reduce((a, b) => a + b, 0)
+  h.cheer.dice(seat, sum, !me.ai, dice)
   let steps = stepsOf(g, dice)
   h.say(`${me.name}掷出 ${dice.join(' + ')}${dice.length > 2 ? ` = ${sum}` : ''}`)
   // 竹筏艄公：撑一篙，多走或少走一步
@@ -461,8 +470,11 @@ async function rollMove(t: Table, seat: number): Promise<number> {
   }
   const adv = advance(g, steps)
   await t.step(s.move(seat, adv.path))
+  h.cheer.land(me.pos)
   if (adv.passedStart) {
     h.say(`${me.name}路过十字街，领工资 ${adv.salary}`)
+    h.cheer.money(seat, adv.salary, '工资')
+    if (seat === t.me) h.cheer.edge('gain')
     await t.step(s.coins(-1, seat, adv.salary))
     t.show()
   }
@@ -502,7 +514,10 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
       }
       buy(g, l.tile)
       h.say(`${me.name}买下${name}`)
+      h.cheer.money(seat, -l.price)
       await t.step(s.coins(seat, -1, l.price))
+      // 牌子和格子变色一起出来（本机的地契卡这时正飞回胸像栏）
+      h.cheer.claim(l.tile, seat, '买下')
       t.show()
       await t.step(s.build(l.tile, seat, g.owners[l.tile]?.level ?? 1))
       await lightUp(t)
@@ -520,7 +535,9 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
         )) === true
       if (!want || !build(g, l.tile)) return
       h.say(`${me.name}在${TILES[l.tile].name}盖起${LEVEL_NAME[l.level]}`)
+      h.cheer.money(seat, -l.cost)
       await t.step(s.coins(seat, -1, l.cost))
+      h.cheer.claim(l.tile, seat, `加盖${LEVEL_NAME[l.level]}`)
       t.show()
       await t.step(s.build(l.tile, seat, l.level))
       await t.sleep(me.ai ? 200 : 500)
@@ -536,6 +553,7 @@ async function resolve(t: Table, l: Landing, dice: number, depth: number): Promi
     case 'bonus':
       gain(g, seat, l.amount)
       h.say(`${TILES[l.tile].name}：${me.name}领 ${num(l.amount)}`)
+      h.cheer.money(seat, l.amount)
       await t.step(s.coins(-1, seat, l.amount))
       t.show()
       return

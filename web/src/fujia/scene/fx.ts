@@ -194,6 +194,8 @@ export interface Fx {
   pillar(at: THREE.Vector3, color: THREE.ColorRepresentation, height: number): {set(v: number): void; remove(): void}
   /** 烟花 */
   firework(at: THREE.Vector3, color: THREE.ColorRepresentation): void
+  /** 地面冲击波：一圈光环从 at 贴地往外扩到 radius 再散（落地、买地、大额过路钱） */
+  wave(at: THREE.Vector3, color: THREE.ColorRepresentation, radius: number, ms?: number): void
   /** 一片只活这一帧的桂花瓣（旺季飘花这种常驻的，每帧在 update 之前补一片） */
   petal(x: number, y: number, z: number, size: number, dt: number, alpha?: number): void
   /** 当前棋子脚下的光环 */
@@ -291,6 +293,26 @@ export function createFx(bin: Bin, density: number): Fx {
   pillarGeo.translate(0, 0.5, 0)
   const pillars = new Set<THREE.Mesh>()
 
+  // 冲击波：6 个圈轮着用，同一时刻最多 6 道
+  const waveGeo = bin.add(new THREE.RingGeometry(0.9, 1, 56).rotateX(-Math.PI / 2))
+  const waves = Array.from({length: 6}, () => {
+    const mat = bin.add(
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    )
+    const m = new THREE.Mesh(waveGeo, mat)
+    m.visible = false
+    m.renderOrder = 9
+    group.add(m)
+    return {m, mat, age: 0, life: 0, rad: 1}
+  })
+  let waveNext = 0
+
   let clock = 0
   const fx: Fx = {
     group,
@@ -333,6 +355,15 @@ export function createFx(bin: Bin, density: number): Fx {
         })
       while (swirls.length > SWIRL) swirls.shift()
     },
+    wave(at, color, radius, ms = 650) {
+      const w = waves[waveNext++ % waves.length]
+      w.m.position.copy(at).y += 0.08
+      w.mat.color.set(color)
+      w.age = 0
+      w.life = ms / 1000
+      w.rad = radius
+      w.m.visible = true
+    },
     pillar(at, color, height) {
       const mat = bin.add(
         new THREE.ShaderMaterial({
@@ -340,7 +371,7 @@ export function createFx(bin: Bin, density: number): Fx {
           vertexShader:
             'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
           fragmentShader: `uniform vec3 uColor; uniform float uA; varying vec2 vUv;
-          void main(){ float edge = sin(vUv.x * 3.14159 * 2.) * .5 + .5; float a = pow(1. - vUv.y, 1.6) * uA * (.55 + .45 * edge); gl_FragColor = vec4(uColor * 2.2, a); ${OUT} }`,
+          void main(){ float edge = sin(vUv.x * 3.14159 * 2.) * .5 + .5; float a = pow(max(1. - vUv.y, 0.), 1.6) * uA * (.55 + .45 * edge); gl_FragColor = vec4(uColor * 2.2, a); ${OUT} }`,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
@@ -396,6 +427,15 @@ export function createFx(bin: Bin, density: number): Fx {
     },
     update(dt, env) {
       clock += dt
+      for (const w of waves) {
+        if (!w.m.visible) continue
+        w.age += dt
+        const k = Math.min(1, w.age / w.life)
+        // 先冲出去再慢下来，越往外越淡
+        w.m.scale.setScalar(Math.max(0.01, w.rad * (1 - (1 - k) ** 3)))
+        w.mat.opacity = (1 - k) ** 1.4 * 1.3
+        if (k >= 1) w.m.visible = false
+      }
       sparks.px = dust.px = petals.px = env.pxScale
       sparks.update(dt)
       dust.update(dt)

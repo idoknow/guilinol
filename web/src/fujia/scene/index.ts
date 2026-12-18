@@ -4,7 +4,15 @@
  * 之后跟拍当前行动的人。
  */
 import * as THREE from 'three'
-import type {CreateScene, FujiaScene, MapLive, MapPt, SceneOptions, Weather} from '../contract'
+import {
+  BIG_RENT,
+  type CreateScene,
+  type FujiaScene,
+  type MapLive,
+  type MapPt,
+  type SceneOptions,
+  type Weather,
+} from '../contract'
 import {ROLE_IDS, type RoleId} from '../roles'
 import {createActors} from './actors'
 import {HALL_K, TABLE_Y, buildBoard, type Shared} from './board'
@@ -24,6 +32,7 @@ import {mapShape, shootPortraits} from './mapview'
 import {createPieces} from './pieces'
 import {TIERS, createPost} from './post'
 import {createSkills} from './skills'
+import {createSeatRings} from './seat-rings'
 import {buildSkyWorld} from './skyworld'
 import {Bin, Tweens, clamp, easeInOut, easeOut, lerp, rng, smooth} from './util'
 
@@ -121,7 +130,8 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   renderer.outputColorSpace = THREE.SRGBColorSpace
   // 一帧里后期要画好几遍，自己在帧头清零，读到的才是整帧的数
   renderer.info.autoReset = false
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  // Neutral：只压高光、不偏色不吃饱和，旗色、房子色、格子色按原色出（ACES 会把暖色推橙、把饱和压灰）
+  renderer.toneMapping = THREE.NeutralToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   pureChunks(renderer)
@@ -279,6 +289,15 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   }
   const tmpCam = new THREE.PerspectiveCamera()
   const tv = new THREE.Vector3()
+  /** peek：本机掷骰前镜头往前方几格挪 */
+  let peekOn = false
+  const peekP = new THREE.Vector3()
+  /** 世界坐标 → 画布像素；在镜头背后或出了屏返回 null */
+  function screenOf(v: THREE.Vector3): {x: number; y: number} | null {
+    tv.copy(v).project(camera)
+    if (tv.z > 1 || Math.abs(tv.x) > 1.05 || Math.abs(tv.y) > 1.05) return null
+    return {x: ((tv.x + 1) / 2) * W, y: ((1 - tv.y) / 2) * H}
+  }
   function place(c: THREE.PerspectiveCamera, t: THREE.Vector3, dist: number, az: number, el: number): void {
     c.position.set(
       t.x + Math.sin(az) * Math.cos(el) * dist,
@@ -377,7 +396,16 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     const lotYaw = Math.atan2(lot.x - p.x, lot.z - p.z)
     return az + clamp(wrap(lotYaw - az), -0.62, 0.62)
   }
-  const actors = createActors({tweens, fx, board, tiles, seats, bin, follow, faceYaw, sound: opts.sound})
+  // ── 震屏：落地、买地、大额过路钱时镜头抖一下（按镜头远近放大，减弱动效时不抖） ──
+  let shakeT = 0,
+    shakeD = 1,
+    shakeA = 0
+  const jolt = (power: number): void => {
+    if (calm || power * 0.42 < shakeA * (shakeT / shakeD) ** 2) return
+    shakeA = power
+    shakeD = shakeT = 0.42
+  }
+  const actors = createActors({tweens, fx, board, tiles, seats, bin, follow, faceYaw, jolt, sound: opts.sound})
   const pieces = createPieces({
     scene,
     camera,
@@ -391,6 +419,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     actors,
     smoke: scenery.smoke,
     follow,
+    jolt,
     sound: opts.sound,
   })
   const carriers = createCarriers({tweens, fx, bin, group: fx.group, actors, follow})
@@ -422,6 +451,14 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
   })
   const skills = createSkills({tweens, fx, bin, group: fx.group, camera, actors, follow, calm, tier: () => tierAt})
   scene.add(actors.group, pieces.group, festoon.group, camera)
+  // 脚下座位色光圈（换掉 fx 里那个只给行动者的暖色圈）
+  const seatRings = createSeatRings(
+    bin,
+    seats.map(s => s.color),
+  )
+  const feet = seats.map(() => ({pos: new THREE.Vector3(), shown: false}))
+  scene.add(seatRings.group)
+  fx.ring.visible = false
   let active = 0
 
   // ── 天色 / 天气 ──
@@ -458,7 +495,8 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       .lerp(HALL_FOG, hk)
     fog.color.copy(fogCol)
     const roomD = 0.00045 + mist * 0.0009 + rain * 0.0005
-    const inD = (0.0034 + mist * 0.006 + rain * 0.003) * clamp(36 / Math.max(36, cam.dist), 0.12, 1)
+    // 晴天只留一层很薄的天边雾（远山分层）；起雾、下雨是天气玩法，照旧压上来
+    const inD = (0.0009 + mist * 0.0075 + rain * 0.003) * clamp(36 / Math.max(36, cam.dist), 0.12, 1)
     fog.density = lerp(lerp(roomD, inD, inside), 0.00007, hk)
     warm.intensity = lerp(sky.night * 120 * (1 - inside * 0.5), 2600, hk)
     warm.distance = lerp(150, 3200, hk)
@@ -596,15 +634,30 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       const p = followP ?? a.root.position
       want.target.set(p.x, p.y + (followP ? 0.6 : 1.05), p.z)
       want.dist = Math.max(5, CHASE_DIST * followNear) * userZoom
+      // 掷骰前（横屏）：镜头往前方 1–5 格那边转一半、挪一截、拉远，要走的路和预告签都在画面里，人留在画面下部。
+      // 正后方常被地块旁的楼挡住人，所以只转一半；竖屏太窄框不全，镜头不动，预告改成界面上的竖排签条
+      let peekAz: number | null = null
+      if (peekOn && !running && !followP && W >= H) {
+        peekP.set(0, 0, 0)
+        for (let k = 1; k <= 5; k++) peekP.add(TILE_POS[(a.tile + k) % TILE_POS.length])
+        peekP.multiplyScalar(1 / 5)
+        want.target.x = lerp(p.x, peekP.x, 0.2)
+        want.target.z = lerp(p.z, peekP.z, 0.2)
+        want.dist *= 1.45
+        const side = chaseAz(a.tile)
+        peekAz = side + wrap(Math.atan2(p.x - peekP.x, p.z - peekP.z) - side) * 0.5
+      }
       // 跑动时跟在身后，顺着跑的方向转；站定后回到地块旁的侧后方
       const lookAt = looking !== null && followP !== null && followP === lookP
       want.az =
-        (lookAt && looking !== null
-          ? chaseAz(looking)
-          : running
-            ? a.root.rotation.y + (running.back ? 0 : Math.PI) + 0.42
-            : chaseAz(a.tile)) + userAz
-      want.el = CHASE_EL + userEl
+        (peekAz !== null
+          ? peekAz
+          : lookAt && looking !== null
+            ? chaseAz(looking)
+            : running
+              ? a.root.rotation.y + (running.back ? 0 : Math.PI) + 0.42
+              : chaseAz(a.tile)) + userAz
+      want.el = CHASE_EL + (peekAz !== null ? 0.12 : 0) + userEl
     } else if (mode === 'hall') {
       // 推镜结束后慢慢左右摇，90 秒一个来回
       hallT += dt
@@ -629,6 +682,15 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       cam.el = lerp(cam.el, want.el, 1 - Math.exp(-dt * (fv ? 12 : 3)))
     }
     place(camera, cam.target, cam.dist, cam.az, cam.el)
+    if (shakeT > 0) {
+      shakeT = Math.max(0, shakeT - dt)
+      // 固定频率的正弦抖（不用随机，回放一致），幅度按剩余时间平方收
+      const amp = shakeA * (shakeT / shakeD) ** 2 * cam.dist * 0.014,
+        t = shakeT * 70
+      camera.position.x += Math.sin(t * 1.3) * amp
+      camera.position.y += Math.sin(t * 1.9 + 1) * amp * 0.8
+      camera.position.z += Math.cos(t * 1.1) * amp
+    }
     // 入盘后贴着镜头的山树楼淡掉（不朝人挖洞）
     cut.cam.value.copy(camera.position)
     cut.strength.value = lerp(cut.strength.value, mode === 'chase' || fv ? inside : 0, 1 - Math.exp(-dt * 4))
@@ -895,6 +957,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     async move(seat, path, back) {
       active = seat
       running = {back: !!back}
+      peekOn = false
       try {
         await actors.move(seat, path, back, calm ? 300 : seats[seat].ai ? 380 : 440)
       } finally {
@@ -918,8 +981,19 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       if (level < 4) litTo(tile, 0, 600)
       await pieces.demolish(tile, level)
     },
-    coins(from, to, amount) {
-      return pieces.coins(from, to, amount)
+    async coins(from, to, amount) {
+      // 掏钱给别家的叹口气，进账的蹦一下；买地、交税付给钱庄不算吃亏，不叹气
+      if (from >= 0 && to >= 0 && amount > 0) void actors.sigh(from)
+      // 大额过路钱：镜头一震，掏钱那家脚下炸一圈红
+      if (from >= 0 && to >= 0 && amount >= BIG_RENT) {
+        jolt(1)
+        fx.wave(actors.pos(from), '#ff5a3c', 7, 800)
+      }
+      await pieces.coins(from, to, amount)
+      if (to >= 0 && amount > 0) void actors.cheer(to)
+    },
+    owners(list) {
+      board.owners(list.map(o => (o ? {color: seats[o.seat].color, dim: o.mortgaged} : null)))
     },
     houseCoins(seat, toSeat, amount) {
       return pieces.houseCoins(seat, toSeat, amount)
@@ -1012,6 +1086,9 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       })()
       return gearCache
     },
+    peek(on) {
+      peekOn = on
+    },
     look(tile) {
       if (tile === null || !LOT_POS[tile]) {
         if (lookP && followP === lookP) follow(null)
@@ -1027,6 +1104,7 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
     setActive(seat) {
       if (seat !== active) userAz = 0
       active = seat
+      peekOn = false
       if (seat === home) api.freeView(false)
     },
     freeView(on) {
@@ -1047,9 +1125,11 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       home = seat
     },
     tileScreen(tile) {
-      tv.copy(tileP(tile)).project(camera)
-      if (tv.z > 1 || Math.abs(tv.x) > 1.05 || Math.abs(tv.y) > 1.05) return null
-      return {x: ((tv.x + 1) / 2) * W, y: ((1 - tv.y) / 2) * H}
+      return screenOf(tileP(tile))
+    },
+    headScreen(seat) {
+      const a = actors.list[seat]
+      return a?.root.visible && hallK === 0 ? screenOf(actors.head(seat)) : null
     },
     onPick(cb) {
       pickCb = cb
@@ -1105,9 +1185,11 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       skills.update(step)
       festoon.update(step)
       skyworld.update(step, sky, camera, inside, mist, rain)
-      const a = actors.list[active]
-      fx.ring.position.set(a.root.position.x, a.root.position.y + 0.05, a.root.position.z)
-      fx.ring.visible = mode === 'chase' && a.root.visible && !a.out
+      actors.list.forEach((a, i) => {
+        feet[i].pos.copy(a.root.position)
+        feet[i].shown = hallK === 0 && a.root.visible && !a.out
+      })
+      seatRings.update(step, feet, active)
       fx.update(step, {
         night: sky.night,
         rain,
@@ -1121,8 +1203,9 @@ export const createScene: CreateScene = (opts: SceneOptions): FujiaScene => {
       // 大厅里平视时不要移轴，升到桌顶俯看棋盘再慢慢加回来
       const hk = hallK * (1 - inside)
       const golden = clamp(1 - Math.abs(hour - 18) / 2.5) + clamp(1 - Math.abs(hour - 6.5) / 1.5) * 0.6
-      post.setMood(lerp(sky.night, 0.45, hk), lerp(golden, 0.85, hk))
-      post.setTilt((1 - inside * 0.85) * (1 - hallLens * hk * 0.85))
+      post.setMood(lerp(sky.night, 0.45, hk), lerp(golden, 0.85, hk), inside)
+      // 移轴只留给大厅俯看桌面（微缩感）；进了棋盘要看清每一格，关掉
+      post.setTilt((1 - inside) * (1 - hallLens * hk * 0.85))
       renderer.info.reset()
       post.render()
       drawn++

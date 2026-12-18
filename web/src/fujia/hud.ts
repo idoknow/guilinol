@@ -5,6 +5,7 @@
 import '../ui/input-mode'
 import './seats.css'
 import type {MapLive, MapShape, Weather} from './contract'
+import {createCheer} from './cheer'
 import {type MapArt, type TileMark, createMapArt, mapCanvas} from './minimap'
 import type {PanelCtx} from './panels'
 import {type DeedView, FJ_DISMISS, type SeatDetail, button, el, fillDeed, fillRules, fillSeat} from './sheets'
@@ -45,6 +46,13 @@ const WEATHER: Record<Weather, string> = {clear: '晴', mist: '雾', rain: '雨'
 const num = (n: number) => Math.round(n).toLocaleString('zh-CN')
 /** 小地图最多 20 帧/秒 */
 const MAP_EVERY = 50
+
+const ROLL_MS = 600
+/** 滚到一半的数：先快后慢 */
+function rolling(r: {from: number; to: number; t0: number}, now: number): number {
+  const k = Math.min(1, (now - r.t0) / ROLL_MS)
+  return r.from + (r.to - r.from) * (1 - (1 - k) ** 3)
+}
 
 function faceOf(url: string | undefined, cls = 'fj-face'): HTMLElement {
   const face = el('span', cls)
@@ -126,6 +134,10 @@ export function createHud(host: HTMLElement) {
   let faces: string[] = []
   let colors: string[] = []
   let names: string[] = []
+  // 画面上的大反应和前方预告签（钉在 3D 里，每帧 tick 对位）
+  const cheer = createCheer(stage, {colors: () => colors, names: () => names})
+  // 浏览器验收直接点特效（只在开发服）
+  if (import.meta.env.DEV) Object.assign(window, {__fujiaCheer: cheer})
   let roles: string[] = []
   let turn = 0
   let marks: TileMark[] = []
@@ -134,6 +146,9 @@ export function createHud(host: HTMLElement) {
   let bigMap: ReturnType<typeof mapCanvas> | null = null
   let lastLive: MapLive | null = null
   let lastDraw = 0
+  // 身家数字滚过去：status 给新值，tick 每帧推一点（0.6 s 滚完）
+  const cashNow: (number | undefined)[] = []
+  const rolls = new Map<number, {from: number; to: number; t0: number}>()
   leave.addEventListener('click', () => onLeave())
   let onView: (free: boolean) => void = () => {}
   const showView = (free: boolean) => {
@@ -360,6 +375,7 @@ export function createHud(host: HTMLElement) {
       return {w: stage.clientWidth, h: stage.clientHeight}
     },
     stage,
+    cheer,
     onLeave(cb: () => void) {
       onLeave = cb
     },
@@ -420,7 +436,16 @@ export function createHud(host: HTMLElement) {
       list.forEach((s, i) => {
         const row = rows[i]
         if (!row) return
-        row.cash.textContent = s.out ? '出局' : num(s.cash)
+        const was = cashNow[i]
+        cashNow[i] = s.out ? undefined : s.cash
+        if (s.out || was === undefined || was === s.cash) {
+          rolls.delete(i)
+          row.cash.textContent = s.out ? '出局' : num(s.cash)
+        } else {
+          const r = rolls.get(i)
+          const from = r ? rolling(r, performance.now()) : was
+          rolls.set(i, {from, to: s.cash, t0: performance.now()})
+        }
         const items = s.out ? [] : (s.items ?? [])
         const text = items.join(' · ')
         if (row.items.textContent !== text) {
@@ -446,9 +471,12 @@ export function createHud(host: HTMLElement) {
       )
       row.li.append(tag)
       setTimeout(() => tag.remove(), 1400)
-      row.cash.classList.remove('fj-tick')
+      row.cash.classList.remove('fj-cash-tick')
+      // 胸像：掏钱的抖一下，进账的蹦一下
+      row.li.classList.remove('fj-hurt', 'fj-glad')
       void row.cash.offsetWidth
-      row.cash.classList.add('fj-tick')
+      row.cash.classList.add('fj-cash-tick')
+      row.li.classList.add(delta > 0 ? 'fj-glad' : 'fj-hurt')
     },
 
     /** 小地图底图：开局给一次 */
@@ -466,6 +494,15 @@ export function createHud(host: HTMLElement) {
     /** 每帧调：到点才去取人和镜头的位置重画 */
     tick(live: () => MapLive): void {
       const now = performance.now()
+      for (const [i, r] of rolls) {
+        const row = rows[i]
+        if (!row) {
+          rolls.delete(i)
+          continue
+        }
+        row.cash.textContent = num(Math.round(rolling(r, now)))
+        if (now - r.t0 >= ROLL_MS) rolls.delete(i)
+      }
       if (now - lastDraw < MAP_EVERY) return
       lastDraw = now
       lastLive = live()
@@ -614,6 +651,7 @@ export function createHud(host: HTMLElement) {
 
     dispose(): void {
       removeEventListener('keydown', onKey)
+      cheer.dispose()
       root.remove()
     },
   }

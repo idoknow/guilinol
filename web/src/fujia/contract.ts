@@ -88,9 +88,14 @@ export interface SeatLook {
   outfit: EquippedOutfit
 }
 
+/** 座位色，按座位号固定：0 红、1 蓝、2 绿、3 黄。旗、房子、格子、脚下光圈、界面头像框都用它，四家一眼分清 */
+export const SEAT_COLORS = ['#e2483a', '#2f7de6', '#22a55b', '#f0ac1c'] as const
+/** 过路钱到这个数算「大出血」：镜头震、掏钱那家脚下炸红圈、头顶冒大字 */
+export const BIG_RENT = 300
+
 export interface SeatDef {
   name: string
-  /** 归属色（旗、房子、光环），十六进制 */
+  /** 归属色（旗、房子、格子、光圈），十六进制；对局里取 SEAT_COLORS[座位号] */
   color: string
   ai: boolean
   look?: SeatLook
@@ -184,7 +189,9 @@ export interface FujiaScene {
   gearShots(): Promise<Partial<Record<RoleId, string>>>
   /** 镜头看一块地（拍卖、交易、选目标时给人看）；null 回到当前行动的人 */
   look(tile: number | null): void
-  /** 当前行动的座位：镜头跟他，脚下光环；轮到本机座位时自由视角自动收回 */
+  /** 本机掷骰前：跟拍镜头往前方几格那边转一半、拉远一点（看得见要走的路和预告签；竖屏不动）；开始走格或换人自动收回 */
+  peek(on: boolean): void
+  /** 当前行动的座位：镜头跟他，他脚下的座位色光圈放大、外扩波纹（四家脚下常亮一圈自己的色）；轮到本机座位时自由视角自动收回 */
   setActive(seat: number): void
   /** 自由视角（true）/ 跟随视角（false，默认）：自由时镜头不再跟人，拖动平移、转向、缩放随便看 */
   freeView(on: boolean): void
@@ -194,6 +201,10 @@ export interface FujiaScene {
   setHome(seat: number): void
   /** 某格在画布上的像素坐标（界面标签对位用），格子在背面或屏外返回 null */
   tileScreen(tile: number): {x: number; y: number} | null
+  /** 某家头顶在画布上的像素坐标（界面上冒 +/− 钱数用）；人不在画面里返回 null */
+  headScreen(seat: number): {x: number; y: number} | null
+  /** 格子染主人色：每格的主人座位和是否押出去了（押了褪一半），null 无主。换了主人那格先亮一下 */
+  owners(list: readonly ({seat: number; mortgaged: boolean} | null)[]): void
   /** 点格子回调（看地契） */
   onPick(cb: (tile: number) => void): void
   /** 小地图底图（不变） */

@@ -103,15 +103,23 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
   }
 
   if (t.kind === 'industry' || t.kind === 'station') factory(t.id)
-  else family(FAMILY[t.group ?? ''] ?? 'river', Math.min(3, Math.max(1, level)), t.group === 'qixing')
+  else {
+    const f = FAMILY[t.group ?? ''] ?? 'river',
+      lv = Math.min(3, Math.max(1, level))
+    if (t.id === 'longji') terraces(lv)
+    else family(f, lv, t.group === 'qixing', t.id)
+    signature(t.id === 'longji' ? 'terrace' : f, lv, t.id)
+  }
 
-  function family(f: Family, lv: number, alt: boolean): void {
+  function family(f: Family, lv: number, alt: boolean, id: string): void {
     if (f === 'city') {
       // 骑楼：前面一排廊柱，二楼压在柱上，楼顶招牌
-      const WALL = '#e8dcc2',
-        SIDE = '#dccfb2',
-        COL = '#cdbb96',
-        ROOF = '#a99777'
+      // 立面刷彩：正阳街暖黄、东西巷藕粉，同片区两块一眼分得开
+      const warm = id !== 'dongxixiang'
+      const WALL = warm ? '#f0c98a' : '#f2bba3',
+        SIDE = warm ? '#e2b974' : '#e3a88f',
+        COL = '#f4efe4',
+        ROOF = '#8f8a80'
       page(lv === 1 ? 3.4 : lv === 2 ? 3.8 : 4.2)
       if (lv === 1) {
         for (let k = -1; k <= 1; k++) post(k * 0.9, 0.85, 1, COL, 0.22 + (k + 1) * 0.03, 0, 0.18)
@@ -147,7 +155,7 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
       // 山脚茶寮：石台基、木屋、檐口一道片区色
       const STONE = alt ? '#a99c80' : '#9a948a',
         TRIM = alt ? '#7d8f4a' : '#5c8a63',
-        ROOF = alt ? '#5a4a3a' : '#4a4f4a'
+        ROOF = alt ? '#7a5a36' : '#8a6a3e'
       page(lv === 1 ? 3.4 : lv === 2 ? 3.8 : 4.2)
       if (lv === 1) {
         base(2, 0.45, 1.6, STONE)
@@ -180,7 +188,7 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
     } else if (f === 'lake') {
       // 湖上亭榭：红柱、白墙、攒尖顶
       const POST = '#a8392b',
-        ROOF = '#3f4649',
+        ROOF = '#2f6a70',
         WALL = '#efeae0',
         SIDE = '#e4ddd0',
         TRIM = '#3e8aa0'
@@ -254,7 +262,11 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
         banner(-0.9, 1.3, 0.82, 0.88)
         lantern(0.85, 1.55, 0.84, 0.92)
       } else {
-        walls(2.8, 2.2, 1, 0, '#ece6d8', '#e2dccd', 0.24)
+        // 三层吊脚楼：一排吊脚架空底层，中层木楼带挑廊，顶层白墙
+        for (const x of [-1.25, -0.42, 0.42, 1.25])
+          for (const z of [-0.9, 0.9]) post(x, z, 1, '#4a2d1c', 0.22 + (x + 1.25) * 0.02, 0, 0.11)
+        P.box(2.6, 0.05, 0.05, '#4a2d1c', 0, 0.45, 0.9, {lift: 0.6, delay: 0.32})
+        P.box(2.6, 0.05, 0.05, '#4a2d1c', 0, 0.45, -0.9, {lift: 0.6, delay: 0.32})
         slab(3, 2.4, 1, WOOD_2, 0.4)
         walls(2.8, 2.2, 0.95, 1.05, WOOD, WOOD_2, 0.46)
         P.wall(3, 0.3, 0.06, WOOD_D, 0, 1.05, 1.22, 'front', 0.58, 0)
@@ -338,6 +350,170 @@ export function estateGeo(t: TileDef, level: number, seat: string): EstateShape 
         lantern(-1.2, 1.05, 1.1, 0.9)
         lantern(1.2, 1.05, 1.1, 0.92)
       }
+    }
+  }
+
+  /** 龙脊：一圈圈梯田往上收，顶上一座瑶家木楼；级数越高梯田越多层 */
+  function terraces(lv: number): void {
+    const pw = lv === 1 ? 3.4 : lv === 2 ? 3.8 : 4.2
+    page(pw)
+    const n = 2 + lv
+    let y = 0
+    for (let i = 0; i < n; i++) {
+      const rx = pw * 0.44 - (i * (pw * 0.3)) / n,
+        h = 0.24,
+        ripe = i % 2 ? '#a8b84c' : '#7da445'
+      drop(cyl(rx, rx + 0.06, h, 14).scale(1, 1, 0.74), ripe, 0, y, -i * 0.08, 0.24 + i * 0.06)
+      // 田埂：每层边上一道浅色土坎，从上往下看是一圈圈等高线
+      drop(
+        cyl(rx + 0.07, rx + 0.08, 0.05, 14).scale(1, 1, 0.74),
+        '#d9c99a',
+        0,
+        y + h - 0.04,
+        -i * 0.08,
+        0.26 + i * 0.06,
+      )
+      y += h
+    }
+    const z0 = -(n - 1) * 0.08
+    walls(0.9, 0.7, 0.6, y, WOOD, WOOD_2, 0.3 + n * 0.06, 1, 0, z0)
+    roof(gableGeo(1.05, 0.85, 0.42, 0.18), 0.42, y + 0.6, '#3a3632', 0.4 + n * 0.06, 0, z0)
+    banner(0.5, y + 0.7, z0 + 0.36, 0.5 + n * 0.06)
+  }
+
+  /** 每片一个招牌物件，镜头从高处一眼认得出是哪片的产业 */
+  function signature(f: Family | 'terrace', lv: number, id: string): void {
+    const pw = lv === 1 ? 3.4 : lv === 2 ? 3.8 : 4.2,
+      hx = pw / 2 - 0.32,
+      hz = (pw * 0.78) / 2 - 0.3
+    const parasol = (x: number, z: number, y: number, col: string, delay: number) => {
+      post(x, z, 0.6, '#efe9dc', delay, y, 0.05)
+      drop(new THREE.ConeGeometry(0.42, 0.2, 8).translate(0, 0.1, 0), col, x, y + 0.54, z, delay + 0.05)
+      top = Math.max(top, y + 0.74)
+    }
+    const bird = (x: number, y: number, z: number, delay: number) => {
+      drop(new THREE.SphereGeometry(0.09, 8, 6).scale(1, 0.9, 1.5), '#25282a', x, y + 0.1, z, delay)
+      drop(new THREE.SphereGeometry(0.055, 8, 6), '#25282a', x, y + 0.2, z + 0.11, delay + 0.02)
+      drop(new THREE.ConeGeometry(0.025, 0.09, 5).rotateX(Math.PI / 2), '#e0a823', x, y + 0.2, z + 0.19, delay + 0.03)
+    }
+    switch (f) {
+      case 'city': {
+        // 楼顶露台：两把阳伞（一把主人色）；一级没露台就在门脸上撑条纹雨棚
+        if (lv === 1) {
+          P.add(new THREE.BoxGeometry(2.2, 0.04, 0.55).rotateX(0.38), seat, {lift: 1, delay: 0.74}, 0, 0.92, 1.18)
+        } else {
+          const y = lv === 2 ? 2.3 : 3.05
+          parasol(-0.55, -0.35, y, seat, 0.9)
+          parasol(0.6, -0.45, y, '#f4efe4', 0.94)
+        }
+        break
+      }
+      case 'hill': {
+        // 门口一把大茶壶当招牌，一排茶丛，一面茶旗
+        const x = hx - 0.15,
+          z = hz - 0.1
+        drop(cyl(0.2, 0.22, 0.12, 10), '#9a948a', x, 0, z, 0.78)
+        drop(new THREE.SphereGeometry(0.28, 12, 8).scale(1, 0.82, 1), '#7a4a2c', x, 0.34, z, 0.82)
+        drop(new THREE.CylinderGeometry(0.03, 0.06, 0.34, 6).rotateZ(-0.9), '#7a4a2c', x + 0.3, 0.42, z, 0.86)
+        drop(
+          new THREE.TorusGeometry(0.13, 0.035, 5, 10, Math.PI).rotateZ(Math.PI / 2),
+          '#7a4a2c',
+          x - 0.27,
+          0.36,
+          z,
+          0.86,
+        )
+        drop(new THREE.SphereGeometry(0.08, 8, 6), '#c9a04f', x, 0.6, z, 0.9)
+        for (let i = 0; i < 4; i++)
+          drop(
+            new THREE.SphereGeometry(0.16, 7, 5).scale(1, 0.7, 1),
+            i % 2 ? '#4f7f3a' : '#5d8f42',
+            -hx + 0.1,
+            0,
+            hz - 0.15 - i * 0.42,
+            0.7 + i * 0.03,
+          )
+        post(-hx + 0.1, -hz + 0.1, 1.7, '#5c4030', 0.74, 0, 0.06)
+        P.box(0.36, 0.7, 0.03, '#4f8a4a', -hx + 0.3, 0.9, -hz + 0.1, {
+          pivot: [-hx + 0.12, 1.6, -hz + 0.1],
+          axis: [0, 0, 1],
+          angle: 1.4,
+          delay: 0.84,
+        })
+        top = Math.max(top, 1.7)
+        break
+      }
+      case 'lake': {
+        // 门前一方荷塘：水面、荷叶、两朵荷花
+        const x = -hx + 0.45,
+          z = hz - 0.2
+        drop(cyl(0.6, 0.62, 0.05, 16).scale(1, 1, 0.7), '#e7dfcc', x, 0, z, 0.7)
+        drop(cyl(0.52, 0.52, 0.06, 16).scale(1, 1, 0.7), '#5aa3b0', x, 0.01, z, 0.74)
+        for (const [dx, dz, r] of [
+          [-0.2, 0.05, 0.13],
+          [0.15, -0.1, 0.11],
+          [0.22, 0.14, 0.09],
+          [-0.05, -0.18, 0.08],
+        ])
+          drop(cyl(r, r, 0.02, 8), '#5f9440', x + dx, 0.07, z + dz, 0.8)
+        drop(new THREE.ConeGeometry(0.06, 0.12, 6).translate(0, 0.06, 0), '#ef9fb6', x - 0.2, 0.09, z + 0.05, 0.86)
+        drop(new THREE.ConeGeometry(0.05, 0.1, 6).translate(0, 0.05, 0), '#f2b3c4', x + 0.15, 0.09, z - 0.1, 0.88)
+        break
+      }
+      case 'river': {
+        // 竹排上站两只鸬鹚；二级的小船上也站一只
+        if (lv === 2) {
+          bird(0.05, 0.2, 1.55, 0.92)
+          break
+        }
+        const z = hz
+        for (let i = 0; i < 5; i++)
+          drop(
+            new THREE.CylinderGeometry(0.05, 0.05, 1.4, 6).rotateZ(Math.PI / 2),
+            '#c9b27e',
+            0,
+            0.05,
+            z - 0.2 + i * 0.1,
+            0.8 + i * 0.015,
+          )
+        bird(-0.35, 0.08, z, 0.9)
+        bird(0.25, 0.08, z - 0.05, 0.93)
+        post(0.62, z, 0.9, '#b49a62', 0.88, 0, 0.04)
+        break
+      }
+      case 'town': {
+        // 西街咖啡座：两边各一把彩色太阳伞
+        parasol(-hx + 0.05, hz - 0.05, 0, '#d8573f', 0.88)
+        parasol(hx - 0.05, hz - 0.05, 0, '#3f8f86', 0.92)
+        break
+      }
+      case 'crown': {
+        if (id !== 'wangcheng') break
+        // 王城：门口一对石狮，后面两杆主人色大旗
+        for (const sx of [-1, 1]) {
+          drop(cyl(0.16, 0.16, 0.18, 4), '#cfc9bc', sx * (hx - 0.05), 0, hz - 0.05, 0.8)
+          drop(
+            new THREE.SphereGeometry(0.14, 8, 6).scale(1, 1.2, 1),
+            '#a9a49a',
+            sx * (hx - 0.05),
+            0.32,
+            hz - 0.05,
+            0.84,
+          )
+          drop(new THREE.SphereGeometry(0.09, 8, 6), '#a9a49a', sx * (hx - 0.05), 0.52, hz + 0.03, 0.86)
+          post(sx * hx, -hz, 2.1, '#3a2418', 0.8, 0, 0.06)
+          P.box(0.5, 0.36, 0.03, seat, sx * hx - sx * 0.26, 1.7, -hz, {
+            pivot: [sx * hx, 1.88, -hz],
+            axis: [0, 1, 0],
+            angle: sx * 1.4,
+            delay: 0.9,
+          })
+        }
+        top = Math.max(top, 2.1)
+        break
+      }
+      default:
+        break
     }
   }
 

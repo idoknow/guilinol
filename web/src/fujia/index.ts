@@ -6,12 +6,14 @@
  */
 import './fujia.css'
 import {type Avatar, defaultAvatar, starterOutfit} from '../../../lib/avatar'
+import {FASHION_META, OUTFIT_ITEMS} from '../game/catalog'
 import {chargeFujiaEntry} from '../game/commerce'
+import {streetLook} from '../traffic/street-wardrobe'
 import {getActiveSaveSnapshot} from '../game/save'
 import type {PlayModule} from '../play-module'
 import {currentAvatar} from '../walk/character'
 import {type FujiaAudio, createFujiaAudio} from './audio'
-import {TILES, type SeatDef, type SeatLook} from './contract'
+import {SEAT_COLORS, TILES, type SeatDef, type SeatLook} from './contract'
 import {playGame} from './flow'
 import {type ClockView, FJ_STAMP, type Hud, type SeatDetail, type SeatView, type TileMark, createHud} from './hud'
 import {openLobby} from './lobby'
@@ -40,24 +42,80 @@ import {ITEM_SHORT, type Table, deedOf, levelText} from './table'
 /** 茶位费（主城钱）：一人一局，纯消费不退 */
 export const FUJIA_FEE = 500
 
+type Wear = readonly [family: string, color: string]
+/** 漓尚服饰程序化目录里按款式族 + 色键取一件；找不到就用路人搭配册（对手和路人一样，不穿玩家初始装）。 */
+function wear([family, color]: Wear, slot: 'top' | 'bottom' | 'shoes'): string {
+  const hit = OUTFIT_ITEMS.find(
+    i => i.slot === slot && FASHION_META[i.id]?.family === family && FASHION_META[i.id].color === color,
+  )
+  return hit?.id ?? streetLook('middle', 'long', family.length * 31 + color.length)[slot]
+}
+
 /** 对手的长相：主城同一条捏人管线；角色配饰（斗笠、鲁班尺、药篓…）由场景按 role 挂 */
-function npc(body: Avatar['body'], hair: Avatar['hair'], look: Avatar['look'], top: string, skin: number): SeatLook {
+function npc(
+  body: Avatar['body'],
+  hair: Avatar['hair'],
+  look: Avatar['look'],
+  skin: number,
+  top: Wear,
+  bottom: Wear,
+  shoes: Wear,
+): SeatLook {
   const avatar: Avatar = {...defaultAvatar(0), body, hair, look, skin, hairColor: body === 'f' ? 0 : 1}
-  return {avatar, outfit: {...starterOutfit(look), top}}
+  return {
+    avatar,
+    outfit: {
+      top: wear(top, 'top'),
+      bottom: wear(bottom, 'bottom'),
+      shoes: wear(shoes, 'shoes'),
+      hat: 'hat_none',
+      bag: 'bag_none',
+    },
+  }
 }
 
 /** 十个角色当对手坐上桌时的颜色和打扮（就是主城里的路人，身上配饰另挂） */
 const CAST: Record<RoleId, {color: string; look: () => SeatLook}> = {
-  raft: {color: '#d1a23b', look: () => npc('m', 'm_crop', 'outdoor', 'top_linen_shirt', 3)},
-  cave: {color: '#7b5a3a', look: () => npc('m', 'm_buzz', 'outdoor', 'top_daily_utility', 4)},
-  keeper: {color: '#4f6b5a', look: () => npc('m', 'm_part', 'chinese', 'top_guochao_pankou', 2)},
-  mifen: {color: '#2f8f83', look: () => npc('f', 'f_bun', 'chinese', 'top_daily_neochinese', 1)},
-  ball: {color: '#c2617a', look: () => npc('f', 'f_long', 'chinese', 'top_daily_knitpolo', 2)},
-  carpenter: {color: '#8a6a3c', look: () => npc('m', 'm_fade', 'outdoor', 'top_daily_halfzip', 3)},
-  doctor: {color: '#5e8f32', look: () => npc('m', 'm_perm', 'chinese', 'top_daily_layered', 1)},
-  singer: {color: '#9c4f86', look: () => npc('f', 'f_pony', 'chinese', 'top_lijiang_shell', 2)},
-  cormorant: {color: '#3d5a8a', look: () => npc('m', 'm_mullet', 'outdoor', 'top_daily_breton', 4)},
-  oracle: {color: '#6a5f9a', look: () => npc('m', 'm_part', 'office', 'top_guilin_hoodie', 1)},
+  raft: {
+    color: '#d1a23b',
+    look: () => npc('m', 'm_crop', 'outdoor', 3, ['linentang', 'oat'], ['lantern', 'ink'], ['cloth', 'ink']),
+  },
+  cave: {
+    color: '#7b5a3a',
+    look: () => npc('m', 'm_buzz', 'outdoor', 4, ['fieldshirt', 'army'], ['cargo', 'khaki'], ['trail', 'char']),
+  },
+  keeper: {
+    color: '#4f6b5a',
+    look: () => npc('m', 'm_part', 'chinese', 2, ['knittang', 'navy'], ['slacks', 'graphite'], ['cloth', 'navy']),
+  },
+  mifen: {
+    color: '#2f8f83',
+    look: () => npc('f', 'f_bun', 'chinese', 1, ['blouse', 'snow'], ['linenwide', 'moss'], ['slipon', 'ink']),
+  },
+  ball: {
+    color: '#c2617a',
+    look: () => npc('f', 'f_long', 'chinese', 2, ['kungfu', 'rouge'], ['pleatwide', 'ink'], ['loafer', 'wine']),
+  },
+  carpenter: {
+    color: '#8a6a3c',
+    look: () => npc('m', 'm_fade', 'outdoor', 3, ['twillwork', 'camel'], ['carpenter', 'navy'], ['workboot', 'cocoa']),
+  },
+  doctor: {
+    color: '#5e8f32',
+    look: () => npc('m', 'm_perm', 'chinese', 1, ['dqlshirt', 'ivory'], ['slacks', 'ink'], ['derby', 'cocoa']),
+  },
+  singer: {
+    color: '#9c4f86',
+    look: () => npc('f', 'f_pony', 'chinese', 2, ['pankou', 'forest'], ['pleatwide', 'navy'], ['cloth', 'ink']),
+  },
+  cormorant: {
+    color: '#3d5a8a',
+    look: () => npc('m', 'm_mullet', 'outdoor', 4, ['fishvest', 'tea'], ['chino', 'navy'], ['slipon', 'navy']),
+  },
+  oracle: {
+    color: '#6a5f9a',
+    look: () => npc('m', 'm_part', 'office', 1, ['admin', 'dai'], ['slacks', 'navy'], ['loafer', 'ink']),
+  },
 }
 
 /** 你：主城里捏的人、身上穿的那套 */
@@ -78,9 +136,15 @@ export function fujiaSeats(seed: number): SeatDef[] {
   const pool = [...ROLE_IDS]
   const rivals = [0, 1, 2].map(() => pool.splice(Math.floor(rng() * pool.length), 1)[0])
   return [
-    {name: '你', color: '#b83a2e', ai: false, look: myLook()},
+    {name: '你', color: SEAT_COLORS[0], ai: false, look: myLook()},
     ...rivals.map(
-      (role): SeatDef => ({name: ROLES[role].name, color: CAST[role].color, ai: true, role, look: CAST[role].look()}),
+      (role, i): SeatDef => ({
+        name: ROLES[role].name,
+        color: SEAT_COLORS[i + 1],
+        ai: true,
+        role,
+        look: CAST[role].look(),
+      }),
     ),
   ]
 }
@@ -93,10 +157,10 @@ export function roomSeats(room: Room, seed: number): SeatDef[] {
     if (x?.role) {
       const role = x.role
       const look = i === room.me ? myLook() : (x.look ?? CAST[role].look())
-      return {name: i === room.me ? '你' : x.name, color: CAST[role].color, ai: false, role, look}
+      return {name: i === room.me ? '你' : x.name, color: SEAT_COLORS[i], ai: false, role, look}
     }
     const role = pool.splice(Math.floor(rng() * pool.length), 1)[0]
-    return {name: ROLES[role].name, color: CAST[role].color, ai: true, role, look: CAST[role].look()}
+    return {name: ROLES[role].name, color: SEAT_COLORS[i], ai: true, role, look: CAST[role].look()}
   })
 }
 
@@ -297,6 +361,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
     if (!g || !hud) return
     hud.status(g.round, hourOf(g.round), g.weather, views(g), g.turn, clockOf(g))
     hud.marks(marksOf(g))
+    scene?.owners(g.owners.map(o => (o && !g.seats[o.owner].out ? {seat: o.owner, mortgaged: o.mortgaged} : null)))
   }
   /** 现钱跳到 cash（默认是当前真实值），每家旁边浮 +/− */
   function show(cash?: readonly number[]): void {
@@ -396,6 +461,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
       rush: on => {
         rushing = on
         s.rush(on)
+        h.cheer.mute(on)
         h.wait(on ? '正在补上这一桌的进度' : '')
         if (on) return
         refresh()
@@ -415,6 +481,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
       return {end: 'lost', note: err.message === 'DESYNC' ? '这一桌对不上了，先散了' : '跟这一桌断了联系'}
     } finally {
       rushing = false
+      h.cheer.mute(false)
       h.takeover(false)
       l.close(true)
       if (link === l) link = null
@@ -468,6 +535,7 @@ export function createFujia(host: HTMLElement, opts: FujiaOptions): PlayModule {
       s.frame(dt)
       audio?.update()
       hud?.tick(s.mapLive)
+      hud?.cheer.tick(s)
     },
     dispose() {
       dead = true
