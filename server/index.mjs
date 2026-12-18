@@ -20,6 +20,7 @@ import {npcDefaults,validNpc} from '../lib/npc.ts'
 import {resolveClientIp} from './client-ip.mjs'
 import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
+import {fujiaRoomsStore} from './fujia-rooms.mjs'
 import {helicopterStore} from './helicopter.mjs'
 import {createEconomy} from './economy.mjs'
 import {economyStats} from './economy-stats.mjs'
@@ -178,6 +179,7 @@ const origin = new URL(process.env.PUBLIC_ORIGIN).origin
 Object.assign(env,traceRoutes(pool,env))
 env.updateCards=cardRoutes(pool,env)
 env.fishing=fishingStore(connections)
+env.fujiaRooms=fujiaRoomsStore(connections)
 env.helicopter=helicopterStore(connections)
 // IDOK-934 服务端权威经济：表和任务表就绪才启用；没就绪每分钟重试，期间按旧逻辑运行。
 // 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。

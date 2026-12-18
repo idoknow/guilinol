@@ -212,6 +212,31 @@ export function cardsTransaction(key: string, ref: string, change: (block: Local
   }
 }
 
+export type FujiaEntryCode = 'OK' | 'IDEMPOTENT_REPLAY' | 'INVALID_AMOUNT' | 'IN_FLIGHT' | 'INSUFFICIENT_FUNDS' | 'PERSIST_FAILED'
+
+/** 富甲天下茶位费：每开一局扣一次，记 service、来源 `fujia:entry`；余额不够不扣。key 用开局 id 防重复扣。 */
+export function chargeFujiaEntry(key: string, fee: number): {ok: boolean; code: FujiaEntryCode; balanceAfter: number} {
+  const lock = 'fujia', base = getActiveSaveSnapshot()
+  if (!key || !Number.isSafeInteger(fee) || fee <= 0) return {ok: false, code: 'INVALID_AMOUNT', balanceAfter: base.money}
+  if (findIdempotentTx(base, key)) return {ok: true, code: 'IDEMPOTENT_REPLAY', balanceAfter: base.money}
+  if (inFlightLocks.has(lock)) return {ok: false, code: 'IN_FLIGHT', balanceAfter: base.money}
+  if (base.money < fee) return {ok: false, code: 'INSUFFICIENT_FUNDS', balanceAfter: base.money}
+  inFlightLocks.add(lock)
+  try {
+    const next = cloneSave(base)
+    next.money -= fee
+    const at = Date.now(), txId = nextTxId(at)
+    next.updatedAt = at
+    appendTx(next, {txId, at, idempotencyKey: key, kind: 'service', refId: 'fujia:entry', delta: -fee, balanceAfter: next.money})
+    if (!persistSaveSync(next)) return {ok: false, code: 'PERSIST_FAILED', balanceAfter: base.money}
+    _commitPersistedSlice({money: next.money, bumpWalletSeq: true})
+    emit({type: 'money:change', delta: -fee, balance: next.money, reason: 'fujia', txId})
+    return {ok: true, code: 'OK', balanceAfter: next.money}
+  } finally {
+    inFlightLocks.delete(lock)
+  }
+}
+
 let txCounter = 0
 
 function nextTxId(nowMs: number): string {

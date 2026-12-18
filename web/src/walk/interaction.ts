@@ -21,6 +21,7 @@ import {selectSlot} from '../ui/hotbar'
 import {env} from '../look/time'
 import type {WalkCtx} from './walker-ctx'
 import {canDismount, DISMOUNT_MOVING_HINT} from './mount-seq'
+import {FUJIA_SHOP_ID} from '../fujia/site'
 
 /** 判断能不能下车用的车速（m/s）：汽车取纵向车速和平面速度里大的那个（甩尾横滑也算在走）。 */
 function vehicleSpeed(ctx: WalkCtx) {
@@ -60,6 +61,9 @@ export function buildInteractionContext(ctx: WalkCtx) {
       })
   const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
   const mldCand = !shopHit && !drinksCand ? (ctx.merrylandBridge?.getCandidate() ?? null) : null
+  // 十字街桌游馆：任何玩法模式都开门，叼着烟时 [F] 归烟（同烟铺）。
+  const fujiaCand =
+    !shopHit && !drinksCand && !ctx.cigarette.active ? ctx.fujiaDoor.candidate(pos.x, pos.z, footY) : null
   // 解放西路金龍寨打油茶（docs/youcha.md）
   const youchaCand =
     !shopHit && !drinksCand && !mldCand && !ctx.cigarette.active ? youchaDoorCandidate(pos.x, pos.z, footY) : null
@@ -70,7 +74,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
       : null
   // 三多路三轮车行柜台：租车 / 还车（docs/tricycle-rental.md）
   const stallCand =
-    !shopHit && !drinksCand && !mldCand && !youchaCand && !rongdongCand
+    !shopHit && !drinksCand && !mldCand && !fujiaCand && !youchaCand && !rongdongCand
       ? (ctx.stall?.candidate(pos.x, pos.z, footY) ?? null)
       : null
   const nearShop = shopHit
@@ -109,7 +113,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
             displayName: mldCand.displayName,
             distance: mldCand.distance,
           }
-        : (youchaCand ?? rongdongCand ?? stallCand)
+        : (fujiaCand ?? youchaCand ?? rongdongCand ?? stallCand)
   const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
   const nearServiceBay = serviceHit
     ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
@@ -188,6 +192,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
         return
       }
       if (ctx.stall?.interact(shopId)) return
+      if (shopId === FUJIA_SHOP_ID) {
+        void ctx.fujiaDoor.enter()
+        return
+      }
       const shop = getShop(shopId)
       if (!shop) return
       if (shop.kind === 'smoke') {

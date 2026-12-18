@@ -258,7 +258,8 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       dn.startsWith('做茶') ||
       dn.startsWith('继续做茶') ||
       dn.startsWith('买烟') ||
-      dn.startsWith('打牌')
+      dn.startsWith('打牌') ||
+      dn.startsWith('进馆')
         ? dn
         : `进店 · ${ctx.nearShop.brandName}`
     return {

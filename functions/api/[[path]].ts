@@ -98,6 +98,25 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
     if(request.headers.get('X-Fishing-Owner') && request.headers.get('X-Fishing-Owner')!==account.id)unauthorized()
     return json(await env.fishing.record(account.id,await request.json().catch(()=>null)))
   }
+  // 富甲天下桌游房间：列表、开桌 / 进桌 / 选角色 / 开局 / 对局事件，GET 房间是长轮询。见 docs/fujia-board.md「房间联机」
+  if (env.fujiaRooms && /^fujia\/rooms(?:\/\d{6})?$/.test(path)) {
+    const account = await sessionAccount(db, await sessionHash(request))
+    if (!account) unauthorized()
+    if (method === 'GET' && path === 'fujia/rooms') return json(await env.fujiaRooms.list(account.id))
+    if (method === 'GET') {
+      const q = url.searchParams,
+        int = (k: string, d: number) => {
+          const n = Number.parseInt(q.get(k) ?? '', 10)
+          return Number.isFinite(n) ? n : d
+        }
+      return json(
+        await env.fujiaRooms.poll(account.id, path.slice(12), int('after', -1), int('v', 0), int('wait', -1), int('idle', Number.NaN)),
+      )
+    }
+    if (method !== 'POST' || path !== 'fujia/rooms') throw new Problem(405, 'method', '不支持的请求方式')
+    if (request.headers.get('Origin') !== url.origin) throw new Problem(403, 'origin', '请求来源不符')
+    return json(await env.fujiaRooms.act(account, await request.json().catch(() => null)))
+  }
   if(path.startsWith('citizen/'))return citizen(request,env,path)
   if(!Object.hasOwn(methods,path)) throw new Problem(404,'not_found','接口不存在')
   if(!methods[path].includes(method)) throw new Problem(405,'method','不支持的请求方式')

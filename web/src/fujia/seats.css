@@ -1,0 +1,78 @@
+/* 富甲天下左上四家名牌：胸像 + 名字 / 角色 + 现钱。
+   压在 fujia.css 旧胸像栏之上（选择器多带一层 .fj / .fj-tl），只用 theme.css 的 --ui-* 令牌。
+   当前行动：纸面实底 + 漆金细框 + 胸像金圈；出局：灰；绝技可用：角色名前一枚金菱；困芦笛岩：胸像角上一方小朱印。 */
+.fj-tl{--rail-w:212px}
+.fj-tl .fj-clock{box-sizing:border-box;min-width:var(--rail-w)}
+.fj-tl .fj-rail{gap:4px;width:var(--rail-w)}
+
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-seat{grid-template-columns:auto minmax(0,1fr);column-gap:10px;box-sizing:border-box;
+  width:100%;min-height:52px;padding:4px 12px 4px 4px;border-radius:var(--ui-r-md);
+  transition:transform var(--ui-slow) var(--ui-ease),opacity var(--ui-slow) var(--ui-ease),
+    background var(--ui-slow) var(--ui-ease),box-shadow var(--ui-slow) var(--ui-ease)}
+.fj-tl .fj-rail .fj-seat{opacity:.86}
+.fj-tl .fj-rail .fj-seat:hover{opacity:1}
+
+.fj-pic{position:relative;display:block;flex:none}
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-face{width:44px;height:44px;border-radius:9px;
+  background:color-mix(in srgb,var(--c) 38%,var(--ui-ink-950));box-shadow:0 0 0 1.5px var(--c)}
+
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-meta{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;
+  column-gap:var(--ui-s-2);row-gap:1px;min-width:0}
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-name{overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600;line-height:1.3;
+  color:var(--ui-text)}
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-cash{justify-self:end;font-size:var(--ui-fs-sm);transform-origin:right center}
+.fj-role{grid-column:1/-1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px/1.35 var(--ui-display);
+  letter-spacing:var(--ui-track);color:var(--ui-text-3)}
+.fj-role:empty{display:none}
+.fj :is(.fj-rail,.fj-atlas-seats) .fj-items{grid-column:2;margin-top:1px}
+
+/* 绝技这一圈还能用：角色名转漆金，前面一枚小金菱 */
+.fj-rail li.ready .fj-role{color:var(--ui-ochre)}
+.fj-rail li.ready .fj-role::before{content:'';display:inline-block;width:5px;height:5px;margin:0 7px 2px 1px;
+  background:var(--ui-ochre);transform:rotate(45deg);vertical-align:middle}
+
+/* 困在芦笛岩：胸像右下角一方小朱印「困2」 */
+.fj-stuck{position:absolute;right:-6px;bottom:-5px;padding:1px 3px 0;border-radius:3px;background:var(--ui-seal);
+  color:var(--ui-paper-hi);font:600 10px/1.3 var(--ui-display);font-style:normal;letter-spacing:0;white-space:nowrap;
+  box-shadow:0 0 0 1.5px var(--ui-ink-900);transform:rotate(-6deg);pointer-events:none}
+.fj-stuck:empty{display:none}
+
+/* 当前行动：实底、漆金细框、往右让半步，胸像外加一道金圈 */
+.fj-tl .fj-rail li.on .fj-seat{opacity:1;transform:translateX(6px);background:var(--ui-surface);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-ochre) 62%,transparent),var(--ui-shadow-1)}
+.fj-tl .fj-rail li.on .fj-face{box-shadow:0 0 0 1.5px var(--c),0 0 0 3px var(--ui-ink-900),0 0 0 4.5px var(--ui-ochre)}
+.fj-tl .fj-rail li.on .fj-cash{color:var(--ui-paper-hi)}
+
+/* 出局：整块灰掉，现钱位写「出局」 */
+.fj-tl .fj-rail li.out .fj-seat{opacity:.36;filter:grayscale(1)}
+.fj-rail li.out .fj-cash{font-size:var(--ui-fs-xs);font-weight:400;color:var(--ui-text-3)}
+
+html[data-input-mode="touch"] .fj-tl .fj-rail .fj-seat{min-height:48px}
+
+/* 手机竖屏：窄列只留胸像和现钱；绝技金菱挪到胸像右上角 */
+@media (max-width:560px){
+  .fj-tl{--rail-w:auto}
+  .fj-tl .fj-clock{min-width:0}
+  .fj-tl .fj-rail .fj-seat{grid-template-columns:1fr;justify-items:center;row-gap:4px;width:58px;min-height:0;padding:5px 4px 4px}
+  .fj-tl .fj-rail .fj-face{width:40px;height:40px;border-radius:8px}
+  .fj-tl .fj-rail .fj-meta{display:block;text-align:center}
+  .fj-tl .fj-rail :is(.fj-name,.fj-role){display:none}
+  .fj-tl .fj-rail .fj-cash{font-size:11px;transform-origin:center}
+  .fj-tl .fj-rail .fj-items{grid-column:1;margin:0}
+  .fj-tl .fj-rail li.on .fj-seat{transform:translateX(4px)}
+  .fj-rail li.ready .fj-pic::before{content:'';position:absolute;z-index:1;right:-3px;top:-3px;width:6px;height:6px;
+    background:var(--ui-ochre);transform:rotate(45deg);box-shadow:0 0 0 1.5px var(--ui-ink-900)}
+  .fj-stuck{right:-7px;bottom:-4px}
+}
+
+/* 手机横屏：矮一档，名字 / 角色 / 现钱照留 */
+@media (max-height:500px){
+  .fj-tl{--rail-w:174px}
+  .fj-tl .fj-rail{gap:3px}
+  .fj-tl .fj-rail .fj-seat{column-gap:8px;min-height:42px;padding:3px 10px 3px 3px;border-radius:var(--ui-r-sm)}
+  .fj-tl .fj-rail .fj-face{width:36px;height:36px;border-radius:7px}
+  .fj-tl .fj-rail .fj-name{font-size:12px}
+  .fj-tl .fj-rail .fj-cash{font-size:13px}
+  .fj-tl .fj-rail .fj-role{font-size:10px;line-height:1.3}
+  html[data-input-mode="touch"] .fj-tl .fj-rail .fj-seat{min-height:44px}
+}

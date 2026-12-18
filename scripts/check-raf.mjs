@@ -25,6 +25,11 @@ export const allowed = {
     kind: 'screen',
     why: '七彩溶洞直达页没有城市主循环，独立画布驱动 playModules.pausedFrame，隐藏页面时停',
   },
+  'fujia/standalone.ts': {
+    max: 1,
+    kind: 'screen',
+    why: '富甲天下直达页没有城市主循环，独立画布驱动 playModules.pausedFrame，隐藏页面时停',
+  },
   'intro/index.ts': {
     max: 1,
     kind: 'screen',

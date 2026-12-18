@@ -23,6 +23,7 @@ import {mapLandmarks} from './map-landmarks'
 import {YOUCHA_DOOR, YOUCHA_SHOP_NAME} from '../youcha/site'
 import {RONGDONG_DOOR, RONGDONG_NAME} from '../rongdong/site'
 import {COUNTER as TRIKE_COUNTER, toWorld as trikeRentalWorld} from '../stall/rental/site'
+import {FUJIA_DOOR, FUJIA_HALL_NAME} from '../fujia/site'
 
 export type GameplayFamilyId = 'food_work' | 'city_life' | 'scenic_water' | 'transit_air' | 'duty_mission'
 
@@ -45,6 +46,7 @@ export type GameplayCategoryId =
   | 'square_screen'
   | 'cards'
   | 'merryland'
+  | 'fujia_board'
   | 'boat_dock'
   | 'fishing'
   | 'scenic_photo'
@@ -402,6 +404,19 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/merryland',
     actionHint: '搭专线进园',
     keywords: '笑满天 乐园 游乐园 主题乐园 旅游专线 大巴 兴安 过山车 摩天轮',
+  }),
+  cat({
+    id: 'fujia_board',
+    family: 'city_life',
+    iconId: 'fujia_board',
+    label: FUJIA_HALL_NAME,
+    shortLabel: '桌游',
+    tier: 1,
+    placement: 'fixed',
+    money: ['spend'], // 入座费 game/commerce chargeFujiaEntry
+    modulePath: 'web/src/fujia',
+    actionHint: '进馆开桌',
+    keywords: '桌游 桌游馆 富甲天下 大富翁 地产 骰子 棋盘 十字街',
   }),
   cat({
     id: 'fishing',
@@ -829,6 +844,16 @@ export function buildGameplayFixedPins(search = ''): GameplayPin[] {
       sub: '田源米粉东边 · 租三轮出摊',
       x: round(trikeDesk.x),
       z: round(trikeDesk.z),
+    }),
+  )
+  out.push(
+    pin('fujia_board', {
+      id: 'fujia_board',
+      name: FUJIA_HALL_NAME,
+      shortName: '甲天下桌游',
+      sub: '十字街东南角 · 富甲天下',
+      x: round(FUJIA_DOOR.x),
+      z: round(FUJIA_DOOR.z),
     }),
   )
   const portal = XXG_PORTAL_SPECS[0],
