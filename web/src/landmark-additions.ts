@@ -20,6 +20,8 @@ const ADDED:Landmark[]=[
     collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[-5.138,8.346,-1.181,133.614],bytes:1141364},
   {id:'guilin_eighteen',name:'桂林市第十八中学',file:'landmarks/guilin_eighteen.glb',position:[5348.729,152.129,5018.12],rotation:0,
     collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[13.583,9.713,-58.224,308.941],bytes:2668780},
+  {id:'chongxin_corner',name:'崇信路同心路街角',file:'landmarks/chongxin_corner.glb',position:[-1237,154.2,4421],rotation:0,
+    collision:'mesh',lods:['lod0','lod1'],sphere:[28.0,5.917,-18.025,45.206],bytes:214960},
 ]
 
 export function addLandmarks(manifest:{landmarks?:Landmark[]}){
