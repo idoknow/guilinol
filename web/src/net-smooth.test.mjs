@@ -305,3 +305,29 @@ test('外推时速度随外推量衰减，停下的人不会被一直判成跑�
   const s = buf.at(11)   // 刚过最后一个样本
   assert.ok(s.v < 5, `外推时速度应衰减：${s.v}`)
 })
+test('stale packets cannot erase valid history or stretch the arrival delay', () => {
+  const b = mod.createPoseBuffer()
+  for (let i=100;i<=105;i++) b.receive(i,pathAt(i/20),i*50)
+  const latency = b.delayTicks()
+  const old = {...b.at(104.5)}
+  b.receive(35,pathAt(1),6000)
+  assert.equal(b.latest(),105)
+  assert.deepEqual(b.at(104.5),old)
+  assert.equal(b.delayTicks(),latency)
+  b.receive(105,pathAt(5),6500)
+  assert.equal(b.delayTicks(),latency)
+})
+
+test('fresh epochs reset adaptive delay, including after a long gap', () => {
+  const b = mod.createPoseBuffer()
+  b.receive(1,pathAt(0),100)
+  b.receive(7,pathAt(0.3),400)
+  assert.ok(b.delayTicks()>2)
+  b.clear()
+  b.receive(11,pathAt(0.5),1100)
+  assert.equal(b.delayTicks(),2)
+  b.receive(15,pathAt(0.7),1300)
+  b.receive(100,pathAt(5),5550)
+  assert.equal(b.delayTicks(),2)
+  assert.equal(b.at(55).x,pathAt(5).x)
+})

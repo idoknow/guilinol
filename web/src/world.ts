@@ -340,44 +340,63 @@ export function startOverview(manifest:Manifest) {
     const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastProj=new THREE.Matrix4()
     const lastPos=new THREE.Vector3(Infinity,0,0), lastQuat=new THREE.Quaternion()
     let dirty=true
-    let lastFineRadius=0, lastFar=-1
+    // Coverage, distance and edge stitching are cell-local, not camera-angle dependent.
+    // Keep source order so the mirror and main pass still see identical triangles.
+    const candidates=new Uint32Array(tiles.length), drawn=new Uint32Array(tiles.length)
+    const patterns=[...coarse,fine]
+    let lastFineRadius=0, lastFar=-1, lastX=NaN, lastZ=NaN, candidateCount=0, drawnCount=0
+    function select(ax:number,az:number,far:number,fineRadius:number){
+      const high=(x:number,z:number)=>Math.max(Math.abs(x-ax),Math.abs(z-az))<=fineRadius
+      const radius=Math.ceil(far/size)+2
+      const col0=Math.max(0,Math.ceil(ax-left/size-radius)), col1=Math.min(tileCols-1,Math.floor(ax-left/size+radius))
+      const row0=Math.max(0,Math.ceil(az-top/size-radius)), row1=Math.min(tileRows-1,Math.floor(az-top/size+radius))
+      candidateCount=0
+      for(let row=row0;row<=row1;row++)for(let col=col0;col<=col1;col++){
+        const id=row*tileCols+col, tile=tiles[id]
+        if(tile && covered.has(tile))continue
+        const x=left/size+col,z=top/size+row
+        if(Math.hypot(x-ax,z-az)*size>far+2*size)continue
+        const pattern=tile && high(x,z)?16:
+          Number(high(x-1,z))+2*Number(high(x,z+1))+4*Number(high(x+1,z))+8*Number(high(x,z-1))
+        candidates[candidateCount++]=id*32+pattern
+      }
+    }
     function update(camera:THREE.PerspectiveCamera,aerial=false){
       lake.update(camera)
       const {position,far}=camera
       const ax=Math.floor(position.x/size), az=Math.floor(position.z/size)
       const fineRadius=aerial?2:7
-      const moved=dirty || lastFineRadius!==fineRadius || lastFar!==far ||
-        !lastProj.equals(camera.projectionMatrix) ||
-        position.distanceToSquared(lastPos)>=.0625 ||
-        lastQuat.angleTo(camera.quaternion)>=.002
-      if(!moved)return
+      const reselect=dirty || ax!==lastX || az!==lastZ || lastFineRadius!==fineRadius || lastFar!==far
+      if(!reselect && lastProj.equals(camera.projectionMatrix) &&
+        position.distanceToSquared(lastPos)<.0625 && lastQuat.angleTo(camera.quaternion)<.002)return
+      if(reselect)select(ax,az,far,fineRadius)
+      lastX=ax; lastZ=az; lastFineRadius=fineRadius; lastFar=far; dirty=false
       projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-      lastFineRadius=fineRadius; lastFar=far
-      lastProj.copy(camera.projectionMatrix); lastPos.copy(position); lastQuat.copy(camera.quaternion); dirty=false
+      lastProj.copy(camera.projectionMatrix); lastPos.copy(position); lastQuat.copy(camera.quaternion)
       frustum.setFromProjectionMatrix(projection)
-      // The entire fine-detail streaming radius fits inside this square.
-      const high=(x:number,z:number)=>Math.max(Math.abs(x-ax),Math.abs(z-az))<=fineRadius
-      let cursor=0
-      const radius = Math.ceil(far/size)+2
-      const col0 = Math.max(0, Math.ceil(ax-left/size-radius)), col1 = Math.min(tileCols-1, Math.floor(ax-left/size+radius))
-      const row0 = Math.max(0, Math.ceil(az-top/size-radius)), row1 = Math.min(tileRows-1, Math.floor(az-top/size+radius))
-      for(let row=row0;row<=row1;row++)for(let col=col0;col<=col1;col++){
-        const tile=tiles[row*tileCols+col]
-        if(tile && covered.has(tile))continue
+      let cursor=0, visible=0, changed=-1
+      for(let i=0;i<candidateCount;i++){
+        const key=candidates[i], id=key>>>5, col=id%tileCols, row=Math.floor(id/tileCols)
         const west=left+col*size,north=top+row*size
-        const x=west/size,z=north/size
-        if(Math.hypot(x-ax,z-az)*size>far+2*size)continue
         box.min.set(west,floor,north)
         box.max.set(west+size,ceiling,north+size)
         if(!frustum.intersectsBox(box))continue
-        const mask=Number(high(x-1,z))+2*Number(high(x,z+1))+4*Number(high(x+1,z))+8*Number(high(x,z-1))
-        const pattern=tile && high(x,z)?fine:coarse[mask]
-        const offset=(north-top)/step*stride+(west-left)/step
-        for(const i of pattern)index.array[cursor++]=offset+i
+        const pattern=patterns[key&31]
+        if(changed<0 && visible<drawnCount && drawn[visible]===key){
+          cursor+=pattern.length; visible++; continue
+        }
+        if(changed<0)changed=cursor
+        drawn[visible++]=key
+        const offset=row*side*stride+col*side
+        for(let j=0;j<pattern.length;j++)index.array[cursor++]=offset+pattern[j]
       }
-      index.clearUpdateRanges()
-      if(cursor)index.addUpdateRange(0,cursor)
-      index.needsUpdate=true
+      drawnCount=visible
+      if(changed>=0){
+        const first=index.updateRanges.length ? Math.min(index.updateRanges[0].start,changed) : changed
+        index.clearUpdateRanges()
+        index.addUpdateRange(first,cursor-first)
+        index.needsUpdate=true
+      }
       terrain.setDrawRange(0,cursor)
     }
     if(manifest.chunks.length>512)mesh.add(perimeterApron(width,depth,step,samples,flipped))

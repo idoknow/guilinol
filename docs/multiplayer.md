@@ -19,6 +19,14 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 被别的设备顶掉（4001 replaced）时不自动重连，状态栏给「已在其他设备联机 · 重连」。
 `?debug` 显示调试人数。
 
+## 位置帧与连接切换
+
+`web/src/net-inbox.ts` 在等待 welcome 落点期间按收包顺序保存消息，最多 1,024 条或估算 4 MiB（字符串按每个 UTF-16 码元 2 字节计）。超限时以 4013 关闭并重连，重新获取名单，不跳过单条加入或离开事件。页面隐藏或连接替换时丢弃旧队列。
+
+`web/src/pose-channel.ts` 将原始收包时间传给角色插值；换连接后忽略上一代解码结果，包括解码失败。当前帧解码失败仍走降级路径。
+
+回归：`node --import tsx --test web/src/net*.test.mjs web/src/pose-channel.test.mjs scripts/test-turn-culling.mjs`。CPU 回放加 `GLOL_POSE_BENCH=1`，不代表设备帧率。
+
 ## 进场：云上等待
 
 每次连上时服务端会把人放回上次退出的位置（`welcome.relocated`），连上之前的走动都作废，所以进场时 `glol:mp-status` 带 `joining:true`，期间停住操作（IDOK-652）。连上前角色被冻在出生点（中心广场），但画面不在那里：

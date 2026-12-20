@@ -467,7 +467,7 @@ waterMaterial.uniforms.tMirror.value = mirrorTarget.texture
 waterMaterial.uniforms.textureMatrix.value = textureMatrix
 
 type WaterPatch = {x:number; z:number; level:number; box:THREE.Box3; probes:THREE.Vector3[]}
-type FarWaterPatch = {box:THREE.Box3; hidden:boolean}
+type FarWaterPatch = {box:THREE.Box3; hidden:boolean; start:number; count:number}
 const live = new Set<WaterPatch>()
 let farPatches:FarWaterPatch[] = []
 
@@ -569,7 +569,7 @@ export async function farWater(manifest:{extent:[number,number,number,number],ch
     const bit=(z/8)*(width/8)+x/8
     return (water[bit>>3] & (1<<(bit%8)))!==0
   } : bitmapWater(water,width)
-  const per = manifest.chunkSize/step, positions:number[] = [], ranges = new Map<string,[number,number,FarWaterPatch|null]>()
+  const per = manifest.chunkSize/step, positions:number[] = [], ranges = new Map<string,FarWaterPatch>()
   const nextFar:FarWaterPatch[] = []
   for(let tz=0;tz<rows;tz+=per) for(let tx=0;tx<cols;tx+=per) {
     const start = positions.length/3
@@ -607,9 +607,12 @@ export async function farWater(manifest:{extent:[number,number,number,number],ch
       previous=current
     }
     const count = positions.length/3-start
-    const fp:FarWaterPatch|null = count ? {box:new THREE.Box3(new THREE.Vector3(minX,minY-.5,minZ),new THREE.Vector3(maxX,maxY+.5,maxZ)), hidden:false} : null
-    if(fp) nextFar.push(fp)
-    ranges.set(`${left+tx*step},${top+tz*step}`,[start,count,fp])
+    if(count){
+      const box = new THREE.Box3(new THREE.Vector3(minX,minY-.5,minZ),new THREE.Vector3(maxX,maxY+.5,maxZ))
+      const patch = {box, hidden:false, start, count}
+      nextFar.push(patch)
+      ranges.set(`${left+tx*step},${top+tz*step}`,patch)
+    }
   }
   farPatches = nextFar
   const mesh = finish(Float32Array.from(positions),148,left,top)!
@@ -629,18 +632,31 @@ export async function farWater(manifest:{extent:[number,number,number,number],ch
     projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
     previousProj.copy(camera.projectionMatrix); previousPos.copy(camera.position); previousQuat.copy(camera.quaternion); dirty=false
     frustum.setFromProjectionMatrix(projection)
-    let cursor=0
-    for(const [start,count,patch] of ranges.values()){
-      if(!patch || patch.hidden || !frustum.intersectsBox(patch.box))continue
-      for(let i=start;i<start+count;i++)indices.array[cursor++]=i
+    // Only wet cells participate. Each run has an immutable, unique source start.
+    // Reuse a matching prefix and mark just the rewritten suffix for upload.
+    const data=indices.array
+    let cursor=0, changed=-1
+    for(const patch of nextFar){
+      if(patch.hidden || !frustum.intersectsBox(patch.box))continue
+      const {start,count}=patch
+      if(changed<0 && cursor<mesh.geometry.drawRange.count && data[cursor]===start && indices.version>0){
+        cursor+=count
+        continue
+      }
+      if(changed<0)changed=cursor
+      for(let i=start;i<start+count;i++)data[cursor++]=i
     }
-    indices.clearUpdateRanges()
-    if(cursor)indices.addUpdateRange(0,cursor)
-    indices.needsUpdate=true
+    if(changed>=0){
+      // A culled mesh may still have an earlier unconsumed update range.
+      const first=indices.updateRanges.length ? Math.min(indices.updateRanges[0].start,changed) : changed
+      indices.clearUpdateRanges()
+      indices.addUpdateRange(first,cursor-first)
+      indices.needsUpdate=true
+    }
     mesh.geometry.setDrawRange(0,cursor)
     mesh.visible=cursor>0
   },toggle(tile:{x:number,z:number},show:boolean){
-    const patch=ranges.get(`${tile.x},${tile.z}`)?.[2]
+    const patch=ranges.get(`${tile.x},${tile.z}`)
     if(patch){patch.hidden=!show;dirty=true}
   }}
 

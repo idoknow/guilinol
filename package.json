@@ -157,7 +157,7 @@
     "check:commerce": "node scripts/check-commerce-foundation.mjs",
     "verify:commerce": "node scripts/test-guilin-commerce-loop.mjs",
     "verify:telemetry": "node scripts/verify-telemetry.mjs",
-    "test:net-smooth": "node --test web/src/net-smooth.test.mjs web/src/net-smooth.e2e.test.mjs web/src/net-correction.test.mjs",
+    "test:net-smooth": "node --import tsx --test web/src/net*.test.mjs web/src/pose-channel.test.mjs",
     "test": "python3 scripts/test-perf-region.py && node --test scripts/telemetry-test.mjs scripts/mp-admin-test.mjs && npm run test:play-funnel && npm run test:net-smooth && npm run test:save && npm run test:api",
     "verify:modes": "node scripts/verify-modes.mjs",
     "verify:home": "node scripts/verify-home-mp.mjs",

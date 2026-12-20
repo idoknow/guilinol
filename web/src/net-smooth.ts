@@ -3,9 +3,8 @@
  *
  * 一个全局时钟 + 每个角色一份位置缓冲。
  *
- * 为什么必须共享时钟：远端玩家的位置被网络抖动污染，如果每人各算一套播放头，
- * A 可能画在 tick 100、B 画在 tick 102，两个人的相对位置就差了 100ms——
- * 这本身就是「不同步」。共用一个播放头，所有人都在同一刻被绘制。
+ * 全场共用一个服务端时刻估计，各角色按自己的更新频率独立推进播放头。
+ * 共乘者根据同一辆车的采样结果定位，不再单独推断车身。
  *
  * 为什么每个角色仍要独立缓冲：抖动、降频、丢包各自发生，缓冲深度要跟着各自的
  * 发包节奏走，不能一个人网络差就拖慢全场。
@@ -31,10 +30,8 @@ const RATE_MAX = 1.1
 const RESET_TICKS = 20
 /** 单次推进间隔超过这么久（切后台回来），直接重新对齐。 */
 const RESYNC_AFTER_MS = 1000
-/** tick 倒退超过这么多 → 换会话。 */
-const STALE_TICKS = 8
 /** 缓冲里相邻样本间隔超过这么久，中间那段就是没有观测的空洞。
- *  不能用 STALE_TICKS：5Hz 远端丢两个包就有 400ms 间隔，那是正常丢包，
+ *  按时间而不是固定包数判断：5Hz 远端丢两个包就有 400ms 间隔，那是正常丢包，
  *  清掉反而让它重新入场。真正的断流是秒级，取 800ms。 */
 const GAP_CLEAR_MS = 800
 /** 缓冲空时最多外推多久。 */
@@ -172,23 +169,22 @@ export function createPoseBuffer() {
   /** 上次推进播放头的本地时间。 */
   let drawnAt = 0
 
-  function clear() {
-    samples.length = 0
+  // Re-entering the display set keeps the network history and its measured cadence.
+  function resetPlayback() {
     head = undefined
     drawnAt = 0
   }
 
+  function clear() {
+    samples.length = 0
+    resetPlayback()
+    maxGap = 1
+    arriveGap = 0
+    arrivedAt = 0
+  }
+
   function receive(tick: number, pose: PoseInput, now?: number) {
     if (!Number.isFinite(tick) || tick < 0) return
-    // 到达间隔：网络绕路会让样本比发送周期更晚到，延迟得按实际到达算，
-    // 否则播放头追到「还没到」的位置只能硬外推。
-    if (now !== undefined) {
-      if (arrivedAt && now > arrivedAt) {
-        const gap = now - arrivedAt
-        if (gap < 2000) arriveGap = arriveGap ? arriveGap + (gap - arriveGap) * 0.2 : gap
-      }
-      arrivedAt = now
-    }
     const last = samples[samples.length - 1]
     if (last) {
       // 同一 tick 的重复包：后到的是更新的数据（快照/逐包混流时会出现），
@@ -206,17 +202,23 @@ export function createPoseBuffer() {
         last.riding = pose.riding ?? false
         return
       }
-      if (tick < last.tick) {
-        // 迟到包：落在历史里就丢；倒退太多说明换了会话，整条重建
-        if (last.tick - tick > Math.max(STALE_TICKS, Math.ceil(maxGap * 2.5))) clear()
-        return
-      }
+      // 只允许显式重连或向前断流重置；旧包不能污染到达间隔。
+      if (tick < last.tick) return
       // 间隔远超这条流自己的发包节奏：中间那段没有观测。保留旧样本会让
       // at() 在「很久以前」和「现在」之间做假插值，画出一个不存在的中间位置。
       // 阈值按自身 maxGap 走：外圈 5Hz 丢两个包是 8 tick，那是正常丢包不是断流。
       const gap = tick - last.tick
       if (gap * TICK_MS > Math.max(GAP_CLEAR_MS, maxGap * 2.5 * TICK_MS)) clear()
       else if (gap < 128) maxGap = Math.max(gap, maxGap - (maxGap - 1) * 0.02)
+    }
+    // 到达间隔：网络绕路会让样本比发送周期更晚到，延迟得按实际到达算，
+    // 否则播放头追到「还没到」的位置只能硬外推。
+    if (now !== undefined) {
+      if (arrivedAt && now > arrivedAt) {
+        const gap = now - arrivedAt
+        if (gap < 2000) arriveGap = arriveGap ? arriveGap + (gap - arriveGap) * 0.2 : gap
+      }
+      arrivedAt = now
     }
     samples.push({
       tick,
@@ -355,7 +357,7 @@ export function createPoseBuffer() {
     return to
   }
 
-  return {receive, at, clear, ready, latest, advance, delayTicks, gap: () => maxGap}
+  return {receive, at, clear, resetPlayback, ready, latest, advance, delayTicks, gap: () => maxGap}
 }
 
 export type PoseBuffer = ReturnType<typeof createPoseBuffer>

@@ -11,6 +11,7 @@ import {fingerprint,legacyFingerprint,deviceSummary} from './fingerprint'
 import {UNSTUCK_RANGE_M,bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorClaim,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
+import {orderedInbox} from './net-inbox'
 import {poseChannel} from './pose-channel'
 import {rtTraffic} from './traffic/rt-feed'
 /** 捞人申请的服务端应答（对应 rescue-service.mjs 的 requestRescue 返回）。 */
@@ -65,7 +66,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     try{
       const worker=new Worker(new URL('./pose.worker.ts',import.meta.url),{type:'module'})
       // 回调看当前连接而不是首条连接；换连接时 invalidate 丢掉旧连接还没解完的帧。
-      channel=poseChannel(worker,(id,pose)=>{if(socket)peers.move(id,pose)},()=>{
+      channel=poseChannel(worker,(id,pose,at)=>{if(socket?.readyState===WebSocket.OPEN)peers.move(id,pose,at)},()=>{
         // Worker 挂了：永久降级，重连时不再声明 pose1
         poseBinary=false;closeChannel()
         try{socket?.close(4002,'pose worker unavailable')}catch{}
@@ -111,6 +112,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(granted===true&&target?.startsWith('creator:'))settleCreatorClaim(true)
     return granted
   })
+  let activeInbox:ReturnType<typeof orderedInbox>|undefined
+  function clearInbox(){activeInbox?.close();activeInbox=undefined}
   let socket:WebSocket|undefined,attempt=0,generation=0,timer=0,lastSent=-Infinity,lastRoster=-Infinity,lastActCheck=-Infinity,disposed=false
   let lastRosterV=0,rosterPaused=false,subTimer=0
   let lastActKey='',lastMobKey=''
@@ -175,6 +178,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       if(!response.ok)throw Error('ticket unavailable')
       const {ticket}=await response.json();if(version!==generation)return
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
+      clearInbox()
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false;channel?.invalidate()
@@ -191,24 +195,12 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       // 消息必须按到达顺序处理：welcome 可能要等落点高度（restoreHeight），
       // 这期间到的 join/leave/pos 先排队，等 welcome 处理完再依次处理，
       // 否则它们会先于 welcome 生效，随后又被 welcome 的整表替换清掉。
-      let backlog:MessageEvent[]|undefined
-      const pump=(event:MessageEvent)=>{
-        if(backlog){backlog.push(event);return}
-        const pending=handle(event)
-        if(!pending)return
-        backlog=[]
-        void pending.catch(()=>{}).then(()=>{
-          const queued=backlog??[];backlog=undefined
-          for(let next=queued.shift();next;next=queued.shift()){pump(next);const again=backlog as MessageEvent[]|undefined;if(again){again.push(...queued);break}}
-        })
-      }
-      ws.onmessage=pump
-      const handle=(event:MessageEvent):Promise<void>|void=>{
-        if(version!==generation)return
+      const handle=(event:MessageEvent,at:number):Promise<void>|void=>{
+        if(version!==generation||ws!==socket)return
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
         // 解码放在 Worker 里，主线程只收解析好的结构。
         // IDOK-1164：0x54 开头的是服务端车流帧（rt-feed.ts），其余二进制仍是位置快照
-        if(event.data instanceof ArrayBuffer){if(rtTraffic.accepts(event.data)){rtTraffic.receive(event.data);return}(channel??ensureChannel(ws))?.push(event.data);return}
+        if(event.data instanceof ArrayBuffer){if(rtTraffic.accepts(event.data)){rtTraffic.receive(event.data);return}(channel??ensureChannel(ws))?.push(event.data,at);return}
         const parsed=parseWsFrame(event.data)
         if(!parsed.ok){
           badFrames++
@@ -324,7 +316,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             lastRoster=-Infinity;break}
           case 'join':peers.add(msg.player);break
           case 'leave':peers.remove(msg.id);break
-          case 'pos':peers.move(msg.id,msg);break
+          case 'pos':peers.move(msg.id,msg,at);break
           case 'emote':peers.emote(msg.from,msg.id,msg.s);break
           // IDOK-613: 无人机挂真人需要在场的本人确认；服务端只做定向转发。
           case 'drone_mount_req':window.dispatchEvent(new CustomEvent('glol:drone-mount-req',{detail:{from:msg.from,name:msg.name,req:msg.req}}));break
@@ -338,7 +330,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }
-      ws.onclose=event=>{if(version!==generation)return;socket=undefined;rtTraffic.disconnect()
+      const inbox=orderedInbox(handle,()=>ws.close(4013,'welcome backlog'))
+      activeInbox=inbox
+      ws.onmessage=event=>inbox.push(event)
+      ws.onclose=event=>{inbox.close();if(version!==generation)return;socket=undefined;channel?.invalidate();rtTraffic.disconnect()
         dutySlot.interrupted()
         // 续连快连路径：先别清场景。welcome 会整体替换 peers，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
@@ -357,7 +352,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){dutySlot.disconnect();closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){clearInbox();dutySlot.disconnect();closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){
@@ -397,7 +392,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     dutySlot.disconnect()
     arrival='restore'
     bindChat()
-    clearTimeout(timer);generation++
+    clearInbox();clearTimeout(timer);generation++;channel?.invalidate()
     const ws=socket;socket=undefined
     if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'pagehide')}catch{}}
   }

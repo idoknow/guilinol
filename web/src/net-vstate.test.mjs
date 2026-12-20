@@ -21,17 +21,21 @@ test('attachNet declares vstate1 on join and sends vstate before pos on mobility
       plugins: [{
         name: 'stub-deps',
         setup(b) {
-          b.onResolve({filter: /\/net-players$|\/chat-store$|\/ui\/account$|\/mp-roster$|\/fingerprint$|\/mp-travel$|\/cheat-capture$|\/combat\/net$/}, args => ({
+          b.onResolve({filter: /\/telemetry$|\/carpool\/state$|\/game\/room-parking$|\/traffic\/rt-feed$|\/net-players$|\/chat-store$|\/ui\/account$|\/mp-roster$|\/fingerprint$|\/mp-travel$|\/cheat-capture$|\/combat\/net$/}, args => ({
             path: args.path,
             namespace: 'stub',
           }))
           b.onLoad({filter: /.*/, namespace: 'stub'}, args => {
+            if (args.path.endsWith('/telemetry')) return {contents:'export function fault(){}'}
+            if (args.path.endsWith('/carpool/state')) return {contents:'export function bindRide(){} export function clearRide(){} export function isPassenger(){return false} export function receiveRide(){}'}
+            if (args.path.endsWith('/game/room-parking')) return {contents:'export function myParking(){} export function receiveParking(){} export function setParkingUid(){}'}
+            if (args.path.endsWith('/traffic/rt-feed')) return {contents:'export const rtTraffic={disconnect(){}, accepts:()=>false}'}
             if (args.path.endsWith('/net-players')) return {contents: 'export function players(){return {list:()=>[],add(){},remove(){},move(){},reconcile(){},clear(){},emote(){},avatar(){},combat(){},helping(){},reveal(){},tick(){},probe:()=>({})}}'}
             if (args.path.endsWith('/chat-store')) return {contents: 'export function bindChat(){} export function receiveChat(){} export function setChatSelf(){}'}
             if (args.path.endsWith('/ui/account')) return {contents: 'export function onUser(fn){fn({id:"u1"});return ()=>{}}'}
             if (args.path.endsWith('/mp-roster')) return {contents: 'export function setRoster(){} export function clearRoster(){}'}
-            if (args.path.endsWith('/fingerprint')) return {contents: 'export const fingerprint=()=>"a".repeat(32); export const deviceSummary=()=>"Test|Chrome"'}
-            if (args.path.endsWith('/mp-travel')) return {contents: 'export function bindTravel(){} export function prepareTravel(){return true} export function rejectTravel(){} export function travelTarget(){return null}'}
+            if (args.path.endsWith('/fingerprint')) return {contents: 'export const legacyFingerprint=()=>"b".repeat(32); export const fingerprint=()=>"a".repeat(32); export const deviceSummary=()=>"Test|Chrome"'}
+            if (args.path.endsWith('/mp-travel')) return {contents: 'export const UNSTUCK_RANGE_M=10; export function pendingCreatorClaim(){} export function settleCreatorClaim(){} export function bindTravel(){} export function prepareTravel(){return true} export function rejectTravel(){} export function travelTarget(){return null}'}
             if (args.path.endsWith('/combat/net')) return {contents: 'export const config={hpMax:100}'}
             return {contents: 'export async function triggerCheatCapture(){}'}
           })
@@ -106,7 +110,9 @@ test('attachNet declares vstate1 on join and sends vstate before pos on mobility
     assert.equal(sent[0]?.mode, 'car')
     assert.equal(sent[0]?.id, 'car-1')
     assert.equal(sent[0]?.x, 12)
-    assert.equal(sent[1]?.t, 'pos')
+    assert.equal(sent[1]?.t, 'parking')
+    assert.equal(sent[1]?.reset, true)
+    assert.equal(sent[2]?.t, 'pos')
 
     // Same state does not resend vstate
     sent.length = 0
