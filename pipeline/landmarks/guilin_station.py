@@ -18,13 +18,25 @@ from features import area, points
 from seam_streets import Streets
 from m26_16_kit import export_landmark_glb, get_font
 from station_site import CENTER, ROOT, canopy_stations, footprints
-from uni_kit import ccw, edges, fin, quad, slab
+from uni_kit import ccw, edges, fin, quad
 from world_surface import LandmarkSurface, Surface
 
 RAILWAY_STYLE = json.loads((ROOT / "pipeline/railway-style.json").read_text(encoding='utf-8'))
 STYLE = RAILWAY_STYLE["station"]
 LEVELS = RAILWAY_STYLE["stationLevels"]
 NAME = "guilin_station"
+
+# 2021 station-house front as surveyed from the plaza photos (IDOK-1260): tall
+# recessed glazed bays under a Zhuang-brocade frieze, blank panel wall above,
+# and a deep dark cantilevered roof slab. Local to this landmark; the shared
+# railway-style.json keeps serving the other stations.
+ENTRY_HEIGHT = 5.6
+BAY_WIDTH = 16.0
+RECESS = 2.8
+EAVE = 2.0
+CANOPY_EXTRA = 5.0
+FRIEZE_H = 1.4
+FRIEZE_REPEAT = 1.0
 
 
 def local(poly):
@@ -57,49 +69,57 @@ def facade(b, polygon, height, curtain=False):
                        (normal[0], 0, normal[1]))
         return top
 
-    # Cut the three passages through both the visible shell and its collision mesh.
+    # Cut the three entrance bays through both the visible shell and its collision mesh.
     _, a, _, length, unit, normal = max(
         (e for e in edges(ring) if e[-1][0] > 0.8), key=lambda e: e[3]
     )
     unit, normal = np.asarray(unit), np.asarray(normal)
     portals = []
-    lintel = floor + STYLE["entryHeight"]
-    for fraction in (0.18, 0.50, 0.82):
+    bays = []
+    lintel = floor + ENTRY_HEIGHT
+    for fraction in (0.20, 0.50, 0.80):
         mid = a + unit * length * fraction
         axis = LineString([mid + normal * 5, mid - normal * 100])
-        portals.append(axis.buffer(STYLE["entryWidth"] / 2, cap_style="flat"))
-        # Fixed glazed sidelights frame a clear double-door opening.
-        for side in (-1, 1):
-            jamb = mid + unit * side * (STYLE["entryWidth"] / 2 - 1.05)
-            p0, p1 = jamb - unit, jamb + unit
-            quad(b, p0, p1, floor, lintel, -0.35, normal, "glass")
-            quad(b, p0, p1, floor + 3.2, floor + 3.33, -0.32, normal, "frame")
-            b.hit_quad([(p[0] - normal[0] * 0.35, h, p[1] - normal[1] * 0.35)
-                        for p, h in ((p0, floor), (p1, floor), (p1, lintel), (p0, lintel))],
-                       (normal[0], 0, normal[1]))
-        if b.detail:
-            slab(b, mid - unit * 5.5, mid + unit * 5.5,
-                 lintel, 0.24, 1.3, normal, "frame")
+        portals.append(axis.buffer(BAY_WIDTH / 2, cap_style="flat"))
+        bays.append((mid - unit * BAY_WIDTH / 2, mid + unit * BAY_WIDTH / 2))
     for pier in get_parts(polygon.difference(union_all(portals))):
         b.prism(pier.exterior.coords, 0, lintel, "wall", collide=True, footing=True)
     b.prism(ring, lintel, top - lintel, "wall", cap_region="roof")
-    for clipped in get_parts(polygon.intersection(union_all(portals))):
-        for tri in constrained_delaunay_triangles(clipped).geoms:
-            b.face([(x, lintel, z) for x, z in list(tri.exterior.coords)[:3]],
-                   (0, -1, 0), "soffit")
-    for _, a, end, length, unit, normal in edges(ring):
-        if abs(normal[0]) < 0.8 or length < 60:
-            continue
-        unit = np.asarray(unit)
-        start, stop = a + unit * 2, end - unit * 2
-        low, high = top - 5.8, top - 0.6
-        quad(b, start, stop, low, high, 0.06, normal, "glass")
+    # Deep recessed porch: dark glazing set back behind the pier face with side
+    # jambs and a dark soffit, matching the shaded entrance bays in the photos.
+    for p0, p1 in bays:
+        g0, g1 = p0 - normal * RECESS, p1 - normal * RECESS
+        quad(b, g0, g1, floor, lintel, 0, normal, "doorGlass")
+        b.hit_quad([(p[0], h, p[1]) for p, h in
+                    ((g0, floor), (g1, floor), (g1, lintel), (g0, lintel))],
+                   (normal[0], 0, normal[1]))
+        for p, g, side in ((p0, g0, -1), (p1, g1, 1)):
+            b.face([(p[0], floor, p[1]), (g[0], floor, g[1]),
+                    (g[0], lintel, g[1]), (p[0], lintel, p[1])],
+                   (unit[0] * side, 0, unit[1] * side), "wall")
+        b.face([(p0[0], lintel, p0[1]), (p1[0], lintel, p1[1]),
+                (g1[0], lintel, g1[1]), (g0[0], lintel, g0[1])],
+               (0, -1, 0), "canopy")
         if b.detail:
-            for y in np.arange(low + 0.55, high, 0.55):
-                quad(b, start, stop, y, y + 0.07, 0.10, normal, "frame")
-            for offset in np.arange(4, length - 4, 4):
-                mid = a + unit * offset
-                quad(b, mid, mid + unit * 0.08, low, high, 0.11, normal, "frame")
+            span = float(np.linalg.norm(p1 - p0))
+            for t in np.arange(4, span, 4):
+                m = g0 + unit * t
+                quad(b, m, m + unit * 0.12, floor, lintel, 0.05, normal, "frame")
+            quad(b, g0, g1, floor + 3.2, floor + 3.34, 0.05, normal, "frame")
+    # Zhuang-brocade frieze band running above the entrance lintel.
+    f0 = bays[0][0] - unit * 2.0
+    f1 = bays[-1][1] + unit * 2.0
+    span = float(np.linalg.norm(f1 - f0))
+    n = max(1, int(round(span / FRIEZE_REPEAT)))
+    step = span / n
+    y0 = lintel + 0.3
+    for i in range(n):
+        q0 = f0 + unit * (i * step) + normal * 0.06
+        q1 = f0 + unit * ((i + 1) * step) + normal * 0.06
+        b.face([(q0[0], y0, q0[1]), (q1[0], y0, q1[1]),
+                (q1[0], y0 + FRIEZE_H, q1[1]), (q0[0], y0 + FRIEZE_H, q0[1])],
+               (normal[0], 0, normal[1]), "frieze",
+               uvs=[(0, 1), (1, 1), (1, 0), (0, 0)])
     return top
 
 
@@ -655,6 +675,27 @@ def main(out):
         anchor="mm",
         fill=STYLE["signColor"],
     )
+    # IDOK-1260: dark cantilever canopy, recessed entrance glazing, brocade frieze.
+    rects["canopy"] = (256, 128, 128, 128)
+    draw.rectangle((256, 128, 383, 255), fill="#2e3438")
+    rects["doorGlass"] = (384, 128, 128, 128)
+    draw.rectangle((384, 128, 511, 255), fill="#33424b")
+    rects["frieze"] = (0, 384, 128, 128)
+    draw.rectangle((0, 384, 127, 511), fill="#cfcac2")
+    brocade = "#6a6156"
+    draw.polygon([(64, 400), (112, 448), (64, 496), (16, 448)], outline=brocade, width=6)
+    draw.polygon([(64, 424), (88, 448), (64, 472), (40, 448)], outline=brocade, width=4)
+    draw.line((0, 448, 16, 448), fill=brocade, width=6)
+    draw.line((112, 448, 127, 448), fill=brocade, width=6)
+    rects["signEn"] = (128, 384, 384, 24)
+    draw.rectangle((128, 384, 511, 407), fill=(0, 0, 0, 0))
+    draw.text(
+        (320, 396),
+        "GUILIN RAILWAY STATION",
+        font=get_font(size=18, bold=True, sans=True),
+        anchor="mm",
+        fill=STYLE["signColor"],
+    )
     world = Surface()
     east, south = CENTER
     if NAME not in world.entries:
@@ -667,23 +708,28 @@ def main(out):
 
     def build(b):
         top = facade(b, site["wall"], 16.2, curtain=True)
-        roof_ring = ccw(site["roof"].exterior.coords)
-        b.prism(roof_ring, top, STYLE["eaveThickness"], "soffit", cap_region="roof")
-        b.face([(x, top, z) for x, z in roof_ring], (0, -1, 0), "soffit")
-        front = max(
-            edges(ccw(site["roof"].exterior.coords)), key=lambda edge: edge[-1][0]
-        )
+        # Deep dark cantilevered roof slab: push the front edge out over the plaza.
+        roof_pts = [np.asarray(p, dtype=float) for p in ccw(site["roof"].exterior.coords)]
+        ri, _, _, _, _, rn = max(edges(np.asarray(roof_pts)), key=lambda e: e[-1][0])
+        rn = np.asarray(rn)
+        roof_pts[ri] = roof_pts[ri] + rn * CANOPY_EXTRA
+        roof_pts[(ri + 1) % len(roof_pts)] = roof_pts[(ri + 1) % len(roof_pts)] + rn * CANOPY_EXTRA
+        roof_ring = np.asarray(roof_pts)
+        b.prism(roof_ring, top, EAVE, "canopy", cap_region="canopy")
+        b.face([(x, top, z) for x, z in roof_ring], (0, -1, 0), "canopy")
+        front = max(edges(roof_ring), key=lambda edge: edge[-1][0])
         _, a, end, _, _, normal = front
         mid = (a + end) / 2
         old = b.set_frame((mid[0], 0, mid[1]), normal)
         b.sign_quad(
             0,
-            top + STYLE["eaveThickness"] + STYLE["signHeight"] / 2,
+            top + EAVE + STYLE["signHeight"] / 2,
             -0.30,
             STYLE["signWidth"],
             STYLE["signHeight"],
             "sign",
         )
+        b.sign_quad(0, top + EAVE / 2, 0.02, 30.0, EAVE * 0.94, "signEn")
         b.restore_frame(old)
         for wing in ("north-wing", "south-wing"):
             facade(b, site[wing], 8.3)
