@@ -379,6 +379,43 @@
           "bytes": 126904
         }
       }
+    },
+    {
+      "id": "chongxin-corner",
+      "issue": "IDOK-1310",
+      "note": "象山区崇信路×同心路街角：中国石化加油站+同心路北侧商铺排面，地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          110.287711,
+          25.240018
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "chongxin_corner",
+          "name": "崇信路同心路街角",
+          "file": "landmarks/chongxin_corner.glb",
+          "position": [
+            -1237,
+            154.2,
+            4421
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            28.0,
+            5.917,
+            -18.025,
+            45.206
+          ],
+          "bytes": 214960
+        }
+      }
     }
   ]
 }

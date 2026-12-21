@@ -18,6 +18,7 @@
     "zhuangyuan_gallery": {"pave": "sidewalk"},
     "guanyi_bridge": {"pave": "sidewalk", "curb": "curb", "road": "road"},
     "yiwu_street": {"pave": "sidewalk", "curb": "curb"},
+    "chongxin_corner": {"pave": "sidewalk", "curb": "curb"},
     "xinyi_bridge": {"sidewalk": "sidewalk", "road": "road", "curb": "curb"},
     "longmen_bridge": {"sidewalk": "sidewalk", "shoulder": "road"},
     "lijiang_bridge": {"sidewalk": "sidewalk", "shoulder": "road"},
