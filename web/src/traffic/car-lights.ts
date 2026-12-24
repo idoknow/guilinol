@@ -1,22 +1,15 @@
-// IDOK-1160 — brake lights and turn indicators of core-driven street cars (`actor.brake`,
-// `actor.indicator` from lib/traffic-core, IDOK-1162). Head and tail lamps that are always on are part of
-// the car models (LAMP mask, glowing with `uNight`); this module only draws what the driver switches.
-//
-// Two instanced meshes, two draw calls:
-// - lamps: flat unlit lenses on the body, near cars only (≤ 60 m): a tail lamp in each rear corner, a
-//   high-mounted brake light under the rear window, amber indicators at the four corners;
-// - glow: camera-facing additive halos, one per lit corner, out to 180 m. They grow with distance so a
-//   braking car far down the road still reads as two red dots, and are larger and brighter at night.
-// Indicators blink at 1.5 Hz (90 per minute, inside the 60–120 of the vehicle lighting standard), each car
-// on its own phase so a queue of turning cars does not flash in unison.
+// The street batch already contains each model's lenses. Reuse their triangles and final wheel-aligned
+// transform for switched lights, plus one camera-facing glow batch. No extra light sources.
+import {CAR_KINDS} from '../walk/car-catalog'
+import {lensCenter, lensSurfaces} from '../walk/lens-surfaces'
 import * as THREE from 'three'
 import {atmo} from '../look/time'
 import type {Actor} from './sim-types.ts'
 
 const LAMP_MAX = 512
 const GLOW_MAX = 384
-/** Lens boxes only this close (squared metres); halos further out. */
-const LAMP_NEAR = 60 ** 2
+/** Lens surfaces only this close (squared metres); halos further out. */
+const LAMP_NEAR = 75 ** 2
 const GLOW_FAR = 180 ** 2
 const BLINK_HZ = 1.5
 /** Lit share of a blink period (indicator flashers run about half on). */
@@ -24,7 +17,7 @@ const BLINK_DUTY = 0.55
 const BRAKE = new THREE.Color(0xff2414)
 const AMBER = new THREE.Color(0xffa018)
 /** Halo diameter: never under GLOW_MIN, about GLOW_PER_M per metre of distance (keeps a steady size on screen). */
-const GLOW_MIN = 0.55
+const GLOW_MIN = 0.38
 const GLOW_PER_M = 0.013
 const GLOW_DAY = 0.45
 const GLOW_NIGHT_SIZE = 1.6
@@ -47,12 +40,58 @@ function glowTexture() {
   return texture
 }
 
-export function carLights(scene: THREE.Scene, camera: THREE.Camera) {
-  const lamps = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshBasicMaterial({toneMapped: false}),
-    LAMP_MAX,
+function signals(g: THREE.BufferGeometry) {
+  const head = lensSurfaces(g, 'car', true)
+  const tail = lensSurfaces(g, 'car', false)
+  const side = (key: 'left' | 'right') => {
+    const front = head[key].turn.length ? head[key].turn : head[key].main
+    const rear = tail[key].turn.length ? tail[key].turn : tail[key].main
+    return {
+      front: lensCenter(front),
+      rear: lensCenter(rear),
+      brake: lensCenter(tail[key].main),
+      turn: [...front, ...rear],
+    }
+  }
+  return {left: side('left'), right: side('right'), stop: [...tail.left.main, ...tail.right.main, ...tail.center]}
+}
+
+export function carLights(scene: THREE.Scene, camera: THREE.Camera, geometries: THREE.BufferGeometry[]) {
+  const kinds = new Set<string>(CAR_KINDS)
+  const layouts = geometries.map(g => (kinds.has(g.name.split('@')[0]) ? signals(g) : undefined))
+  const capacity = layouts.reduce(
+    (n, l) => n + (l ? (l.stop.length + l.left.turn.length + l.right.turn.length) / 3 : 0),
+    0,
   )
+  const lamps = new THREE.BatchedMesh(
+    LAMP_MAX,
+    capacity,
+    0,
+    new THREE.MeshBasicMaterial({
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -1,
+    }),
+  )
+  const register = (vertices: number[]) => {
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+    const id = lamps.addGeometry(geometry)
+    geometry.dispose()
+    return id
+  }
+  const models = layouts.map(
+    l =>
+      l && {
+        stop: register(l.stop),
+        left: {...l.left, turn: register(l.left.turn)},
+        right: {...l.right, turn: register(l.right.turn)},
+      },
+  )
+  lamps.sortObjects = false
+  lamps.frustumCulled = false
+  lamps.renderOrder = 1
+  scene.add(lamps)
   lamps.name = 'car lights (brake, indicators)'
   const glow = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(1, 1),
@@ -67,14 +106,13 @@ export function carLights(scene: THREE.Scene, camera: THREE.Camera) {
   )
   glow.name = 'car light glow'
   glow.renderOrder = 2
-  for (const mesh of [lamps, glow]) {
-    mesh.frustumCulled = false
-    mesh.count = 0
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    scene.add(mesh)
-  }
-  const pose = new THREE.Object3D()
-  pose.rotation.order = 'YXZ'
+  glow.frustumCulled = false
+  glow.count = 0
+  glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  scene.add(glow)
+  const slots: number[] = []
+  const body = new THREE.Matrix4()
+  const view = new THREE.Vector3()
   const matrix = new THREE.Matrix4()
   const at = new THREE.Vector3()
   const size = new THREE.Vector3()
@@ -86,20 +124,22 @@ export function carLights(scene: THREE.Scene, camera: THREE.Camera) {
   let glowGain = GLOW_DAY
   let glowSize = 1
 
-  const lamp = (x: number, y: number, z: number, yaw: number, w: number, h: number, color: THREE.Color) => {
+  const lamp = (geometry: number, color: THREE.Color) => {
     if (lampCount >= LAMP_MAX) return
-    pose.position.set(x, y, z)
-    pose.rotation.set(0, yaw, 0)
-    pose.scale.set(w, h, 0.04)
-    pose.updateMatrix()
-    lamps.setMatrixAt(lampCount, pose.matrix)
-    lamps.setColorAt(lampCount, color)
+    if (lampCount === slots.length) slots.push(lamps.addInstance(geometry))
+    const id = slots[lampCount]
+    lamps.setVisibleAt(id, true)
+    lamps.setGeometryIdAt(id, geometry)
+    lamps.setMatrixAt(id, body)
+    lamps.setColorAt(id, color)
     lampCount++
   }
-  const halo = (x: number, y: number, z: number, distance: number, color: THREE.Color, gain: number) => {
+  const halo = (anchor: THREE.Vector3, distance: number, color: THREE.Color, gain: number) => {
     if (glowCount >= GLOW_MAX) return
     const d = Math.max(GLOW_MIN, distance * GLOW_PER_M) * glowSize
-    matrix.compose(at.set(x, y, z), camera.quaternion, size.set(d, d, 1))
+    at.copy(anchor).applyMatrix4(body)
+    at.addScaledVector(view.subVectors(camera.position, at).normalize(), 0.045)
+    matrix.compose(at, camera.quaternion, size.set(d, d, 1))
     glow.setMatrixAt(glowCount, matrix)
     glow.setColorAt(glowCount, tint.copy(color).multiplyScalar(gain * glowGain))
     glowCount++
@@ -124,84 +164,52 @@ export function carLights(scene: THREE.Scene, camera: THREE.Camera) {
       glowGain = GLOW_DAY + (1 - GLOW_DAY) * night
       glowSize = 1 + (GLOW_NIGHT_SIZE - 1) * night
     },
-    /** One car at its drawn pose (`yaw = atan2(dx, dz)`, forward = (sin, cos)). */
-    add(actor: Actor, x: number, y: number, z: number) {
-      if (actor.kind !== 'car' || actor.scale < 0.5) return
-      const braking = !!actor.brake
+    /** Read the exact matrix even on cached frames, after slope and suspension alignment. */
+    add(actor: Actor, geometry: number, transform: THREE.Matrix4) {
+      const model = models[geometry]
+      if (!model || actor.scale < 0.5) return
       const indicator = actor.indicator ?? 'none'
-      if (!braking && indicator === 'none') return
-      const dx = x - camera.position.x,
-        dz = z - camera.position.z
-      const far2 = dx * dx + dz * dz
-      if (far2 > GLOW_FAR) return
       const flashing = indicator !== 'none' && blinkOn(actor)
-      if (!braking && !flashing) return
+      if (!actor.brake && !flashing) return
+      body.copy(transform)
+      const e = body.elements
+      view.setFromMatrixPosition(body).sub(camera.position)
+      const far2 = view.x * view.x + view.z * view.z
+      if (far2 > GLOW_FAR) return
       const distance = Math.sqrt(far2)
-      const fx = Math.sin(actor.yaw),
-        fz = Math.cos(actor.yaw)
-      const rx = -fz,
-        rz = fx // right of the heading (x east, z south)
-      const height = actor.height || 1.5
-      const lampY = y + Math.min(0.95, height * 0.55)
-      const back = actor.halfLength + 0.02
-      const front = actor.halfLength + 0.02
-      const corner = Math.max(0.55, actor.halfWidth - 0.14)
-      const bx = x - fx * back,
-        bz = z - fz * back
-      // Seen from behind? Halos of the tail only show to people behind the car, the front ones to those ahead.
-      const fromBehind = dx * fx + dz * fz > 0
+      const facing = (view.x * e[8] + view.y * e[9] + view.z * e[10]) / Math.max(0.001, actor.scale * view.length())
+      const gain = THREE.MathUtils.smoothstep(Math.abs(facing), 0.12, 0.65)
       const near = far2 <= LAMP_NEAR
-      const left = indicator === 'left' || indicator === 'hazard'
-      const right = indicator === 'right' || indicator === 'hazard'
-      if (braking) {
-        if (near) {
-          lamp(bx - rx * (corner - 0.1), lampY, bz - rz * (corner - 0.1), actor.yaw, 0.3, 0.13, BRAKE)
-          lamp(bx + rx * (corner - 0.1), lampY, bz + rz * (corner - 0.1), actor.yaw, 0.3, 0.13, BRAKE)
-          // High-mounted stop lamp under the rear window.
-          lamp(bx + fx * 0.06, y + height * 0.9, bz + fz * 0.06, actor.yaw, 0.42, 0.045, BRAKE)
-        }
-        if (fromBehind) {
-          const hx = bx - fx * 0.12,
-            hz = bz - fz * 0.12
-          halo(hx - rx * (corner - 0.1), lampY, hz - rz * (corner - 0.1), distance, BRAKE, 1)
-          halo(hx + rx * (corner - 0.1), lampY, hz + rz * (corner - 0.1), distance, BRAKE, 1)
+      if (actor.brake) {
+        if (near) lamp(model.stop, BRAKE)
+        if (facing > 0 && gain > 0) {
+          halo(model.left.brake, distance, BRAKE, 0.58 * gain)
+          halo(model.right.brake, distance, BRAKE, 0.58 * gain)
         }
       }
       if (!flashing) return
-      const fxp = x + fx * front,
-        fzp = z + fz * front
-      for (const [on, sign] of [
-        [left, -1],
-        [right, 1],
-      ] as const) {
-        if (!on) continue
-        const ox = rx * corner * sign,
-          oz = rz * corner * sign
-        if (near) {
-          lamp(bx + ox, lampY + 0.13, bz + oz, actor.yaw, 0.16, 0.09, AMBER)
-          lamp(fxp + ox, lampY - 0.08, fzp + oz, actor.yaw, 0.16, 0.08, AMBER)
-        }
-        if (fromBehind) halo(bx - fx * 0.12 + ox, lampY + 0.13, bz - fz * 0.12 + oz, distance, AMBER, 0.85)
-        else halo(fxp + fx * 0.12 + ox, lampY - 0.08, fzp + fz * 0.12 + oz, distance, AMBER, 0.85)
+      for (const key of ['left', 'right'] as const) {
+        if (indicator !== key && indicator !== 'hazard') continue
+        const side = model[key]
+        if (near) lamp(side.turn, AMBER)
+        if (gain > 0) halo(facing > 0 ? side.rear : side.front, distance, AMBER, 0.5 * gain)
       }
     },
     end() {
-      lamps.count = lampCount
+      for (let i = lampCount; i < slots.length; i++) lamps.setVisibleAt(slots[i], false)
+      lamps.visible = lampCount > 0
       glow.count = glowCount
-      for (const mesh of [lamps, glow]) {
-        mesh.instanceMatrix.needsUpdate = true
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      }
+      glow.instanceMatrix.needsUpdate = true
+      if (glow.instanceColor) glow.instanceColor.needsUpdate = true
     },
     dispose() {
-      for (const mesh of [lamps, glow]) {
-        scene.remove(mesh)
-        mesh.geometry.dispose()
-        const material = mesh.material as THREE.MeshBasicMaterial
-        material.map?.dispose()
-        material.dispose()
-        mesh.dispose()
-      }
+      scene.remove(lamps, glow)
+      lamps.material.dispose()
+      lamps.dispose()
+      glow.geometry.dispose()
+      glow.material.map?.dispose()
+      glow.material.dispose()
+      glow.dispose()
     },
   }
 }

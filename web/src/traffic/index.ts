@@ -102,7 +102,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
   const effects=interactions(scene,camera,rules,sightBlocked)
-  const lights=carLights(scene,camera)
   let sim:Traffic|undefined,key='',laneHeights:LaneHeightIndex|undefined
   const STATIC=cityFlowEnabled?FLOW_DESKTOP_ACTORS:MAX_ACTORS
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
@@ -159,6 +158,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // IDOK-1042: night ground light pools under traffic (one InstancedMesh, zero dynamic lights).
   const pools=trafficLightPools(scene)
   const geometryIds=models.geometries.map(g=>batch.addGeometry(g))
+  const lights=carLights(scene,camera,models.geometries)
+  const lightPose=new THREE.Matrix4()
   releaseSourceGeometry(models.geometries)
   const slotGeometry=new Int16Array(SLOTS).fill(-1),slotPaint:(THREE.Color|undefined)[]=[],slotShown=new Uint8Array(SLOTS)
   for(let slot=0;slot<SLOTS;slot++){batch.addInstance(geometryIds[0]);batch.setVisibleAt(slot,false)}
@@ -427,13 +428,28 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     people.animate(dt,lag);showThrown(dt);riders.animate(dt,lag,syncRiddenVehicle)
     if(verify&&mesh.userData.cityFlow)Object.assign(mesh.userData.cityFlow,{crowdCount:people.count,crowdVisible:people.visibleCount,crowdPooled:people.pooledCount})
   }
+  // Include the render-only frames between simulation steps. Parked cars and hidden slots never emit.
+  function syncLights(source?:Traffic,lag=0){
+    lights.begin((source?.time??0)+lag)
+    if(source){
+      const actors=source.actors
+      for(let i=0;i<actors.length;i++){
+        const actor=actors[i]
+        if(!slotShown[i]||actor.kind!=='car'||actor.knock)continue
+        if(!actor.brake&&(!actor.indicator||actor.indicator==='none'))continue
+        batch.getMatrixAt(i,lightPose)
+        lights.add(actor,slotGeometry[i],lightPose)
+      }
+    }
+    lights.end()
+  }
   function update(dt:number,alpha:number,player?:THREE.Vector3,vehicle?:Blocker,enabled=true){
     npcLag=undefined
     const dutyActive=Boolean(getActiveDutyTraffic())
     useKnockableRiders(enabled&&sim?nearKnockable:undefined)
     if(enabled){useTrafficSolids(near);useTrafficPedestrians(nearPeds)}
     else if(!dutyActive){useTrafficSolids(undefined);useTrafficPedestrians(undefined)}
-    if(!enabled){effects.clear();pools.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
+    if(!enabled){syncLights();effects.clear();pools.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
     updateParking(camera.position.x,camera.position.z)
     parked.update(dt,player??camera.position)
     parkLodAt-=dt;if(parkLodAt<=0){parkLodAt=.5;parked.refreshLod()}
@@ -442,7 +458,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     try{covers?.update(dt,player??camera.position)}catch(error){if(!coversFailed){coversFailed=true;console.warn('Manhole covers unavailable',error)}}
     try{if(posts&&heads){posts.sync(heads);posts.update(dt,player??camera.position)}}catch(error){if(!postsFailed){postsFailed=true;console.warn('Bollards unavailable',error)}}
     try{stops?.update(dt,player??camera.position)}catch(error){if(!stopsFailed){stopsFailed=true;console.warn('Bus stops unavailable',error)}}
-    if(verify&&mesh.userData.staticOnly){hide(0,STATIC);mesh.count=0;mesh.userData.allMotors=[];heads?.update(dt,player??camera.position);return}
+    if(verify&&mesh.userData.staticOnly){syncLights();hide(0,STATIC);mesh.count=0;mesh.userData.allMotors=[];heads?.update(dt,player??camera.position);return}
     const liveCenter=player??camera.position
     const center=warming ? warmCenter.copy(liveCenter).multiplyScalar(100).round().multiplyScalar(.01) : liveCenter
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
@@ -467,7 +483,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       else {sim=undefined;laneHeights=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(switching)continueSwitch(switching)
-    if(!sim){effects.clear();pools.clear();lights.begin(0);lights.end();heads?.update(dt,center);return}
+    if(!sim){effects.clear();pools.clear();syncLights();heads?.update(dt,center);return}
     // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
     if(replayHeld)return
     // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
@@ -500,6 +516,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
           show(index,entry.full,ex,ey,ez,actor.yaw,actor.scale,false,ep,er,undefined,true)
         }
       }
+      syncLights(sim,accumulator)
       return
     }
     mesh.count=sim.actors.length
@@ -507,7 +524,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
     wheelBudget.triangles=BUCKET_PER_CALL;wheelBudget.writes=BUCKET_WRITES_PER_CALL;stagger.next(elapsed-accumulator)
-    lights.begin(elapsed)
     if(verify){
       const slot=alignIndex++%256
       ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls;(mesh.userData.reusedFixes??=[])[slot]=reused
@@ -577,10 +593,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
-      if(actor.kind==='car')lights.add(actor,sx,actor.y,sz)
       show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track,actor.kind!=='person'&&unseenAt(sx,actor.y,sz,liveCenter))
     })
-    lights.end()
+    syncLights(sim,accumulator)
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)
     if(verify){
@@ -616,7 +631,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       templatesReady=false
       void Promise.all([people.prepareTemplates(),riders.prepareTemplates()]).then(()=>{templatesReady=true},()=>{templatesReady=true})
       replayHeld=true;loadGeneration++;switching=undefined;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear();pools.clear()
-      mesh.count=0;hide(0,STATIC);cadence.reset();stepped=0;npcLag=undefined
+      mesh.count=0;hide(0,STATIC);syncLights();cadence.reset();stepped=0;npcLag=undefined
     },
     /** True once the cell graph has loaded after `reset`. */
     get loaded(){return !!sim&&templatesReady},

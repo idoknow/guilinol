@@ -60,7 +60,10 @@ export const TWO_WHEEL_GRIP = {x: 0.264, y: 1.128, z: -0.262} as const
 /** Seat top height shared by every body (rider rig sits at the same hip height on all of them). */
 export const TWO_WHEEL_SEAT_TOP = 0.79
 
+export const TWO_WHEEL_LENSES = {head: 0xfff1d8, led: 0xebf4ff, tail: 0xc8161d, amber: 0xff8c1a}
+
 const C = {
+  ...TWO_WHEEL_LENSES,
   tire: 0x1d1f22,
   rim: 0xb9c0c6,
   spoke: 0xa5acb2,
@@ -78,11 +81,7 @@ const C = {
   red: 0xc42a26,
   gold: 0xd9a43a,
   smoke: 0x1a1d21,
-  head: 0xfff1d8,
-  led: 0xebf4ff,
   lcd: 0x8fdcec,
-  tail: 0xc8161d,
-  amber: 0xff8c1a,
   glass: 0x1b2a34,
   clear: 0xa8c2d0,
   mirror: 0xa9bfcb,
@@ -743,6 +742,7 @@ function tailLamp(k: JointKit, kind: TailLamp, end: Sec) {
     bowl(w * 1.5, 0.075)
     for (const s of [-1, 1]) {
       lit(0.012, 0.052, s * 0.1, y)
+      lit(0.026, 0.014, s * 0.075, y, C.amber)
       for (const dy of [-0.02, 0.02]) lit(0.04, 0.012, s * 0.084, y + dy)
     }
   } else if (kind === 'split') {

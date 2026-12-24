@@ -619,7 +619,7 @@ function grille(cap: Cap, sh: Shape, paint: Paint) {
  * thin lip bar across it, and slim LED fog strips lying flush at the corners beside it. Nothing crosses anything:
  * no upright vents over the fog lamps, no bar poking out of the bumper corner.
  */
-function lowerFascia(cap: Cap, sh: Shape, lens: number) {
+function lowerFascia(cap: Cap, sh: Shape) {
   const I = sh.feat.intake,
     ev = sh.grille === 'closedEv',
     ih = ev ? I.h * 1.4 : I.h,
@@ -649,7 +649,7 @@ function lowerFascia(cap: Cap, sh: Shape, lens: number) {
     for (const s of [-1, 1]) {
       const cx = s * (edge - len / 2)
       cap.quad(len + 0.02, 0.03, cx, fy, 0.003, C.smoke, M.TRIM)
-      cap.quad(len, 0.011, cx, fy, 0.0055, lens, M.LAMP)
+      cap.quad(len, 0.011, cx, fy, 0.0055, C.fog, M.LAMP)
     }
 }
 
@@ -665,6 +665,7 @@ function tailLamps(cap: Cap, sh: Shape) {
       cap.quad(full - 0.04, h * 0.22, 0, y + h * 0.08, 0.006, C.tail, M.LAMP)
       for (const s of [-1, 1]) {
         cap.quad(w * 0.42, h * 0.4, s * (x + w * 0.22), y + h * 0.05, 0.007, C.brake, M.LAMP)
+        cap.quad(w * 0.38, h * 0.14, s * (x + w * 0.22), y - h * 0.25, 0.007, C.amber, M.LAMP)
         cap.quad(0.06, h * 0.22, s * (x - w * 0.35), y - h * 0.22, 0.007, C.reverse, M.LAMP)
       }
       break
@@ -678,6 +679,7 @@ function tailLamps(cap: Cap, sh: Shape) {
       cap.quad(span, 0.007, 0, ly + 0.021, 0.006, C.chrome, M.METAL)
       for (const s of [-1, 1]) {
         cap.quad(w * 0.42, h * 0.32, s * (x + w * 0.12), y - h * 0.15, 0.007, C.brake, M.LAMP)
+        cap.quad(w * 0.09, h * 0.32, s * (x + w * 0.395), y - h * 0.15, 0.007, C.amber, M.LAMP)
         cap.quad(w * 0.16, h * 0.24, s * (x - w * 0.22), y - h * 0.15, 0.007, C.reverse, M.LAMP)
       }
       break
@@ -695,6 +697,7 @@ function tailLamps(cap: Cap, sh: Shape) {
           if (F.tail.frame) cap.k.rbox(vw + 0.024, vh + 0.024, 0.026, 0.014, vx, vy, cap.z(0.002), C.smoke, M.TRIM)
           cap.k.rbox(vw, vh, 0.03, 0.012, vx, vy, cap.z(0.004), C.tail, M.LAMP)
           cap.quad(vw * 0.7, vh * 0.24, vx, vy - vh * 0.3, 0.0215, C.reverse, M.LAMP)
+          cap.quad(vw * 0.7, vh * 0.12, vx, vy - vh * 0.075, 0.0215, C.amber, M.LAMP)
           cap.quad(vw * 0.7, vh * 0.3, vx, vy + vh * 0.18, 0.0215, C.brake, M.LAMP)
         } else if (sh.tail === 'ring') {
           // Round (oval on `oval` cars) chrome-ringed tail lamps.
@@ -703,11 +706,14 @@ function tailLamps(cap: Cap, sh: Shape) {
           cap.disc(R * 1.15 * ox, R * 1.15, 14, cx, y, 0.003, C.chrome, M.METAL)
           cap.disc(R * ox, R, 14, cx, y, 0.005, C.tail, M.LAMP)
           cap.ring(R * 0.45, R * 0.62, ox, 12, cx, y, 0.007, C.brake)
+          const arc = new T.RingGeometry(R * 0.73, R * 0.94, 6, 1, (s > 0 ? -0.25 : 0.75) * Math.PI, Math.PI / 2)
+          cap.k.add(arc.scale(ox, 1, 1), C.amber, M.LAMP, cx, y, cap.z(0.007))
           cap.disc(R * 0.25 * ox, R * 0.25, 8, cx, y, 0.007, C.reverse, M.LAMP)
         } else {
           cap.box(w + 0.02, h + 0.02, 0.012, cx, y, C.smoke, M.TRIM)
           cap.box(w, h, 0.015, cx, y, C.tail, M.LAMP)
           cap.quad(w * 0.5, h * 0.38, cx + s * w * 0.14, y + h * 0.12, 0.013, C.brake, M.LAMP)
+          cap.quad(w * 0.3, h * 0.21, cx + s * w * 0.24, y - h * 0.235, 0.013, C.amber, M.LAMP)
           cap.quad(w * 0.22, h * 0.3, cx - s * w * 0.3, y - h * 0.22, 0.013, C.reverse, M.LAMP)
         }
       }
@@ -726,7 +732,9 @@ function details(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Pain
     plateKind = CAR_CATALOG[kind].plate
   if (far) {
     for (const s of [-1, 1]) nose.quad(F.head.w, F.head.h, s * F.head.x, F.head.y, 0.004, C.led, M.LAMP)
-    tail.quad(2 * F.tail.x + F.tail.w, F.tail.h, 0, F.tail.y, 0.004, C.tail, M.LAMP)
+    for (const s of [-1, 1]) tail.quad(F.tail.w, F.tail.h, s * F.tail.x, F.tail.y, 0.004, C.tail, M.LAMP)
+    if (sh.tail === 'bar' || sh.tail === 'wing' || F.tail.bar)
+      tail.quad(2 * F.tail.x - F.tail.w, 0.02, 0, F.tail.y, 0.004, C.tail, M.LAMP)
     plate(nose, F.plateF, plateKind, true)
     plate(tail, F.plateR, plateKind, true)
     return
@@ -734,7 +742,7 @@ function details(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Pain
   const lens = X.halogen ? C.halogen : C.led
   grille(nose, sh, paint)
   headLamps(nose, sh, lens)
-  lowerFascia(nose, sh, lens)
+  lowerFascia(nose, sh)
   // Tube-bumper cars (extras: guards) carry the front plate on the bar face, not hidden behind it.
   if (X.guards) plate(new Cap(k, zf - 0.095, -1), sh.st[0][1] + 0.18, plateKind, false)
   else plate(nose, F.plateF, plateKind, false)
@@ -744,8 +752,12 @@ function details(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Pain
   if (bumperHalf > 0.2) tail.box(2 * bumperHalf, 0.1, 0.05, 0, F.bumperR + 0.01, C.trim, M.TRIM)
   const plateX = F.plateRX ?? 0
   if (sh.tail === 'vertical') tail.quad(0.5, 0.19, plateX, F.plateR, 0.004, C.trim, M.TRIM)
-  // Family van: high-mount brake lamp under the roof edge of the upright tailgate.
-  if (kind === 'mpv') k.box(0.4, 0.03, 0.03, 0, roofY(sh, zr - 0.14) - 0.07, zr - 0.115, C.brake, M.LAMP)
+  // Seat the third stop lamp on the actual rear-glass slope, including near-vertical hatches and pickup cabs.
+  const [top, bottom] = sh.rg
+  const z = top + (bottom - top) * 0.7
+  const slope = Math.atan2(roofSurfY(sh, z + 0.01, 0) - roofSurfY(sh, z - 0.01, 0), 0.02)
+  const lamp = new T.PlaneGeometry(0.32, 0.03).rotateX(-slope - Math.PI / 2)
+  k.add(lamp, C.brake, M.LAMP, 0, roofSurfY(sh, z, 0) + 0.002 * Math.cos(slope), z - 0.002 * Math.sin(slope))
   plate(tail, F.plateR, plateKind, false, plateX)
   // Raised gloss-black window posts between the panes (B / C pillars, bus window posts).
   for (const [z0, z1, zone] of sh.zones)
@@ -762,13 +774,13 @@ function details(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Pain
       const cup = new T.SphereGeometry(1, 12, 6, Math.PI, Math.PI).scale(0.085, 0.042, 0.075)
       k.add(cup, shellTone[0], shellTone[1], s * (x + 0.12), y, z + 0.04)
       new Cap(k, z + 0.04, 1).disc(0.084, 0.041, 12, s * (x + 0.12), y, 0.001, C.mirror, M.GLASS)
-      k.box(0.07, 0.008, 0.012, s * (x + 0.13), y - 0.03, z - 0.012, C.amber, M.LAMP)
+      k.box(0.07, 0.008, 0.012, s * (x + 0.13), y - 0.03, z - 0.012, C.repeater, M.LAMP)
     } else if (!X.busMirror) {
       k.box(0.1, 0.028, 0.05, s * (x + 0.03), y, z, C.gloss, M.TRIM)
       const shellTone: Tone = darkCaps ? [C.gloss, M.TRIM] : [paint(9, y, z), M.PAINT]
       k.add(frustumBox(0.15, 0.08, 0.13, 0.07, 0.09), shellTone[0], shellTone[1], s * (x + 0.11), y - 0.045, z + 0.01)
       new Cap(k, z + 0.051, 1).quad(0.12, 0.065, s * (x + 0.11), y, 0.001, C.mirror, M.GLASS)
-      k.box(0.11, 0.012, 0.02, s * (x + 0.11), y - 0.03, z - 0.034, C.amber, M.LAMP)
+      k.box(0.11, 0.012, 0.02, s * (x + 0.11), y - 0.03, z - 0.034, C.repeater, M.LAMP)
     }
     for (const hz of F.handles.z)
       k.box(0.022, 0.028, 0.15, s * (sideX(sh, hz, F.handles.y) + 0.008), F.handles.y, hz, C.chrome, M.METAL)
@@ -1278,8 +1290,11 @@ function truckBody(k: PartKit, far: boolean, paint: number) {
     k.box(1.86, 1.36, 1.4, 0, 1.36, -1.78, paint, M.PAINT)
     new Cap(k, -2.48, -1).quad(1.6, 0.56, 0, 1.7, 0.01, C.glassF, M.GLASS)
     k.box(2.0, 2.0, 3.6, 0, 1.98, 0.8, C.cargo, M.TRIM)
-    new Cap(k, -2.48, -1).quad(1.4, 0.12, 0, 0.95, 0.01, C.led, M.LAMP)
-    back.quad(1.8, 0.1, 0, 0.72, 0.012, C.tail, M.LAMP)
+    k.box(1.9, 0.12, 0.12, 0, 0.62, 2.6, C.trim, M.TRIM)
+    for (const s of [-1, 1]) {
+      new Cap(k, -2.48, -1).quad(0.32, 0.1, s * 0.66, 0.985, 0.01, C.led, M.LAMP)
+      back.quad(0.28, 0.08, s * 0.66, 0.62, 0.062, C.tail, M.LAMP)
+    }
     return
   }
   truckCab(k, paint, 'yellow')
@@ -1301,9 +1316,9 @@ function truckBody(k: PartKit, far: boolean, paint: number) {
       k.box(0.04, 0.12, 0.03, s * x, 1.6, 2.628, C.steel, M.METAL)
       k.box(0.14, 0.022, 0.02, s * (x + 0.06), 1.62, 2.64, C.steel, M.METAL)
     }
-    back.quad(0.2, 0.08, s * 0.7, 0.62, 0.072, C.tail, M.LAMP)
-    back.quad(0.07, 0.08, s * 0.52, 0.62, 0.072, C.amber, M.LAMP)
-    back.quad(0.07, 0.08, s * 0.88, 0.62, 0.072, C.reverse, M.LAMP)
+    back.quad(0.2, 0.08, s * 0.7, 0.62, 0.062, C.tail, M.LAMP)
+    back.quad(0.07, 0.08, s * 0.52, 0.62, 0.062, C.amber, M.LAMP)
+    back.quad(0.07, 0.08, s * 0.88, 0.62, 0.062, C.reverse, M.LAMP)
   }
   k.cyl(0.17, 0.17, 0.62, 10, -0.68, 0.56, -0.55, C.steel, M.METAL, 'z')
   k.box(0.5, 0.2, 0.02, 0, 0.86, 2.63, C.gloss, M.TRIM)
@@ -1311,6 +1326,7 @@ function truckBody(k: PartKit, far: boolean, paint: number) {
   for (const s of [-1, 1]) k.box(2.02, 0.05, 0.05, 0, s > 0 ? 2.96 : 1.0, 2.6, C.cargoRib, M.TRIM)
   k.box(0.02, 1.9, 0.02, 0, 1.98, 2.605, C.cargoRib, M.TRIM)
   k.box(1.9, 0.12, 0.12, 0, 0.62, 2.6, C.trim, M.TRIM)
+  back.quad(0.32, 0.03, 0, 2.96, 0.027, C.brake, M.LAMP)
   plate(new Cap(k, 2.62, 1), 0.86, 'yellow', false)
 }
 
@@ -1331,11 +1347,11 @@ function flatbedBody(k: PartKit, far: boolean, paint: number) {
   if (far) {
     k.box(1.6 * sc * 1.16, 1.3, 1.2, 0, 1.15, zCab, paint, M.PAINT)
     new Cap(k, -2.3, -1).quad(1.3, 0.48, 0, 1.45, 0.01, C.glassF, M.GLASS)
-    new Cap(k, -2.3, -1).quad(1.2, 0.1, 0, 0.85, 0.01, C.led, M.LAMP)
+    for (const s of [-1, 1]) new Cap(k, -2.3, -1).quad(0.28, 0.1, s * 0.57, 0.85, 0.01, C.led, M.LAMP)
     k.box(2 * bw, 0.4, z1 - z0, 0, floor + 0.1, (z0 + z1) / 2, paint, M.PAINT)
     k.box(1.4, 0.4, 2.2, 0, floor + 0.5, 0.4, CRATES[0], M.TRIM)
-    k.box(0.9, 0.08, 0.1, 0, 0.55, z1 + 0.03, C.under, M.TRIM)
-    back.quad(1.5, 0.08, 0, 0.6, 0.012, C.tail, M.LAMP)
+    k.box(1.5, 0.1, 0.1, 0, 0.6, z1 + 0.03, C.trim, M.TRIM)
+    for (const s of [-1, 1]) back.quad(0.24, 0.07, s * 0.56, 0.6, 0.082, C.tail, M.LAMP)
     return
   }
   const cab = new PartKit()
@@ -1364,6 +1380,7 @@ function flatbedBody(k: PartKit, far: boolean, paint: number) {
     k.cyl(r * 0.98, r * 0.98, tw * 0.9, 14, s * (track - tw - 0.01), r, wz[1], C.tire, M.RUBBER, 'x')
   }
   k.box(2 * bw, board, 0.03, 0, yb, z1 - 0.015, paint, M.PAINT)
+  back.quad(0.32, 0.03, 0, floor + board - 0.04, 0.002, C.brake, M.LAMP)
   k.box(2 * bw, 0.72, 0.04, 0, floor + 0.36, z0, C.gloss, M.TRIM)
   for (let i = 0; i < 5; i++)
     k.box(0.02, 0.7, 0.02, ((i + 0.5) / 5 - 0.5) * 2 * bw, floor + 0.36, z0 + 0.03, C.steel, M.METAL)

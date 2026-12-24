@@ -331,6 +331,8 @@ export const CAR_TONES = {
   tail: 0xc8161d,
   brake: 0xe41f1a,
   amber: 0xff8c1a,
+  repeater: 0xf78b24,
+  fog: 0xfff2da,
   reverse: 0xefeee8,
   plateBlue: 0x1f4f9e,
   plateGreenTop: 0xd0e0d4,

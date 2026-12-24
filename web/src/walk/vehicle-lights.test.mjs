@@ -120,3 +120,64 @@ test('boat lantern rig gates on night, obeys LOD & shimmer budget, and splits la
   assert.equal(rig.probe().lit, false)
   rig.dispose()
 })
+
+test('切换 12 款两轮车和轿车时，灯面与对应关节上的原模型顶点重合，远近光共用灯距', async () => {
+  const {createDynamicCar, createDynamicEbike} = await import('./vehicle-model.ts')
+  const {TWO_WHEEL_MODELS, twoWheelBaseStyle} = await import('./two-wheel-models.ts')
+  const {Vector3} = await import('three')
+  const check = (rig, car, label) => {
+    const state = {
+      pos: new Vector3(1, 2, 3),
+      heading: 0.2,
+      groundPitch: 0.1,
+      steerInput: 0.5,
+      speed: 5,
+      lean: 0.2,
+      wheelie: 0.05,
+      braking: true,
+      leftSignalLit: true,
+      night: 1,
+      dt: 0.05,
+    }
+    const beam = rig.root.getObjectByName(car ? 'car-beam-cone' : 'bike-beam-cone')
+    const spacings = []
+    for (const headlight of ['low', 'high']) {
+      rig.update({...state, headlight})
+      const u = beam.material.uniforms
+      spacings.push((u.uHalfSpacing.value * beam.scale.x) / u.uSpread.value)
+    }
+    assert.ok(Math.abs(spacings[0] - spacings[1]) < 1e-6)
+    rig.root.updateMatrixWorld(true)
+    const original = []
+    rig.root.traverse(m => {
+      const a = m.geometry?.attributes
+      if (!a?.aMat) return
+      for (let i = 0; i < a.position.count; i++)
+        if (a.aMat.getX(i) === 5)
+          original.push(new Vector3().fromBufferAttribute(a.position, i).applyMatrix4(m.matrixWorld))
+    })
+    for (const name of car ? ['car-front-lamps', 'car-rear-lamps'] : ['ebike-head-cluster', 'ebike-tail-cluster']) {
+      const mesh = rig.root.getObjectByName(name)
+      const {position, aMeta} = mesh.geometry.attributes
+      const channels = new Set()
+      for (let i = 0; i < mesh.geometry.groups[0].count; i++) {
+        const p = new Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld)
+        assert.ok(
+          original.some(v => v.distanceToSquared(p) < 1e-11),
+          `${label} ${name}`,
+        )
+        channels.add(aMeta.getY(i))
+      }
+      for (const ch of [0, 2, 3]) assert.ok(channels.has(ch), `${label} ${name} ${ch}`)
+    }
+  }
+  const bike = createDynamicEbike()
+  for (const id of TWO_WHEEL_MODELS) {
+    bike.setBodyStyle(twoWheelBaseStyle(id), id)
+    check(bike, false, id)
+  }
+  bike.dispose()
+  const car = createDynamicCar()
+  check(car, true, 'sedan')
+  car.dispose()
+})

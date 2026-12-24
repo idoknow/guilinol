@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：33 款原创汽车（30 款民用 / 商用 + 3 款桂林官方车队）× 每款 10 色加权调色板、12 款广西本土两轮车（2 款国标电动自行车 + 10 款广西电摩）× 每款 10 色调色板、车辆双层清漆分层材质、车流夜间地面光池、龟龟打车专用车模
-> 代码入口：`web/src/look/vehicle-material.ts`、`web/src/walk/vehicle-parts.ts`、`web/src/walk/car-catalog.ts`、`web/src/walk/car-shapes.ts`、`web/src/walk/car-models.ts`、`web/src/walk/two-wheel-catalog.ts`、`web/src/walk/scooter-shield.ts`、`web/src/walk/two-wheel-models.ts`、`web/src/walk/ebike-mounts.ts`、`web/src/walk/vehicle-model.ts`、`web/src/taxi-ride/model.ts`、`web/src/traffic/models.ts`、`web/src/traffic/light-pools.ts`
-> 最后核对：2026-12-07
+> 代码入口：`web/src/look/vehicle-material.ts`、`web/src/walk/vehicle-parts.ts`、`web/src/walk/car-catalog.ts`、`web/src/walk/car-shapes.ts`、`web/src/walk/car-models.ts`、`web/src/walk/two-wheel-catalog.ts`、`web/src/walk/scooter-shield.ts`、`web/src/walk/two-wheel-models.ts`、`web/src/walk/ebike-mounts.ts`、`web/src/walk/vehicle-model.ts`、`web/src/taxi-ride/model.ts`、`web/src/traffic/models.ts`、`web/src/traffic/light-pools.ts`、`web/src/traffic/car-lights.ts`、`web/src/walk/lens-surfaces.ts`、`web/src/walk/vehicle-lights.ts`
+> 最后核对：2026-12-24
 
 步行世界（停放车、玩家驾驶轿车、骑行电动车）和街头车流共用同一套程序化车模与车辆分层着色器。车型比例、涂装与广西电摩造型调研依据 [桂林街头载具实拍参考](refs/vehicles/README.md)；严格去品牌化，不使用任何真实品牌名、车标、英文拼写、商业外卖标识或共享单车品牌色。
 
@@ -60,13 +60,14 @@ new THREE.Mesh(suv, vehicleMaterial())
   - 车漆：金属底漆随视角冷暖翻转（flop）+ 锐利清漆 Fresnel；对水平朝上面（`vehWN.y`）的低明度深黑/墨灰车漆同时压实广角天空反射与直接镜面泛白，俯视角下引擎盖与车顶保持深邃钢琴烤漆；高明度珍珠白经 `vehPaintKnee` 软膝保留正午明暗层次。
   - 玻璃：深墨绿蓝底色 + 陡 Fresnel；压低水平地平线带并把主天际反射上移到 `r.y ∈ [0.18, 0.55]`，消除竖直侧窗腰部乳白条带。
   - 灯罩：白天常态尾灯发光降至 `0.12`（夜间随 `uNight` 升至 `1.85`），并经 `vehSoftKnee` 保饱和限幅。
+- **车灯贴合**。车流和玩家载具从模型的 `LAMP` 面提取灯罩三角形。车流使用车轮贴地后的车身矩阵，玩家汽车灯组跟随悬挂，电动自行车前灯跟随车把，电摩前灯跟随护板。切换车型时重建灯面、光晕和光束挂点。切远近光只调整照射范围和亮度，灯距保持不变。新增车型时需沿用对应的灯色常量，仪表和装饰件应与灯罩区分。
 - **夜间地面光池（`traffic/light-pools.ts`）**：1 个共享 `InstancedMesh`、0 个动态光源，相机 95 m 内 ≤ 48 辆车投射高斯暖白前光扇与车尾红微映，`uNight < 0.08` 整块隐藏。
 
 ## 约束与实测指标
 
-- 玩家驾驶家用轿车 `vehicleModel('car', 0..3)` 三角面为 **2,954**（满足 `scripts/car.mjs` `[1500, 3000]` 预算）；所有 33 款汽车远景替身 `< 380` 三角面；12 款两轮车远景替身 `< 300` 三角面。
+- 玩家驾驶家用轿车 `vehicleModel('car', 0..3)` 三角面为 **2,960**（满足 `scripts/car.mjs` `[1500, 3000]` 预算）；所有 33 款汽车远景替身 `< 380` 三角面；12 款两轮车远景替身 `< 300` 三角面。
 - 不新增任何 Three.js 实时光源（0 `PointLight` / `SpotLight` / `RectAreaLight`）。
-- 车流 `trafficModels()` 共 162 组几何（`1,154,664` 顶点 / 约 `60.04 MB`），实机最新 `main` + `world-dev-e4b2685294d1` 实测（0 WebGL/console 错误）：
+- 此前版本的车流 `trafficModels()` 共 162 组几何（`1,154,664` 顶点 / 约 `60.04 MB`），当时的 `main` + `world-dev-e4b2685294d1` 实测（0 WebGL/console 错误）：
   - 桌面 `1440×900`：解放桥白天 **55.5 FPS** / 夜间 **58.8 FPS**，中山中路白天 **54.5 FPS** / 夜间 **56.6 FPS**，十字街夜间 **57.7 FPS**；
   - 移动 `844×390 DPR=2 4×CPU` 节流（中山中路）：**52.2 FPS**（117 draw calls）。
 - 改装件对骑行车 draw call 增幅 ≤ 3。
@@ -81,6 +82,7 @@ npm run check:random
 npm run test:unit
 npm run test:save
 npm run test:replay
+node --import tsx --test web/src/traffic/car-lights.test.mjs web/src/walk/vehicle-lights.test.mjs
 node --import tsx scripts/check-car-physics.mjs
 node --import tsx scripts/check-ebike-stage1c.mjs
 node --import tsx scripts/test-shared-ebike-v1.mjs

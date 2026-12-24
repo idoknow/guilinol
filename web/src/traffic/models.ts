@@ -3,6 +3,7 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT,createVehicleMaterial} from '../look/vehicle-material'
 import {CAR_SCALE} from '../drive/scale'
+import {CAR_TONES} from '../walk/car-catalog'
 import {POLICE_LENS,buildCarGeometry,CAR_KINDS,CAR_CATALOG,pickCarPaint,type CarKind} from '../walk/car-models'
 import {accessoryClass,buildTwoWheelGeometry,TWO_WHEEL_MODELS,TWO_WHEEL_CATALOG,pickTwoWheelPaint,pickTwoWheelModel,twoWheelBaseStyle,type TwoWheelStyle,type TwoWheelModelId} from '../walk/two-wheel-models'
 import {accessories} from '../walk/ebike-mounts'
@@ -193,7 +194,16 @@ function carModel(kind:CarKind,far=false){
   const k=new Kit(),src=buildCarGeometry(kind,{far})
   const red=new T.Color(POLICE_LENS.red),blue=new T.Color(POLICE_LENS.blue)
   const near=(r:number,g:number,b:number,c:T.Color)=>Math.abs(r-c.r)+Math.abs(g-c.g)+Math.abs(b-c.b)<.02
-  k.addVehicle(src,Math.PI,kind==='police'?(r,g,b,y)=>y<1.35?0:near(r,g,b,red)?1:near(r,g,b,blue)?-1:0:undefined)
+  const car=k.addVehicle(src,Math.PI,kind==='police'?(r,g,b,y)=>y<1.35?0:near(r,g,b,red)?1:near(r,g,b,blue)?-1:0:undefined)
+  // Switched lenses must not glow all night while the corresponding signal is off.
+  const {aMask,color}=car.attributes,ink=new T.Color()
+  for(let i=0;i<aMask.count;i+=3){
+    if(aMask.getW(i)!==VEHICLE_MAT.LAMP)continue
+    const hex=ink.fromBufferAttribute(color,i).getHex()
+    if(hex===CAR_TONES.amber||hex===CAR_TONES.reverse||hex===CAR_TONES.repeater||(!far&&hex===CAR_TONES.brake)){
+      for(let j=i;j<i+3;j++)aMask.setY(j,0)
+    }
+  }
   src.dispose()
   const geometry=k.build();geometry.name=far?`${kind}@far`:kind;return geometry
 }

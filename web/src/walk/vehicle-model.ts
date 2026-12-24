@@ -1,5 +1,5 @@
 import {EBIKE_AXLES} from './two-wheel-ground'
-import {accessories,cowlLamp,STOCK_SCREENS,steeringZ,stockWindscreen} from './ebike-mounts'
+import {accessories,STOCK_SCREENS,steeringZ,stockWindscreen} from './ebike-mounts'
 import type {EbikeModLook} from './ebike-mods'
 import {createBurnoutSmoke} from './burnout-smoke'
 import * as T from 'three'
@@ -9,7 +9,7 @@ import {VEHICLE_MAT,createVehicleMaterial,vehicleMaterial} from '../look/vehicle
 import {finishPart,mirrorX} from './vehicle-parts'
 import {WALK_SEDAN_PAINTS,buildCarGeometry,buildCarWheel,carCaliper,carLayout,type CarKind} from './car-models'
 import {accessoryClass,buildTwoWheelGeometry,ebikeBodyStyleFor,twoWheelBaseStyle,type TwoWheelStyle,type TwoWheelModelId} from './two-wheel-models'
-import {SHIELD_LAMP,shieldPoint} from './scooter-shield'
+import {lensCenter,lensSurfaces} from './lens-surfaces'
 import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
 import {
   LIGHT_PALETTE,
@@ -455,97 +455,89 @@ function mergeRgbaParts(parts: T.BufferGeometry[]): T.BufferGeometry {
   return merged ?? new T.BufferGeometry()
 }
 
-/** Emoto head cluster in the chassis frame: twin lenses and corner turn lamps on the front shield's skin. */
-function emotoHeadDefs(rearZ: number): LampDef[] {
-  const L = SHIELD_LAMP, ly = (L.lens.y0 + L.lens.y1) / 2, lu = (L.lens.u0 + L.lens.u1) / 2
-  const ty = (L.turn.y0 + L.turn.y1) / 2, tu = (L.turn.u0 + L.turn.u1) / 2
-  const at = (y: number, u: number, off = .011): [number, number, number] => {const p = shieldPoint(y, u, off); return [p[0], p[1], p[2] - rearZ]}
-  return [
-    ...([-1, 1] as const).map((side): LampDef => ({
-      channel: 0,
-      pos: at(ly, side * lu),
-      size: [.075, .036, .006],
-      rot: [0, -side * .37, 0],
-      dir: [side * .36, 0, -.93],
-      color: LIGHT_PALETTE.bikeLow,
-      offColor: LIGHT_PALETTE.lensOffFront,
-      haloSize: .3,
-      haloColor: LIGHT_PALETTE.bikeHigh,
-      wetGroundY: 0,
-      wetWidth: .2,
-    })),
-    ...([-1, 1] as const).map((side): LampDef => ({
-      channel: side < 0 ? 2 : 3,
-      // Thin turn lens lying almost flush on the slim shield turn lamp (patch 3 mm proud).
-      pos: at(ty, side * tu, .0065),
-      size: [.05, .02, .004],
-      rot: [0, -side * .68, 0],
-      dir: [side * .55, 0, -.83],
-      color: LIGHT_PALETTE.amberTurn,
-      offColor: 0x4e3c1b,
-      haloSize: .34,
-    })),
-  ]
+/** Extract switched lenses once when the body is assembled, in the owning joint's local frame. */
+function modelLamps(body: T.BufferGeometry, kind: 'car' | 'bike', front: boolean, cg = 0) {
+  const {left, right, center} = lensSurfaces(body, kind, front, -cg)
+  const car = kind === 'car'
+  const lamps: LampDef[] = []
+  const add = (surface: number[], channel: LampDef['channel'], side: number, haloSize: number) => {
+    if (!surface.length) return
+    const turn = channel === 2 || channel === 3
+    const reverse = channel === 1
+    const pos = lensCenter(surface).toArray()
+    const tilt = turn ? side * 0.35 : 0
+    lamps.push({
+      surface,
+      channel,
+      pos,
+      dir: [tilt, 0, (front ? -1 : 1) * Math.sqrt(1 - tilt * tilt)],
+      color: turn
+        ? LIGHT_PALETTE.amberTurn
+        : reverse
+          ? LIGHT_PALETTE.reverseWarm
+          : front
+            ? car
+              ? LIGHT_PALETTE.carLow
+              : LIGHT_PALETTE.bikeLow
+            : LIGHT_PALETTE.brakeCore,
+      offColor: turn
+        ? 0x5c4620
+        : reverse
+          ? LIGHT_PALETTE.lensOffReverse
+          : front
+            ? LIGHT_PALETTE.lensOffFront
+            : LIGHT_PALETTE.lensOffTail,
+      haloSize,
+      haloColor:
+        turn || reverse
+          ? undefined
+          : front
+            ? car
+              ? LIGHT_PALETTE.carHigh
+              : LIGHT_PALETTE.bikeHigh
+            : LIGHT_PALETTE.brakeHalo,
+      wetGroundY: turn || !haloSize ? undefined : -cg,
+      wetWidth: car ? 0.34 : 0.22,
+    })
+  }
+  if (!car) {
+    // Split shield lights get two halos. A ring or a capsule crossing the centre stays one piece.
+    const halves = [left.main, right.main]
+    let split = true
+    for (let i = 0; i < center.length; i += 9) {
+      const x = center[i],
+        x1 = center[i + 3],
+        x2 = center[i + 6]
+      if (Math.min(Math.abs(x), Math.abs(x1), Math.abs(x2)) < 0.004 || Math.min(x, x1, x2) * Math.max(x, x1, x2) < 0) {
+        split = false
+        break
+      }
+      const half = halves[x < 0 ? 0 : 1]
+      for (let j = i; j < i + 9; j++) half.push(center[j])
+    }
+    if (!split) {
+      left.main.length = right.main.length = 0
+      add(center, 0, 0, front ? 0.26 : 0.19)
+    }
+  }
+  for (const [s, lens] of [
+    [-1, left],
+    [1, right],
+  ] as const) {
+    add(lens.main, 0, s, car ? (front ? 0.37 : 0.31) : 0.17)
+    add(lens.reverse, 1, s, 0.18)
+    add(lens.turn, s < 0 ? 2 : 3, s, car ? 0.17 : 0.12)
+  }
+  if (car && !front) add(center, 4, 0, 0)
+  return lamps
 }
 
-/**
- * Lamp-cluster lenses for each body. ebike: head cluster in the steering frame (origin z = steeringZ) on the
- * round lamp; emoto: head cluster in the chassis frame (origin z = rearZ) on the front shield, which does not
- * steer. Tail cluster in the chassis frame. Lenses sit a few millimetres proud of the modelled lamp glass.
- */
-function ebikeLampDefs(style: TwoWheelStyle, rearZ: number): {head: LampDef[], tail: LampDef[]} {
-  const e = style === 'ebike'
-  const headZ = cowlLamp.z - .028 - steeringZ
-  const head: LampDef[] = !e ? emotoHeadDefs(rearZ) : [
-    {
-      channel: 0,
-      pos: [0, cowlLamp.y, headZ],
-      size: [.10, .07, .012],
-      dir: [0, 0, -1],
-      color: LIGHT_PALETTE.bikeLow,
-      offColor: LIGHT_PALETTE.lensOffFront,
-      haloSize: .42,
-      haloColor: LIGHT_PALETTE.bikeHigh,
-      wetGroundY: 0,
-      wetWidth: .28,
-    },
-    ...([-1, 1] as const).map((side): LampDef => ({
-      channel: side < 0 ? 2 : 3,
-      pos: [side * .16, 1.06, -.486 - steeringZ],
-      size: [.045, .035, .012],
-      dir: [side * .28, 0, -.96],
-      color: LIGHT_PALETTE.amberTurn,
-      offColor: 0x4e3c1b,
-      haloSize: .34,
-    })),
-  ]
-  // emoto tail lenses sit 4–5 mm proud of the flush tail-cap lamps (z = 0.9635).
-  const tail: LampDef[] = [
-    {
-      channel: 0,
-      pos: e ? [0, .67, .837 - rearZ] : [0, .648, .968 - rearZ],
-      size: e ? [.08, .035, .01] : [.17, .026, .006],
-      dir: [0, 0, 1],
-      color: LIGHT_PALETTE.brakeCore,
-      offColor: LIGHT_PALETTE.lensOffTail,
-      haloSize: .34,
-      haloColor: LIGHT_PALETTE.brakeHalo,
-      wetGroundY: 0,
-      wetWidth: .24,
-    },
-    ...([-1, 1] as const).map((side): LampDef => ({
-      channel: side < 0 ? 2 : 3,
-      pos: e ? [side * .09, .67, .835 - rearZ] : [side * .06, .595, .967 - rearZ],
-      size: e ? [.035, .025, .01] : [.04, .02, .006],
-      dir: [side * .25, 0, .96],
-      color: LIGHT_PALETTE.amberTurn,
-      offColor: 0x4e3c1b,
-      haloSize: .36,
-      wetGroundY: 0,
-      wetWidth: .22,
-    })),
-  ]
-  return {head, tail}
+function mountBeam(rig: ReturnType<typeof createHeadlightBeamRig>, lamps: LampDef[], cg = 0) {
+  const source = lamps.find(l => l.channel === 0)
+  if (!source) return
+  const [x, y, z] = source.pos
+  rig.group.position.set(0, y, z)
+  rig.setMount(y + cg, lamps.filter(l => l.channel === 0).length === 2 ? Math.abs(x) : 0)
 }
 
 /**
@@ -616,7 +608,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   const shellSlot = new T.Group(); shellSlot.name = 'mod-shell'
   const shellPainted = baked(3,0,REAR_Z,true), shellBase = baked(3,0,REAR_Z,false)
   shellSlot.add(shellPainted, shellBase)
-  const tailLamp = new T.Mesh(buildLampClusterGeometry(ebikeLampDefs(currentStyle, REAR_Z).tail), tailCluster.materials)
+  const tailLamp = new T.Mesh(buildLampClusterGeometry(modelLamps(shellBase.geometry,'bike',false)), tailCluster.materials)
   tailLamp.name = 'ebike-tail-cluster'
   tailLamp.renderOrder = 3
   chassis.add(shellSlot,tailLamp)
@@ -660,15 +652,13 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   frontAssembly.add(frontWheel,steerPainted,steerBase)
 
   const headlightSlot = new T.Group(); headlightSlot.name = 'mod-headlight'
-  const headLens = new T.Mesh(buildLampClusterGeometry(ebikeLampDefs(currentStyle, REAR_Z).head), headCluster.materials)
+  const headDefs=()=>modelLamps(currentStyle==='emoto'?shellBase.geometry:steerBase.geometry,'bike',true)
+  const initialHead=headDefs()
+  const headLens = new T.Mesh(buildLampClusterGeometry(initialHead), headCluster.materials)
   headLens.name = 'ebike-head-cluster'
   headLens.renderOrder = 3
   const beamRig = createHeadlightBeamRig('bike')
-  const placeBeam = () => {
-    const lamp = ebikeLampDefs(currentStyle, REAR_Z).head[0].pos
-    beamRig.group.position.set(0, lamp[1], lamp[2] - .03)
-  }
-  placeBeam()
+  mountBeam(beamRig,initialHead)
   // The emoto headlamp sits in the body-fixed front shield, so its lenses and beam ride on the chassis;
   // the ebike's round lamp turns with the bars.
   const bodyLampSlot = new T.Group(); bodyLampSlot.name = 'ebike-body-lamps'
@@ -835,10 +825,10 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
     steerPainted.geometry = bakedGeom(2, 0, -.43, true)
     steerBase.geometry = bakedGeom(2, 0, -.43, false)
     for (const g of old) g.dispose()
-    const lamps = ebikeLampDefs(currentStyle, REAR_Z)
-    headLens.geometry.dispose(); headLens.geometry = buildLampClusterGeometry(lamps.head)
-    tailLamp.geometry.dispose(); tailLamp.geometry = buildLampClusterGeometry(lamps.tail)
-    placeBeam()
+    const head = headDefs()
+    headLens.geometry.dispose(); headLens.geometry = buildLampClusterGeometry(head)
+    tailLamp.geometry.dispose(); tailLamp.geometry = buildLampClusterGeometry(modelLamps(shellBase.geometry,'bike',false))
+    mountBeam(beamRig,head)
     mountHead()
   }
 
@@ -1180,75 +1170,9 @@ export function createDynamicCar(paint = 0): CarVisualRig {
   bodyMesh.position.set(0, -CG_Y, 0)
   suspensionPivot.add(bodyMesh)
 
-  // Merge all 6 car lamp housings + halos + rain-night wet streaks into 2 draw calls (front + rear, -4 draw calls).
-  const frontClusterGeom = trackG(buildLampClusterGeometry([
-    forSideLamp(-1),
-    forSideLamp(1),
-    forFrontTurnLamp(-1),
-    forFrontTurnLamp(1),
-  ]))
-  // Lenses lie flat 2–8 mm proud of the car-models sedan lamps on its flat nose / tail caps (z = ∓2.23), inside
-  // the cap outline: the projector band and amber corner of each headlamp; tail block, reverse window and
-  // amber segment of each tail lamp (car-models.ts headLamp / tailLamp, SEDAN feat).
-  function forSideLamp(side: -1 | 1) {
-    return {
-      channel: 0 as const,
-      pos: [side * .50, .5665 - CG_Y, -2.245] as const,
-      size: [.15, .044, .006] as const,
-      dir: [0, 0, -1] as const,
-      color: LIGHT_PALETTE.carLow,
-      offColor: LIGHT_PALETTE.lensOffFront,
-      haloSize: .52,
-      haloColor: LIGHT_PALETTE.carHigh,
-      wetGroundY: -CG_Y,
-      wetWidth: .34,
-    }
-  }
-  function forFrontTurnLamp(side: -1 | 1) {
-    return {
-      channel: (side < 0 ? 2 : 3) as 2 | 3,
-      pos: [side * .612, .554 - CG_Y, -2.244] as const,
-      size: [.034, .024, .006] as const,
-      dir: [side * .35, 0, -.94] as const,
-      color: LIGHT_PALETTE.amberTurn,
-      offColor: 0x5c4620,
-      haloSize: .28,
-    }
-  }
-  const rearClusterGeom = trackG(buildLampClusterGeometry([
-    ...([-1, 1] as const).map(side => ({
-      channel: 0 as const, // tail + brake
-      pos: [side * .52, .755 - CG_Y, 2.247] as const,
-      size: [.20, .036, .006] as const,
-      dir: [0, 0, 1] as const,
-      color: LIGHT_PALETTE.brakeCore,
-      offColor: LIGHT_PALETTE.lensOffTail,
-      haloSize: .44,
-      haloColor: LIGHT_PALETTE.brakeHalo,
-      wetGroundY: -CG_Y,
-      wetWidth: .36,
-    })),
-    ...([-1, 1] as const).map(side => ({
-      channel: 1 as const, // reverse warm white
-      pos: [side * .375, .718 - CG_Y, 2.247] as const,
-      size: [.07, .022, .006] as const,
-      dir: [0, 0, 1] as const,
-      color: LIGHT_PALETTE.reverseWarm,
-      offColor: LIGHT_PALETTE.lensOffReverse,
-      haloSize: .30,
-      wetGroundY: -CG_Y,
-      wetWidth: .26,
-    })),
-    ...([-1, 1] as const).map(side => ({
-      channel: (side < 0 ? 2 : 3) as 2 | 3, // rear amber hazard/turn
-      pos: [side * .607, .712 - CG_Y, 2.247] as const,
-      size: [.06, .022, .006] as const,
-      dir: [side * .28, 0, .96] as const,
-      color: LIGHT_PALETTE.amberTurn,
-      offColor: 0x5c4620,
-      haloSize: .30,
-    })),
-  ]))
+  const head=modelLamps(bodyMesh.geometry,'car',true,CG_Y)
+  const frontClusterGeom = trackG(buildLampClusterGeometry(head))
+  const rearClusterGeom = trackG(buildLampClusterGeometry(modelLamps(bodyMesh.geometry,'car',false,CG_Y)))
   const frontLampMesh = new T.Mesh(frontClusterGeom, frontLampCluster.materials)
   frontLampMesh.name = 'car-front-lamps'
   frontLampMesh.renderOrder = 3
@@ -1258,7 +1182,7 @@ export function createDynamicCar(paint = 0): CarVisualRig {
   suspensionPivot.add(frontLampMesh, rearLampMesh)
 
   const carBeamRig = createHeadlightBeamRig('car')
-  carBeamRig.group.position.set(0, .57 - CG_Y, -2.25)
+  mountBeam(carBeamRig,head,CG_Y)
   suspensionPivot.add(carBeamRig.group)
 
   // Lofted tyre + 5-spoke alloy + disc per side; calipers ride on the knuckle and do not spin.
@@ -1438,6 +1362,7 @@ export function createDynamicCar(paint = 0): CarVisualRig {
       frontLampCluster.setChannel(3, rightSig ? 1.25 : 0)
 
       rearLampCluster.setChannel(0, tailGlow)
+      rearLampCluster.setChannel(4, state.braking || state.handbrake ? 1.5 * crankDim : 0)
       rearLampCluster.setChannel(1, state.reversing && engineOn ? 1.25 * crankDim : 0)
       rearLampCluster.setChannel(2, leftSig ? 1.25 : 0)
       rearLampCluster.setChannel(3, rightSig ? 1.25 : 0)

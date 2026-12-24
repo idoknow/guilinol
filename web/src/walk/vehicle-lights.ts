@@ -108,6 +108,7 @@ export interface HeadlightBeamRig {
   group: T.Group
   coneMesh: T.Mesh
   poolMesh: T.Mesh
+  setMount: (height: number, halfSpacing: number) => void
   setTier: (tier: 0 | 1 | 2) => void
   update: (state: HeadlightBeamUpdate) => void
   probe: () => HeadlightBeamProbe
@@ -127,16 +128,19 @@ function buildUnitBeamCone(): T.BufferGeometry {
 }
 
 function getBikeConeGeometry(): T.BufferGeometry {
-  cachedBikeCone ??= buildUnitBeamCone()
+  if (!cachedBikeCone) {
+    cachedBikeCone = buildUnitBeamCone()
+    cachedBikeCone.setAttribute('aSide', new T.BufferAttribute(new Float32Array(cachedBikeCone.attributes.position.count), 1))
+  }
   return cachedBikeCone
 }
 
 function getCarTwinConeGeometry(): T.BufferGeometry {
   if (!cachedCarTwinCone) {
     const left = buildUnitBeamCone()
-    left.translate(-0.62, 0, 0)
+    left.setAttribute('aSide', new T.BufferAttribute(new Float32Array(left.attributes.position.count).fill(-1), 1))
     const right = buildUnitBeamCone()
-    right.translate(0.62, 0, 0)
+    right.setAttribute('aSide', new T.BufferAttribute(new Float32Array(right.attributes.position.count).fill(1), 1))
     cachedCarTwinCone = mergeGeometries([left, right], false)
     left.dispose()
     right.dispose()
@@ -275,6 +279,9 @@ float vlShoulder(float x, float knee, float cap) {
 `
 
 const CONE_VERT = /* glsl */ `
+attribute float aSide;
+uniform float uHalfSpacing;
+uniform float uSpread;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vViewPos;
@@ -283,6 +290,8 @@ varying vec3 vBeamDir;
 void main() {
   vUv = uv;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  // Keep beam origins fixed when the high/low beam spread scales the cone mesh.
+  worldPos.xyz += modelMatrix[0].xyz * (aSide * uHalfSpacing / uSpread);
   vWorldPos = worldPos.xyz;
   vBeamDir = normalize((modelMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
   vec4 mvPos = viewMatrix * worldPos;
@@ -501,7 +510,8 @@ export function createHeadlightBeamRig(
 ): HeadlightBeamRig {
   const isCar = kind === 'car'
   let tier: 0 | 1 | 2 = opts?.tier ?? 0
-  const mountHeight = opts?.mountHeight ?? (isCar ? 0.64 : 1.106)
+  let halfSpacing = isCar ? .51 : 0
+  let mountHeight = opts?.mountHeight ?? (isCar ? 0.64 : 1.106)
   const poolAhead = isCar ? 0.45 : 0.55
   const group = new T.Group()
   group.name = `${kind}-headlight-beams`
@@ -509,6 +519,8 @@ export function createHeadlightBeamRig(
   const coneUniforms: Record<string, T.IUniform> = {
     uColor: {value: new T.Color(isCar ? LIGHT_PALETTE.carLow : LIGHT_PALETTE.bikeLow)},
     uIntensity: {value: 0},
+    uHalfSpacing: {value: halfSpacing},
+    uSpread: {value: 1},
     uReach: {value: isCar ? 17 : 13.5},
     uPeakCap: {value: isCar ? 0.30 : 0.38},
     uHigh: {value: 0},
@@ -564,7 +576,7 @@ export function createHeadlightBeamRig(
   coneMesh.visible = false
   coneMesh.frustumCulled = false
   coneMesh.renderOrder = 5
-  coneMesh.position.set(0, 0, -0.12)
+  coneMesh.position.set(0, 0, 0)
 
   const poolMesh = new T.Mesh(getPoolGeometry(), poolMat)
   poolMesh.name = `${kind}-beam-pool`
@@ -584,6 +596,11 @@ export function createHeadlightBeamRig(
     group,
     coneMesh,
     poolMesh,
+    setMount(height, spacing) {
+      mountHeight = height
+      halfSpacing = spacing
+      coneMesh.geometry = spacing > .004 ? getCarTwinConeGeometry() : getBikeConeGeometry()
+    },
     setTier(nextTier: 0 | 1 | 2) {
       tier = nextTier
     },
@@ -618,6 +635,8 @@ export function createHeadlightBeamRig(
 
       const reach = (isCar ? (high ? 31 : 20) : (high ? 24 : 15.5)) * (state.crashed ? 0.32 : 1) * (!isCar && tier === 2 ? 1.1 : 1)
       const spread = isCar ? (high ? 2.55 : 1.78) : (high ? 2.30 : 1.56)
+      coneUniforms.uHalfSpacing.value = halfSpacing
+      coneUniforms.uSpread.value = spread
       coneMesh.scale.set(spread, spread * 0.62, reach)
       coneMesh.rotation.x = high ? 0.008 : -0.026
 
@@ -627,6 +646,7 @@ export function createHeadlightBeamRig(
       coneUniforms.uIntensity.value = coneAlpha
       coneUniforms.uReach.value = reach
       coneUniforms.uHigh.value = high ? 1 : 0
+      group.updateWorldMatrix(true, false)
       coneUniforms.uGroundY.value = seatPoolOnGround(group, poolMesh, mountHeight, poolAhead)
       coneMesh.visible = coneAlpha > 0.005
       lastConeVisible = coneMesh.visible
@@ -678,8 +698,10 @@ export interface LampDef {
   channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
   /** Local center position on parent group. */
   pos: readonly [number, number, number]
-  /** Lens box dimensions [w, h, d]. */
-  size: readonly [number, number, number]
+  /** Non-indexed model lens triangles in the same frame as pos. */
+  surface?: number[]
+  /** Box fallback for standalone lamps without a model. */
+  size?: readonly [number, number, number]
   /** Optional Euler rotation [x, y, z] for the lens housing. */
   rot?: readonly [number, number, number]
   /** Outward emission normal direction (unit vector in local space). */
@@ -735,7 +757,7 @@ function appendClusterQuad(
 
 /**
  * Builds one merged geometry for an entire front or rear lamp cluster, split into two groups:
- *  - group 0 (material 0): opaque lens boxes — write depth;
+ *  - group 0 (material 0): opaque lens surfaces — write depth;
  *  - group 1 (material 1): camera-facing halos + rain-night wet-road streaks — additive, never write depth.
  * Render with `new Mesh(geom, handle.materials)`.
  */
@@ -756,11 +778,28 @@ export function buildLampClusterGeometry(lamps: readonly LampDef[]): T.BufferGeo
   const euler = new T.Euler()
   const v = new T.Vector3()
 
-  // Pass 1: opaque lens boxes (kind = 0)
+  // Pass 1: opaque lens surfaces (kind = 0)
   for (const lamp of lamps) {
     litCol.setHex(lamp.color)
     offCol.setHex(lamp.offColor)
-    const box = new T.BoxGeometry(lamp.size[0], lamp.size[1], lamp.size[2]).toNonIndexed()
+    if (lamp.surface) {
+      const bounds = new T.Box3().setFromArray(lamp.surface)
+      const span = bounds.getSize(v)
+      for (let i = 0; i < lamp.surface.length; i += 3) {
+        const [x, y, z] = [lamp.surface[i], lamp.surface[i+1], lamp.surface[i+2]]
+        positions.push(x,y,z)
+        normals.push(...lamp.dir)
+        uvs.push((x-bounds.min.x)/Math.max(span.x, 1e-5), (y-bounds.min.y)/Math.max(span.y, 1e-5))
+        anchors.push(...lamp.pos)
+        dirs.push(...lamp.dir)
+        colors.push(litCol.r,litCol.g,litCol.b)
+        offColors.push(offCol.r,offCol.g,offCol.b)
+        meta.push(0,lamp.channel,1,0)
+      }
+      continue
+    }
+    if (!lamp.size) throw new Error('Missing lamp geometry')
+    const box = new T.BoxGeometry(...lamp.size).toNonIndexed()
     if (lamp.rot) {
       euler.set(lamp.rot[0], lamp.rot[1], lamp.rot[2], 'XYZ')
       mat4.makeRotationFromEuler(euler)
@@ -869,14 +908,14 @@ void main() {
   vec4 worldAnchor = modelMatrix * vec4(aAnchor, 1.0);
 
   if (aMeta.x < 0.5) {
-    // Lens housing box
+    // Lens surface
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vec3 toCam = normalize(cameraPosition - wp.xyz);
     vFacing = dot(worldDir, toCam);
     gl_Position = projectionMatrix * viewMatrix * wp;
   } else if (aMeta.x < 1.5) {
-    // Camera-facing halo billboard pulled 0.14m toward camera to avoid body clipping
+    // Camera-facing halo billboard pulled slightly toward camera to avoid body clipping
     vec3 toCam = normalize(cameraPosition - worldAnchor.xyz);
     vFacing = dot(worldDir, toCam);
     float fogThick = vcFogThick();
@@ -884,7 +923,7 @@ void main() {
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
     vec3 up = cross(toCam, right);
     vec2 corner = uv * 2.0 - 1.0;
-    vec3 wp = worldAnchor.xyz + toCam * 0.14 + (right * corner.x + up * corner.y) * scale;
+    vec3 wp = worldAnchor.xyz + toCam * 0.055 + (right * corner.x + up * corner.y) * scale;
     vWorldPos = wp;
     gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   } else {
@@ -1002,6 +1041,9 @@ export function createLampClusterMaterial(): LampClusterHandle {
     uniforms,
     transparent: false,
     depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
     side: T.FrontSide,
     fog: false,
   })
