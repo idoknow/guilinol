@@ -24,13 +24,19 @@ This step works on the published pack only, so it needs no raw OSM and reaches t
    shift fades linearly to zero inward over a ramp of at least `minRamp` m and at most `maxSlope` grade and is
    interpolated across the deck's width. Three passes re-measure, so ramps of neighbouring ends settle. The
    correction is a function of position and deck only, so the copies of a vertex on both sides of a tile
-   border stay together. Over water the deck is never lowered below `waterClear` above the surface.
+   border stay together. Over water the deck is never lowered below `waterClear` above the surface; within
+   `bankReach` of water it keeps `bankClear` above the water, unless the dry ground under the vertex is itself
+   lower than that water: then it may come down onto the ground, but not below `bankBelow` under the water.
+
+`params` (all optional, units and defaults in `DEFAULTS` below, stair keys from deck_stairs.DEFAULTS) override the
+defaults; `check(fix)` rejects unknown keys, non-boolean switches and numbers that are not finite and >= 0.
 
 Ends whose step exceeds `maxStep` are reported, not changed: they are deliberate grade separations
 (footbridges over rails, ramps the deck does not reach) and need stairs or structure instead.
 Idempotent: a second run finds every refitted end within `minStep` and changes nothing.
 """
 import json
+import math
 import struct
 from collections import defaultdict
 from pathlib import Path
@@ -56,6 +62,8 @@ DEFAULTS = {
     'waterClear': 2.0,   # m above water a lowered deck keeps
     'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
     'bankReach': 3.0,    # m (8 m held pond-side ends 0.5-0.8 m above dry landings, IDOK-1204)
+    'bankBelow': 1.0,    # m; on dry ground lower than the water beside it, a deck may come down to the ground but no
+                         # further than this below the water surface
     'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
     'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
     'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
@@ -64,6 +72,25 @@ DEFAULTS = {
     'riserMax': 0.4,     # m; taller faces between treads on one plan edge are not a stair's risers
     'passes': 6,         # re-measure and refit; skewed ends and shared ramps converge in up to six
 }
+
+
+def check(fix):
+    """Validate `params` beyond fixes.py's generic schema: known keys, booleans for switches, finite numbers >= 0."""
+    from fixes import FixError
+
+    params = fix.get('params', {})
+    if not isinstance(params, dict):
+        raise FixError(f'fixes/{fix["fix"]}.json: params must be an object')
+    for key, value in params.items():
+        where = f'fixes/{fix["fix"]}.json params.{key}'
+        if key not in DEFAULTS:
+            raise FixError(f'{where}: unknown parameter')
+        if isinstance(DEFAULTS[key], bool):
+            if not isinstance(value, bool):
+                raise FixError(f'{where}: must be true or false')
+        elif (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+              or value < 0):
+            raise FixError(f'{where}: must be a finite number >= 0')
 
 
 def _origin(name):
@@ -439,6 +466,24 @@ def add_risers(world, p):
     return added
 
 
+def lowered(y, want, ground, water, near, end, p):
+    """Height a deck vertex at `y` (m) that the refit wants to lower to `want` may take: over open water it keeps
+    `waterClear`, off the end edge it stays on the ground, and on a bank (`near`, the highest water within
+    `bankReach`) it keeps `bankClear` above that water, unless the dry ground under it already lies lower: the deck
+    then lands on that ground like the ground around it (a plaza or path below a neighbouring pond's level), at most
+    `bankBelow` under the water. Never raised above `y`."""
+    if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
+        want = max(want, min(y, water + p['waterClear']))
+    if not end:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
+        want = max(want, min(y, ground + p['endsAbove']))
+    if near is not None:
+        floor = near + p['bankClear']
+        if water is None and ground < near:
+            floor = min(floor, max(ground, near - p['bankBelow']) + p['endsAbove'])
+        want = max(want, min(y, floor))
+    return want
+
+
 def refit(world, p):
     world = Path(world)
     risers = add_risers(world, p) if p['risers'] else 0
@@ -525,13 +570,7 @@ def refit(world, p):
         if tile is None:
             continue
         ground, water = tile.ground(x, z)
-        if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
-            new[i] = max(new[i], min(decks.vert[i, 1], water + p['waterClear']))
-        if not on_end[i]:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
-            new[i] = max(new[i], min(decks.vert[i, 1], ground + p['endsAbove']))
-        near = tile.water_near(x, z, p['bankReach'])
-        if near is not None:   # on a bank: the deck beside the water stays above it
-            new[i] = max(new[i], min(decks.vert[i, 1], near + p['bankClear']))
+        new[i] = lowered(decks.vert[i, 1], new[i], ground, water, tile.water_near(x, z, p['bankReach']), on_end[i], p)
     moved = np.nonzero(np.abs(np.round(new*100) - np.round(decks.vert[:, 1]*100)) >= 1)[0]
     if not len(moved) and not report['split']:
         return report, []
