@@ -14,6 +14,10 @@ class LoweredTest(unittest.TestCase):
     def test_an_end_on_a_bank_above_the_water_keeps_its_clearance(self):
         self.assertAlmostEqual(lowered(149.0, 147.5, 148.5, None, 147.8, True, self.p), 148.1)
 
+    def test_dry_ground_at_or_just_above_the_water_keeps_the_bank_clearance(self):
+        self.assertAlmostEqual(lowered(148.4, 147.82, 147.8, None, 147.8, True, self.p), 148.1)
+        self.assertAlmostEqual(lowered(148.4, 147.92, 147.9, None, 147.8, True, self.p), 148.1)
+
     def test_an_end_goes_no_deeper_than_bank_below_under_the_water(self):
         self.assertAlmostEqual(lowered(148.1, 145.0, 145.5, None, 147.8, True, self.p), 147.8 - 1.0 + 0.02)
 

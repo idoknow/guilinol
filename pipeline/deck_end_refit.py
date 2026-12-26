@@ -453,7 +453,7 @@ def lowered(y, want, ground, water, near, end, p):
         want = max(want, min(y, ground + p['endsAbove']))
     if near is not None:
         floor = near + p['bankClear']
-        if water is None:
+        if water is None and ground < near:
             floor = min(floor, max(ground, near - p['bankBelow']) + p['endsAbove'])
         want = max(want, min(y, floor))
     return want
