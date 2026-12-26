@@ -56,7 +56,9 @@ DEFAULTS = {
     'waterClear': 2.0,   # m above water a lowered deck keeps
     'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
     'bankReach': 3.0,    # m (8 m held pond-side ends 0.5-0.8 m above dry landings, IDOK-1204)
-    'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
+    'bankBelow': 1.0,    # m; on dry ground lower than the water beside it, a deck may come down to the ground but no
+                         # further than this below the water surface
+    'splitEvery': 0.5,   # m; end edges get vertices this often so an end can follow its landing
     'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
     'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
     **STAIRS,
@@ -439,6 +441,24 @@ def add_risers(world, p):
     return added
 
 
+def lowered(y, want, ground, water, near, end, p):
+    """Height a deck vertex at `y` (m) that the refit wants to lower to `want` may take: over open water it keeps
+    `waterClear`, off the end edge it stays on the ground, and on a bank (`near`, the highest water within
+    `bankReach`) it keeps `bankClear` above that water, unless the dry ground under it already lies lower: the deck
+    then lands on that ground like the ground around it (a plaza or path below a neighbouring pond's level), at most
+    `bankBelow` under the water. Never raised above `y`."""
+    if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
+        want = max(want, min(y, water + p['waterClear']))
+    if not end:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
+        want = max(want, min(y, ground + p['endsAbove']))
+    if near is not None:
+        floor = near + p['bankClear']
+        if water is None:
+            floor = min(floor, max(ground, near - p['bankBelow']) + p['endsAbove'])
+        want = max(want, min(y, floor))
+    return want
+
+
 def refit(world, p):
     world = Path(world)
     risers = add_risers(world, p) if p['risers'] else 0
@@ -525,13 +545,7 @@ def refit(world, p):
         if tile is None:
             continue
         ground, water = tile.ground(x, z)
-        if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
-            new[i] = max(new[i], min(decks.vert[i, 1], water + p['waterClear']))
-        if not on_end[i]:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
-            new[i] = max(new[i], min(decks.vert[i, 1], ground + p['endsAbove']))
-        near = tile.water_near(x, z, p['bankReach'])
-        if near is not None:   # on a bank: the deck beside the water stays above it
-            new[i] = max(new[i], min(decks.vert[i, 1], near + p['bankClear']))
+        new[i] = lowered(decks.vert[i, 1], new[i], ground, water, tile.water_near(x, z, p['bankReach']), on_end[i], p)
     moved = np.nonzero(np.abs(np.round(new*100) - np.round(decks.vert[:, 1]*100)) >= 1)[0]
     if not len(moved) and not report['split']:
         return report, []
