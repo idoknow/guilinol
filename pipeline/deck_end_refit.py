@@ -25,8 +25,9 @@ This step works on the published pack only, so it needs no raw OSM and reaches t
    interpolated across the deck's width. Three passes re-measure, so ramps of neighbouring ends settle. The
    correction is a function of position and deck only, so the copies of a vertex on both sides of a tile
    border stay together. Over water the deck is never lowered below `waterClear` above the surface; within
-   `bankReach` of water it keeps `bankClear` above the water, unless the dry ground under the vertex is itself
-   lower than that water: then it may come down onto the ground, but not below `bankBelow` under the water.
+   `bankReach` of water it keeps `bankClear` above the water, unless the vertex is over dry ground: then it may
+   come down onto that ground (never below the water when the ground is higher, and when the ground is lower, not
+   below `bankBelow` under the water).
 
 `params` (all optional, units and defaults in `DEFAULTS` below, stair keys from deck_stairs.DEFAULTS) override the
 defaults; `check(fix)` rejects unknown keys, non-boolean switches and numbers that are not finite and >= 0.
@@ -62,8 +63,8 @@ DEFAULTS = {
     'waterClear': 2.0,   # m above water a lowered deck keeps
     'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
     'bankReach': 3.0,    # m (8 m held pond-side ends 0.5-0.8 m above dry landings, IDOK-1204)
-    'bankBelow': 1.0,    # m; on dry ground lower than the water beside it, a deck may come down to the ground but no
-                         # further than this below the water surface
+    'bankBelow': 1.0,    # m; on dry ground beside water a deck may come down to the ground, but where that ground
+                         # is lower than the water no further than this below the water surface
     'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
     'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
     'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
@@ -469,16 +470,17 @@ def add_risers(world, p):
 def lowered(y, want, ground, water, near, end, p):
     """Height a deck vertex at `y` (m) that the refit wants to lower to `want` may take: over open water it keeps
     `waterClear`, off the end edge it stays on the ground, and on a bank (`near`, the highest water within
-    `bankReach`) it keeps `bankClear` above that water, unless the dry ground under it already lies lower: the deck
-    then lands on that ground like the ground around it (a plaza or path below a neighbouring pond's level), at most
-    `bankBelow` under the water. Never raised above `y`."""
+    `bankReach`) it keeps `bankClear` above that water, unless it is over dry ground: the deck then lands on that
+    ground like the ground around it. Ground at or above the water keeps the deck at or above the water; ground
+    below it (a plaza or path below a neighbouring pond's level) lets it down at most `bankBelow` under the water.
+    Never raised above `y`."""
     if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
         want = max(want, min(y, water + p['waterClear']))
     if not end:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
         want = max(want, min(y, ground + p['endsAbove']))
     if near is not None:
         floor = near + p['bankClear']
-        if water is None and ground < near:
+        if water is None:   # dry ground: land on it (ground >= near keeps the deck above the water anyway)
             floor = min(floor, max(ground, near - p['bankBelow']) + p['endsAbove'])
         want = max(want, min(y, floor))
     return want
