@@ -58,7 +58,7 @@ DEFAULTS = {
     'bankReach': 3.0,    # m (8 m held pond-side ends 0.5-0.8 m above dry landings, IDOK-1204)
     'bankBelow': 1.0,    # m; on dry ground lower than the water beside it, a deck may come down to the ground but no
                          # further than this below the water surface
-    'splitEvery': 0.5,   # m; end edges get vertices this often so an end can follow its landing
+    'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
     'streetReach': 0.6,  # m; a street, sidewalk or deck this close to the deck is the landing even if the ground is nearer
     'sideStep': 0.5,     # m; a side edge lands only on a street at most this far from it (a deck lying on the road)
     **STAIRS,
