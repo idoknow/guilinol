@@ -594,7 +594,7 @@ uv run --locked python pipeline/wall_foot.py WORLD_DIR --dry-run
 - 车行立交桥端高差 > 2.5 m（`deck_end_refit` 现在只报告）：引道路面与桥端联合调整，在管线里把桥端外 30–60 m 的道路控制点按 ≤ 6% 坡度拉到桥端高度（同时 P2-1 的坡会把两侧地面接上），引道两侧放挡墙（P2-3）。
 - 桥台：桥端下方加翼墙/桥台（`edge_structures` 的桥墩逻辑扩展），桥面跨度 > 25 m 且下方无支撑的补桥墩。
 - 栏杆连续：桥面栏杆与引道护栏首尾相接（`road-barriers.ts` 读的是管线数据，检查断点）。
-- 验收：E → 0（水上端头除外）；`node scripts/verify-street-crossing.mjs --route all` 通过；`verify:walk` 桥用例通过。
+- 验收：E → 0（水上端头除外）；`npm run test:foundation` 通过（含 `pipeline/test_deck_end_refit.py`：降低桥面的水上、岸边、坡道限制和参数检查）；`node scripts/verify-street-crossing.mjs --route all` 通过；`verify:walk` 桥用例通过。
 
 ---
 

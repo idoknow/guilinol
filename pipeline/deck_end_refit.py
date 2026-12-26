@@ -24,13 +24,19 @@ This step works on the published pack only, so it needs no raw OSM and reaches t
    shift fades linearly to zero inward over a ramp of at least `minRamp` m and at most `maxSlope` grade and is
    interpolated across the deck's width. Three passes re-measure, so ramps of neighbouring ends settle. The
    correction is a function of position and deck only, so the copies of a vertex on both sides of a tile
-   border stay together. Over water the deck is never lowered below `waterClear` above the surface.
+   border stay together. Over water the deck is never lowered below `waterClear` above the surface; within
+   `bankReach` of water it keeps `bankClear` above the water, unless the dry ground under the vertex is itself
+   lower than that water: then it may come down onto the ground, but not below `bankBelow` under the water.
+
+`params` (all optional, units and defaults in `DEFAULTS` below, stair keys from deck_stairs.DEFAULTS) override the
+defaults; `check(fix)` rejects unknown keys, non-boolean switches and numbers that are not finite and >= 0.
 
 Ends whose step exceeds `maxStep` are reported, not changed: they are deliberate grade separations
 (footbridges over rails, ramps the deck does not reach) and need stairs or structure instead.
 Idempotent: a second run finds every refitted end within `minStep` and changes nothing.
 """
 import json
+import math
 import struct
 from collections import defaultdict
 from pathlib import Path
@@ -66,6 +72,25 @@ DEFAULTS = {
     'riserMax': 0.4,     # m; taller faces between treads on one plan edge are not a stair's risers
     'passes': 6,         # re-measure and refit; skewed ends and shared ramps converge in up to six
 }
+
+
+def check(fix):
+    """Validate `params` beyond fixes.py's generic schema: known keys, booleans for switches, finite numbers >= 0."""
+    from fixes import FixError
+
+    params = fix.get('params', {})
+    if not isinstance(params, dict):
+        raise FixError(f'fixes/{fix["fix"]}.json: params must be an object')
+    for key, value in params.items():
+        where = f'fixes/{fix["fix"]}.json params.{key}'
+        if key not in DEFAULTS:
+            raise FixError(f'{where}: unknown parameter')
+        if isinstance(DEFAULTS[key], bool):
+            if not isinstance(value, bool):
+                raise FixError(f'{where}: must be true or false')
+        elif (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+              or value < 0):
+            raise FixError(f'{where}: must be a finite number >= 0')
 
 
 def _origin(name):

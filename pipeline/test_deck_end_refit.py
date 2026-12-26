@@ -1,7 +1,8 @@
 """Tests for deck_end_refit's lowering limits (the refit itself needs the connectivity audit's end samples)."""
 import unittest
 
-from deck_end_refit import DEFAULTS, lowered
+from deck_end_refit import DEFAULTS, check, lowered
+from fixes import FixError
 
 
 class LoweredTest(unittest.TestCase):
@@ -34,3 +35,18 @@ class LoweredTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CheckTest(unittest.TestCase):
+    def check(self, params):
+        check({'fix': 'zz-test', 'params': params})
+
+    def test_known_numbers_and_switches_pass(self):
+        self.check({})
+        self.check({'bankBelow': 0.5, 'passes': 3, 'stairs': False})
+
+    def test_bad_values_are_rejected_before_the_refit_runs(self):
+        for params in ({'bankBelow': '1'}, {'bankBelow': -1}, {'bankBelow': float('nan')}, {'bankBelow': True},
+                       {'stairs': 1}, {'bankbelow': 1.0}):
+            with self.subTest(params=params), self.assertRaises(FixError):
+                self.check(params)
