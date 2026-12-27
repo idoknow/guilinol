@@ -1,0 +1,21 @@
+{
+  "fix": "street-clearance-jingping-bikes",
+  "class": "B",
+  "step": "street_clearance",
+  "summary": "净瓶山大桥桥下口袋里的共享电动车取不到：停放点被桥台/桥墩墙封死，玩家走近不了，解锁提示穿墙出现但上车被遮挡判定挡住。沿用 street_clearance 清掉这排取不到的车（street-clearance 已 baked，新地点单列文件）。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "jingping-bridge-under-pocket-bikes",
+      "issue": "IDOK-1318",
+      "note": "净瓶山大桥下人行道口袋（世界坐标约 926.0, 4591.4）里的一排共享电动车：口袋被桥台/桥墩墙封死，walkTo 落到车旁会被弹回广场侧（928, 4593），解锁提示穿墙出现但上车被 LOS 遮挡判定挡住，玩家看得到却取不到。清掉这排取不到的车。",
+      "geometry": {"type": "Polygon", "coordinates": [[[923.0, 4588.4], [929.0, 4588.4], [929.0, 4594.4], [923.0, 4594.4], [923.0, 4588.4]]]},
+      "tiles": ["108_56"],
+      "params": {
+        "frame": {"origin": [926.0, 4591.4], "u": [1, 0], "n": [0, 1], "skew": 0},
+        "boxes": [{"s": [-3, 3], "v": [-3, 3]}],
+        "margins": {"9": 0}
+      }
+    }
+  ]
+}
