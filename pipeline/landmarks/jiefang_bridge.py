@@ -217,7 +217,10 @@ def west_bank(model):
             x,h,z,angle=sidewalk_pose(station,0)
             corners.append((x+1.7*math.cos(angle),h,z+1.7*math.sin(angle)))
         corners.extend([(-102,-4.36,side*57),(-107,-4.36,side*57)][::side])
-        model.mesh(corners,[[0,1,2],[0,2,3],[2,1,0],[3,2,0]],'pave',True)
+        # Single upward winding: the packed GLB carries no normals, so the loader
+        # averages face normals at welded vertices; paired opposite windings cancel
+        # to zero and shade this ramp black (IDOK-1270).
+        model.mesh(corners[::-1],[[0,1,2],[0,2,3]],'pave',True)
         for z in (side*54.2,side*67.8):
             model.box(-94,-4.36,z,19,.54,.36,'stone',True)
             model.beam([-103.5,-3.49,z],[-84.5,-3.49,z],.08,'white',8,True)
