@@ -3,30 +3,38 @@
 Sources verified against November 2026 Esri z19 satellite, OSM (`way/647471576`,
 `way/412456971`, `node/9246432331`, `relation/20185381`, `way/1474979894`,
 `way/1474979896..98`, `way/1036824396`), Overture buildings, and public exterior photos
-(`ref_01..ref_10`):
+(`ref_01..ref_10`) plus the IDOK-1283 player photo set (2026-12-13, north-gate plaza):
 - `YX1` West 5F sandstone trackside complex (`cf7fd883`, `8ec9a3bb`) with twin cantilevered
   rooftop stair towers, North/South louvered rooftop pergolas, 4F west skybridge enclosing an
   inner red-brick & garden courtyard (`ref_07`), and central breezeway (`ref_04..08`).
-- `YX2` White/ochre-accented 4F wing (`69c6d285`, `3b1440be`) & `YX3` white grid-tile 4F/2F
-  academic wings (`4a31afc8`, `0490bee8`, `2c5ac658`, grey stone 1F dado & sloped canopy `ref_01/09`).
-- `YX4` NW 4F/2F wings (`df88b022`, `a22a5e84`, `3ee1d71b`, `c6bec02b`, `b8ac1474`) & `YX5` East
-  5F pergola wings (`d9376a46`, `7ab7e364`, `7fd618fe`, `ee97146d`, `ada9b9b6`).
+- `YX2` Library (图书馆, `69c6d285`): warm beige tile + blue-grey glazing bands, dark cornice,
+  red entrance canopy and vertical gold name; Sun Yat-sen bronze statue + 「I ♥ 逸仙」 sign +
+  circular bed on its east plaza (IDOK-1283 photo 3/8/9). `3b1440be` low link block.
+- `YX3` North-central white grid-tile academic wings (`4a31afc8`, `0490bee8`, `2c5ac658`,
+  grey stone 1F dado, barred windows & split AC units, `ref_01/09` + IDOK-1283 photo 1/2).
+- `YX4` NW wings: `df88b022` = 科创楼 (white tile, gold name, orange-red entrance canopy, glass
+  doors, taller east stair tower with red values banners, grey-brick gold motto wall running to
+  the gate; IDOK-1283 photo 1/4/5); `a22a5e84` = 博学楼 (pale-green tile, green glazing, external
+  switchback stair, maroon roof trim, vertical gold name; photo 2/6); `3ee1d71b`, `c6bec02b`,
+  `b8ac1474` white auxiliary wings.
+- `YX5` East 5F pergola wings (`d9376a46`, `7ab7e364`, `7fd618fe`, `ee97146d`, `ada9b9b6`).
 - Red 400m track + striped turf pitch + green semicircular end aprons + blue canopy grandstand,
   SE 3 emerald basketball courts, and SW 2 emerald basketball courts.
 - North Main Gate at `node/9246432331` (尚智巷15号 / 雉山路17号) with triplet classical columns,
-  pediment `桂林市逸仙中学` sign + silver globe finial, closed wrought-iron gate (zero guardhouse/
-  turnstile/CCTV, strictly 0m² overlap with roads/sidewalks).
+  pediment `桂林市逸仙中学` sign + silver globe finial, closed stainless retractable gate and an
+  interior stone 照壁 「兴学储才 以为国用」 (IDOK-1283 photo 7); zero guardhouse/turnstile/CCTV,
+  strictly 0m² overlap with roads/sidewalks.
 """
 import math
 
 from school_kit import SchoolBuilder, export_school_glb, mrr_stats
 
 PALETTE = {
-    'wall_main':   '#eae8e2',  # white gridded exterior tile (`ref_01`, `ref_09`)
+    'wall_main':   '#eceae4',  # white gridded exterior tile (`ref_01`, `ref_09`, IDOK-1283)
     'wall_sub':    '#7ba7ca',  # soft blue skybridge & balcony accent
     'wall_accent': '#919ba4',  # cool grey inter-floor stringcourse (`ref_01`, `ref_09`)
-    'wall_base':   '#545960',  # charcoal grey stone 1F dado (`ref_01`, `ref_05`, `ref_09`)
-    'win_frame':   '#6e7680',
+    'wall_base':   '#5d6268',  # charcoal grey stone 1F dado (`ref_01`, `ref_05`, `ref_09`)
+    'win_frame':   '#7d858c',  # grey barred-window frames (IDOK-1283 photo 1/2)
     'win_trim':    '#f3f1eb',
     'base_frame':  '#aeb4bc',
     'base_trim':   '#686e75',
@@ -36,17 +44,23 @@ PALETTE = {
     'granite':     '#b4b0a8',
     'roof_tile':   '#696f77',
     'roof_blue':   '#4d81b8',  # vibrant track grandstand canopy (`sat_grid`)
+    'roof_red':    '#b8462f',  # orange-red entrance canopies & maroon roof trim (IDOK-1283)
     'track_red':   '#b55042',  # 400m athletic track (`ref_05`, `ref_10`)
     'turf_a':      '#498845',
     'turf_b':      '#3d7438',
     'court_a':     '#438e5e',  # emerald court surface (`ref_06`, `sat_grid`)
     'court_b':     '#3b6da4',
-    'cinnabar':    '#c85845',  # terracotta red basketball keys & brick courtyard (`ref_07`, `sat_grid`)
-    'ochre':       '#dbb25b',  # mustard gold pilaster stripes on YX2 (`ref_06`, `ref_08`)
+    'cinnabar':    '#c85845',  # terracotta red basketball keys & brick courtyard (`ref_07`)
+    'ochre':       '#e3d3a2',  # warm beige library facade (IDOK-1283 photo 3/8/9)
     'cream':       '#d9c6a4',  # warm sandstone facade on YX1 (`ref_04..ref_08`)
+    'mint':        '#cfe0d6',  # pale-green 博学楼 tile (IDOK-1283 photo 2/6)
+    'blue_wall':   '#8fa6b4',  # blue-grey library glazing bands (IDOK-1283 photo 3/9)
+    'glass':       '#57646d',  # dark grey-blue glazing (IDOK-1283)
+    'gold':        '#d9b23c',  # gold building lettering
+    'dark_stone':  '#8d9093',  # grey-brick motto wall (IDOK-1283 photo 5)
+    'wood':        '#6b4a34',  # statue pedestal bronze-brown
     'white':       '#f3f1eb',
-    'dark_stone':  '#585e64',
-    'steel':       '#8a9198',
+    'steel':       '#9aa1a8',
     'has_ac':      True,
 }
 
@@ -56,11 +70,23 @@ SIGNS = {
     'gate_bg':     '#efeae0',
     'gate_fg':     '#9d241e',
     'gate_sub_fg': '#56585c',
-    'vert_bg':     '#55595e',
-    'vert_fg':     '#f0d890',
-    'vert_text':   '桂林市逸仙中学',
-    'motto':       '',
-    'led_title':   '桂林市逸仙中学',
+    'vert_bg':     '#cfe0d6',
+    'vert_fg':     '#c9a227',
+    'vert_text':   '博学楼',
+    'emblem_vert': '图书馆',
+    'emblem_bg':   '#f2ead6',
+    'emblem_fg':   '#c9a227',
+    'extra_text':  '科创楼',
+    'extra_bg':    '#eceae4',
+    'extra_fg':    '#c9a227',
+    'motto':       '兴学储才 以为国用',
+    'motto_bg':    '#8d9093',
+    'motto_fg':    '#d9b23c',
+    'motto_border': False,
+    'led_title':   '兴学储才 以为国用',
+    'led_bg':      '#b4b0a8',
+    'led_fg':      '#a03a30',
+    'led_border':  '#8d897f',
     'emblem':      '逸仙',
 }
 
@@ -84,7 +110,7 @@ RING_YX1A = [(-33.55, 16.19), (-86.56, 16.97), (-86.45, 24.37), (-34.51, 23.62),
              (-34.17, 46.92), (-22.51, 46.74), (-22.81, 25.57), (-33.41, 25.72)]   # cf7fd883
 RING_YX1B = [(-83.23, 51.25), (-82.84, 58.66), (-30.96, 56.0), (-31.34, 48.59)]    # 8ec9a3bb
 
-# YX2: West-mid white & yellow complex (ref_06, ref_08)
+# YX2: Library (图书馆) west-mid block (IDOK-1283 photo 3/8/9)
 RING_YX2A = [(-58.99, -4.72), (-64.28, -4.44), (-65.26, -23.48), (-85.38, -22.44),
              (-84.23, -0.24), (-48.24, -2.09), (-48.51, -7.37), (-59.1, -6.83)]     # 69c6d285
 RING_YX2B = [(-69.6, -26.75), (-48.63, -25.77), (-48.49, -28.77), (-69.46, -29.74)]# 3b1440be
@@ -95,7 +121,7 @@ RING_YX3B = [(1.6, -87.07), (1.69, -78.59), (53.73, -79.19), (53.0, -101.43),
              (40.66, -101.28), (40.82, -87.52)]                                     # 0490bee8
 RING_YX3C = [(54.12, -67.36), (53.76, -78.46), (38.07, -78.55), (38.06, -67.27)]    # 2c5ac658
 
-# YX4: NW wings
+# YX4: NW wings (科创楼 df88b022 / 博学楼 a22a5e84)
 RING_YX4A = [(-64.38, -111.66), (-32.06, -112.8), (-32.45, -122.99), (-64.88, -121.62)] # df88b022
 RING_YX4B = [(-25.09, -50.9), (-25.58, -65.72), (-64.93, -64.65), (-65.13, -55.25),
              (-41.34, -55.69), (-40.95, -50.5)]                                     # a22a5e84
@@ -149,9 +175,100 @@ def _build_north_gate(b: SchoolBuilder, p0: tuple[float, float], p1: tuple[float
         b.box(0.0, gy + 5.65, 0.0, 0.78, 0.78, 0.78, 'steel', bottom=True)
         b.sign(0.0, gy + 4.86, 0.62, 6.2, 0.74, 'sign_gate', double_sided=True)
 
-    # Closed wrought-iron grille gate blocking campus entry
-    b.retractable_gate(6.8, gate_h=1.55, y0=gy, iron_grille=True)
+    # Closed stainless retractable gate blocking campus entry (IDOK-1283 photo 7)
+    b.retractable_gate(6.8, gate_h=1.55, y0=gy, iron_grille=False)
     b.pose = old
+
+    # Interior stone 照壁 「兴学储才 以为国用」 east of the entry walk (IDOK-1283 photo 7)
+    if b.lod < 2:
+        sx, sz = mx + 7.0, mz + 6.5
+        sy = b.ground(sx, sz)
+        b.box(sx, sy - 0.05, sz, 6.4, 2.1, 0.9, 'granite', cap_region='granite', collide=True)
+        b.box(sx, sy - 0.12, sz, 7.0, 0.22, 1.3, 'pave_grey', cap_region='pave_grey')
+        old = b.pose
+        b.pose = (sx, 0.0, sz - 0.5, math.pi)
+        b.sign(0.0, sy + 1.25, 0.0, 5.6, 1.3, 'sign_led', double_sided=False)
+        b.pose = old
+
+
+def _east_pose(b: SchoolBuilder, x: float, z: float):
+    """Pose whose local +z faces East (+x) and local +x runs North, for east-facade fittings."""
+    old = b.pose
+    b.pose = (x, 0.0, z, math.pi * 0.5)
+    return old
+
+
+def _build_kechuang(b: SchoolBuilder):
+    """科创楼 (YX4A): gold name + orange-red canopy + glass doors + east stair tower + motto wall."""
+    if b.lod >= 2:
+        return
+    ex, ez = -32.2, -117.3           # east facade centre
+    gy = b.ground(ex, ez)
+    old = _east_pose(b, ex, ez)
+    # Glass entrance doors + orange-red cantilevered canopy on the east face
+    b.box(0.0, gy + 0.05, 0.3, 10.0, 2.7, 0.16, 'glass', cap_region='glass')
+    b.box(0.0, gy + 3.05, 1.9, 13.0, 0.5, 3.8, 'roof_red', cap_region='roof_red', bottom=True)
+    b.box(0.0, gy + 3.55, 0.15, 13.0, 0.28, 0.5, 'pave_dark', bottom=True)
+    # Gold horizontal name above the canopy
+    b.sign(0.0, gy + 5.4, 0.32, 9.0, 2.4, 'sign_extra')
+    b.pose = old
+
+    # Taller east stair tower with red values banners (IDOK-1283 photo 5)
+    tx, tz = -36.0, -117.3
+    ty = b.ground(tx, tz)
+    b.box(tx, ty - 0.04, tz, 8.0, 6 * 3.45, 11.3, 'wall_main', cap_region='white', collide=True)
+    b.box(tx, ty + 6 * 3.45, tz, 8.4, 0.6, 11.7, 'white', cap_region='roof_tile', bottom=True)
+    for bz in (-114.6, -117.3, -120.0):
+        b.box(-31.9, ty + 7.0, bz, 0.12, 11.0, 0.9, 'cinnabar')
+    # Grey-brick gold motto wall running east from the tower, west of the entry walk
+    mw_y = b.ground(-27.0, -121.0)
+    b.ground_wall((-32.0, -121.0), (-22.5, -121.0), mw_y - 0.05, mw_y + 2.2, 'dark_stone')
+    old = b.pose
+    b.pose = (-27.25, 0.0, -121.1, math.pi)
+    b.sign(0.0, mw_y + 1.3, 0.0, 9.0, 1.7, 'sign_motto')
+    b.pose = old
+
+
+def _external_stair(b: SchoolBuilder, x: float, zc: float, floors: int, floor_h: float):
+    """External switchback stair on an east facade (IDOK-1283 博学楼 photo 2/6)."""
+    if b.lod >= 2:
+        return
+    gy = b.ground(x, zc)
+    old = _east_pose(b, x, zc)
+    run, depth, off = 6.0, 1.6, 1.2
+    for fl in range(floors):
+        y0, y1 = gy + fl * floor_h, gy + (fl + 1) * floor_h
+        sgn = 1.0 if fl % 2 == 0 else -1.0
+        xa, xb = -sgn * run * 0.5, sgn * run * 0.5
+        # sloped flight soffit + tread band
+        b.add_quad((xa, y0, off), (xb, y1, off), (xb, y1, off + depth), (xa, y0, off + depth), 'pave_dark')
+        b.add_quad((xa, y0, off + depth), (xb, y1, off + depth), (xb, y1 + 0.9, off + depth), (xa, y0 + 0.9, off + depth), 'steel')
+        # landing + rail posts
+        b.box(xb, y1 - 0.1, off + depth * 0.5, 1.6, 0.2, depth, 'pave_dark', cap_region='pave_grey')
+        for px in (xa, xb):
+            b.box(px, y0, off + depth, 0.12, floor_h + 0.9, 0.12, 'steel')
+    b.pose = old
+
+
+def _build_library_plaza(b: SchoolBuilder):
+    """Sun Yat-sen bronze statue + 「I ♥ 逸仙」 sign + circular bed east of the library."""
+    if b.lod >= 2:
+        return
+    cx, cz = -40.0, -12.0
+    gy = b.ground(cx, cz)
+    b.green_bed(cx, cz, 10.0, 10.0, yaw=0.0, trees=0, species='shrub', seed=5)
+    # pedestal + standing bronze figure (robe, shoulders, head)
+    b.box(cx, gy + 0.1, cz, 2.2, 1.3, 2.2, 'wood', cap_region='wood', collide=True)
+    b.cylinder_y(cx, gy + 1.4, 1.7, cz, 0.5, 'pave_dark', r_top=0.44, segs=10, collide=True)
+    b.box(cx, gy + 3.1, cz, 1.0, 1.0, 0.55, 'pave_dark')
+    b.cylinder_y(cx, gy + 4.1, 0.5, cz, 0.24, 'pave_dark', segs=8)
+    # 「I ♥ 逸仙」 red-base sign
+    sx, sz = -33.5, -7.5
+    sy = b.ground(sx, sz)
+    b.box(sx, sy + 0.0, sz, 4.6, 0.5, 1.0, 'cinnabar', cap_region='cinnabar')
+    b.box(sx - 1.6, sy + 0.5, sz, 0.5, 1.6, 0.5, 'white')
+    b.box(sx - 0.4, sy + 0.9, sz, 0.9, 0.9, 0.5, 'cinnabar')
+    b.box(sx + 0.9, sy + 0.5, sz, 1.6, 1.6, 0.5, 'white')
 
 
 def build_yixian(b: SchoolBuilder):
@@ -196,18 +313,25 @@ def build_yixian(b: SchoolBuilder):
         b.green_bed(-56.5, 31.2, 24.0, 5.2, yaw=0.0, trees=2, species='palm', seed=41)
         b.green_bed(-56.5, 41.2, 24.0, 5.2, yaw=0.0, trees=2, species='palm', seed=42)
 
-    # 3b. YX2 White & Yellow Accented Complex (`ref_06`, `ref_08`)
+    # 3b. YX2 Library (图书馆): beige tile + blue-grey glazing bands + dark cornice + red canopy
     b.footprint_building(
         RING_YX2A, bid='YX2A', source_id='69c6d285-6084-4871-b199-0232f44d6fd2',
-        floors=4, floor_h=3.45, roof='flat_rail',
-        wall_reg='win_wall', base_reg='win_base', win_frame_reg='win_frame',
-        parapet_reg='wall_accent', top_parapet_reg='white',
+        floors=4, floor_h=3.45, roof='flat',
+        wall_reg='ochre', base_reg='wall_base', win_frame_reg='win_frame',
+        parapet_reg='blue_wall', top_parapet_reg='pave_dark',
     )
     if b.lod < 2:
-        # Signature ochre-gold vertical bands along YX2 East & SE corners (`ref_06`)
-        gy_y2 = b.ground(-54.0, -5.0)
-        b.box(-48.4, gy_y2 + 3.4, -4.7, 1.4, 10.4, 5.1, 'ochre', bottom=True)
-        b.box(-65.0, gy_y2 + 3.4, -14.0, 1.4, 10.4, 6.2, 'ochre', bottom=True)
+        # Blue-grey glazing bands on the library's true east face (x≈-64.8, z -4.4..-23.5),
+        # pose tilted 2.9° to follow the wall's slight drift.
+        gy_l = b.ground(-64.77, -13.96)
+        old = b.pose
+        b.pose = (-64.77, 0.0, -13.96, math.pi * 0.5 + 0.0514)
+        for fl in range(1, 4):
+            b.box(0.0, gy_l + fl * 3.45 + 1.1, 0.08, 18.0, 1.5, 0.16, 'blue_wall', cap_region='blue_wall')
+        b.box(0.0, gy_l + 3.0, 1.7, 8.0, 0.45, 3.2, 'roof_red', cap_region='roof_red', bottom=True)
+        b.sign(7.5, gy_l + 8.6, 0.12, 1.7, 6.4, 'sign_emblem')
+        b.pose = old
+        _build_library_plaza(b)
     gy_y2b = b.ground(-59.0, -27.8)
     b.prism(RING_YX2B, gy_y2b - 0.03, 3.8, 'wall_base', cap_region='roof_tile', collide=True, ground_skirt=True)
 
@@ -231,19 +355,26 @@ def build_yixian(b: SchoolBuilder):
         instanced_windows=False,
     )
 
-    # 3d. YX4 NW Complex
+    # 3d. YX4 NW Complex (科创楼 / 博学楼)
     b.footprint_building(
         RING_YX4A, bid='YX4A', source_id='df88b022-fa72-43f2-988c-cdbf658a212e',
         floors=4, floor_h=3.45, roof='flat_rail',
         wall_reg='win_wall', base_reg='win_base', win_frame_reg='win_frame',
         parapet_reg='wall_accent', top_parapet_reg='white',
     )
+    _build_kechuang(b)
     b.footprint_building(
         RING_YX4B, bid='YX4B', source_id='a22a5e84-7426-4489-b90e-655b1e94f08e',
-        floors=4, floor_h=3.45, roof='hip',
-        wall_reg='win_wall', base_reg='win_base', win_frame_reg='win_frame',
-        parapet_reg='wall_accent', top_parapet_reg='white',
+        floors=5, floor_h=3.45, roof='flat_rail',
+        wall_reg='mint', base_reg='wall_base', win_frame_reg='win_frame',
+        parapet_reg='wall_accent', top_parapet_reg='roof_red',
     )
+    if b.lod < 2:
+        _external_stair(b, -25.2, -58.0, floors=5, floor_h=3.45)
+        gy_b = b.ground(-25.2, -52.0)
+        old = _east_pose(b, -25.1, -52.0)
+        b.sign(0.0, gy_b + 11.0, 0.1, 1.6, 6.0, 'sign_vert')
+        b.pose = old
     b.footprint_building(
         RING_YX4C, bid='YX4C', source_id='3ee1d71b-27a5-4e0e-9b2c-1122cf46e211',
         floors=2, floor_h=3.35, roof='flat',

@@ -303,17 +303,36 @@ def build_school_atlas(palette: dict, signs: dict, seed: int = 2026) -> Image.Im
 
     # LED banner
     lx, ly, lw, lh = RECTS['sign_led']
-    draw.rectangle((lx, ly, lx + lw - 1, ly + lh - 1), fill=(26, 24, 26))
-    draw.rectangle((lx + 3, ly + 3, lx + lw - 4, ly + lh - 4), outline=(90, 40, 38), width=2)
+    draw.rectangle((lx, ly, lx + lw - 1, ly + lh - 1), fill=_rgb(signs.get('led_bg', '#1a181a')))
+    draw.rectangle((lx + 3, ly + 3, lx + lw - 4, ly + lh - 4), outline=_rgb(signs.get('led_border', '#5a2826')), width=2)
     _draw_centered(draw, (lx + 6, ly + 8, lw - 12, lh - 16), signs.get('led_title', f'{title}欢迎您'),
-                   _font(17, bold=True, sans=True), (232, 62, 52))
+                   _font(17, bold=True, sans=True), _rgb(signs.get('led_fg', '#e83e34')))
 
     # Emblem / custom stone-frieze region
     ex, ey, ew, eh = RECTS['sign_emblem']
-    draw.rectangle((ex, ey, ex + ew - 1, ey + eh - 1), fill=gate_bg)
-    cx_e, cy_e = ex + ew // 2, ey + eh // 2
-    draw.ellipse((cx_e - 36, cy_e - 36, cx_e + 36, cy_e + 36), fill=_rgb('#2b628c'), outline=_rgb('#dfb249'), width=3)
-    _draw_centered(draw, (cx_e - 28, cy_e - 20, 56, 40), signs.get('emblem', title[:2]), _font(18, bold=True, sans=True), (248, 244, 234))
+    if signs.get('emblem_vert'):
+        # Optional second vertical building-name plaque (opt-in per landmark).
+        ebg = _rgb(signs.get('emblem_bg', '#f2ead6'))
+        efg = _rgb(signs.get('emblem_fg', '#c9a227'))
+        draw.rectangle((ex, ey, ex + ew - 1, ey + eh - 1), fill=ebg)
+        evtxt = signs['emblem_vert']
+        ch_h = (eh - 12) / max(1, len(evtxt))
+        fe = _font(max(12, min(30, int(ch_h * 0.8))), bold=True)
+        for ci, ch in enumerate(evtxt):
+            _draw_centered(draw, (ex + ew // 2 - 24, int(ey + 6 + ci * ch_h), 48, int(ch_h)), ch, fe, efg)
+    else:
+        draw.rectangle((ex, ey, ex + ew - 1, ey + eh - 1), fill=gate_bg)
+        cx_e, cy_e = ex + ew // 2, ey + eh // 2
+        draw.ellipse((cx_e - 36, cy_e - 36, cx_e + 36, cy_e + 36), fill=_rgb('#2b628c'), outline=_rgb('#dfb249'), width=3)
+        _draw_centered(draw, (cx_e - 28, cy_e - 20, 56, 40), signs.get('emblem', title[:2]), _font(18, bold=True, sans=True), (248, 244, 234))
+
+    # Optional horizontal building-name plaque (opt-in per landmark).
+    if signs.get('extra_text'):
+        xx, xy, xw, xh = RECTS['sign_extra']
+        draw.rectangle((xx, xy, xx + xw - 1, xy + xh - 1), fill=_rgb(signs.get('extra_bg', '#eceae4')))
+        xtxt = signs['extra_text']
+        xsz = 40 if len(xtxt) <= 4 else (30 if len(xtxt) <= 7 else 22)
+        _draw_centered(draw, (xx + 6, xy + 6, xw - 12, xh - 12), xtxt, _font(xsz, bold=True), _rgb(signs.get('extra_fg', '#c9a227')))
 
     return sheet
 
