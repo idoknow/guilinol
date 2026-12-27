@@ -10,8 +10,6 @@ export const STOPS_PATH = 'public/street-furniture/bus-stops.json'
  * 解放东路由西向东在正阳步行街路口断开：路网按无车区裁掉了 6328394558 → 1364086550 → 2642187932 两段
  * （OSM way/259020569 是连续的，路面也在，见 web/src/game/jiefang-junction.json）。公交离线寻路按 OSM 补回。
  */
-/** 世界里没有开挖的山体隧道（manifest.tunnels 无此洞，山是实心的）：路网有车道，公交不能走。 */
-const UNBUILT_TUNNELS = /^(蜈蚣山隧道|犁头山隧道)$/
 const MISSING = [{ after: 6328394558, via: { id: 1364086550, x: -611.2, z: -94.6, y: 151.6 }, before: 2642187932 }]
 
 export function loadGraph(world = 'public/world') {
@@ -26,7 +24,6 @@ export function loadGraph(world = 'public/world') {
       { ...like, id: -before, from: via.id, to: before, heights: undefined },
     )
   }
-  g.lanes = g.lanes.filter(l => !UNBUILT_TUNNELS.test(l.street ?? ''))
   return g
 }
 

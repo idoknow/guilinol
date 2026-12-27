@@ -109,12 +109,15 @@ test('boarding hold keeps the doors open, capped', () => {
   }
   assert.ok(bus)
   const t0 = T0 + t
+  let left = false
   for (let t = 0; t < 60; t += DT) {
     fleet.step(DT, t0 + t, {hold: b => b === bus})
     if (bus.mode === 'dwell' && bus.door > 0.5) open += DT
+    // 车可能在 60 s 内又到下一站再次停站：只要求它确实 capped 离开过，不看最后一帧的模式。
+    if (bus.mode === 'run') left = true
   }
   assert.ok(open > BUS_FLEET.dwellMinSec + 5, `door open ${open.toFixed(1)} s`)
-  assert.equal(bus.mode, 'run', 'hold is capped, bus left')
+  assert.ok(left, 'hold is capped, bus left')
 })
 
 test('wire encoding round-trips', () => {
