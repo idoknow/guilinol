@@ -60,7 +60,14 @@ const DATA = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-sto
 const PARSED = parseBusStops(DATA)
 const BY_ID = new Map(PARSED.stops.map(s => [s.id, s]))
 // 十字街(解放西路) 的两块牌子：按名字+坐标找，不写死行号（补立站牌重排时行号会变）。
-const WEST_SPLIT = PARSED.stops.filter(s => s.name === '十字街(解放西路)' && [[-1002.08, -208.37], [-1006.5, -180.35]].some(([x, z]) => Math.abs(s.x - x) < 0.01 && Math.abs(s.z - z) < 0.01))
+const WEST_SPLIT = PARSED.stops.filter(
+  s =>
+    s.name === '十字街(解放西路)' &&
+    [
+      [-1002.08, -208.37],
+      [-1006.5, -180.35],
+    ].some(([x, z]) => Math.abs(s.x - x) < 0.01 && Math.abs(s.z - z) < 0.01),
+)
 
 const FIXED_SHELTER_IDS = [0, 1, 72, 76, 77, 78, 81, 84, 137, 139]
 const FIXED_POLE_IDS = [144, 145]
