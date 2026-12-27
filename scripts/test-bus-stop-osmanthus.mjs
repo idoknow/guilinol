@@ -59,6 +59,15 @@ import {simRandom} from '../web/src/sim/random.ts'
 const DATA = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-stops.json', import.meta.url), 'utf8'))
 const PARSED = parseBusStops(DATA)
 const BY_ID = new Map(PARSED.stops.map(s => [s.id, s]))
+// 十字街(解放西路) 的两块牌子：按名字+坐标找，不写死行号（补立站牌重排时行号会变）。
+const WEST_SPLIT = PARSED.stops.filter(
+  s =>
+    s.name === '十字街(解放西路)' &&
+    [
+      [-1002.08, -208.37],
+      [-1006.5, -180.35],
+    ].some(([x, z]) => Math.abs(s.x - x) < 0.01 && Math.abs(s.z - z) < 0.01),
+)
 
 const FIXED_SHELTER_IDS = [0, 1, 72, 76, 77, 78, 81, 84, 137, 139]
 const FIXED_POLE_IDS = [144, 145]
@@ -143,10 +152,10 @@ test('fixed matching is coordinate + name bound and never hits synthetic rows', 
   assert.ok(m && m.row === 72)
 })
 
-test('Shizijie west split: 228/277 outside the exclusion poly, 297/320/87/88 inside', () => {
+test('Shizijie west split: 解放西路两块牌子在排除区外，解放东路四块在区内', () => {
   assert.ok(isShizijieWestSplitNote('十字街(解放西路)', -1002.08, -208.37))
   assert.ok(isShizijieWestSplitNote('十字街(解放西路)', -1006.5, -180.35))
-  assert.ok(BY_ID.has(228) && BY_ID.has(277), 'west split stops kept')
+  assert.ok(WEST_SPLIT.length === 2, 'west split stops kept')
   assert.equal(isShizijieWestSplitNote('十字街(解放东路)', -770.71, -128.1), false)
   for (const key of ['-770.71,-128.10', '-769.84,-149.35', '-746.23,-144.60', '-753.36,-122.86']) {
     assert.ok(PARSED.excluded.includes(key), `${key} excluded by the landmark precinct`)
@@ -200,9 +209,8 @@ test('rolls are deterministic and same-name platforms sync; unnamed stops roll o
   assert.equal(a, b)
   assert.ok(a >= 0 && a < 1)
   assert.notEqual(hashStopRoll(123, 'station:乐群路口'), hashStopRoll(124, 'station:乐群路口'))
-  // 228/277 share the main name 十字街 → identical activation across seeds.
-  const s228 = BY_ID.get(228),
-    s277 = BY_ID.get(277)
+  // 十字街(解放西路) 的两块牌子共用主名 十字街 → 各种子下装扮同步激活。
+  const [s228, s277] = WEST_SPLIT
   assert.equal(osmanthusGroupKey(s228), osmanthusGroupKey(s277))
   for (let seed = 1; seed <= 40; seed++) {
     const cfg = resolveOsmanthusConfig({search: `?osmanthusSeed=${seed}`})
