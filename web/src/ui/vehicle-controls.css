@@ -408,3 +408,13 @@ html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]
 html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action:hover,
 html[data-input-mode="touch"] body:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action:active{background:var(--ui-paper-2,var(--ui-paper));color:var(--ui-seal)}
 html[data-input-mode="touch"] body[data-thumb-hand=left]:is([data-kd-down="1"],[data-td-knockdown="1"]) .vehicle-action{right:auto;left:calc(env(safe-area-inset-left) + var(--edge,0px) + var(--a-x,20px)*var(--k,1))}
+
+/* ── IDOK-1224 手机开车自动精简 HUD：玩家反馈开车（尤其导航时）图标太多挡住路。收起非驾驶必需的图标簇——
+   左上菜单/互动/账号列（.hud-me）、右上工具/全屏/起飞条（.dock-bar）、钱包（.gl-money-hud）、聊天（.chat-dock），
+   只留小地图+路名（.dock-mini）、导航卡、仪表、下车键与摇杆，屏幕中央和道路不再被挡。导航进行中
+   （body[data-nav-card]）任务条与导航卡重复，一并收起；下车后全部恢复。沿用 IDOK-1140 / 打车收界面的做法，
+   按 body 驾驶态作用域；指针查询构建时由 input-mode-media.ts 统一改写成 html[data-input-mode="touch"]。 ── */
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  body[data-aboard][data-ride="car"] :is(.hud-me,.dock-bar,.gl-money-hud,.chat-dock){display:none!important}
+  body[data-aboard][data-ride="car"][data-nav-card] .gl-mission-hud{display:none!important}
+}
