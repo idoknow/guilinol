@@ -342,11 +342,16 @@ def hall(model):
     for fl in range(6):
         fy = 4.2 + fl * 2.95
         for bx in np.linspace(-12.2, 9.2, 6):
-            model.box(bx, fy, -5.36, 2.5, 1.85, 0.16, 'white')
-            model.box(bx, fy + 0.15, -5.44, 2.0, 1.45, 0.08, 'glass')
+            # Both long faces carry windows; the campus-facing one was a blank slab (IDOK-1256).
+            for sz in (-5.36, 5.36):
+                model.box(bx, fy, sz, 2.5, 1.85, 0.16, 'white')
+                model.box(bx, fy + 0.15, sz + (-0.08 if sz < 0 else 0.08), 2.0, 1.45, 0.08, 'glass')
         # Glazed corner window wrapping the east gable end (IMG_1366!)
         model.box(13.2, fy, -4.1, 2.8, 2.35, 2.8, 'white')
         model.box(13.3, fy + 0.15, -4.2, 2.4, 1.95, 2.4, 'clock')
+        for gz in (-2.6, 2.6):
+            model.box(15.24, fy, gz, 0.16, 1.85, 2.0, 'white')
+            model.box(15.32, fy + 0.15, gz, 0.08, 1.45, 1.6, 'glass')
     model.pose = (0, 0, 0, 0)
 
     # Right 8-storey cantilevered-cornice warm-beige residential block (screen u = 0.62..0.98, leaving clean sky gap u=0.47..0.62!)
